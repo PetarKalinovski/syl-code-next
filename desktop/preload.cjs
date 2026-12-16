@@ -6,10 +6,16 @@ async function invoke(...args) {
   return result.value;
 }
 
+contextBridge.exposeInMainWorld("sylWorkspace", {
+  load: () => ipcRenderer.sendSync("syl:workspace", "load"),
+  save: (snapshot) => ipcRenderer.sendSync("syl:workspace", "save", snapshot),
+});
+
 contextBridge.exposeInMainWorld("sylFolders", {
   machine: process.platform === "darwin" ? "This Mac" : "This computer",
   choose: () => invoke("choose"),
   list: (root, path) => invoke("list", root, path),
+  verify: (root, path) => invoke("verify", root, path),
   open: (root, path) => invoke("open", root, path),
   create: (root, parent, names) => invoke("create", root, parent, names),
 });

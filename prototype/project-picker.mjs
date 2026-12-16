@@ -306,7 +306,7 @@ export function pickProject({
     });
   }
 
-  function useLocalFolder(target, create = false, location = root) {
+  function useLocalFolder(target, create = false) {
     return withLocalAccess(async () => {
       let selectedPath;
       if (create) {
@@ -316,18 +316,18 @@ export function pickProject({
           names.unshift(folderLabel(parent));
           parent = parentPath(parent);
         }
-        selectedPath = await local.create(location, parent, names);
+        selectedPath = await local.create(root, parent, names);
       } else {
-        selectedPath = await local.open(location, target);
+        selectedPath = await local.open(root, target);
       }
       const existing = projectAt(selectedPath);
-      if (existing) existing.root = location;
+      if (existing) existing.root = root;
       choose(
         existing ?? {
           machineId: host.id,
           path: selectedPath,
           name: folderLabel(selectedPath),
-          root: location,
+          root,
         },
         !existing,
       );
@@ -410,7 +410,12 @@ export function pickProject({
       );
     } else if ("project" in data) {
       const project = projectAt(data.project);
-      if (local && project) return useLocalFolder(project.path, false, project.root);
+      if (local && project) {
+        return withLocalAccess(async () => {
+          await local.verify(project.root, project.path);
+          choose(project);
+        });
+      }
       choose(project ?? null);
     } else if ("enterFolder" in data) {
       submit(creating, true);

@@ -1,71 +1,104 @@
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createLocalFolders } from "../src/local-folders.mjs";
+import { createWorkspaceStore } from "../src/workspace.mjs";
+import { projectAccess } from "./projects.mjs";
 
 app.setName("Syl Code Next");
 if (!app.commandLine.hasSwitch("user-data-dir"))
   app.setPath("userData", join(app.getPath("appData"), "Syl Code Next"));
 const page = join(import.meta.dirname, "index.html");
 
-app.whenReady().then(async () => {
-  const win = new BrowserWindow({
-    title: "Syl Code Next",
-    width: 1170,
-    height: 810,
-    minWidth: 360,
-    minHeight: 390,
-    backgroundColor: "#1c1c21",
-    show: false,
-    webPreferences: {
-      preload: join(import.meta.dirname, "preload.cjs"),
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-      partition: "syl-local",
-    },
-  });
-  const contents = win.webContents;
-  contents.setWindowOpenHandler(() => ({ action: "deny" }));
-  contents.on("will-navigate", (event) => event.preventDefault());
-  contents.session.setPermissionRequestHandler((_sender, _permission, callback) => callback(false));
+if (!app.requestSingleInstanceLock()) app.quit();
+else
+  app.whenReady().then(async () => {
+    const win = new BrowserWindow({
+      title: "Syl Code Next",
+      width: 1170,
+      height: 810,
+      minWidth: 360,
+      minHeight: 390,
+      backgroundColor: "#1c1c21",
+      show: false,
+      webPreferences: {
+        preload: join(import.meta.dirname, "preload.cjs"),
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        partition: "syl-local",
+      },
+    });
+    app.on("second-instance", () => {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    });
+    const contents = win.webContents;
+    contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    contents.on("will-navigate", (event) => event.preventDefault());
+    contents.session.setPermissionRequestHandler((_sender, _permission, callback) => callback(false));
 
-  const roots = new Map();
-  contents.on("did-start-navigation", (event) => {
-    if (event.isMainFrame && !event.isSameDocument) roots.clear();
-  });
-
-  ipcMain.handle("syl:folders", async (event, action, root, path, names) => {
-    if (
-      event.sender !== contents ||
-      event.senderFrame !== contents.mainFrame ||
-      event.senderFrame.url !== pathToFileURL(page).href
-    ) {
-      return { error: "Folder access is unavailable here." };
-    }
-    try {
-      if (action === "choose") {
-        const result = await dialog.showOpenDialog(win, {
-          title: "Choose a folder to browse",
-          buttonLabel: "Choose folder",
-          properties: ["openDirectory"],
-        });
-        if (result.canceled) return { value: null };
-        const scope = await createLocalFolders(result.filePaths[0]);
-        roots.set(scope.root, scope);
-        return { value: scope.root };
+    const trusted = (event) =>
+      event.sender === contents &&
+      event.senderFrame === contents.mainFrame &&
+      event.senderFrame?.url === pathToFileURL(page).href;
+    const store = createWorkspaceStore(app.getPath("userData"));
+    let access;
+    let loadError;
+    contents.on("did-start-navigation", (event) => {
+      if (event.isMainFrame && !event.isSameDocument) access = undefined;
+    });
+    ipcMain.on("syl:workspace", (event, action, snapshot) => {
+      if (!trusted(event)) {
+        event.returnValue = { error: "This workspace is unavailable." };
+        return;
       }
-      const scope = roots.get(root);
-      if (!scope) return { error: "Choose a folder on this computer first." };
-      if (action === "list") return { value: await scope.list(path) };
-      if (action === "open") return { value: await scope.open(path) };
-      if (action === "create") return { value: await scope.create(path, names) };
-      return { error: "Unknown folder action." };
-    } catch (error) {
-      return { error: error.message || "Could not access this folder." };
-    }
+      try {
+        if (action === "load") {
+          let saved;
+          try {
+            saved = store.load();
+            loadError = null;
+          } catch (error) {
+            loadError = error.message;
+          }
+          access = projectAccess(saved?.grants);
+          event.returnValue = {
+            value: saved
+              ? { projects: saved.projects, rows: saved.rows, selected: saved.selected }
+              : null,
+            error: loadError,
+          };
+          return;
+        }
+        if (loadError || !access || action !== "save")
+          throw new Error(loadError || "Workspace is not ready.");
+        store.save({ ...snapshot, version: 1, grants: access.remember(snapshot.projects) });
+        event.returnValue = {};
+      } catch (error) {
+        event.returnValue = { error: error.message };
+      }
+    });
+
+    ipcMain.handle("syl:folders", async (event, action, root, path, names) => {
+      if (!trusted(event) || !access) return { error: "Folder access is unavailable here." };
+      const active = access;
+      try {
+        if (action === "choose") {
+          const result = await dialog.showOpenDialog(win, {
+            title: "Choose a folder to browse",
+            buttonLabel: "Choose folder",
+            properties: ["openDirectory"],
+          });
+          if (result.canceled) return { value: null };
+          return { value: await active.choose(result.filePaths[0]) };
+        }
+        return { value: await active.perform(action, root, path, names) };
+      } catch (error) {
+        return { error: error.message || "Could not access this folder." };
+      }
+    });
+    app.on("window-all-closed", () => app.quit());
+    win.once("ready-to-show", () => win.show());
+    await win.loadFile(page);
   });
-  app.on("window-all-closed", () => app.quit());
-  win.once("ready-to-show", () => win.show());
-  await win.loadFile(page);
-});

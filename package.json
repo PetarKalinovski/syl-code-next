@@ -8,7 +8,8 @@
     "test": "node --test",
     "smoke": "node prototype/smoke.mjs",
     "desktop": "env -u ELECTRON_RUN_AS_NODE electron desktop/main.mjs",
-    "smoke:desktop": "node desktop/smoke.mjs"
+    "smoke:desktop": "node desktop/smoke.mjs",
+    "smoke:restart": "node desktop/restart.mjs"
   },
   "devDependencies": {
     "electron": "44.10.1",
