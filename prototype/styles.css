@@ -300,6 +300,12 @@ dialog::backdrop { background: #09090f91 }
 #project-picker input::placeholder { color: var(--faint) }
 #project-picker input:focus { border-color: var(--lilac); outline: none }
 .fixed-host { color: var(--dim); gap: 8px; padding: 0 4px; font-size: 13px }
+.local-picker .project-actions { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.local-picker .fixed-host { color: #dcd9e7 }
+.local-picker .fixed-host button { margin-left: auto; min-height: 40px; padding: 0 12px; color: var(--lilac); background: var(--hover) }
+.local-picker .project-name { min-width: 0 }
+.local-picker .project-name small { direction: rtl; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.local-picker[aria-busy] { cursor: progress }
 .unavailable, #project-picker [role=alert] { color: #ffcda6; font-size: 13px }
 .unavailable, #project-picker [role=alert]:not(:empty) { margin-top: 12px }
 #project-picker footer { margin-top: 16px; justify-content: end; gap: 8px }

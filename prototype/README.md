@@ -1,6 +1,8 @@
 # Try the Syl chat prototype
 
-From the repository root, use Node.js 22 or newer and pnpm 12.
+This browser demo uses sample folders. To work with real folders on this computer, see [the desktop instructions](../README.md#try-local-folders).
+
+From the repository root, use Node.js 22.12 or newer and pnpm 12.
 
 ```sh
 pnpm install --frozen-lockfile

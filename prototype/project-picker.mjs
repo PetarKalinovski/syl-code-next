@@ -2,7 +2,7 @@ import { folderLabel, parentPath, planProject, suggestCloneName } from "../src/p
 import { escape, icon } from "./icons.mjs";
 import { sampleRepositories } from "./sample.mjs";
 
-const github = __GITHUB_REPOS__;
+const github = typeof __GITHUB_REPOS__ === "undefined" ? null : __GITHUB_REPOS__;
 const repositories = github ?? sampleRepositories;
 const pageSize = 50;
 const actions = [
@@ -15,6 +15,7 @@ export function pickProject({
   machines,
   projects,
   folders,
+  local,
   machineId,
   selected,
   locked,
@@ -23,6 +24,7 @@ export function pickProject({
 }) {
   const dialog = document.createElement("dialog");
   dialog.id = "project-picker";
+  dialog.classList.toggle("local-picker", Boolean(local));
   dialog.setAttribute("aria-labelledby", "picker-title");
   document.body.append(dialog);
   const trigger = document.activeElement;
@@ -39,7 +41,9 @@ export function pickProject({
   const find = (selector) => dialog.querySelector(selector);
   let host = machines.find((m) => m.id === machineId);
   let view = "list";
-  const paths = new Map(machines.map((m) => [m.id, m.home + "/src"]));
+  const paths = new Map(machines.map((m) => [m.id, m.home ? m.home + "/src" : "/"]));
+  let root = "/";
+  let busy = false;
   let path = paths.get(host.id);
   let query = "";
   let limit = pageSize;
@@ -55,6 +59,10 @@ export function pickProject({
   }
 
   function destinations() {
+    if (local)
+      return `<div class="fixed-host">${icon(host.icon, 17)}${host.name}
+      ${view === "list" ? "" : "<button data-change-root>Change location</button>"}
+    </div>`;
     if (locked) return `<p class="fixed-host">${icon(host.icon, 17)}This chat stays on ${host.name}</p>`;
     return `<div class="destinations" role="group" aria-label="Machine">
       ${machines
@@ -72,8 +80,9 @@ export function pickProject({
 
   function list() {
     const choices = projects.filter((p) => p.machineId === host.id);
+    const options = local ? actions.filter(([id]) => id !== "clone") : actions;
     return `<div class="project-actions">
-      ${actions.map(([id, label, symbol]) => `<button data-view="${id}"><span>${icon(symbol, 22)}</span>${label}</button>`).join("")}
+      ${options.map(([id, label, symbol]) => `<button data-view="${id}"><span>${icon(symbol, 22)}</span>${label}</button>`).join("")}
     </div>
     <div class="project-options">
       ${[null, ...choices]
@@ -84,7 +93,7 @@ export function pickProject({
             p &&
             choices.some((other) => p !== other && p.name.toLowerCase() === other.name.toLowerCase());
           return `<button class="option" data-value="${label}" data-project="${escape(p?.path ?? "")}" title="${escape(p?.path ?? label)}" aria-pressed="${checked}">
-          ${icon(p ? "folder" : "chat")}<span class="project-name">${label}${duplicate ? `<small>${escape(parentPath(p.path))}</small>` : ""}</span>${checked ? icon("check", 17) : ""}
+          ${icon(p ? "folder" : "chat")}<span class="project-name">${label}${duplicate || (local && p) ? `<small><bdi>${escape(parentPath(p.path))}</bdi></small>` : ""}</span>${checked ? icon("check", 17) : ""}
         </button>`;
         })
         .join("")}
@@ -93,18 +102,18 @@ export function pickProject({
 
   function crumbs() {
     const segments = [path];
-    while (segments[0] !== "/") segments.unshift(parentPath(segments[0]));
+    while (segments[0] !== root && segments[0] !== "/") segments.unshift(parentPath(segments[0]));
     return `<div class="trail">
-      <button data-path="${escape(parentPath(path))}" aria-label="Up one folder" title="Up one folder" ${path === "/" ? "disabled" : ""}>${icon("arrow", 17)}</button>
+      <button data-path="${escape(parentPath(path))}" aria-label="Up one folder" title="Up one folder" ${path === root ? "disabled" : ""}>${icon("arrow", 17)}</button>
       <div class="crumbs" role="group" aria-label="Folder path">
-      ${segments.map((part) => `<button data-path="${escape(part)}" title="${escape(part)}" ${part === path ? 'aria-current="location"' : ""}>${part === "/" ? "" : icon("right", 13)}<span>${escape(folderLabel(part) ?? "/")}</span></button>`).join("")}
+      ${segments.map((part) => `<button data-path="${escape(part)}" title="${escape(part)}" ${part === path ? 'aria-current="location"' : ""}>${part === root ? "" : icon("right", 13)}<span>${escape(folderLabel(part) ?? "/")}</span></button>`).join("")}
       </div>
-      <button data-path="${host.home}" aria-label="Home folder" title="Home folder">${icon("home", 18)}</button>
+      ${local ? "" : `<button data-path="${host.home}" aria-label="Home folder" title="Home folder">${icon("home", 18)}</button>`}
     </div>`;
   }
 
-  function inNewFolder() {
-    return pending.some((item) => item.machineId === host.id && item.path === path);
+  function inNewFolder(target = path) {
+    return pending.some((item) => item.machineId === host.id && item.path === target);
   }
 
   function updateCreateActions() {
@@ -113,12 +122,13 @@ export function pickProject({
     find("[data-enter-folder]").disabled = blank;
     const confirm = find(".confirm");
     confirm.disabled = blank && !useCurrent;
-    confirm.textContent = useCurrent ? "Use this folder" : "Create project";
+    confirm.textContent = useCurrent && !local ? "Use this folder" : "Create project";
   }
 
   function browse() {
     const children = new Set();
-    for (const item of [...folders, ...pending, ...projects]) {
+    const items = local ? [...folders, ...pending] : [...folders, ...pending, ...projects];
+    for (const item of items) {
       if (item.machineId === host.id && parentPath(item.path) === path) children.add(item.path);
     }
     const rows = [...children]
@@ -126,7 +136,7 @@ export function pickProject({
       .map((child) => {
         const label = escape(folderLabel(child));
         return `<button class="option" data-folder="${label}" data-path="${escape(child)}">
-        ${icon("folder")}<span>${label}</span>${icon("right", 16)}</button>`;
+        ${icon("folder")}<span>${label}</span>${local && inNewFolder(child) ? "<small>Planned</small>" : ""}${icon("right", 16)}</button>`;
       });
     const openRoot = view === "open" && path === "/";
     const action =
@@ -231,7 +241,7 @@ export function pickProject({
       <button data-reconnect class="connection">Reconnect in demo · ${host.name}</button>`
     }
     <div role="alert"></div>
-    <small>Demo · Folders and Git operations are simulated</small>`;
+    <small>${local ? localNote() : "Demo · Folders and Git operations are simulated"}</small>`;
     if (host.online && view === "create") updateCreateActions();
     dialog.scrollTop = 0;
     const control =
@@ -246,14 +256,87 @@ export function pickProject({
     }
   }
 
+  function localNote() {
+    if (view === "create") return "Create project writes only the selected path to disk.";
+    return view === "open"
+      ? "Opening a folder leaves its contents unchanged."
+      : "Projects stay in this window until you reload or quit.";
+  }
+
+  function showError(message) {
+    const alert = find('[role="alert"]');
+    alert.textContent = message;
+    alert.scrollIntoView({ block: "nearest" });
+  }
+
+  async function withLocalAccess(work) {
+    if (busy) return;
+    busy = true;
+    const focused = document.activeElement;
+    const controls = dialog.querySelectorAll("input, button:enabled");
+    for (const control of controls) control.disabled = true;
+    dialog.setAttribute("aria-busy", "true");
+    const note = find(":scope > small");
+    note.textContent = "Working…";
+    try {
+      await work();
+    } catch (error) {
+      showError(error.message || "Could not access this folder.");
+    } finally {
+      busy = false;
+      dialog.removeAttribute("aria-busy");
+      note.textContent = localNote();
+      for (const control of controls) control.disabled = false;
+      if (dialog.open && dialog.contains(focused)) focused.focus({ preventScroll: true });
+    }
+  }
+
+  function browseLocal(nextView, target) {
+    return withLocalAccess(async () => {
+      const location = target ? root : await local.choose();
+      if (!location) return;
+      const next = target ?? location;
+      const children = target && inNewFolder(next) ? [] : await local.list(location, next);
+      if (!target) pending.length = 0;
+      root = location;
+      view = nextView;
+      path = next;
+      folders = children.map((child) => ({ machineId: host.id, path: child, name: folderLabel(child) }));
+      render();
+    });
+  }
+
+  function useLocalFolder(target, create = false, location = root) {
+    return withLocalAccess(async () => {
+      let selectedPath;
+      if (create) {
+        const names = [folderLabel(target)];
+        let parent = parentPath(target);
+        while (inNewFolder(parent)) {
+          names.unshift(folderLabel(parent));
+          parent = parentPath(parent);
+        }
+        selectedPath = await local.create(location, parent, names);
+      } else {
+        selectedPath = await local.open(location, target);
+      }
+      const existing = projectAt(selectedPath);
+      if (existing) existing.root = location;
+      choose(
+        existing ?? {
+          machineId: host.id,
+          path: selectedPath,
+          name: folderLabel(selectedPath),
+          root: location,
+        },
+        !existing,
+      );
+    });
+  }
+
   function choose(project, added = false) {
     dialog.close("selected");
-    accept(
-      host.id,
-      project,
-      added,
-      pending.filter((item) => item.machineId === host.id),
-    );
+    accept(host.id, project, added, local ? [] : pending.filter((item) => item.machineId === host.id));
   }
 
   function submit(name, enter = false) {
@@ -263,24 +346,21 @@ export function pickProject({
       return render(".parent");
     }
     const opening = view === "open" || (view === "create" && !enter && !name && inNewFolder());
+    if (local && opening) return useLocalFolder(path, view === "create");
     const existing = opening && projectAt(path);
     if (existing) return choose(existing);
     const result = planProject({
       machines,
       projects,
-      folders: [...folders, ...pending],
+      folders: local ? [...folders, ...pending, { machineId: host.id, path }] : [...folders, ...pending],
       name: opening ? folderLabel(path) : name,
       parent: opening ? parentPath(path) : path,
       action: opening ? "open" : view === "checkout" ? "clone" : "create",
       repository,
       selection: { machineId: host.id, source: "user" },
     });
-    if (!result.ok) {
-      const alert = find('[role="alert"]');
-      alert.textContent = result.error;
-      alert.scrollIntoView({ block: "nearest" });
-      return;
-    }
+    if (!result.ok) return showError(result.error);
+    if (local && !enter) return useLocalFolder(result.project.path, true);
     if (!enter) return choose(result.project, true);
     pending.push(result.project);
     creating = "";
@@ -289,7 +369,11 @@ export function pickProject({
     render('[name="folder"]');
   }
 
+  dialog.addEventListener("cancel", (event) => {
+    if (busy) event.preventDefault();
+  });
   dialog.addEventListener("click", (event) => {
+    if (busy) return;
     const button = event.target.closest("button");
     if (!button) {
       if (event.target === dialog) {
@@ -305,6 +389,7 @@ export function pickProject({
       return;
     }
     const data = button.dataset;
+    if (local && "changeRoot" in data) return browseLocal(view);
     if ("cancel" in data) dialog.close();
     else if ("reconnect" in data) {
       machines = reconnect(host.id);
@@ -316,6 +401,7 @@ export function pickProject({
       path = paths.get(host.id);
       render(`[data-host="${host.id}"]`);
     } else if (data.view) {
+      if (local && (data.view === "open" || data.view === "create")) return browseLocal(data.view);
       const previous = view;
       view = data.view;
       if (previous === "destination") path = paths.get(host.id);
@@ -323,10 +409,13 @@ export function pickProject({
         view === "list" ? `[data-view="${previous}"]` : previous === "destination" ? ".parent" : null,
       );
     } else if ("project" in data) {
-      choose(projectAt(data.project) ?? null);
+      const project = projectAt(data.project);
+      if (local && project) return useLocalFolder(project.path, false, project.root);
+      choose(project ?? null);
     } else if ("enterFolder" in data) {
       submit(creating, true);
     } else if (data.path) {
+      if (local) return browseLocal(view, data.path);
       path = data.path;
       if (view !== "destination") paths.set(host.id, path);
       render();
