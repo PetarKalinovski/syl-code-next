@@ -65,6 +65,7 @@ try {
       if (url === origin + "/.well-known/t3/environment")
         return Response.json({ platform: { os: "linux" }, environmentId: "linux-id" });
       if (url === api + "pair-machine" && JSON.parse(opts.body).machine === "fedora-1") {
+        if (state.limited) return new Response(null, { status: 429 });
         state.paired++;
         return Response.json({ pairingUrl: origin + "/pair#token=fixture1234" });
       }
@@ -106,6 +107,19 @@ try {
   await page.locator(".remote-history").waitFor();
   assert.equal(await page.locator(".remote-history .answer").innerText(), "Look in <nav>.");
   assert.equal((await state()).paired, 0);
+  await app.evaluate(() => {
+    globalThis.remoteFixture.limited = true;
+  });
+  await click("[data-live]");
+  await page.locator("#remote-error:not(:empty)").waitFor();
+  assert.match(await page.locator("#remote-error").innerText(), /ten minutes/);
+  assert.ok(await page.locator("[data-live]").isDisabled());
+  await app.evaluate(() => {
+    globalThis.remoteFixture.limited = false;
+  });
+  await click("[data-refresh]");
+  await click("[data-chat=two]");
+  await page.locator(".remote-history").waitFor();
   await click("[data-live]");
   await page.waitForFunction(
     () => !document.querySelector("#computers") || document.querySelector("#remote-error")?.textContent,

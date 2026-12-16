@@ -212,12 +212,21 @@ test("a refused or rate-limited pairing request leaves the browser session alone
   }
 });
 
-test("a failed session check cannot trigger a fresh pairing", async () => {
-  const gateway = scripted();
-  const browser = scripted(Response.redirect(pi.origin));
-  await assert.rejects(fedoraConnection(host, gateway.request).signIn(browser.request), /verify/);
-  assert.deepEqual(gateway.calls, []);
-  assert.equal(browser.calls.length, 1);
+test("a failed or malformed session check cannot trigger a fresh pairing", async () => {
+  for (const status of [
+    Response.redirect(pi.origin),
+    {},
+    null,
+    { authenticated: "false" },
+    { error: "session unavailable" },
+    new Response("unreadable"),
+  ]) {
+    const gateway = scripted(pairing);
+    const browser = scripted(status, {}, { authenticated: true });
+    await assert.rejects(fedoraConnection(host, gateway.request).signIn(browser.request), /verify/);
+    assert.deepEqual(gateway.calls, []);
+    assert.equal(browser.calls.length, 1);
+  }
 });
 
 test("Fedora keeps composite chat IDs intact through search, saved reads and live routing", async () => {

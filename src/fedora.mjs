@@ -7,6 +7,8 @@ const validChatId = (value) =>
   typeof value === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._:%-]{0,511}$/.test(value);
 const machine = "fedora-1";
 
+export class FedoraGatewayError extends Error {}
+
 export function gatewayHost(profile) {
   try {
     return readFileSync(join(profile, "syl-connect-host"), "utf8").trim();
@@ -36,9 +38,10 @@ export function fedoraConnection(hostname, request = fetch) {
     } catch {
       throw new Error("Couldn’t reach Syl Connect. Check Tailscale and try again.");
     }
-    if (response.status === 403) throw new Error("This device isn’t authorized for Syl Connect.");
+    if (response.status === 403)
+      throw new FedoraGatewayError("This device isn’t authorized for Syl Connect.");
     if (response.status === 429)
-      throw new Error("Too many connection attempts. Try again in ten minutes.");
+      throw new FedoraGatewayError("Too many connection attempts. Try again in ten minutes.");
     throw new Error("Syl Connect couldn’t open Fedora. Check the connection and try again.");
   }
 
@@ -117,8 +120,10 @@ export function fedoraConnection(hostname, request = fetch) {
       });
     const signedIn = async () => {
       const status = await call("session");
-      if (!status.ok) throw new Error("Could not verify the session on Fedora.");
-      return (await status.json()).authenticated === true;
+      const state = status.ok ? await status.json().catch(() => null) : null;
+      if (typeof state?.authenticated !== "boolean")
+        throw new Error("Could not verify the session on Fedora.");
+      return state.authenticated;
     };
     if (await signedIn()) return;
     const credential = await pair();

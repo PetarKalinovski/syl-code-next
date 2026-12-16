@@ -1,6 +1,6 @@
 import { BrowserWindow, ipcMain, session } from "electron";
 import { restrictFedora } from "./fedora-network.mjs";
-import { fedoraConnection, gatewayHost } from "../src/fedora.mjs";
+import { FedoraGatewayError, fedoraConnection, gatewayHost } from "../src/fedora.mjs";
 
 export function attachFedora(parent, trusted, profile) {
   let gateway;
@@ -54,8 +54,9 @@ export function attachFedora(parent, trusted, profile) {
         await win.loadURL(destination);
         win.show();
         win.focus();
-      } catch {
+      } catch (error) {
         if (!win.isDestroyed() && !win.isVisible()) win.destroy();
+        if (error instanceof FedoraGatewayError) throw error;
         throw new Error("Couldn’t open the live Fedora window. Check Syl Connect and retry.");
       }
     } finally {
