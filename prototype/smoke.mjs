@@ -81,6 +81,13 @@ async function exercise(browser, width, height) {
   await switchList();
   await page.keyboard.press("Tab");
   assert.equal(await find(".row button:focus").getAttribute("data-action"), "reopen");
+  await page.keyboard.press("Escape");
+  assert.equal(await find(".row button:focus .clip").innerText(), "Adaptive welcome screen");
+  await find("#search").fill("neutral scale");
+  await page.keyboard.press("Escape");
+  assert.equal(await find("#search").inputValue(), "");
+  assert.ok(await find("#search").evaluate((input) => input === document.activeElement));
+  await switchList();
   await switchList();
   const color = row("Color tokens");
   const close = find(color + " [data-action=close]");

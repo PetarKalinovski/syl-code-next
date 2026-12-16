@@ -312,6 +312,10 @@ function resetSearch() {
   showClosed = false;
 }
 
+function focusChatRow(index = 0) {
+  ($('.row [data-action="open"][data-index="' + index + '"]') ?? $("#shelf button")).focus();
+}
+
 function openChat(chat) {
   current = chat;
   if (machine(chat).kind !== "pi") computer = chat.machineId;
@@ -443,7 +447,7 @@ $("#app").addEventListener("click", (event) => {
       resetSearch();
       showClosed = action === "closed" && !wasClosed;
       sidebar();
-      if (event.detail === 0) ($('.row [data-action="open"]') ?? $("#shelf button")).focus();
+      if (event.detail === 0) focusChatRow();
       break;
     }
     case "close":
@@ -457,7 +461,7 @@ $("#app").addEventListener("click", (event) => {
       if (keyboard) {
         const position = rows.indexOf(chat);
         const next = position < 0 ? Math.min(index, rows.length - 1) : position;
-        ($(`.row [data-action="open"][data-index="${next}"]`) ?? $("#shelf button")).focus();
+        focusChatRow(next);
       }
       break;
     }
@@ -534,8 +538,10 @@ document.addEventListener("keydown", (event) => {
     start();
   } else if (key === "escape") {
     if ((query || showClosed) && !$("aside").inert) {
+      const leavingList = event.target.closest("nav, #shelf");
       resetSearch();
       sidebar();
+      if (leavingList) focusChatRow();
     } else if ($("#app").classList.contains("drawer")) toggleNav(false);
     else if (terminalOpen) toggleTerminal();
   } else if (key === "enter" && event.target.matches("#terminal input")) {
