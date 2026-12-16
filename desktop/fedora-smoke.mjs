@@ -65,6 +65,7 @@ try {
             },
           ],
         });
+      if (url === api + "chat?machine=fedora-1&chat=one") return Response.json({ messages: [] });
       if (url === api + "chat?machine=fedora-1&chat=two")
         return Response.json({
           messages: [
@@ -82,6 +83,15 @@ try {
       throw new Error("Unexpected request");
     };
     session.fromPartition("persist:syl-fedora").protocol.handle("https", async (req) => {
+      if (req.url === origin + "/api/auth/session" && state.pause) {
+        globalThis.started.resolve();
+        await globalThis.resume.promise;
+        return Response.json({ authenticated: true });
+      }
+      if (req.url === origin + "/linux-id/one") {
+        state.navigated = true;
+        return new Response("Wrong chat");
+      }
       if (req.url === origin + "/api/auth/session")
         return Response.json({ authenticated: state.signedIn });
       if (
@@ -135,6 +145,53 @@ try {
   assert.equal(await draft.inputValue(), "Stay on my Mac");
   console.log(
     "Fedora hid both conflicting rows, kept the other chats readable and restored the unique chat on refresh.",
+  );
+  await click("[data-chat=one]");
+  await page.locator(".remote-history").waitFor();
+  await app.evaluate(() => {
+    globalThis.remoteFixture.pause = true;
+    globalThis.started = Promise.withResolvers();
+    globalThis.resume = Promise.withResolvers();
+  });
+  await click("[data-live]");
+  await app.evaluate(() => globalThis.started.promise);
+  await click(".heading [data-cancel]");
+  await devices.waitFor({ state: "detached" });
+  await app.evaluate(() => {
+    globalThis.remoteFixture.ambiguous = true;
+  });
+  await click("header .host");
+  await page.locator("[data-chat=two]").waitFor();
+  assert.equal(await page.locator("[data-chat=one]").count(), 0);
+  const navigated = await app.evaluate(async ({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.isVisible());
+    const done = new Promise((resolve) => {
+      win.once("show", resolve);
+      win.once("closed", resolve);
+    });
+    globalThis.remoteFixture.pause = false;
+    globalThis.resume.resolve();
+    await done;
+    return !!globalThis.remoteFixture.navigated;
+  });
+  assert.equal(navigated, false, "a stale chat opened after sign-in");
+  await app.evaluate(() => {
+    globalThis.remoteFixture.ambiguous = false;
+  });
+  await click("[data-refresh]");
+  await click("[data-chat=one]");
+  await page.locator(".remote-history").waitFor();
+  await app.evaluate(() => {
+    globalThis.remoteFixture.ambiguous = true;
+  });
+  await click("[data-live]");
+  await page.locator("#remote-error:not(:empty)").waitFor();
+  await click("[data-home]");
+  await page.locator("[data-chat=two]").waitFor();
+  assert.equal(await page.locator("[data-chat=one]").count(), 0, "Back showed an ambiguous chat");
+  assert.match(await page.locator(".source").innerText(), /duplicate IDs/);
+  console.log(
+    "A new duplicate during sign-in stopped navigation. Back after a live conflict showed only unique choices.",
   );
   await devices.locator("[type=search]").fill("workSPACE");
   assert.equal(await page.locator("[data-chat]").count(), 1);

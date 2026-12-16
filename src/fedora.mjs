@@ -82,7 +82,7 @@ export function fedoraConnection(hostname, request = fetch) {
     return savedMessages(data.messages);
   }
 
-  async function destination(id) {
+  async function prepareDestination(id) {
     if (id !== null) checkChat(id);
     if (!(await list()).live)
       throw new Error("Connect with Syl Connect and open Syl Code on Fedora first.");
@@ -92,7 +92,10 @@ export function fedoraConnection(hostname, request = fetch) {
     checkCatalog(ids);
     if (info?.platform?.os !== "linux" || !validId(info.environmentId))
       throw new Error("Couldn’t verify the Fedora host.");
-    return origin + (id === null ? "/" : "/" + info.environmentId + "/" + encodeURIComponent(id));
+    return () => {
+      checkCatalog(ids);
+      return origin + (id === null ? "/" : "/" + info.environmentId + "/" + encodeURIComponent(id));
+    };
   }
 
   async function pair() {
@@ -137,5 +140,5 @@ export function fedoraConnection(hostname, request = fetch) {
     });
     if (!exchange.ok || !(await signedIn())) throw new Error("Couldn’t sign in to Fedora.");
   }
-  return { origin, list, read, destination, signIn };
+  return { origin, list, read, prepareDestination, signIn };
 }

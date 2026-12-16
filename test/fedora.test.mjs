@@ -90,7 +90,7 @@ test("a missing, ambiguous, or redirected Fedora never resolves to the Pi", asyn
   ]) {
     const gateway = scripted({ machines }, linux);
     const client = fedoraConnection(host, gateway.request);
-    await assert.rejects(client.destination(null), /Fedora machine isn’t available/);
+    await assert.rejects(client.prepareDestination(null), /Fedora machine isn’t available/);
     assert.equal(gateway.calls.length, 1);
   }
 });
@@ -100,9 +100,9 @@ test("only listed chats can be read or opened, and a live handoff rechecks membe
   const client = fedoraConnection(host, gateway.request);
   await assert.rejects(client.read(chat.id), /refresh/i);
   await client.list();
-  await assert.rejects(client.destination("unknown"), /refresh/i);
+  await assert.rejects(client.prepareDestination("unknown"), /refresh/i);
   await assert.rejects(client.read("unknown"), /refresh/i);
-  await assert.rejects(client.destination(chat.id), /refresh/i);
+  await assert.rejects(client.prepareDestination(chat.id), /refresh/i);
   await assert.rejects(client.read(chat.id), /refresh/i);
   assert.deepEqual(
     gateway.calls.map((c) => c.url),
@@ -139,21 +139,21 @@ test("ambiguous chat IDs are excluded until refresh restores uniqueness", async 
   assert.deepEqual(listed, { chats: [first, last], live: true, connected: true, ambiguous: true });
   for (const id of [chat.id, malformed.id]) {
     await assert.rejects(client.read(id), /refresh/i);
-    await assert.rejects(client.destination(id), /refresh/i);
+    await assert.rejects(client.prepareDestination(id), /refresh/i);
   }
   assert.equal(gateway.calls.length, 1);
   assert.deepEqual(await client.read(first.id), messages);
 
   // A conflict can appear between choosing a chat and opening it live.
   assert.deepEqual(await client.list(), { chats: [chat], live: true, connected: true });
-  await assert.rejects(client.destination(chat.id), /refresh/i);
+  await assert.rejects(client.prepareDestination(chat.id), /refresh/i);
   await assert.rejects(client.read(chat.id), /refresh/i);
   assert.equal(gateway.calls.length, 4);
   assert.equal(gateway.calls[3].url, api + "machines");
 
   assert.deepEqual((await client.list()).chats, [chat]);
   assert.deepEqual(await client.read(chat.id), messages);
-  assert.equal(await client.destination(chat.id), origin + "/test-env/chat-1");
+  assert.equal((await client.prepareDestination(chat.id))(), origin + "/test-env/chat-1");
   console.log("✔ " + t.name);
 });
 
@@ -166,7 +166,7 @@ test("a late catalog cannot restore an ID excluded by a newer refresh", async ()
   older.resolve(live);
   await assert.rejects(pending, /refresh/i);
   await assert.rejects(client.read(chat.id), /refresh/i);
-  await assert.rejects(client.destination(chat.id), /refresh/i);
+  await assert.rejects(client.prepareDestination(chat.id), /refresh/i);
   assert.equal(gateway.calls.length, 2);
 });
 
@@ -185,7 +185,7 @@ test("a new conflict blocks pending saved messages and live destinations", async
   });
   await client.list();
   const reading = client.read(chat.id);
-  const opening = client.destination(chat.id);
+  const opening = client.prepareDestination(chat.id);
   await hostRequested.promise;
   assert.equal((await client.list()).ambiguous, true);
   history.resolve(Response.json({ messages: [] }));
@@ -199,7 +199,7 @@ test("a previously available machine must still be connected with the host open"
     const gateway = scripted(live, { machines: [pi, { ...fedora, ...change }] });
     const client = fedoraConnection(host, gateway.request);
     assert.equal((await client.list()).live, true);
-    await assert.rejects(client.destination(chat.id), /open Syl Code on Fedora/);
+    await assert.rejects(client.prepareDestination(chat.id), /open Syl Code on Fedora/);
     assert.equal(gateway.calls.length, 2);
   }
 });
@@ -207,8 +207,8 @@ test("a previously available machine must still be connected with the host open"
 test("each live handoff verifies Linux and uses the live environment for an existing chat", async () => {
   const gateway = scripted(live, linux, live, linux);
   const client = fedoraConnection(host, gateway.request);
-  assert.equal(await client.destination(null), origin + "/");
-  assert.equal(await client.destination(chat.id), origin + "/test-env/chat-1");
+  assert.equal((await client.prepareDestination(null))(), origin + "/");
+  assert.equal((await client.prepareDestination(chat.id))(), origin + "/test-env/chat-1");
   assert.deepEqual(
     gateway.calls,
     [api + "machines", environment, api + "machines", environment].map((url) => ({
@@ -221,7 +221,7 @@ test("each live handoff verifies Linux and uses the live environment for an exis
 test("a non-Linux host or malformed environment cannot supply a live destination", async () => {
   for (const info of [{}, { ...linux, platform: { os: "darwin" } }, { ...linux, environmentId: ".." }]) {
     const gateway = scripted(live, info);
-    await assert.rejects(fedoraConnection(host, gateway.request).destination(null), /verify/);
+    await assert.rejects(fedoraConnection(host, gateway.request).prepareDestination(null), /verify/);
   }
 });
 
@@ -323,7 +323,7 @@ test("Fedora keeps composite chat IDs intact through search, saved reads and liv
   assert.deepEqual((await client.list()).chats, [record]);
   await client.read(id);
   assert.equal(new URL(gateway.calls[1].url).searchParams.get("chat"), id);
-  const target = new URL(await client.destination(id));
+  const target = new URL((await client.prepareDestination(id))());
   assert.equal(target.origin, origin);
   assert.equal(target.pathname.split("/").length, 3);
   assert.equal(decodeURIComponent(target.pathname.split("/").at(-1)), id);

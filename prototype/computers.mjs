@@ -76,7 +76,8 @@ export function showComputers() {
               `<button data-chat="${escape(c.id)}"><span><span class="clip">${escape(c.title || "Chat")}</span>
         <small class="clip">${escape(c.project || "No project")}</small></span>${icon("right", 15)}</button>`,
           )
-          .join("") || (machine.chats.length ? "<p>No matching chats</p>" : "<p>No saved chats available</p>");
+          .join("") ||
+        (machine.chats.length ? "<p>No matching chats</p>" : "<p>No saved chats available</p>");
       list.scrollTop = 0;
     }
     search.addEventListener("input", results);
@@ -104,22 +105,31 @@ export function showComputers() {
     status.classList.toggle("connected", machine.live);
     renderList();
   }
+  function returnToList() {
+    error.textContent = "";
+    if (!machine) return refresh();
+    renderList();
+  }
   dialog.addEventListener("click", async (e) => {
     const button = e.target.closest("button");
     if (e.target === dialog || button?.hasAttribute("data-cancel")) return dialog.close();
     if (!button || loading) return;
     if (button.hasAttribute("data-refresh")) return refresh();
-    if (button === back) {
-      error.textContent = "";
-      return renderList();
-    }
+    if (button === back) return returnToList();
     if (button === open) {
       status.textContent = "Opening…";
       if (await run("open", selected?.id)) return dialog.close();
       status.classList.remove("connected");
       status.textContent = "Refresh to retry";
-      machine.live = false;
+      if (!dialog.open) return;
+      // Live access rechecks the gateway. The previous rows can now be stale.
+      machine = null;
       buttons();
+      if (!selected) {
+        const message = error.textContent;
+        await refresh();
+        if (machine) error.textContent = message;
+      }
       return;
     }
     if (button.dataset.chat) {
@@ -140,8 +150,7 @@ export function showComputers() {
   dialog.addEventListener("cancel", (e) => {
     if (selected && !loading) {
       e.preventDefault();
-      error.textContent = "";
-      renderList();
+      returnToList();
     }
   });
   dialog.showModal();

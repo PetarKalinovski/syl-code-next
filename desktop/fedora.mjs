@@ -45,13 +45,13 @@ export function attachFedora(parent, trusted, profile) {
     if (opening) throw new Error("Fedora is already opening.");
     opening = true;
     try {
-      const destination = await gateway.destination(id);
+      const getDestination = await gateway.prepareDestination(id);
       if (parent.isDestroyed()) return;
       const win = fedoraWindow(gateway.origin);
       try {
         await gateway.signIn((url, options) => remote.fetch(url, options));
         if (win.isDestroyed()) return;
-        await win.loadURL(destination);
+        await win.loadURL(getDestination());
         win.show();
         win.focus();
       } catch (error) {
