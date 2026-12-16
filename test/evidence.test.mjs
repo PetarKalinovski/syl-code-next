@@ -50,3 +50,26 @@ test("an inherited filter cannot hide a failing test from verification", (t) => 
   env.NODE_OPTIONS = "--test-skip-pattern=hidden";
   assert.throws(verify, (error) => error.status === 1 && /hidden failure/.test(error.stderr));
 });
+
+test("a clean process exit cannot hide unfinished tests", (t) => {
+  const { verify } = fixture(t, `
+    import { setImmediate } from "node:timers/promises";
+    test("first", () => {});
+    test("exits early", async () => { await setImmediate(); process.exit(0); });
+    test("last", () => { throw Error("unreached"); });
+  `);
+  assert.throws(verify, (error) => error.status === 1 && /incomplete suite/.test(error.stderr));
+});
+
+test("a complete group with nested tests passes without counting file or group events", (t) => {
+  const { verify } = fixture(t, `
+    import { describe } from "node:test";
+    describe("group", () => {
+      test("one", () => {});
+      test("two", () => {});
+    });
+  `);
+  const counts = verify().observations[0];
+  assert.equal(counts.pass, 2);
+  assert.equal(counts.tests, 2);
+});

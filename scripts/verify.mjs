@@ -51,7 +51,7 @@ function verify(ref) {
   for (const suite of suites) {
     const output = check(process.execPath, ["--test", "--test-reporter=./scripts/counts.mjs", suite]);
     const counts = JSON.parse(output);
-    if (!counts.pass || counts.pass !== counts.tests || counts.fail || counts.skipped || counts.todo) {
+    if (counts.incomplete || !counts.pass || counts.pass !== counts.tests || counts.fail || counts.skipped || counts.todo) {
       throw new Error("Empty or incomplete suite " + suite);
     }
     observations.push({suite, ...counts});
