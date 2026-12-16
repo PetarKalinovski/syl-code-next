@@ -459,6 +459,20 @@ async function exercise(browser, width, height) {
   await field.fill("");
   await inside("[data-folder=Workshop]");
   await enterFolder("Tools");
+  if (phone) await page.setViewportSize({ width: 640, height: 320 });
+  await field.fill("../invalid");
+  await inside("[data-enter-folder]");
+  assert.match(await alert.innerText(), /folder name/);
+  assert.ok(
+    await alert.evaluate((message) => {
+      const bounds = message.closest("dialog").getBoundingClientRect();
+      const text = message.getBoundingClientRect();
+      return text.top >= bounds.top && text.bottom <= bounds.bottom;
+    }),
+    "Folder errors must be visible without scrolling",
+  );
+  if (phone) await page.setViewportSize({ width, height });
+  await field.fill("");
   await inside(".confirm");
   assert.equal(await projectButton.getAttribute("title"), "/Users/petar/src/Workshop/Tools");
   await click("[data-action=projects]");

@@ -276,7 +276,9 @@ export function pickProject({
       selection: { machineId: host.id, source: "user" },
     });
     if (!result.ok) {
-      find('[role="alert"]').textContent = result.error;
+      const alert = find('[role="alert"]');
+      alert.textContent = result.error;
+      alert.scrollIntoView({ block: "nearest" });
       return;
     }
     if (!enter) return choose(result.project, true);
