@@ -176,8 +176,67 @@ async function exercise(browser, width, height) {
   console.log("Passed " + width + " × " + height + (phone ? " with touch" : " with mouse"));
 }
 
+async function terminalRegression(browser) {
+  const page = await browser.newPage({
+    viewport: { width: 640, height: 320 },
+    hasTouch: true,
+    offline: true,
+  });
+  page.setDefaultTimeout(3000);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  const tap = (selector) => page.locator(selector).tap();
+  const input = page.locator("textarea");
+  const openTerminal = () => tap("header [data-action=terminal]");
+  const choose = async (selector, value) => {
+    await tap(selector);
+    await tap('.option[data-value="' + value + '"]');
+  };
+  const pwd = async () => {
+    await openTerminal();
+    await page.locator("#terminal input").fill("pwd");
+    await page.locator("#terminal input").press("Enter");
+    const output = await page.locator("pre").innerText();
+    await tap("#terminal [data-action=terminal]");
+    return output;
+  };
+  await page.goto(url);
+  await input.fill("Keep this draft editable");
+  await tap("header [data-action=new]");
+  await openTerminal();
+  await tap("[data-action=show]");
+  await tap('.row:has-text("Adaptive welcome")');
+  assert.equal(await input.inputValue(), "Keep this draft editable");
+  assert.ok(await input.isVisible(), "Switching chats in landscape must leave the draft visible");
+  await input.tap();
+  await input.press("End");
+  await input.press("!");
+  await page.setViewportSize({ width: 390, height: 790 });
+  assert.equal(await input.inputValue(), "Keep this draft editable!");
+  assert.ok(await input.isVisible());
+  await tap("header [data-action=new]");
+  await choose("[data-action=projects]", "Daybreak");
+  await input.fill("Move only my draft");
+  assert.match(await pwd(), /Daybreak/);
+  await choose(".host", "MacBook Pro");
+  assert.doesNotMatch(await pwd(), /Daybreak/);
+  await choose("[data-action=projects]", "Studio");
+  assert.match(await pwd(), /Studio/);
+  await choose("[data-action=projects]", "No project");
+  await tap(".send");
+  assert.equal(await page.locator("h1").innerText(), "Move only my draft");
+  assert.doesNotMatch(await pwd(), /Studio|Daybreak/);
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log("Passed landscape terminal switching and isolated draft terminal output");
+}
+
 const browser = await chromium.launch();
 try {
+  await terminalRegression(browser);
   for (const [width, height] of [
     [1366, 850],
     [390, 790],

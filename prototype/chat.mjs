@@ -201,7 +201,7 @@ function feed() {
 function resizeComposer() {
   const input = $("textarea");
   input.style.height = "auto";
-  input.style.height = input.scrollHeight + "px";
+  if (input.scrollHeight) input.style.height = input.scrollHeight + "px";
   $(".send").disabled = !input.value.trim();
 }
 
@@ -320,8 +320,8 @@ function openChat(chat) {
   sidebar();
   header();
   feed();
-  composer();
   terminal();
+  composer();
   $("#feed").scrollTop = $("#feed").scrollHeight;
   if (chat.unsent && !compact.matches) $("textarea").focus();
 }
@@ -344,6 +344,7 @@ function select({ kind, index, value }) {
     if (current.machineId !== id) {
       const text = session.draft(current);
       session.setDraft(current, "");
+      log.delete(current);
       current.machineId = id;
       current.project = null;
       session.setDraft(current, text);
@@ -351,7 +352,9 @@ function select({ kind, index, value }) {
     return openChat(current);
   }
   if (kind === "projects") {
-    current.project = index === "0" ? null : value;
+    const project = index === "0" ? null : value;
+    if (project !== current.project) log.delete(current);
+    current.project = project;
     return openChat(current);
   }
   if (kind === "models") current.model = value;
@@ -390,7 +393,10 @@ function send() {
 function toggleTerminal() {
   terminalOpen = !terminalOpen;
   terminal();
-  if (!terminalOpen) $('header [data-action="terminal"]').focus();
+  if (!terminalOpen) {
+    resizeComposer();
+    $('header [data-action="terminal"]').focus();
+  }
 }
 
 function changePeriod(name) {

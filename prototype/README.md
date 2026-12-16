@@ -18,4 +18,4 @@ Open [dist/syl.html](../dist/syl.html) in a browser. The single file works offli
 
 Run `node --test` for the session and routing tests. After building, run `pnpm run smoke` with Playwright Chromium installed. If necessary, install the browser once with `pnpm exec playwright install chromium --only-shell`.
 
-The smoke test loads the built file in offline Chromium using mouse and touch inputs at four viewport sizes. Set `SYL_SCREENSHOTS` to a directory to capture the sample screens. This does not test a real phone, network connection or provider.
+The smoke test loads the built file in offline Chromium using mouse and touch inputs at four primary viewport sizes and in a short landscape view. Set `SYL_SCREENSHOTS` to a directory to capture the sample screens. This does not test a real phone, network connection or provider.
