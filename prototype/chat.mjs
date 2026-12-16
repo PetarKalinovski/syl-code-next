@@ -1,16 +1,33 @@
 import { createSession } from "../src/session.mjs";
-import { machines, projects as sampleProjects, chats, settled } from "./sample.mjs";
+import {
+  machines,
+  projects as sampleProjects,
+  folders as sampleFolders,
+  chats,
+  settled,
+} from "./sample.mjs";
 import { escape, icon } from "./icons.mjs";
+import { folderLabel, parentPath } from "../src/projects.mjs";
 import { pickProject } from "./project-picker.mjs";
 import { paint } from "./landscape.mjs";
 
-const session = createSession({ machines, chats: [...chats, ...settled], localMachineId: "mac" });
-settled.forEach(session.settle);
+const local = window.sylFolders;
+const session = createSession(
+  local
+    ? {
+        machines: [{ id: "local", kind: "computer", name: local.machine, icon: "laptop", online: true }],
+        chats: [],
+        localMachineId: "local",
+      }
+    : { machines, chats: [...chats, ...settled], localMachineId: "mac" },
+);
+if (!local) settled.forEach(session.settle);
 
 const $ = (selector) => document.querySelector(selector);
-const projects = sampleProjects.map((project, tone) => ({ ...project, tone }));
+const folders = local ? [] : [...sampleFolders];
+const projects = local ? [] : sampleProjects.map((project, tone) => ({ ...project, tone }));
 const projectOf = (chat) =>
-  projects.find((p) => p.name === chat.project && p.machineId === chat.machineId) ?? null;
+  projects.find((p) => p.path === chat.project && p.machineId === chat.machineId) ?? null;
 const button = (action, label, symbol, size = 18) =>
   `<button class="square" data-action="${action}" title="${escape(label)}" aria-label="${escape(label)}">${icon(symbol, size)}</button>`;
 const machine = (chat) => session.machines().find((m) => m.id === chat.machineId);
@@ -23,8 +40,8 @@ const folded = new Set();
 const drafts = new Set();
 const log = new Map();
 let serial = 0;
-let current = chats[0];
-let computer = current.machineId;
+let current;
+let computer = local ? "local" : chats[0].machineId;
 let period = "Evening";
 let showClosed = false;
 let terminalOpen = false;
@@ -34,7 +51,7 @@ let rows = [];
 $("#app").innerHTML = `
   <div id="scrim" data-action="hide"></div>
   <aside aria-label="Chats">
-    <div class="brand"><i>Syl</i><small>Demo</small>${button("hide", "Hide chats", "panel", 19)}</div>
+    <div class="brand"><i>Syl</i><small>${local ? "Local" : "Demo"}</small>${button("hide", "Hide chats", "panel", 19)}</div>
     <button id="new" data-action="new">${icon("write", 17)}New chat<kbd>⇧ ⌘ O</kbd></button>
     <label class="find">${icon("search", 17)}<input id="search" type="search" placeholder="Search chats" aria-label="Search chats"><kbd>⌘ K</kbd></label>
     <nav aria-label="Conversations"></nav>
@@ -99,18 +116,22 @@ function row(chat, closed = false) {
 function group(project, index, active) {
   const title = project?.name ?? "No project";
   const members = active.filter((c) =>
-    project ? c.project === project.name && c.machineId === project.machineId : c.project === null,
+    project ? c.project === project.path && c.machineId === project.machineId : c.project === null,
   );
   const closed = folded.has(project);
-  const duplicate =
-    project && projects.some((p) => p !== project && p.name.toLowerCase() === title.toLowerCase());
-  const source = duplicate ? `<small>${machine(project).name}</small>` : "";
+  const duplicates = project
+    ? projects.filter((p) => p !== project && p.name.toLowerCase() === title.toLowerCase())
+    : [];
+  const sameMachine = duplicates.some((p) => p.machineId === project.machineId);
+  const source = duplicates.length
+    ? `<small class="clip">${machine(project).name}${sameMachine ? `<span class="clip"><bdi>${escape(parentPath(project.path))}</bdi></span>` : ""}</small>`
+    : "";
   return `<section>
     <div class="group tone${project ? project.tone % 3 : 3}">
-      <button data-action="fold" data-index="${index}" aria-expanded="${!closed}" title="${escape(title)}${project ? " · " + machine(project).name : ""}">
+      <button data-action="fold" data-index="${index}" aria-expanded="${!closed}" title="${escape(project?.path ?? title)}${project ? " · " + machine(project).name : ""}">
         ${icon(project ? "folder" : "chat", 17)}<span class="project-label"><span class="clip">${escape(title)}</span>${source}</span>${icon(closed ? "right" : "down", 13)}
       </button>
-      ${button("add-" + index, "New chat" + (project ? " in " + title + " on " + machine(project).name : " without a project"), "plus", 16)}
+      ${button("add-" + index, "New chat" + (project ? " in " + project.path + " on " + machine(project).name : " without a project"), "plus", 16)}
     </div>
     ${closed ? "" : `<div class="tree">${members.map((chat) => row(chat)).join("") || "<small>All caught up</small>"}</div>`}
   </section>`;
@@ -152,13 +173,13 @@ function header() {
         current.unsent
           ? ""
           : `<button class="project-link" data-action="attach" aria-haspopup="dialog"
-         title="Change project" aria-label="Change project, ${escape(current.project ?? "No project")}">
-        <span class="clip">${escape(current.project ?? "No project")}</span>${icon("right", 14)}
+         title="${escape(current.project ?? "Change project")}" aria-label="Change project, ${escape(current.project ?? "No project")}">
+        <span class="clip">${escape(folderLabel(current.project) ?? "No project")}</span>${icon("right", 14)}
       </button>`
       }
       <h1 class="clip">${escape(current.title)}</h1>
-      <div class="location"><button class="host" data-action="machines" aria-haspopup="dialog">
-        <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${icon("down", 14)}
+      <div class="location"><button class="host" ${local ? "disabled" : 'data-action="machines" aria-haspopup="dialog"'}>
+        <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${local ? "" : icon("down", 14)}
       </button></div>
     </div>
     ${button("terminal", "Toggle terminal", "terminal", 19)}
@@ -189,10 +210,10 @@ function feed() {
     $("#feed").innerHTML = `<div class="empty">
       <i>What’s on your mind?</i>
       <div class="choose">
-        <button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>
-        <button data-action="projects">${icon("folder")}<span class="clip">${escape(current.project ?? "No project")}</span>${icon("down", 14)}</button>
+        ${local ? "" : `<button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>`}
+        <button data-action="projects" title="${escape(current.project ?? "Choose project")}">${icon("folder")}<span class="clip">${escape(folderLabel(current.project) ?? (local ? "Choose project" : "No project"))}</span>${icon("down", 14)}</button>
       </div>
-    <small>Demo · Messages stay in this tab</small></div>`;
+    <small>${local ? "Real folders · Demo messages stay in this window" : "Demo · Messages stay in this tab"}</small></div>`;
     return;
   }
   $("#feed").innerHTML = `<article class="column">${current.history
@@ -205,7 +226,7 @@ function feed() {
     </div>`;
     })
     .join("")}
-  ${current.history.at(-1).role === "user" ? '<small class="receipt">Demo · Saved in this tab only</small>' : ""}
+  ${current.history.at(-1).role === "user" ? `<small class="receipt">Demo · ${local ? "Messages stay in this window until reload" : "Saved in this tab only"}</small>` : ""}
   </article>`;
   if ($("article canvas")) paint($("article canvas"), period);
 }
@@ -264,7 +285,7 @@ function runCommand(value) {
   const command = value.trim();
   const result = new Map([
     ["help", "help   pwd   ls   clear"],
-    ["pwd", current.project ? "~/src/" + current.project : "~"],
+    ["pwd", current.project ?? "~"],
     ["ls", current.project ? "README.md   src   tests" : "Documents   src"],
   ]);
   log.set(
@@ -352,6 +373,21 @@ function start(machineId = computer, project = null) {
   });
 }
 
+async function startFromSidebar(project) {
+  if (local && project) {
+    const prior = current;
+    try {
+      await local.open(project.root, project.path);
+    } catch (error) {
+      if (current !== prior) return;
+      if (compact.matches) toggleNav(false);
+      return notice(error.message);
+    }
+    if (current !== prior || $("dialog[open]")) return;
+  }
+  start(project?.machineId, project?.path);
+}
+
 function setDraftDestination(machineId, project) {
   if (current.machineId !== machineId || current.project !== project) log.delete(current);
   const text = session.draft(current);
@@ -368,6 +404,8 @@ function chooseProject(action) {
   pickProject({
     machines: session.machines(),
     projects,
+    folders,
+    local,
     machineId: fresh ? computer : current.machineId,
     selected: fresh ? undefined : current.project,
     locked,
@@ -378,13 +416,16 @@ function chooseProject(action) {
       notice();
       return session.machines();
     },
-    accept(machineId, project, added) {
-      if (added) projects.unshift({ ...project, tone: projects.length });
-      const name = project?.name ?? null;
-      if (fresh) start(machineId, name);
-      else if (!locked) setDraftDestination(machineId, name);
+    accept(machineId, project, added, pending) {
+      if (added) {
+        folders.push(...pending);
+        projects.unshift({ ...project, tone: projects.length });
+      }
+      const path = project?.path ?? null;
+      if (fresh) start(machineId, path);
+      else if (!locked) setDraftDestination(machineId, path);
       else {
-        if (current.project === name) return;
+        if (current.project === path) return;
         const result = session.changeProject(current, project);
         if (!result.ok) return notice(result.error);
         log.delete(current);
@@ -459,8 +500,7 @@ $("#app").addEventListener("click", (event) => {
     return chooseProject(action);
   if (action.startsWith("add-")) {
     const project = projects[Number(action.slice(4))];
-    start(project?.machineId, project?.name);
-    return;
+    return startFromSidebar(project);
   }
   switch (action) {
     case "hide":
@@ -591,4 +631,5 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-openChat(chats[0]);
+if (local) start();
+else openChat(chats[0]);

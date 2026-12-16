@@ -4,10 +4,12 @@ function failure(error) {
   return { ok: false, error };
 }
 
-function folderName(value) {
+const maxFolderLength = 80;
+
+export function folderName(value) {
   if (typeof value !== "string" || /[\\/:\p{Cc}\p{Zl}\p{Zp}]/u.test(value)) return "";
   const name = value.trim();
-  if (name.length > 80 || [".", "..", "no project"].includes(name.toLowerCase())) return "";
+  if (name.length > maxFolderLength || [".", "..", "no project"].includes(name.toLowerCase())) return "";
   return name;
 }
 
@@ -21,13 +23,42 @@ export function suggestCloneName(repository) {
       return "";
     }
   }
-  const parts = source.slice(prefix?.[0].length ?? 0).replace(/\/$/, "").split("/");
+  const parts = source
+    .slice(prefix?.[0].length ?? 0)
+    .replace(/\/$/, "")
+    .split("/");
   if (parts.length < 2 || (!prefix && parts.length !== 2)) return "";
   if (!parts.every((part) => /^[\w.-]+$/.test(part) && part !== "." && part !== "..")) return "";
-  return folderName(parts.at(-1).replace(/\.git$/i, ""));
+  return folderName(
+    parts
+      .at(-1)
+      .replace(/\.git$/i, "")
+      .slice(0, maxFolderLength),
+  );
 }
 
-export function planProject({ machines, selection, projects, folders, action, name, repository }) {
+export function parentPath(path) {
+  return path.slice(0, path.lastIndexOf("/")) || "/";
+}
+
+function childPath(parent, name) {
+  return parent === "/" ? "/" + name : parent + "/" + name;
+}
+
+export function folderLabel(path) {
+  return path?.split("/").at(-1) || null;
+}
+
+export function planProject({
+  machines,
+  selection,
+  projects,
+  folders,
+  parent,
+  action,
+  name,
+  repository,
+}) {
   const destination = resolveChatDestination({ machines, selection });
   if (!destination.ok) return destination;
   const { machineId } = destination;
@@ -44,8 +75,13 @@ export function planProject({ machines, selection, projects, folders, action, na
   if (!folder) {
     return failure("Use one folder name up to 80 characters. Avoid paths, . and .. or No project.");
   }
+  const isParent = (item) => item.machineId === machineId && item.path === parent;
+  if (!parent || (parent !== "/" && !folders.some(isParent) && !projects.some(isParent))) {
+    return failure("Choose an available parent folder on this machine.");
+  }
+  const path = childPath(parent, folder);
   const matches = (item) =>
-    item.machineId === machineId && item.name.toLowerCase() === folder.toLowerCase();
+    item.machineId === machineId && item.path.toLowerCase() === path.toLowerCase();
   if (projects.some(matches)) return failure("This project is already on this machine.");
 
   const existing = folders.find(matches);
@@ -54,5 +90,8 @@ export function planProject({ machines, selection, projects, folders, action, na
   } else if (existing) {
     return failure("This folder already exists. Open it or choose another name.");
   }
-  return { ok: true, project: { machineId, name: existing?.name ?? folder } };
+  return {
+    ok: true,
+    project: { machineId, name: existing?.name ?? folder, path: existing?.path ?? path },
+  };
 }

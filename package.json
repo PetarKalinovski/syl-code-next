@@ -4,10 +4,14 @@
   "type": "module",
   "scripts": {
     "build": "node prototype/build.mjs",
+    "build:github": "node prototype/build.mjs --github",
     "test": "node --test",
-    "smoke": "node prototype/smoke.mjs"
+    "smoke": "node prototype/smoke.mjs",
+    "desktop": "env -u ELECTRON_RUN_AS_NODE electron desktop/main.mjs",
+    "smoke:desktop": "node desktop/smoke.mjs"
   },
   "devDependencies": {
+    "electron": "44.10.1",
     "esbuild": "0.28.2",
     "playwright": "1.64.1"
   }
