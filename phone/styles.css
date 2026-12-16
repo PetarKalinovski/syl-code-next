@@ -45,6 +45,7 @@ small, #count, #project { font-size:13px; color:var(--muted) }
 .search input::placeholder { color:#a4a0b1; opacity:1 }
 nav { margin:12px -1px 0; gap:5px; overflow-x:auto; scrollbar-width:none; padding-block:1px }
 nav button { display:block; flex:1 0 auto; min-width:46px; max-width:50%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:14px; font-weight:520; padding:0 12px; border-radius:11px; color:#b8b6c3 }
+nav button svg { vertical-align:-3px; margin-right:5px }
 nav button[aria-pressed=true] { color:#e4dcff; background:#b398ff24; box-shadow:inset 0 0 0 1px #cab3ff26 }
 .filters { justify-content:space-between; gap:8px; min-height:48px }
 #project { gap:6px; position:relative; min-height:44px; color:var(--lavender); max-width:50%; border-radius:8px }
@@ -70,7 +71,9 @@ select { position:absolute; inset:0; width:100%; opacity:0 }
 .notice { padding:12px var(--pad); font-size:13px; color:#edc9ad; background:#e4995910 }
 #back { margin-left:-12px; color:var(--lavender) }
 #reader .top { gap:8px }
-#identity { gap:12px; flex:1 }
+#identity { gap:8px; flex:1; justify-content:flex-start; text-align:left; border-radius:12px }
+#identity > svg { color:var(--muted); margin-left:-4px }
+#identity > span:last-of-type { min-width:0 }
 #identity strong { font-size:15px; font-weight:570 }
 #identity small { margin-top:1px }
 article { padding:22px var(--pad) max(26px,env(safe-area-inset-bottom)); overflow-wrap:anywhere }
@@ -113,7 +116,7 @@ footer { flex:none; padding:9px var(--pad) max(14px,env(safe-area-inset-bottom))
 #compose { display:flex; align-items:flex-end; gap:6px; background:var(--panel); border:1px solid #ffffff19; border-radius:20px; padding:6px }
 #compose:focus-within { border-color:#bca7f599 }
 textarea { background:none; flex:1; color:inherit; font:inherit; line-height:22px; border:0; resize:none; outline:none; padding:10px 4px 10px 8px; margin:1px 0 }
-textarea::placeholder { color:var(--muted) }
+textarea::placeholder { color:var(--muted); white-space:nowrap; text-overflow:ellipsis }
 #compose button { flex:none; border-radius:14px; font-size:14px; font-weight:560; color:var(--lavender); padding:0 12px; background:#b398ff20 }
 #compose #send { color:#251c39; background:var(--lavender); width:44px; border-radius:50% }
 #compose #send:disabled { color:#c1b9cc; background:#ffffff18; opacity:.7 }
@@ -128,5 +131,32 @@ textarea::placeholder { color:var(--muted) }
 @media (max-width:365px) {
   #reader .top { gap:4px }
   #identity { gap:7px }
-  #identity .device { display:none }
+  #identity .device { width:28px; height:30px; border-radius:9px }
+  #identity strong { font-size:14px }
+  #identity small { font-size:12px }
+}
+#chat-info {
+  width:min(430px,calc(100vw - 20px));
+  max-width:none;
+  max-height:calc(100dvh - 24px - env(safe-area-inset-bottom));
+  padding:12px 20px 20px;
+  color:var(--text);
+  background:var(--panel);
+  border:1px solid #ffffff1c;
+  box-shadow:0 20px 70px #09091188;
+  border-radius:22px;
+  overflow-wrap:anywhere;
+  overscroll-behavior:contain;
+}
+#chat-info::backdrop { background:#06060cb0 }
+.info-header, .info-header strong { display:flex; align-items:center; gap:10px; font-size:14px; font-weight:550; color:var(--lavender) }
+.info-header button { margin-left:auto; margin-right:-10px; width:44px; border-radius:50%; color:var(--muted); flex:none }
+#info-title { font-weight:560; font-size:21px; line-height:1.35; letter-spacing:-.45px; margin:5px 0 16px; white-space:pre-wrap }
+#chat-info dl { display:grid; grid-template-columns:auto 1fr; align-items:baseline; gap:13px 17px; font-size:15px; margin:0 0 22px; padding-top:16px; border-top:1px solid var(--line) }
+#chat-info dt { font-size:13px; color:var(--muted) }
+#chat-info dd { margin:0 }
+#info-id { display:block; margin-top:3px; font-size:12px; color:var(--muted) }
+#more-chats { width:100%; font-size:15px; border-radius:13px; min-height:46px; background:#b398ff20; color:var(--lavender); font-weight:540 }
+@media (max-width:520px) and (min-height:500px) {
+  #chat-info { top:auto; bottom:max(10px,env(safe-area-inset-bottom)) }
 }

@@ -1,4 +1,5 @@
 import { icon, escape } from "../prototype/icons.mjs";
+import { describeMachines } from "../src/phone-labels.mjs";
 import { phoneSource } from "../src/phone.mjs";
 import { sampleRequest } from "./sample.mjs";
 import { phoneReader } from "./reader.mjs";
@@ -8,9 +9,8 @@ const find = (selector) => document.querySelector(selector);
 const name = (chat) => chat.title.trim() || "Untitled chat";
 const projectName = (chat) => chat.project || "No project";
 const label = (m) => escape(m.label);
-const kind = (m) => (m.id === "pi" ? "pi" : /mac|laptop/i.test(m.label) ? "laptop" : "desktop");
 const badge = (m) =>
-  `<span class="device ${kind(m)}">${icon(kind(m), 20)}<i class="${m.connected ? "online" : "offline"}" role="img" aria-label="${m.connected ? "Connected" : "Offline"}"></i></span>`;
+  `<span class="device ${m.icon}">${icon(m.icon, 20)}<i class="${m.connected ? "online" : "offline"}" role="img" aria-label="${m.connected ? "Connected" : "Offline"}"></i></span>`;
 
 find("main").innerHTML = `
 <section id="inbox" aria-label="Saved chats">
@@ -33,7 +33,7 @@ find("main").innerHTML = `
 <section id="reader" aria-label="Conversation" hidden>
   <header><div class="top">
     <button id="back" aria-label="Back to chats">${icon("back", 22)}</button>
-    <div id="identity"></div>
+    <button id="identity" aria-haspopup="dialog" aria-controls="chat-info"></button>
     <small id="mode"></small>
     <button id="disconnect" aria-label="Disconnect from live chat" hidden><i></i>Live ${icon("close", 15)}</button>
     <button id="download" aria-label="Save chat file" aria-haspopup="dialog" hidden>${icon("save", 20)}</button>
@@ -47,7 +47,19 @@ find("main").innerHTML = `
       <button id="send" hidden>${icon("arrow", 21)}</button>
     </div>
   </footer>
-</section>`;
+</section>
+<dialog id="chat-info" aria-labelledby="info-title">
+  <div class="info-header">
+    <strong></strong>
+    <button aria-label="Close chat details">${icon("close", 19)}</button>
+  </div>
+  <h2 id="info-title" dir="auto"></h2>
+  <dl>
+    <dt>Computer</dt><dd><bdi id="info-machine"></bdi><small id="info-id"></small></dd>
+    <dt>Project</dt><dd id="info-project" dir="auto"></dd>
+  </dl>
+  <button id="more-chats"></button>
+</dialog>`;
 
 // Some phone keyboards shrink only the visible viewport, leaving the layout full height.
 const viewport = window.visualViewport;
@@ -67,6 +79,7 @@ if (viewport) {
 }
 const inbox = find("#inbox");
 const reader = find("#reader");
+const details = find("#chat-info");
 const list = find("#results");
 const search = find("input");
 const project = find("select");
@@ -103,7 +116,7 @@ function matches() {
   for (const m of machines) {
     for (const [index, chat] of m.chats.entries()) {
       if (projectFilter !== undefined && projectFilter !== chat.project) continue;
-      const text = [name(chat), projectName(chat), m.label].join(" ").toLowerCase();
+      const text = [name(chat), projectName(chat), m.label, m.fullLabel, m.id].join(" ").toLowerCase();
       if (words.every((word) => text.includes(word))) rows.push({ m, chat, index });
     }
   }
@@ -185,22 +198,15 @@ async function refresh() {
   state("Loading saved chats…");
   try {
     catalog = await source.list(AbortSignal.timeout(20000));
-    const names = new Set(["all"]);
-    const repeated = new Set();
-    for (const m of catalog.machines) {
-      m.label = m.label.trim();
-      if (m.id === "pi" && m.label.toLowerCase() !== "pi") m.label = "Pi · " + m.label;
-      const key = m.label.toLowerCase();
-      if (names.has(key)) repeated.add(key);
-      names.add(key);
-    }
-    for (const m of catalog.machines) {
-      if (repeated.has(m.label.toLowerCase())) m.label = m.id + " · " + m.label;
-    }
+    catalog.machines = describeMachines(catalog.machines);
     for (const m of [null, ...catalog.machines]) {
       const button = document.createElement("button");
-      if (m) button.dataset.machine = m.id;
+      if (m) {
+        button.dataset.machine = m.id;
+        button.title = m.fullLabel;
+      }
       button.textContent = m?.label ?? "All";
+      if (m) button.insertAdjacentHTML("afterbegin", icon(m.icon, 16));
       button.onclick = () => {
         if ((m?.id ?? null) === machineId) return;
         machineId = m?.id ?? null;
@@ -223,18 +229,51 @@ function read() {
   inbox.hidden = true;
   reader.hidden = false;
   const identity = (machine) => {
-    find("#identity").innerHTML =
-      `${badge(machine)}<div><strong>${label(machine)}${machine.connected ? "" : " · Offline"}</strong><small>${escape(projectName(chat))}</small></div>`;
+    const button = find("#identity");
+    button.setAttribute("aria-label", "Chat details on " + machine.label);
+    button.setAttribute(
+      "aria-description",
+      (machine.connected ? "Connected" : "Offline") + " · " + projectName(chat),
+    );
+    button.innerHTML = `${badge(machine)}<span><strong>${label(machine)}${machine.connected ? "" : " · Offline"}</strong><small>${escape(projectName(chat))}</small></span>${icon("down", 14)}`;
   };
   identity(m);
   find("#back").focus({ preventScroll: true });
   stopReading = conversation.open(m, chat, name(chat), identity);
 }
 
+function showDetails() {
+  if (reader.hidden || !currentRead || details.open) return;
+  const { m, chat } = currentRead;
+  find(".info-header strong").innerHTML = icon(m.icon, 20) + label(m);
+  find("#info-title").textContent = find("article h1")?.textContent || name(chat);
+  find("#info-machine").textContent = m.fullLabel;
+  find("#info-id").textContent = m.id;
+  find("#info-project").textContent = projectName(chat);
+  find("#more-chats").textContent = "Show " + m.label + " chats";
+  details.showModal();
+  const closed = new Promise((resolve) => {
+    details.onclose = () => {
+      // Forward can reopen the panel before the previous close event arrives.
+      if (!details.open) resolve();
+    };
+  });
+  trackDialog("details", closed);
+}
+
+find("#identity").onclick = showDetails;
+find(".info-header button").onclick = () => details.close();
+find("#more-chats").onclick = () => {
+  if (!currentRead || currentRead.browse) return;
+  currentRead.browse = true;
+  history.go(-2);
+};
+
 function showInbox() {
   // A reload or filter change can leave a Forward entry without a chat.
   if (history.state?.reading) history.replaceState(null, "");
   if (reader.hidden) return;
+  if (details.open) details.close();
   stopReading();
   stopReading = null;
   reader.hidden = true;
@@ -243,6 +282,14 @@ function showInbox() {
     conversation.hasDraft(currentRead.m.id, currentRead.chat.id),
   );
   inbox.hidden = false;
+  if (currentRead.browse) {
+    machineId = currentRead.m.id;
+    projectFilter = undefined;
+    search.value = "";
+    filters();
+    nav.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    return;
+  }
   list.scrollTop = currentRead.top;
   currentRead.row.focus({ preventScroll: true });
   const row = currentRead.row.getBoundingClientRect();
@@ -258,6 +305,7 @@ window.addEventListener("popstate", (e) => {
   if (reader.hidden) read();
   const dialog = find("dialog[open]");
   if (!e.state.action) dialog?.close();
+  else if (!dialog && e.state.action === "details") showDetails();
   else if (!dialog && e.state.action === "download") {
     const download = find("#download");
     if (download.hidden) history.back();

@@ -51,6 +51,13 @@ async function preview() {
       });
     }
     await noOverflow(page);
+    await page.getByRole("button", { name: "Chat details on Fedora" }).tap();
+    await page.locator("#chat-info").waitFor();
+    assert.equal(await page.locator("#info-id").innerText(), "fedora-1");
+    await page.goBack();
+    await page.locator("#chat-info").waitFor({ state: "hidden" });
+    assert.ok(await page.locator("#send").isVisible());
+    assert.equal(await field.inputValue(), "Try the next video.\nKeep the same quality.");
     await page.locator("#send").tap();
     await page.getByText(/This preview stays/).waitFor();
     assert.equal(await field.inputValue(), "");
@@ -295,6 +302,15 @@ async function exercise() {
   assert.deepEqual(pairings, ["fedora-1"]);
   assert.deepEqual(deliveries, []);
   await snap(page, "composer");
+  const details = page.locator("#chat-info");
+  await page.locator("#identity").tap();
+  await details.waitFor();
+  assert.equal(await page.locator("#info-id").textContent(), "fedora-1");
+  await page.goBack();
+  await details.waitFor({ state: "hidden" });
+  assert.ok(await send.isVisible(), "viewing the current machine disconnected the chat");
+  assert.equal(await field.inputValue(), draft);
+  assert.equal(deliveries.length, 0);
   await send.tap();
   await page.getByText(/middle on Fedora/).waitFor();
   assert.equal(await page.locator(".assistant").count(), 2);
@@ -428,6 +444,12 @@ async function exercise() {
   await connect.tap();
   await send.waitFor();
   assert.equal(await offset(), 238, "live position after switching chats");
+  await page.locator("#identity").tap();
+  await details.waitFor();
+  await page.goBack();
+  await details.waitFor({ state: "hidden" });
+  assert.equal(await offset(), 238, "details lost the live reading position");
+  assert.ok(await send.isVisible());
   await field.fill("Do not include this draft.");
   const sent = deliveries.length;
   await page.locator("#download").tap();
@@ -466,6 +488,16 @@ async function exercise() {
   console.log(
     "Browser Back closed the preview, kept live updates, draft and position, then returned to the inbox.",
   );
+  await choose("Fedora");
+  await connect.tap();
+  await send.waitFor();
+  assert.equal(await field.inputValue(), "Do not include this draft.");
+  await page.locator("#identity").tap();
+  await details.getByRole("button", { name: "Show Fedora chats" }).tap();
+  await page.locator("#inbox").waitFor();
+  assert.equal(await page.locator(".chat").count(), 1);
+  assert.equal(await page.locator(".draft").count(), 1);
+  assert.equal(deliveries.length, sent, "browsing other chats sent a draft");
   await page.close();
   console.log(
     "Kept separate saved and live reading positions. Recovered early and late message echoes and used a fresh ID only after a proven rejection.",

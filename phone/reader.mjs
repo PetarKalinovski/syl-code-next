@@ -189,13 +189,13 @@ export function phoneReader(reader, source, trackDialog) {
     function size() {
       const follow = nearEnd(article);
       field.rows = 1;
-      field.rows = Math.min(4, Math.max(1, Math.ceil((field.scrollHeight - 20) / 22)));
+      if (field.value) field.rows = Math.min(4, Math.max(1, Math.ceil((field.scrollHeight - 20) / 22)));
       if (follow) article.scrollTop = article.scrollHeight;
     }
 
     field.value = draft.text;
-    field.placeholder = "Message " + machine.label;
-    field.setAttribute("aria-label", field.placeholder);
+    field.placeholder = machine.label.length <= 10 ? "Message " + machine.label : "Message…";
+    field.setAttribute("aria-label", "Message " + machine.label);
     field.oninput = () => {
       draft.text = field.value;
       if (draft.text) drafts.set(id, draft);

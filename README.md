@@ -58,16 +58,16 @@ A `.sylchat` file stores the title, text and speaker roles as unencrypted JSON. 
 
 Run `pnpm run build:phone` and open [the offline phone preview](dist/phone-demo.html). You can filter by machine, search for words from a project and title together, and try **Connect** and **Send**. It only uses sample chats. The preview makes no network requests.
 
-The separate `dist/phone.html` build is for the Syl Connect HTTPS gateway under `/syl-phone/` on port 8894. Opening a conversation reads its saved copy, which may be incomplete or older than the live chat. When the gateway is reachable you can still read this copy while the computer is offline.
+The separate `dist/phone.html` build is for the Syl Connect HTTPS gateway under `/syl-phone/` on port 8894. Opening a conversation reads its saved copy. The gateway used for development returns up to 400 recent records. The copy may be older than the live chat. When the gateway is reachable you can still read this copy while the computer is offline.
 
-1. Choose a chat. Check the machine at the top. You can draft a message before connecting.
+1. Choose a chat. Search works with the full computer name or ID, too. Tap the computer at the top to check its full name, the chat and the project. **Show Fedora chats**, for example, clears the search and project filters and lists only Fedora chats. Back keeps your filters. You can draft a message before connecting.
 2. Tap **Connect** to pair this tab with the computer and see its recent live messages. Fedora and Mac need Syl Connect and Syl Code running. The Pi is only used for live work when you choose a Pi chat. Connecting never sends your draft.
 3. Tap the arrow to send. A busy chat queues the reply. Replies use the conversation’s existing provider, project and permissions on that computer. Handle approvals and tool requests there. The phone shows text and run status.
 4. Tap **Live ×** to disconnect, or go Back to the same spot in the results. If delivery is uncertain, reconnect and check the chat. An unchanged retry reuses the message ID until the computer confirms delivery or explicitly declines it. After a confirmed rejection, Send starts a fresh attempt. The app never resends automatically.
 
 Drafts, reading positions and pairing keys stay in memory for this page. Reloading or closing it discards them. The host checks its own permissions and issues a scoped session. The gateway supplies pairing links and the saved chat list. Live messages use the selected host’s protocol 2 connection over the existing Syl Connect bridge on port 8897 for Fedora, 8898 for Mac, or the same gateway origin for Pi. The page does not transfer the workspace.
 
-Building does not install the page or change your current phone link. Before hosting it, check the gateway service worker. The version used for development caches every successful navigation under `/`, so it must exclude this page from that cache entry to keep the original app available offline.
+Building leaves the existing phone link unchanged. Before hosting the new page, check the gateway’s service worker. The development version caches every successful navigation under `/`. At the start of its navigation handler, `if (p.startsWith("/syl-phone/")) return;` keeps the new page out of the offline home slot. Activate the updated worker before visiting the new page and check that the original home still loads offline.
 
 After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exercise the offline preview, saved reads and live replies with simulated gateway and host traffic in Chromium at phone sizes. For a second engine, install the matching browser with `pnpm exec playwright install webkit` and append `--webkit` to `pnpm run smoke:phone`, `pnpm run smoke:live` or `pnpm run smoke:handoff`. Phone screenshots use Chromium.
 

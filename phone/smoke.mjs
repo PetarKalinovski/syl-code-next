@@ -19,6 +19,8 @@ try {
     await page.goto(pathToFileURL("dist/phone-demo.html").href);
     await page.locator(".chat").first().waitFor();
     await noOverflow(page);
+    assert.equal(await page.locator("nav button svg").count(), 3);
+    assert.ok(await page.locator("nav").evaluate((nav) => nav.scrollWidth <= nav.clientWidth + 1));
     await snap(page, "all-" + width);
     await page.getByRole("button", { name: "Fedora", exact: true }).tap();
     await page.locator("select").selectOption({ label: "Gallery" });
@@ -31,6 +33,19 @@ try {
     assert.match(await page.locator("#identity").innerText(), /Fedora/);
     await noOverflow(page);
     await snap(page, "read-" + width);
+    await page.locator("#identity").tap();
+    const details = page.locator("#chat-info");
+    await details.waitFor();
+    assert.equal(await details.locator("#info-project").innerText(), "Gallery");
+    await snap(page, "info-" + width);
+    await page.goBack();
+    await details.waitFor({ state: "hidden" });
+    assert.ok(await page.locator("#reader").isVisible());
+    await page.goForward();
+    await details.waitFor();
+    await page.getByRole("button", { name: "Close chat details" }).tap();
+    await page.waitForFunction(() => history.state?.reading && !history.state.action);
+    assert.ok(await page.locator("#reader").isVisible());
     await page.locator("#back").tap();
     await page.locator("#inbox").waitFor();
     assert.equal(await page.locator("input").inputValue(), "video");
@@ -45,6 +60,7 @@ try {
     await page.locator(".chat").first().tap();
     await page.locator("article .assistant").first().waitFor();
     assert.match(await page.locator("#identity").innerText(), /Pi · Offline/);
+    assert.match(await page.locator("#identity").getAttribute("aria-description"), /Offline/);
     await page.goBack();
     await page.locator("#inbox").waitFor();
     await page.locator("#refresh").tap();
@@ -250,6 +266,78 @@ try {
   assert.ok((await page.locator("#identity strong").innerText()).startsWith("fedora-1"));
   await snap(page, "identity-320");
   await noOverflow(page);
+  await page.locator("#back").tap();
+  await page.locator("#inbox").waitFor();
+  const longFedora = "Studio development computer in the office";
+  const longMac = "Studio development computer on the road";
+  const project = "A workspace for photos, audio and the final video";
+  const projectChat = { ...same, project };
+  machines = [
+    { ...fedora, connected: true, label: longFedora, chats: [projectChat] },
+    { ...mac, id: "petars-macbook-pro", label: longMac, chats: [projectChat] },
+    { id: "pi", label: "Home server", connected: false, chats: [projectChat] },
+  ];
+  await page.locator("#refresh").tap();
+  await fedoraTab.waitFor();
+  await snap(page, "destinations");
+  assert.deepEqual(
+    await labels.allTextContents(),
+    ["Fedora", "MacBook", "Pi"],
+    "long labels hid the machine",
+  );
+  assert.deepEqual(await page.locator("nav button").allTextContents(), [
+    "All",
+    "Fedora",
+    "MacBook",
+    "Pi",
+  ]);
+  assert.ok(
+    await labels.evaluateAll((nodes) => nodes.every((el) => el.scrollWidth <= el.clientWidth + 1)),
+  );
+  assert.equal(await page.locator(".chat .device.laptop").count(), 1);
+  const searchBox = page.locator(".search input");
+  await searchBox.fill("on the road");
+  assert.deepEqual(await labels.allTextContents(), ["MacBook"]);
+  await searchBox.fill("fedora-1");
+  assert.deepEqual(await labels.allTextContents(), ["Fedora"]);
+  await page.locator(".chat").tap();
+  await page.locator("article .assistant").waitFor();
+  assert.equal(await page.locator("#identity strong").innerText(), "Fedora");
+  const editor = page.locator("textarea");
+  assert.ok(
+    await editor.evaluate((n) => n.rows === 1 && n.clientHeight <= 45),
+    "empty editor grew for the machine name",
+  );
+  await editor.fill("Local phone draft");
+  const requests = reads.length;
+  const info = page.locator("#chat-info");
+  await page.locator("#identity").tap();
+  await info.waitFor();
+  assert.ok((await info.innerText()).includes(longFedora));
+  assert.ok((await info.innerText()).includes("fedora-1"));
+  assert.ok((await info.innerText()).includes(project));
+  assert.ok((await info.innerText()).includes(same.title));
+  assert.equal(await info.locator("img").count(), 0);
+  assert.ok(await info.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  await snap(page, "details");
+  await page.keyboard.press("Escape");
+  await info.waitFor({ state: "hidden" });
+  assert.equal(await editor.inputValue(), "Local phone draft");
+  assert.ok(await page.locator("#reader").isVisible());
+  await page.locator("#identity").tap();
+  await info.getByRole("button", { name: "Show Fedora chats" }).tap();
+  await page.locator("#inbox").waitFor();
+  assert.equal(await fedoraTab.getAttribute("aria-pressed"), "true");
+  assert.equal(await searchBox.inputValue(), "");
+  assert.equal(await page.locator(".draft").count(), 1);
+  assert.equal(reads.length, requests);
+  await page.locator(".chat").tap();
+  await page.locator("article .assistant").waitFor();
+  assert.equal(await editor.inputValue(), "Local phone draft");
+  await noOverflow(page);
+  console.log(
+    "Long shared names and identical chat IDs stayed distinct at 320 px. Full names and IDs were searchable. Details and browsing this computer kept the draft without extra reads.",
+  );
   assert.deepEqual(errors, []);
   console.log(
     "The gateway build requested only saved reads. Verified 111 filtered chats, equal IDs on distinct machines, inert markup, denial and retry, cancellation, Back after Forward and reload, partial-row offset, focus, long duplicate names and missing machine recovery.",
