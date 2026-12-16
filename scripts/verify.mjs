@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync, renameSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { linkSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -77,10 +78,17 @@ function verify(ref) {
     verifiedAt: new Date().toISOString(), checks, observations, gaps};
   const dir = join(git("rev-parse", "--path-format=absolute", "--git-common-dir"), "verify");
   mkdirSync(dir, {recursive: true, mode: 0o700});
-  const path = join(dir, head + ".json");
-  const tmp = path + "." + process.pid;
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", {flag: "wx", mode: 0o600});
-  renameSync(tmp, path);
+  const report = join(dir, head + "." + randomUUID() + ".json");
+  writeFileSync(report, JSON.stringify(data, null, 2) + "\n", {flag: "wx", mode: 0o600});
+  let path = join(dir, head + ".json");
+  // Linked worktrees share this path. Publish only if the runner has no record here.
+  try {
+    linkSync(report, path);
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    path = report;
+  }
+  if (path !== report) unlinkSync(report);
   console.log(JSON.stringify({path, ...data}, null, 2));
 }
 
