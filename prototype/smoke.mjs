@@ -356,6 +356,25 @@ async function exercise(browser, width, height) {
   await fresh();
   assert.equal(await host(), "MacBook Pro");
   await checkLayout();
+  for (const name of ["One", "Two", "Three"]) {
+    await click("[data-action=projects]");
+    await inside("[data-view=create]");
+    await field.fill(name);
+    await field.press("Enter");
+  }
+  await choose("[data-action=projects]", "Studio");
+  await click("[data-action=projects]");
+  const selected = find(picker + ".option[aria-pressed=true]");
+  assert.equal(await selected.innerText(), "Studio");
+  assert.ok(
+    await selected.evaluate((option) => {
+      const list = option.parentElement.getBoundingClientRect();
+      const row = option.getBoundingClientRect();
+      return option === document.activeElement && row.top >= list.top && row.bottom <= list.bottom + 1;
+    }),
+    "The selected project must be focused and visible on reopening",
+  );
+  await page.keyboard.press("Escape");
   assert.deepEqual(failures, []);
   await page.close();
   console.log("Passed " + width + " × " + height + (phone ? " with touch" : " with mouse"));

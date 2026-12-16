@@ -131,7 +131,7 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
       find(".option") ||
       find("[data-host][aria-pressed=true]") ||
       find("[data-cancel]");
-    control.focus({ preventScroll: true });
+    control.focus();
   }
 
   function choose(project, added = false) {
