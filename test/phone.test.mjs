@@ -66,7 +66,10 @@ test("conflicts are excluded before filtering malformed rows and can clear on re
   const gateway = scripted(conflicts, history, list, history);
   const result = await gateway.list();
   assert.deepEqual(result, {
-    machines: [{ ...fedora, chats: [remaining] }, { ...pi, chats: [chat] }],
+    machines: [
+      { ...fedora, chats: [remaining] },
+      { ...pi, chats: [chat] },
+    ],
     ambiguous: true,
   });
   result.machines[0].chats.push(chat);
@@ -131,4 +134,34 @@ test("failed refresh revokes membership and error messages omit gateway details"
   await assert.rejects(offline.list(), {
     message: "Couldn’t reach Syl Connect. Check your connection and try again.",
   });
+});
+
+test("live selection rechecks the same pair and never grants access from another list", async () => {
+  const entry = { ...fedora, connected: true, hostOpen: true, origin: "https://example.test:8897" };
+  const pending = Promise.withResolvers();
+  const gateway = scripted(
+    list,
+    { machines: [entry, pi] },
+    { machines: [entry, { id: entry.id }] },
+    { machines: [{ ...entry, chats: [chat, { id: chat.id }] }] },
+    { machines: [mac] },
+    pending.promise,
+    { machines: [] },
+  );
+  await assert.rejects(gateway.target(mac.id, chat.id), /refresh/);
+  await gateway.list();
+  assert.deepEqual(await gateway.target(entry.id, chat.id), {
+    id: entry.id,
+    origin: entry.origin,
+    hostOpen: true,
+    connected: true,
+    live: undefined,
+  });
+  for (let i = 0; i < 3; i++) await assert.rejects(gateway.target(entry.id, chat.id), /refresh/);
+  const opening = gateway.target(entry.id, chat.id);
+  await gateway.list();
+  pending.resolve({ machines: [entry] });
+  await assert.rejects(opening, /refreshed/);
+  await assert.rejects(gateway.target(entry.id, chat.id), /refresh/);
+  assert.equal(gateway.calls.length, 7);
 });

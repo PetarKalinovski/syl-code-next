@@ -1,7 +1,6 @@
 import { savedCatalog, savedMessages } from "./catalog.mjs";
 
-const validMachineId = (id) =>
-  typeof id === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,199}$/.test(id);
+const validMachineId = (id) => typeof id === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,199}$/.test(id);
 
 export function phoneSource(request = fetch) {
   let known = new Map();
@@ -34,13 +33,8 @@ export function phoneSource(request = fetch) {
     if (ids !== known) throw new Error("Chats refreshed. Choose a chat from the latest list.");
   }
 
-  async function list(signal) {
-    // Starting a refresh revokes the previous list, even if this refresh fails.
-    const ids = new Map();
-    known = ids;
+  async function entriesById(signal) {
     const entries = await get("machines", "machines", signal);
-    checkCurrent(ids, signal);
-
     const byId = new Map();
     let ambiguous = false;
     for (const entry of entries) {
@@ -53,6 +47,15 @@ export function phoneSource(request = fetch) {
       }
     }
 
+    return { byId, ambiguous };
+  }
+
+  async function list(signal) {
+    // Starting a refresh revokes the previous list, even if this refresh fails.
+    const ids = new Map();
+    known = ids;
+    let { byId, ambiguous } = await entriesById(signal);
+    checkCurrent(ids, signal);
     const machines = [];
     for (const entry of byId.values()) {
       if (typeof entry?.label !== "string" || !entry.label.trim() || !Array.isArray(entry.chats)) {
@@ -76,5 +79,24 @@ export function phoneSource(request = fetch) {
     return savedMessages(messages);
   }
 
-  return { list, read };
+  // Connecting must not replace the saved list behind the open reader.
+  async function target(machineId, chatId, signal) {
+    const ids = known;
+    const missing = () => new Error("Return to chats, refresh, and select this conversation again.");
+    if (!ids.get(machineId)?.has(chatId)) throw missing();
+    const { byId } = await entriesById(signal);
+    checkCurrent(ids, signal);
+    const entry = byId.get(machineId);
+    if (
+      typeof entry?.label !== "string" ||
+      !entry.label.trim() ||
+      !Array.isArray(entry.chats) ||
+      !savedCatalog(entry.chats).chats.some((chat) => chat.id === chatId)
+    )
+      throw missing();
+    const { id, connected, hostOpen, origin, live } = entry;
+    return { id, connected, hostOpen, origin, live };
+  }
+
+  return { list, read, target };
 }

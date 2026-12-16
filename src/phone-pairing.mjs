@@ -1,6 +1,6 @@
+import { validChatId } from "./catalog.mjs";
+
 const gateway = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net:8894$/;
-const validChatId = (value) =>
-  typeof value === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._:%-]{0,511}$/.test(value);
 const validToken = (value) => typeof value === "string" && /^[a-zA-Z0-9._-]+$/.test(value);
 const scopes = "orchestration:read orchestration:operate";
 const accessType = "urn:ietf:params:oauth:token-type:access_token";
