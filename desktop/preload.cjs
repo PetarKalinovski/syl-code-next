@@ -11,6 +11,11 @@ contextBridge.exposeInMainWorld("sylWorkspace", {
   save: (snapshot) => ipcRenderer.sendSync("syl:workspace", "save", snapshot),
 });
 
+contextBridge.exposeInMainWorld("sylAgents", {
+  run: (request) => ipcRenderer.invoke("syl:agent", request),
+  stop: (id) => ipcRenderer.invoke("syl:stop", id),
+});
+
 contextBridge.exposeInMainWorld("sylFolders", {
   machine: process.platform === "darwin" ? "This Mac" : "This computer",
   choose: () => invoke("choose"),

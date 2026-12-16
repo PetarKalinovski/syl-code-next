@@ -9,7 +9,8 @@
     "smoke": "node prototype/smoke.mjs",
     "desktop": "env -u ELECTRON_RUN_AS_NODE electron desktop/main.mjs",
     "smoke:desktop": "node desktop/smoke.mjs",
-    "smoke:restart": "node desktop/restart.mjs"
+    "smoke:restart": "node desktop/restart.mjs",
+    "smoke:agents": "node desktop/agent-smoke.mjs"
   },
   "devDependencies": {
     "electron": "44.10.1",

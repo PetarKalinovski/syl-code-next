@@ -1,3 +1,4 @@
+import { offlineEnv } from "./fixture.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -20,8 +21,7 @@ const loaded = async () => {
   assert.equal(await page.locator("#saving").textContent(), "");
 };
 async function launch(data = profile) {
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = await offlineEnv(dir);
   app = await electron.launch({
     executablePath: require("electron"),
     args: ["--user-data-dir=" + data, join(import.meta.dirname, "main.mjs")],
@@ -53,11 +53,13 @@ try {
   await click("#project-picker .confirm");
   await draft().fill("Refine the project picker");
   await click(".send");
+  await page.locator(".response").waitFor();
   await draft().fill("Draft reply");
   await click("[data-action=close]");
   await click("#new");
   await draft().fill("Local message");
   await click(".send");
+  await page.locator(".response").waitFor();
   await click("#new");
   await draft().fill("Unsent follow-up");
   await click("#new");
@@ -81,19 +83,23 @@ try {
   assert.equal(await draft().inputValue(), "Unsent follow-up");
   await page.getByText("Local message", { exact: true }).click();
   assert.equal(await page.locator(".sent").innerText(), "Local message");
-  for (const action of ["list", "create"]) {
-    await assert.rejects(
-      page.evaluate(
-        ({ action, project }) => window.sylFolders[action](project, project, ["Do not create"]),
-        { action, project },
-      ),
-      /Choose a folder on this computer first/,
-    );
-  }
+  const checkProjectScope = async () => {
+    for (const action of ["list", "create"]) {
+      await assert.rejects(
+        page.evaluate(
+          ({ action, project }) => window.sylFolders[action](project, project, ["Do not create"]),
+          { action, project },
+        ),
+        /Choose a folder on this computer first/,
+      );
+    }
+  };
+  await checkProjectScope();
   await click("[data-action=closed]");
   await click(".row [data-action=open]");
   assert.equal(await page.locator(".sent").innerText(), "Refine the project picker");
   assert.equal(await draft().inputValue(), "Draft reply");
+  assert.doesNotMatch(await page.locator(".byline").innerText(), /undefined/);
   assert.equal(await page.locator(".project-link").getAttribute("title"), project);
   await click("[data-action=closed]");
   await click("[data-action=reopen]");
@@ -104,6 +110,7 @@ try {
   await plus().click();
   await page.locator("[data-action=projects]").waitFor();
   assert.equal(await page.locator("[data-action=projects]").getAttribute("title"), project);
+  await checkProjectScope();
   await draft().fill("A different draft");
   await page.reload();
   await loaded();
@@ -138,6 +145,10 @@ try {
     .waitFor();
   await draft().fill("Do not overwrite");
   await click(".send");
+  await page
+    .locator("#compose .notice")
+    .getByText(/restore saving/i)
+    .waitFor();
   assert.doesNotMatch(
     await page.locator("main").innerText(),
     /Stored on this computer|are saved on this computer/,
