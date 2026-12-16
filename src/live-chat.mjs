@@ -4,6 +4,40 @@ const lost = () => new Error("Connection lost. Reconnect to see the latest messa
 const changed = () => new Error("This chat is no longer available. Refresh the chat list.");
 const invalid = () => new Error("Couldn’t verify this conversation on its computer.");
 
+// A dispatch can fail after commit. Only a typed pre-commit failure for this
+// command proves that a new attempt is safe.
+const rejections = new Set([
+  "OrchestratorCommandRejectedError",
+  "OrchestratorCommandPreviouslyRejectedError",
+  "OrchestratorProjectionError",
+  "OrchestratorProviderAdapterError",
+  "OrchestratorSubagentThreadReadOnlyError",
+  "OrchestratorThreadAboveModeLimitError",
+  "OrchestratorProviderSelectionBusyError",
+  "OrchestratorRuntimeModeAboveCeilingError",
+  "ThreadManagementProviderInstanceDisabledError",
+  "ThreadManagementWorktreeRestoreError",
+]);
+export class MessageDeclined extends Error {}
+
+function dispatchFailure(exit, id) {
+  const reason = Array.isArray(exit.cause) && exit.cause.length === 1 ? exit.cause[0] : null;
+  const error = reason?._tag === "Fail" ? reason.error : null;
+  if (
+    error?._tag === "OrchestrationV2DispatchCommandError" &&
+    error.commandId === id &&
+    error.commandType === "message.dispatch" &&
+    rejections.has(error.cause?.name)
+  ) {
+    return new MessageDeclined("The computer declined this message. Check the chat and try again.");
+  }
+  return new Error("Delivery unconfirmed. Check the chat before retrying.");
+}
+
+export function confirms(message, attempt) {
+  return message?.role === "user" && message.id === attempt.id && message.text === attempt.text;
+}
+
 function timeline(threadId) {
   let sequence;
   let title;
@@ -148,7 +182,14 @@ export async function openChat(
         return Promise.reject(new Error("This message isn’t ready to send."));
       const requestId = String(nextId++);
       return new Promise((resolve, reject) => {
-        pending = { requestId, resolve, reject, timer: setTimeout(() => finish(lost()), 20000) };
+        pending = {
+          requestId,
+          id,
+          text,
+          resolve,
+          reject,
+          timer: setTimeout(() => finish(lost()), 20000),
+        };
         // Keep the command ID on an explicit retry. The host replays its receipt.
         try {
           request(requestId, "dispatchCommand", {
@@ -180,7 +221,7 @@ export async function openChat(
         ) {
           pending.resolve();
         } else if (exit?._tag === "Failure") {
-          pending.reject(new Error("The computer declined this message. Check the chat and try again."));
+          pending.reject(dispatchFailure(exit, pending.id));
         } else throw lost();
         clearTimeout(pending.timer);
         pending = null;
@@ -200,7 +241,15 @@ export async function openChat(
         } else if (model.apply(item)) update = true;
       }
       write({ _tag: "Ack", requestId: "1" });
-      if (ready && update) onChange(model.view());
+      if (ready && update) {
+        const view = model.view();
+        if (pending && view.messages.some((m) => confirms(m, pending))) {
+          clearTimeout(pending.timer);
+          pending.resolve();
+          pending = null;
+        }
+        onChange(view);
+      }
     }
 
     socket.onopen = () => {

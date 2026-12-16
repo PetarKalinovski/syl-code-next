@@ -181,7 +181,7 @@ test("handoff during a delayed snapshot or interrupted send cannot deliver to a 
   assert.doesNotMatch(JSON.stringify({ dropped, changes }), /private/);
 });
 
-test("a refusal never exposes server errors and a dead subscription cannot accept sends", async (t) => {
+test("an unconfirmed send never exposes server errors and a dead subscription cannot accept sends", async (t) => {
   const { opened, channel, dropped } = setup(t);
   const ws = await opened;
   ws.onopen();
@@ -189,8 +189,62 @@ test("a refusal never exposes server errors and a dead subscription cannot accep
   const live = await channel;
   const sent = live.send({ id: "failed", text });
   ws.receive({ _tag: "Exit", requestId: "2", exit: { _tag: "Failure", cause: "private details" } });
-  await assert.rejects(sent, /declined/);
+  await assert.rejects(sent, /unconfirmed/);
   ws.receive(chunk(event(13, "thread.archived", {})));
   assert.equal(dropped.length, 1);
   await assert.rejects(live.send({ id: "late", text }));
+});
+
+const failure = (requestId, commandId, name) => ({
+  _tag: "Exit",
+  requestId,
+  exit: {
+    _tag: "Failure",
+    cause: [
+      {
+        _tag: "Fail",
+        error: {
+          _tag: "OrchestrationV2DispatchCommandError",
+          commandId,
+          commandType: "message.dispatch",
+          cause: { name, message: "private details" },
+        },
+      },
+    ],
+  },
+});
+
+test("a matching echo resolves delivery even if the receipt fails, is late or never arrives", async (t) => {
+  const { opened, channel } = setup(t);
+  const ws = await opened;
+  ws.onopen();
+  ws.receive(chunk(sync));
+  const live = await channel;
+  const first = live.send({ id: "first", text });
+  ws.receive(chunk(event(12, "message.updated", { ...message, id: "first" })));
+  await first;
+  const next = live.send({ id: "other", text });
+  ws.receive(failure("2", "first", "OrchestratorDispatchError"));
+  ws.receive(chunk(event(13, "message.updated", { ...message, id: "other", text: "different" })));
+  ws.receive(failure("3", "other", "OrchestratorDispatchError"));
+  await assert.rejects(next, /unconfirmed/);
+});
+
+test("only an explicit rejection of this exact command is conclusive", async (t) => {
+  const { opened, channel, sent } = setup(t);
+  const ws = await opened;
+  ws.onopen();
+  ws.receive(chunk(sync));
+  const live = await channel;
+  for (const [id, name, expected] of [
+    ["a", "OrchestratorCommandPreviouslyRejectedError", /declined/],
+    ["a", "OrchestratorProjectionError", /declined/],
+    ["other", "OrchestratorCommandRejectedError", /unconfirmed/],
+    ["a", "OrchestratorDispatchError", /unconfirmed/],
+    ["a", "UnexpectedError", /unconfirmed/],
+  ]) {
+    const pending = live.send({ id: "a", text });
+    ws.receive(failure(sent.at(-1).id, id, name));
+    await assert.rejects(pending, expected);
+  }
 });

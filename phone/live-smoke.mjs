@@ -90,7 +90,9 @@ const deliveries = [],
 let behavior = "accept",
   hold,
   sequence = 5;
-let catalog = devices;
+let catalog = devices,
+  archive = opening,
+  releaseEcho;
 const saved = new Map(devices.map((m) => [m.id, [...opening]]));
 
 async function gatewayFixture(page) {
@@ -115,7 +117,7 @@ async function gatewayFixture(page) {
     if (path.startsWith("/syl-phone/api/")) {
       assert.equal(url.origin, gateway);
       if (path.endsWith("/machines")) return respond({ machines: catalog });
-      if (path.endsWith("/chat")) return respond({ messages: opening });
+      if (path.endsWith("/chat")) return respond({ messages: archive });
       assert.equal(req.method(), "POST");
       assert.equal(req.headers()["x-syl-app"], "1");
       const id = path.endsWith("/pair") ? "pi" : req.postDataJSON().machine;
@@ -195,12 +197,27 @@ async function gatewayFixture(page) {
       assert.equal(p.type, "message.dispatch");
       deliveries.push([machine.id, p]);
       if (behavior === "drop") return ws.close();
-      if (behavior === "reject")
-        return write({
+      const fail = (name) =>
+        write({
           _tag: "Exit",
           requestId: r.id,
-          exit: { _tag: "Failure", cause: "private body" },
+          exit: {
+            _tag: "Failure",
+            cause: [
+              {
+                _tag: "Fail",
+                error: {
+                  _tag: "OrchestrationV2DispatchCommandError",
+                  commandId: p.commandId,
+                  commandType: p.type,
+                  cause: { name, message: "private body" },
+                },
+              },
+            ],
+          },
         });
+      if (behavior === "reject") return fail("OrchestratorCommandPreviouslyRejectedError");
+      if (behavior === "unclear") return fail("OrchestratorDispatchError");
       const user = { id: p.messageId, role: "user", threadId, text: p.text };
       const answer = {
         id: "response-" + p.messageId,
@@ -211,6 +228,14 @@ async function gatewayFixture(page) {
       };
       saved.get(machine.id).push(user, answer);
       if (behavior === "lostReceipt") return ws.close();
+      if (behavior === "earlyEcho") {
+        chunk(update(user));
+        return fail("OrchestratorDispatchError");
+      }
+      if (behavior === "lateEcho") {
+        releaseEcho = () => chunk(update(user));
+        return fail("OrchestratorDispatchError");
+      }
       write({
         _tag: "Exit",
         requestId: r.id,
@@ -339,7 +364,72 @@ async function exercise() {
   assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
   assert.equal(page.url(), gateway + "/syl-phone/phone.html");
   await back();
+  await choose("MacBook");
+  await connect.tap();
+  await send.waitFor();
+  assert.equal(await send.getAttribute("aria-label"), "Send to MacBook");
+  behavior = "unclear";
+  await send.tap();
+  await page.getByText(/unconfirmed/).waitFor();
+  assert.notEqual(
+    deliveries.at(-1)[1].commandId,
+    deliveries[4][1].commandId,
+    "new attempt after proven rejection",
+  );
+  assert.equal(await send.getAttribute("aria-label"), "Retry on MacBook");
+  behavior = "earlyEcho";
+  await send.tap();
+  await page.getByText("Only on my Mac.", { exact: true }).waitFor();
+  await page.locator("textarea:not([readonly])").waitFor();
+  assert.equal(await field.inputValue(), "");
+  assert.equal(await page.locator("#delivery").innerText(), "");
+  assert.deepEqual(deliveries.at(-1), deliveries.at(-2));
+  await field.fill("Check for late confirmation.");
+  behavior = "lateEcho";
+  await send.tap();
+  await page.getByText(/unconfirmed/).waitFor();
+  releaseEcho();
+  await page.getByText("Check for late confirmation.", { exact: true }).waitFor();
+  assert.equal(await field.inputValue(), "");
+  assert.equal(await page.locator("#delivery").innerText(), "");
+  await back();
+
+  archive = Array.from({ length: 20 }, (_, i) => ({ ...opening[i % 2], id: "long-" + i }));
+  saved.set(devices[0].id, [...archive]);
+  const offset = () => page.locator("article").evaluate((el) => el.scrollTop);
+  const scroll = (y) =>
+    page.locator("article").evaluate((el, top) => {
+      el.scrollTop = top;
+    }, y);
+  await choose("Fedora");
+  await scroll(174);
+  await back();
+  await choose("MacBook");
+  assert.ok((await offset()) > 500);
+  await scroll(310);
+  await back();
+  await choose("Fedora");
+  assert.equal(await offset(), 174, "saved position after switching chats");
+  await connect.tap();
+  await send.waitFor();
+  await scroll(238);
+  await page.locator("#disconnect").tap();
+  await connect.tap();
+  await send.waitFor();
+  assert.equal(await offset(), 238, "live position after reconnect");
+  await back();
+  await choose("MacBook");
+  assert.equal(await offset(), 310, "same chat ID on another machine");
+  await back();
+  await choose("Fedora");
+  assert.equal(await offset(), 174, "keep saved and live offsets distinct");
+  await connect.tap();
+  await send.waitFor();
+  assert.equal(await offset(), 238, "live position after switching chats");
   await page.close();
+  console.log(
+    "Kept separate saved and live reading positions. Recovered early and late message echoes and used a fresh ID only after a proven rejection.",
+  );
   console.log(
     "Verified saved-to-live transition, Back while connecting, isolated drafts, duplicate rejection, streaming updates, disconnect, same-ID retry, lost receipt, denial and explicit sends on Fedora, Mac and Pi.",
   );

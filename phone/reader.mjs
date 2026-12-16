@@ -1,6 +1,6 @@
 import { icon } from "../prototype/icons.mjs";
 import { phonePairing } from "../src/phone-pairing.mjs";
-import { openChat } from "../src/live-chat.mjs";
+import { confirms, MessageDeclined, openChat } from "../src/live-chat.mjs";
 import { sampleConversation } from "./sample.mjs";
 
 const key = (machine, chat) => JSON.stringify([machine, chat]);
@@ -50,6 +50,7 @@ function render(article, { title, messages, partial }, { reset, saved = false })
 export function phoneReader(reader, source) {
   const pairing = __DEMO__ ? null : phonePairing(location.origin);
   const drafts = new Map();
+  const positions = new Map();
   const find = (selector) => reader.querySelector(selector);
   const article = find("article"),
     field = find("textarea"),
@@ -82,6 +83,22 @@ export function phoneReader(reader, source) {
       if (caption.textContent !== text) caption.textContent = text;
     }
     article.onscroll = pinTitle;
+
+    const position = positions.get(id) ?? {};
+    let showing;
+    function remember() {
+      if (!showing) return;
+      position[showing] = nearEnd(article) ? null : article.scrollTop;
+      positions.set(id, position);
+    }
+    function display(view, type) {
+      const reset = type !== showing;
+      if (reset) remember();
+      showing = type;
+      render(article, view, { reset, saved: type === "saved" });
+      if (reset && position[type] != null) article.scrollTop = position[type];
+      pinTitle();
+    }
 
     function delivery(retry) {
       if (connecting) return "Connecting to " + machine.label + "…";
@@ -135,6 +152,7 @@ export function phoneReader(reader, source) {
       size();
     };
     function delivered() {
+      notice = "";
       draft.attempt = null;
       draft.text = field.value = "";
       drafts.delete(id);
@@ -161,7 +179,7 @@ export function phoneReader(reader, source) {
       try {
         const messages = await source.read(ref.machineId, ref.chatId, task.signal);
         if (onScreen(task)) {
-          render(article, { title, messages }, { reset: true, saved: true });
+          display({ title, messages }, "saved");
         }
       } catch (error) {
         if (!onScreen(task)) return;
@@ -189,7 +207,6 @@ export function phoneReader(reader, source) {
       connecting = true;
       controls();
       const { signal } = task;
-      let first = true;
       const events = {
         signal,
         onClose: (error) => {
@@ -197,19 +214,13 @@ export function phoneReader(reader, source) {
         },
         onChange: (view) => {
           if (!onScreen(task)) return;
-          if (
-            draft.attempt &&
-            view.messages.some(
-              (m) => m.role === "user" && m.id === draft.attempt.id && m.text === draft.attempt.text,
-            )
-          ) {
+          if (draft.attempt && view.messages.some((m) => confirms(m, draft.attempt))) {
             if (draft.text === draft.attempt.text) delivered();
             else draft.attempt = null;
           }
           refreshed = true;
           status = states[view.status] ?? "";
-          render(article, view, { reset: first });
-          first = false;
+          display(view, "live");
           controls();
         },
       };
@@ -257,7 +268,10 @@ export function phoneReader(reader, source) {
         await live.send(attempt);
         if (onScreen(task) && draft.attempt === attempt) delivered();
       } catch (error) {
-        if (onScreen(task)) notice = error.message;
+        if (onScreen(task) && draft.attempt === attempt) {
+          if (error instanceof MessageDeclined) draft.attempt = null;
+          notice = error.message;
+        }
       } finally {
         if (onScreen(task)) {
           sending = false;
@@ -282,6 +296,7 @@ export function phoneReader(reader, source) {
     size();
     return () => {
       window.removeEventListener("pagehide", pause);
+      remember();
       closed = true;
       operation?.abort();
       field.value = "";
