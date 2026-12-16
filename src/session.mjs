@@ -1,0 +1,100 @@
+import { createSidebar, listChats, reopenChat, settleChat } from "./chats.mjs";
+import { resolveChatDestination } from "./destination.mjs";
+
+function draftKey(ref) {
+  return ref == null ? null : JSON.stringify([ref.machineId, ref.id]);
+}
+
+function chatIndex(sidebar, ref) {
+  if (typeof ref.id !== "string" || !ref.id.trim()) return -1;
+  const matches = ({ chat }) => chat.machineId === ref.machineId && chat.id === ref.id;
+  const index = sidebar.findIndex(matches);
+  return index === sidebar.findLastIndex(matches) ? index : -1;
+}
+
+export function createSession({ machines, chats, localMachineId }) {
+  let sidebar = createSidebar(chats);
+  const drafts = new Map();
+  let serial = 0;
+
+  function newId() {
+    let id;
+    do {
+      id = `chat-${++serial}`;
+    } while (sidebar.some(({ chat }) => chat.id === id));
+    return id;
+  }
+
+  return {
+    list() {
+      return listChats(sidebar);
+    },
+    settle(ref) {
+      sidebar = settleChat(sidebar, ref);
+    },
+    reopen(ref) {
+      sidebar = reopenChat(sidebar, ref);
+    },
+    draft(ref) {
+      return drafts.get(draftKey(ref)) ?? "";
+    },
+    setDraft(ref, text) {
+      if (text) drafts.set(draftKey(ref), text);
+      else drafts.delete(draftKey(ref));
+    },
+    machines() {
+      return machines;
+    },
+    setOnline(machineId, online) {
+      machines = machines.map((machine) =>
+        machine.id === machineId ? { ...machine, online } : machine,
+      );
+    },
+    send({ ref = null, selection, project, text, model }) {
+      if (typeof text !== "string" || !text.trim()) {
+        return { ok: false, error: "Write a message before sending." };
+      }
+
+      const index = ref === null ? -1 : chatIndex(sidebar, ref);
+      if (ref !== null && index === -1) {
+        return { ok: false, error: "Cannot identify this chat. Select it again." };
+      }
+      const previous = sidebar[index]?.chat;
+      if (previous) {
+        selection = { machineId: previous.machineId, source: "user" };
+        project = null;
+      } else if (selection === undefined) {
+        selection = { machineId: localMachineId, source: "local" };
+      } else if (selection?.source !== "user") {
+        return { ok: false, error: "Choose a machine for this chat." };
+      }
+
+      const destination = resolveChatDestination({ machines, selection, project });
+      if (!destination.ok) {
+        if (!previous) return destination;
+        return { ok: false, error: "This chat’s machine is offline or unavailable. Reconnect it to reply." };
+      }
+
+      const message = { role: "user", text };
+      const chat = previous
+        ? { ...previous, history: [...previous.history, message] }
+        : {
+            id: newId(),
+            machineId: destination.machineId,
+            project: project?.name ?? null,
+            title: text.trim().match(/^.{1,72}/u)[0],
+            history: [message],
+          };
+      if (model != null) chat.model = model;
+
+      if (previous) {
+        sidebar = reopenChat(sidebar, ref);
+        sidebar[index].chat = chat;
+      } else {
+        sidebar.unshift(...createSidebar([chat]));
+      }
+      drafts.delete(draftKey(ref));
+      return { ok: true, chat };
+    },
+  };
+}
