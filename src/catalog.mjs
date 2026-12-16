@@ -1,0 +1,33 @@
+const validChatId = (value) =>
+  typeof value === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._:%-]{0,511}$/.test(value);
+
+export function savedCatalog(chats) {
+  const byId = new Map();
+  let ambiguous = false;
+  for (const chat of chats) {
+    if (!validChatId(chat?.id)) continue;
+    if (byId.has(chat.id)) {
+      byId.set(chat.id, null);
+      ambiguous = true;
+    } else {
+      byId.set(chat.id, chat);
+    }
+  }
+
+  return {
+    ambiguous,
+    chats: [...byId.values()]
+      .filter((c) => typeof c?.title === "string")
+      .map((c) => ({
+        id: c.id,
+        title: c.title,
+        project: typeof c.project === "string" ? c.project : "",
+      })),
+  };
+}
+
+export function savedMessages(messages) {
+  return messages
+    .filter((m) => ["user", "assistant"].includes(m?.role) && typeof m.text === "string")
+    .map(({ role, text }) => ({ role, text }));
+}

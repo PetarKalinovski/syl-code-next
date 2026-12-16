@@ -11,6 +11,7 @@ const chat = { id: "chat-1", title: "Test chat", project: "Demo" };
 const fedora = { id: "fedora-1", origin, connected: true, hostOpen: true, chats: [chat] };
 const pi = { id: "pi", origin: `https://${host}:8896`, connected: true, chats: [chat] };
 const live = { machines: [pi, fedora] };
+const duplicates = { machines: [pi, { ...fedora, chats: [chat, chat] }] };
 const linux = { environmentId: "test-env", platform: { os: "linux" } };
 const pairing = { pairingUrl: origin + "/pair#token=synthetic_token-1" };
 
@@ -18,7 +19,7 @@ function scripted(...replies) {
   const calls = [];
   const request = async (url, { signal, ...options }) => {
     calls.push({ url, ...options });
-    const reply = replies.shift();
+    const reply = await replies.shift();
     if (reply instanceof Response) return reply;
     return Response.json(reply);
   };
@@ -107,6 +108,90 @@ test("only listed chats can be read or opened, and a live handoff rechecks membe
     gateway.calls.map((c) => c.url),
     [api + "machines", api + "machines"],
   );
+});
+
+test("ambiguous chat IDs are excluded until refresh restores uniqueness", async (t) => {
+  const first = { ...chat, id: "worker:a%2Fb:1" };
+  const last = { ...chat, id: "__proto__" };
+  const malformed = { ...chat, id: "constructor" };
+  const conflict = {
+    machines: [
+      pi,
+      {
+        ...fedora,
+        chats: [
+          chat,
+          first,
+          { ...malformed, title: null },
+          { ...chat, title: "Another chat" },
+          malformed,
+          last,
+          chat,
+        ],
+      },
+    ],
+  };
+  const messages = [{ role: "user", text: "Saved" }];
+  const gateway = scripted(conflict, { messages }, live, conflict, live, { messages }, live, linux);
+  const client = fedoraConnection(host, gateway.request);
+  const listed = await client.list();
+  if (listed.chats.some((c) => c.id === chat.id)) assert.fail("ambiguous chat reached the picker");
+  assert.deepEqual(listed, { chats: [first, last], live: true, connected: true, ambiguous: true });
+  for (const id of [chat.id, malformed.id]) {
+    await assert.rejects(client.read(id), /refresh/i);
+    await assert.rejects(client.destination(id), /refresh/i);
+  }
+  assert.equal(gateway.calls.length, 1);
+  assert.deepEqual(await client.read(first.id), messages);
+
+  // A conflict can appear between choosing a chat and opening it live.
+  assert.deepEqual(await client.list(), { chats: [chat], live: true, connected: true });
+  await assert.rejects(client.destination(chat.id), /refresh/i);
+  await assert.rejects(client.read(chat.id), /refresh/i);
+  assert.equal(gateway.calls.length, 4);
+  assert.equal(gateway.calls[3].url, api + "machines");
+
+  assert.deepEqual((await client.list()).chats, [chat]);
+  assert.deepEqual(await client.read(chat.id), messages);
+  assert.equal(await client.destination(chat.id), origin + "/test-env/chat-1");
+  console.log("✔ " + t.name);
+});
+
+test("a late catalog cannot restore an ID excluded by a newer refresh", async () => {
+  const older = Promise.withResolvers();
+  const gateway = scripted(older.promise, duplicates);
+  const client = fedoraConnection(host, gateway.request);
+  const pending = client.list();
+  assert.deepEqual((await client.list()).chats, []);
+  older.resolve(live);
+  await assert.rejects(pending, /refresh/i);
+  await assert.rejects(client.read(chat.id), /refresh/i);
+  await assert.rejects(client.destination(chat.id), /refresh/i);
+  assert.equal(gateway.calls.length, 2);
+});
+
+test("a new conflict blocks pending saved messages and live destinations", async () => {
+  const history = Promise.withResolvers();
+  const hostRequested = Promise.withResolvers();
+  const hostReply = Promise.withResolvers();
+  const gateway = scripted(live, live, duplicates);
+  const client = fedoraConnection(host, (url, options) => {
+    if (url === environment) {
+      hostRequested.resolve();
+      return hostReply.promise;
+    }
+    if (url.startsWith(api + "chat?")) return history.promise;
+    return gateway.request(url, options);
+  });
+  await client.list();
+  const reading = client.read(chat.id);
+  const opening = client.destination(chat.id);
+  await hostRequested.promise;
+  assert.equal((await client.list()).ambiguous, true);
+  history.resolve(Response.json({ messages: [] }));
+  hostReply.resolve(Response.json(linux));
+  await assert.rejects(reading, /refresh/i);
+  await assert.rejects(opening, /refresh/i);
 });
 
 test("a previously available machine must still be connected with the host open", async () => {
