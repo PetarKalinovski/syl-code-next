@@ -430,6 +430,38 @@ async function exercise(browser, width, height) {
   assert.equal(await find(picker + "[data-value=wayfinder]").count(), 2);
   await inside('[data-project="' + clone + '"]');
   assert.equal(await projectButton.getAttribute("title"), clone);
+
+  const enterFolder = async (name) => {
+    await field.fill(name);
+    await inside("[data-enter-folder]");
+    assert.equal(await field.inputValue(), "");
+    assert.ok(await field.evaluate((input) => input === document.activeElement));
+  };
+  await find("textarea").fill("Nested project draft");
+  await click("[data-action=projects]");
+  await inside("[data-view=create]");
+  await enterFolder("Workshop");
+  await inside("footer [data-cancel]");
+  assert.equal(await projectButton.getAttribute("title"), clone);
+  assert.equal(await find("textarea").inputValue(), "Nested project draft");
+
+  await click("[data-action=projects]");
+  await inside("[data-view=create]");
+  assert.equal(await find(picker + "[data-folder=Workshop]").count(), 0);
+  await enterFolder("Workshop");
+  await enterFolder("Tools");
+  await inside(".confirm");
+  assert.equal(await projectButton.getAttribute("title"), "/Users/petar/src/Workshop/Tools");
+  await click("[data-action=projects]");
+  assert.equal(await selected.innerText(), "Tools");
+  assert.equal(await find(picker + "[data-value=Workshop]").count(), 0);
+  await inside("[data-view=create]");
+  await inside("[data-folder=Workshop]");
+  await enterFolder("Sketches");
+  await field.fill("Client");
+  await inside(".confirm");
+  assert.equal(await projectButton.getAttribute("title"), "/Users/petar/src/Workshop/Sketches/Client");
+  assert.equal(await find("textarea").inputValue(), "Nested project draft");
   assert.deepEqual(failures, []);
   await page.close();
   console.log("Passed " + width + " × " + height + (phone ? " with touch" : " with mouse"));
