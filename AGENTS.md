@@ -2,7 +2,7 @@
 
 This is a new codebase. Use the existing Syl Code app as a reference for the left sidebar and the experience of settling and reopening chats. Keep the old app, its logo, and its data out of this checkout. The product has no final mark yet.
 
-The orchestrator defines the branch base, behavior, owned files and acceptance checks. Each implementing agent returns its commit, evidence, and gaps. The orchestrator checks how the changes fit together and assigns an independent Codex reviewer. Use [repo-conventions](.agents/skills/repo-conventions/SKILL.md) for this workflow and [verify](.agents/skills/verify/SKILL.md) for evidence.
+The orchestrator defines the branch base, behavior, owned files and acceptance checks. Each implementing agent returns its commit, evidence, and gaps. The orchestrator checks how the changes fit together and assigns one independent Codex reviewer following [the review rules](REVIEW.md). Use [repo-conventions](.agents/skills/repo-conventions/SKILL.md) for this workflow and [verify](.agents/skills/verify/SKILL.md) for evidence.
 
 ## Conventions
 
@@ -23,11 +23,10 @@ The orchestrator defines the branch base, behavior, owned files and acceptance c
 Run from the repository root with Node.js 22 or newer. These checks work offline.
 
 ```bash
-git diff --check
 node --test
 ```
 
-Use the verification skill for the committed range and behavior-specific checks. A run with zero tests establishes no product behavior.
+For a clean commit run `node scripts/verify.mjs origin/main` with the agreed base in place of origin/main. This checks the committed range and writes local evidence. Use [verify](.agents/skills/verify/SKILL.md) for coverage and remaining gaps. A run with zero tests establishes no product behavior.
 
 ### Open questions
 

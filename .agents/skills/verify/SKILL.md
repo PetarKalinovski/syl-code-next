@@ -5,20 +5,17 @@ description: Verify a Syl Code Next branch offline and collect commit-specific e
 
 # Verify Syl Code Next
 
-From the checkout root identify the agreed base commit. Set `base` to that commit for the commands below. Use the [project checks](../../../AGENTS.md#verify-before-pushing) from the base when present. For the first setup use the approved draft.
+Use Node.js 22 or newer in a clean checkout. Identify the agreed target commit. Read the [project checks](../../../AGENTS.md#verify-before-pushing) and applicable [review rules](../../../REVIEW.md) from that base. Run its safe checks first, especially when this change edits the verifier.
 
 ## Check the exact change
 
 ```bash
 git status -sb
 git rev-parse HEAD
-git diff --check "$base"...HEAD
-git diff --cached --check
-git diff --check
-node --test
+node scripts/verify.mjs origin/main
 ```
 
-Check that the expected test files ran. Count passed, failed and skipped tests separately. Inspect untracked files and any staged or working changes before claiming a commit was tested. A clean setup can have zero tests. A behavior change needs actual coverage.
+Replace origin/main with the agreed base ID for dependent work. The verifier checks the committed range, runs tracked test/*.test.mjs suites and rejects empty or incomplete suites. When both chat modules exist, it exercises their interaction on three simulated machines. Check the reported suite names against the changed paths. A pass applies only to the recorded commands. Add direct checks for new behavior and any missing coverage. Report failures and investigate before rerunning.
 
 ## Exercise the affected paths
 
@@ -29,10 +26,4 @@ Check that the expected test files ran. Count passed, failed and skipped tests s
 
 ## Handoff
 
-Record the base, head, commands, results, observed behavior and untested cases in a Markdown file named for the full head ID under the following local directory.
-
-```bash
-git rev-parse --path-format=absolute --git-common-dir
-```
-
-Use its `verify/` subdirectory. Exclude tokens, private chats and screenshots containing personal data. Return the evidence path with the handoff. Unit tests alone cannot establish network delivery, persistence, or successful rendering.
+Return the JSON path printed by the verifier under the common Git directory in `verify/<head>.json`. Include its observations and gaps. Record supplemental manual observations and review findings separately in `verify/<head>.md`. Exclude private chats, tokens and live user data. A clean checkout is required again after any fix. Reverify and review the new head.

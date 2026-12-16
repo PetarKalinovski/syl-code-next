@@ -5,7 +5,7 @@ description: Coordinate Syl Code Next feature branches, check a change against i
 
 # Syl Code Next conventions
 
-Read [AGENTS.md](../../../AGENTS.md). This project adapts the local Claude conventions workflow to Codex. It needs no user-wide Claude installation, review marker, or hook. The steps below are agent instructions. They do not enforce Git permissions.
+Read [AGENTS.md](../../../AGENTS.md) and [REVIEW.md](../../../REVIEW.md). This project adapts the local Claude conventions workflow to Codex. It needs no user-wide Claude installation, review marker, or hook. The steps below are agent instructions. They do not enforce Git permissions.
 
 ## Assign work
 
@@ -23,11 +23,11 @@ Read [AGENTS.md](../../../AGENTS.md). This project adapts the local Claude conve
    git diff "$base"...HEAD
    ```
 2. Read the base version of AGENTS.md and any rules governing changed paths with `git show "$base":AGENTS.md`. If the base predates conventions, identify the approved bootstrap rules used. Review changes to the rules separately.
-3. Follow [verify](../verify/SKILL.md). Investigate failures before rerunning. Report unknowns, including any unavailable environment. Keep evidence in the local Git directory.
+3. Follow [verify](../verify/SKILL.md). Investigate failures before rerunning. Report unknowns, including any unavailable environment. Keep evidence in the common Git directory. After two unsuccessful fixes test the premise before writing another. Escalate unresolved failures after three rounds.
 4. Request a fresh, read-only Codex review. Supply the base and head IDs, repository path, acceptance criteria, applicable rules, prior findings and observed evidence. Leave out the author's reasoning. The reviewer should independently inspect the diff, run relevant safe checks and report only triggered rules. Reviewers do not edit, push or approve on behalf of the owner.
 5. Check new duplication, single-use switches in shared code, stale instructions, unjustified dependencies, and claims beyond the evidence. A finding should name file and line, trigger, impact, remedy and severity. Separate introduced violations (`block`), judgment calls (`warn`) and pre-existing issues.
 6. Report verification, findings and unresolved decisions. Fix blockers and repeat verification and independent review on the changed commit. Escalate unresolved tradeoffs to the owner. Before an authorized push confirm the reviewed commit still matches HEAD and use the explicit feature ref. Publication never implies permission to merge.
 
 ## Evolve the rules
 
-For a recurring issue, check history for another example. Propose a rule describing when it applies, what to check and why. Automate only deterministic checks that can be shown to catch the previous mistakes. Keep ambiguous decisions with the reviewer. Ask the owner before adopting new conventions and commit them separately.
+First look for an API or type change that prevents the mistake, then static analysis or a focused test. A serious incident warrants an immediate regression test. For recurring judgment calls, check history for another example. Propose a rule describing when it applies, what to check and why. Exercise each new deterministic check on a broken example and a clean control. Prune redundant instructions. Keep ambiguous decisions with the reviewer. Ask the owner before adopting new conventions and commit them separately.
