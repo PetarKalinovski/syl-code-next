@@ -11,7 +11,8 @@ Open [dist/syl.html](../dist/syl.html) in a browser. The single file works offli
 
 - Start a chat from Fedora or MacBook Pro. Choose a project on that machine or leave **No project** selected. A project’s plus button starts directly in that project.
 - In an existing conversation, use the machine menu to start a separate chat. The original stays where it was. The Pi starts offline. Choose it explicitly, type a message and try reconnecting in the menu.
-- Settle a chat, find it in **Settled** or search, then reopen it or reply. Use the top left button on a phone to search across all machines.
+- Use **×** next to a saved chat to close it. On desktop, hover over a chat or focus it with the keyboard to reveal the button. On a phone, open the chat list from the top left.
+- Find a chat in **Closed** or search across all machines. Use **Reopen** next to it or send a reply to return it to the active list. Closing keeps the conversation and its draft on the same machine.
 - In the welcome screen example, change the light or expand the result. Open the demo terminal and enter `help` to try the sample commands.
 
 ## Check the demo

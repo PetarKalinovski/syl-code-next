@@ -5,7 +5,6 @@ const paths = {
   search: '<circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   check: '<path d="m5 12 4.5 4.5L19 7"/>',
-  settle: '<circle cx="12" cy="12" r="9"/><path d="m8 12 2.7 2.7L16.5 9"/>',
   archive:
     '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10c0 1 1 2 2 2h10c1 0 2-1 2-2V8m-9 4h4"/>',
   reopen: '<path d="M5 10a8 8 0 1 1 .2 6M5 4v6h6"/>',

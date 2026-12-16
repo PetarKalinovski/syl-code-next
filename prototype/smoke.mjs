@@ -31,9 +31,15 @@ async function exercise(browser, width, height) {
   const nav = async () => {
     if (!(await find("aside").isVisible())) await click('[data-action="show"]');
   };
+  const row = (text) => ".row:has-text(" + JSON.stringify(text) + ")";
   const open = async (text) => {
     await nav();
-    await click(".row:has-text(" + JSON.stringify(text) + ")");
+    await click(row(text) + " [data-action=open]");
+  };
+  const rowAction = async (text, action) => {
+    if (!phone) await find(row(text)).hover();
+    await click(row(text) + " [data-action=" + action + "]");
+    assert.ok(await find("aside").isVisible());
   };
   const fresh = () => click(phone ? "header [data-action=new]" : "#new");
   const choose = async (button, label) => {
@@ -66,6 +72,32 @@ async function exercise(browser, width, height) {
   await nav();
   await save("chats");
   if (phone) assert.match(await find(".row").first().innerText(), /Fedora/);
+  assert.equal(await find("header [data-action=close], header [data-action=reopen], header .finish").count(), 0);
+  const color = row("Color tokens");
+  const close = find(color + " [data-action=close]");
+  const opacity = (button) => button.evaluate((el) => getComputedStyle(el).opacity);
+  assert.equal(await opacity(find(".row [aria-current=true] + [data-action=close]")), "1");
+  assert.equal(await close.getAttribute("aria-label"), "Close Color tokens on Fedora");
+  if (phone) {
+    assert.equal(await opacity(close), "1");
+    const target = await close.boundingBox();
+    assert.ok(target.width >= 44 && target.height >= 44);
+  } else {
+    assert.equal(await opacity(close), "0");
+    assert.ok(await find(color + " time").isVisible());
+    await find(color + " [data-action=open]").focus();
+    assert.equal(await opacity(close), "1");
+    await page.keyboard.press("Tab");
+    assert.ok(await close.evaluate((el) => el === document.activeElement));
+    assert.equal(await find(color + " time").isVisible(), false);
+    await page.keyboard.press("Enter");
+    assert.equal(await find(color).count(), 0);
+    assert.equal(await find(".row button:focus .clip").innerText(), "Keyboard navigation");
+    assert.equal(await find("h1").innerText(), "Adaptive welcome screen");
+    await click("[data-action=closed]");
+    await rowAction("Color tokens", "reopen");
+    await click("[data-action=closed]");
+  }
   await click("button[data-action=hide]");
   assert.equal(await find("aside").isVisible(), false);
   await nav();
@@ -73,29 +105,59 @@ async function exercise(browser, width, height) {
   await open("Color tokens");
   await find("textarea").fill("keep Fedora draft");
   const history = await find("article").innerText();
-  await click("[data-action=finish]");
-  await nav();
-  assert.equal(await find('.row:has-text("Color tokens")').count(), 0);
-  await click("[data-action=settled]");
-  await open("Color tokens");
-  assert.equal(await find("article").innerText(), history);
-  assert.equal(await find("textarea").inputValue(), "keep Fedora draft");
-  assert.equal(await host(), "Fedora");
-  await click("[data-action=finish]");
   await open("Portfolio typography");
   assert.equal(await host(), "MacBook Pro");
   assert.equal(await find("textarea").inputValue(), "");
   await find("textarea").fill("Mac draft with the same chat ID");
-  await open("Color tokens");
-  assert.equal(await find("textarea").inputValue(), "keep Fedora draft");
-  await click("[data-action=finish]");
   await nav();
-  await find("#search").fill("neutral scale");
-  assert.match(await find(".row").innerText(), /Settled/);
+  await rowAction("Color tokens", "close");
+  assert.equal(await find(color).count(), 0);
+  assert.equal(await host(), "MacBook Pro");
+  assert.equal(await find("textarea").inputValue(), "Mac draft with the same chat ID");
+  assert.match(await find("#shelf").innerText(), /Closed\s*4/);
+  await click("[data-action=closed]");
+  assert.equal(await find(".results strong").innerText(), "Closed chats");
+  assert.equal(
+    await find(color + " [data-action=reopen]").getAttribute("aria-label"),
+    "Reopen Color tokens on Fedora",
+  );
+  if (!phone) await find(color).hover();
+  await save("closed");
+  await rowAction("Color tokens", "reopen");
+  assert.equal(await find(color).count(), 0);
+  assert.equal(await find("h1").innerText(), "Portfolio typography");
+  assert.equal(await find("textarea").inputValue(), "Mac draft with the same chat ID");
+  await click("[data-action=closed]");
   await open("Color tokens");
+  assert.equal(await host(), "Fedora");
+  assert.equal(await find("article").innerText(), history);
+  assert.equal(await find("textarea").inputValue(), "keep Fedora draft");
+  await nav();
+  await rowAction("Color tokens", "close");
+  assert.equal(await find(color).count(), 0);
+  assert.equal(await find("article").innerText(), history);
+  assert.match(await find(".notice").innerText(), /Closed · Reply to reopen/);
+  await find("#search").fill("neutral scale");
+  assert.match(await find(".row").innerText(), /Closed/);
+  await save("closed-search");
+  await rowAction("Color tokens", "reopen");
+  assert.equal(await find("#search").inputValue(), "neutral scale");
+  assert.doesNotMatch(await find(".row").innerText(), /Closed/);
+  assert.equal(await find(".notice").textContent(), "");
+  await rowAction("Color tokens", "close");
+  assert.equal(await find("#search").inputValue(), "neutral scale");
+  await open("Color tokens");
+  assert.match(await find(".notice").innerText(), /Closed/);
+  assert.equal(await find("textarea").inputValue(), "keep Fedora draft");
+  await save("closed-chat");
   await click(".send");
-  assert.equal(await find("[data-action=finish]").getAttribute("aria-label"), "Settle");
+  assert.equal(await host(), "Fedora");
+  assert.equal(await find(".notice").textContent(), "");
   assert.equal(await find(".sent").last().innerText(), "keep Fedora draft");
+  await nav();
+  assert.equal(await find(color + " [data-action=open]").getAttribute("aria-current"), "true");
+  assert.equal(await close.count(), 1);
+  if (phone) await click("button[data-action=hide]");
 
   await fresh();
   assert.equal(await host(), "Fedora");
@@ -108,7 +170,10 @@ async function exercise(browser, width, height) {
   assert.equal(await host(), "Fedora");
   const text = 'Retained draft </textarea><img src=x> & "test"';
   await find("textarea").fill(text);
+  await nav();
+  assert.equal(await find(row("Retained draft") + " button").count(), 1);
   await open("Portfolio typography");
+  assert.equal(await find("textarea").inputValue(), "Mac draft with the same chat ID");
   await open("Retained draft");
   assert.equal(await find("textarea").inputValue(), text);
   await click(".host");
@@ -139,6 +204,19 @@ async function exercise(browser, width, height) {
   await find("textarea").press("Enter");
   assert.equal(await host(), "MacBook Pro");
   assert.equal(await find("h1").innerText(), "Mac only");
+
+  await open("Kitchen radio");
+  await find("textarea").fill("Keep my offline reply");
+  await nav();
+  await rowAction("Kitchen radio", "close");
+  if (phone) await click("button[data-action=hide]");
+  await click(".send");
+  assert.match(await find(".notice").innerText(), /Closed.*offline/);
+  await nav();
+  await click("[data-action=closed]");
+  await open("Kitchen radio");
+  assert.match(await host(), /Raspberry Pi.*Offline/);
+  assert.equal(await find("textarea").inputValue(), "Keep my offline reply");
 
   await fresh();
   await choose("[data-action=projects]", "Studio");
