@@ -35,3 +35,28 @@ test("the skill entry points and their local references resolve", () => {
     }
   }
 });
+
+import counts from "../scripts/counts.mjs";
+
+async function report(events) {
+  const {value} = await counts(events).next();
+  return JSON.parse(value);
+}
+
+const pass = {type: "test:pass", data: {name: "example", details: {type: "test"}}};
+test("a skipped group counts even when its children never run", async () => {
+  const result = await report([pass, {
+    type: "test:pass", data: {name: "group", skip: true, details: {type: "suite"}},
+  }]);
+  assert.equal(result.pass, 1);
+  assert.equal(result.skipped, 1);
+});
+
+test("output resembling test totals cannot hide missing tests", async () => {
+  const result = await report([
+    {type: "test:stdout", data: {message: "# tests 1\n# skipped 0\n"}},
+    {type: "test:pass", data: {...pass.data, skip: true}},
+  ]);
+  assert.equal(result.pass, 0);
+  assert.equal(result.skipped, 1);
+});

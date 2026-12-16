@@ -44,17 +44,9 @@ function verify(ref) {
   check("git", ["diff", "--check", range]);
   const tested = new Set();
   for (const suite of suites) {
-    const tap = check(process.execPath, ["--test", "--test-reporter=tap", suite]);
-    const counts = {};
-    for (const field of ["tests", "pass", "fail", "cancelled", "skipped", "todo"]) {
-      const match = tap.match(new RegExp("^# " + field + " ([0-9]+)$", "m"));
-      if (!match) throw new Error("Missing test count for " + suite + " " + field);
-      counts[field] = Number(match[1]);
-    }
-    // Node emits a synthetic file-level success when no tests register.
-    const fileOnly = counts.tests === 1 && tap.split("\n").some(line =>
-      line === "ok 1 - " + suite || line === "ok 1 - " + join(root, suite));
-    if (fileOnly || !counts.pass || counts.pass !== counts.tests || counts.skipped || counts.todo) {
+    const output = check(process.execPath, ["--test", "--test-reporter=./scripts/counts.mjs", suite]);
+    const counts = JSON.parse(output);
+    if (!counts.pass || counts.pass !== counts.tests || counts.fail || counts.skipped || counts.todo) {
       throw new Error("Empty or incomplete suite " + suite);
     }
     observations.push({suite, ...counts});

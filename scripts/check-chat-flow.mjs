@@ -52,6 +52,6 @@ if (process.argv.includes("--session")) {
   assert.equal(result.chat.machineId, "fedora");
   assert.equal(result.chat.id, ref.id);
   assert.equal(session.draft(ref), "");
-  assert.deepEqual(session.list().settled, []);
+  assert.deepEqual(session.list(), {active: [chats[0], result.chat, chats[2]], settled: []});
   assert.deepEqual(result.chat.history, ["fedora", {role: "user", text: "test reply"}]);
 }
