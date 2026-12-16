@@ -1,0 +1,46 @@
+import { build } from "esbuild";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+
+const css = await readFile("phone/styles.css", "utf8");
+const hash = (text) => "'sha256-" + createHash("sha256").update(text).digest("base64") + "'";
+await mkdir("dist", { recursive: true });
+if (!(await lstat("dist")).isDirectory()) throw new Error("Expected a local dist directory.");
+const stage = await mkdtemp("dist/.phone-");
+try {
+  for (const demo of [false, true]) {
+    const { outputFiles } = await build({
+      entryPoints: ["phone/app.mjs"],
+      bundle: true,
+      write: false,
+      target: "es2022",
+      minify: true,
+      define: { __DEMO__: String(demo) },
+    });
+    const js = outputFiles[0].text;
+    const policy =
+      "default-src 'none'; base-uri 'none'; form-action 'none'; connect-src " +
+      (demo ? "'none'" : "'self'") +
+      "; script-src " +
+      hash(js) +
+      "; style-src " +
+      hash(css);
+    const page = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${policy}">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#19191f">
+<title>Syl · Saved chats${demo ? " · Preview" : ""}</title>
+<style>${css}</style>
+</head>
+<body><main></main><script>${js}</script></body></html>`;
+    const file = demo ? "phone-demo.html" : "phone.html";
+    await writeFile(stage + "/" + file, page);
+    await rename(stage + "/" + file, "dist/" + file);
+  }
+} finally {
+  await rm(stage, { recursive: true, force: true });
+}

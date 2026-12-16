@@ -5,6 +5,8 @@
   "scripts": {
     "build": "node prototype/build.mjs",
     "build:github": "node prototype/build.mjs --github",
+    "build:phone": "node phone/build.mjs",
+    "smoke:phone": "node phone/smoke.mjs",
     "test": "node --test",
     "smoke": "node prototype/smoke.mjs",
     "desktop": "env -u ELECTRON_RUN_AS_NODE electron desktop/main.mjs",

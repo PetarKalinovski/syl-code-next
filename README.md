@@ -40,6 +40,16 @@ Click **Open live on Fedora** to continue in the existing Fedora Syl Code client
 
 Use the dedicated desktop profile’s `syl-connect-host` file for the bare Tailscale hostname of your existing gateway. No scheme, port, URL path or secret belongs in this file. The app requests the machine list only when you open Computers, refresh it or request live access. The gateway lists saved chats on port 8894. Only Fedora’s entry and its existing bridge on port 8897 are used. The new client keeps the live Fedora session in a separate Chromium partition. No local project contents or Mac drafts are sent to this gateway.
 
+## Find saved chats on a phone
+
+Run `pnpm run build:phone` and open [the offline phone preview](dist/phone-demo.html). It uses sample chats and makes no network requests. Choose a machine or **All**, filter by project, or search for words from the chat title, project and machine name together. Back returns to the same spot in the results.
+
+The separate `dist/phone.html` build is for the Syl Connect HTTPS gateway under `/syl-phone/`. It reads the machine list from the same origin and requests saved messages only when you choose a chat. These copies can be older than the original. An offline computer’s saved chats remain readable while the gateway is reachable. This page cannot pair devices, send messages, or transfer conversations.
+
+The build does not install the page or modify the current phone link. Before hosting it, check the existing service worker. The gateway version used for development caches every successful navigation under `/`, so it must exclude this page from that cache entry to keep the original app available offline.
+
+Run `pnpm run smoke:phone` after building. It tests the preview and the gateway build with simulated HTTPS responses in Chromium at phone sizes.
+
 ## Check the prototype
 
 Use `node --test` for unit tests and `pnpm run smoke:desktop` for the Electron check. Run `pnpm run smoke:restart` for reload, quit, recovery and profile isolation. Run `pnpm run smoke:agents` for provider selection, project routing, chat switching, failure and cancellation. Run `pnpm run smoke:fedora` for the machine picker, isolated live window and offline behavior using a simulated gateway. These checks use temporary profiles and local stand-ins for the CLIs and folder dialog. They do not need a subscription. The [browser check](prototype/README.md#check-the-demo) exercises the sample file separately.
