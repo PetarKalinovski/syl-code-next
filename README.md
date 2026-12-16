@@ -4,7 +4,7 @@ A fresh start for Syl Code. Chat across your machines with explicit control of w
 
 ## Try local folders
 
-Use Node.js 22.12 or newer and pnpm 12. From the repository root run the following commands.
+Use Node.js 22.12 or newer and pnpm 12. Folder creation and its tests also use the standard library in `/usr/bin/python3` (available with the command line developer tools on macOS). From the repository root run the following commands.
 
 ```sh
 pnpm install --frozen-lockfile

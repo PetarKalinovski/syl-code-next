@@ -3,7 +3,8 @@ export const escape = (value) =>
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll('"', "&quot;")
+    .replaceAll("\r", "&#13;");
 const paths = {
   home: '<path d="m3 10 9-7 9 7v10h-6v-7H9v7H3z"/>',
   repository: '<path d="M5 18V6q0-3 3-3h11v14H8a2 2 0 0 0 0 4h11v-4M9 3v14"/>',

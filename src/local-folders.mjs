@@ -1,7 +1,13 @@
 import { isUtf8 } from "node:buffer";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { folderName } from "./projects.mjs";
+
+const run = promisify(execFile);
+const mkdirAt = fileURLToPath(new URL("./mkdir_at.py", import.meta.url));
 
 function absolute(path) {
   if (
@@ -18,6 +24,9 @@ function absolute(path) {
 
 function accessError(error) {
   switch (error.code) {
+    case "ESTALE":
+    case "ELOOP":
+      throw new Error("The parent folder changed or is a symbolic link. Choose it again.");
     case "EEXIST":
       throw new Error("A file or folder already exists with that name. Choose another name.");
     case "ENOENT":
@@ -85,6 +94,30 @@ export async function createLocalFolders(selectedAbsolutePath) {
       .sort();
   }
 
+  // Node's mkdir accepts only a path. Reopen each component with O_NOFOLLOW and
+  // issue mkdirat on the parent descriptor so a late symlink swap cannot redirect a write.
+  async function makeDirectory(target) {
+    const args = [
+      "-I",
+      "-S",
+      "-B",
+      "-X",
+      "utf8",
+      mkdirAt,
+      root,
+      String(original.dev),
+      String(original.ino),
+      ...childPath(target).split("/"),
+    ];
+    const { stdout } = await run("/usr/bin/python3", args).catch(() => {
+      throw new Error("Cannot run the folder helper. Check that /usr/bin/python3 is installed.");
+    });
+    const code = stdout.trim();
+    if (code === "ENOTDIR")
+      throw new Error("The parent folder changed or is a symbolic link. Choose it again.");
+    if (code !== "OK") accessError({ code });
+  }
+
   async function create(existingParent, names) {
     const parent = absolute(existingParent);
     if (!Array.isArray(names) || !names.length) throw new Error("Enter a folder name.");
@@ -108,7 +141,7 @@ export async function createLocalFolders(selectedAbsolutePath) {
     try {
       for (const name of chain) {
         const target = join(current, name);
-        await fs.mkdir(target).catch(accessError);
+        await makeDirectory(target);
         created = true;
         current = await open(target);
       }

@@ -171,6 +171,31 @@ try {
   await click('[data-value="No project"]');
   await done();
   assert.equal(await page.locator(".project-link").innerText(), "No project");
+  const cr = join(outside, "Line\rBreak");
+  const lf = join(outside, "Line\nBreak");
+  await mkdir(cr);
+  await mkdir(lf);
+  await click(".project-link");
+  await click("[data-view=open]");
+  await ready();
+  const findExactPath = async (attribute, path) => {
+    const rows = picker.locator("[" + attribute + "]");
+    const values = await rows.evaluateAll(
+      (items, key) => items.map((row) => row.getAttribute(key)),
+      attribute,
+    );
+    assert.ok(values.includes(path), "The picker must preserve the exact on-disk name");
+    return rows.nth(values.indexOf(path));
+  };
+  await (await findExactPath("data-path", cr)).click();
+  await ready();
+  await click("#project-picker .confirm");
+  await done();
+  assert.equal(await page.locator(".project-link").getAttribute("title"), cr);
+  await click(".project-link");
+  await (await findExactPath("data-project", cr)).click();
+  await done();
+  assert.equal(await page.locator(".project-link").getAttribute("title"), cr);
   assert.deepEqual(errors, []);
   console.log(
     "Desktop confirmed Studio/Web/Client on disk, attached only Client, preserved a colliding file and refused a replaced parent. No renderer errors.",

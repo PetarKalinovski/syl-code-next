@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -22,7 +24,10 @@ async function rejectsPath(folders, path, reason) {
 }
 
 test("a chosen root can have linked system ancestors but cannot itself be a link or file", async (t) => {
-  const { base, folders: { root } } = await fixture(t);
+  const {
+    base,
+    folders: { root },
+  } = await fixture(t);
   const alias = join(base, "alias");
   const file = join(base, "file");
   await fs.symlink(base, alias);
@@ -62,8 +67,17 @@ test("rejects relative, malformed, traversing and similarly prefixed paths befor
   const { folders, base, sibling } = await fixture(t);
   const { root } = folders;
   for (const path of [
-    null, [], "", "work", root + "\0", root + "/\ud800", base, sibling,
-    root + "/../work-other", root + "/../work", root + "/missing/..",
+    null,
+    [],
+    "",
+    "work",
+    root + "\0",
+    root + "/\ud800",
+    base,
+    sibling,
+    root + "/../work-other",
+    root + "/../work",
+    root + "/missing/..",
   ]) {
     await rejectsPath(folders, path, /selected location/);
   }
@@ -117,8 +131,22 @@ test("validates the entire chain before creating any folders", async (t) => {
     await assert.rejects(folders.create(root, names), /folder name/);
   }
   for (const name of [
-    1, null, "", " ", ".", " .. ", " No Project ", "a/b", "a\\b", "a:b",
-    "x\n", "x\0", "x\u0085", "x\u2028", "x\ud800", "x".repeat(81),
+    1,
+    null,
+    "",
+    " ",
+    ".",
+    " .. ",
+    " No Project ",
+    "a/b",
+    "a\\b",
+    "a:b",
+    "x\n",
+    "x\0",
+    "x\u0085",
+    "x\u2028",
+    "x\ud800",
+    "x".repeat(81),
   ]) {
     await assert.rejects(folders.create(root, ["Valid", name]), /folder name/);
   }
@@ -139,7 +167,9 @@ test("never reuses a directory, file or link and does not merge competing create
   assert.deepEqual(await fs.readdir(sibling), []);
   assert.equal(await fs.readFile(join(root, "File"), "utf8"), "keep");
 
-  const results = await Promise.allSettled(["A", "B"].map((name) => folders.create(root, ["Race", name])));
+  const results = await Promise.allSettled(
+    ["A", "B"].map((name) => folders.create(root, ["Race", name])),
+  );
   const won = results.filter((result) => result.status === "fulfilled");
   assert.equal(won.length, 1);
   assert.match(results.find((result) => result.status === "rejected").reason.message, /already exists/);
@@ -149,13 +179,17 @@ test("never reuses a directory, file or link and does not merge competing create
 test("reports partial creation and leaves another writer’s files in place", async (t) => {
   const { folders } = await fixture(t);
   const { root } = folders;
-  const mkdir = fs.mkdir;
+  const realpath = fs.realpath;
   const conflict = join(root, "First", "Second");
-  t.mock.method(fs, "mkdir", async (path) => {
-    if (path === conflict) await fs.writeFile(path, "keep");
-    return mkdir(path);
+  t.mock.method(fs, "realpath", async (path) => {
+    const result = await realpath(path);
+    if (path === join(root, "First")) await fs.writeFile(conflict, "keep");
+    return result;
   });
-  await assert.rejects(folders.create(root, ["First", "Second", "Last"]), /already exists.*left in place/);
+  await assert.rejects(
+    folders.create(root, ["First", "Second", "Last"]),
+    /already exists.*left in place/,
+  );
   assert.equal(await fs.readFile(conflict, "utf8"), "keep");
 });
 
@@ -175,15 +209,30 @@ test("permission errors do not expose raw paths or operating system errors", asy
 test("revalidates each created directory before adding the next child", async (t) => {
   const { folders, sibling } = await fixture(t);
   const { root } = folders;
-  const mkdir = fs.mkdir;
-  t.mock.method(fs, "mkdir", async (path) => {
-    await mkdir(path);
+  const realpath = fs.realpath;
+  t.mock.method(fs, "realpath", async (path) => {
+    const result = await realpath(path);
     if (path === join(root, "First")) {
       await fs.rename(path, join(root, "Moved"));
       await fs.symlink(sibling, path);
     }
+    return result;
   });
   await assert.rejects(folders.create(root, ["First", "Last"]), /symbolic link.*left in place/);
   assert.deepEqual(await fs.readdir(sibling), []);
   assert.deepEqual(await fs.readdir(join(root, "Moved")), []);
+});
+
+test("a link swapped in after opening the parent cannot redirect mkdir", async (t) => {
+  const {
+    folders: { root },
+    sibling,
+  } = await fixture(t);
+  const parent = join(root, "Parent");
+  const moved = join(root, "Moved");
+  await fs.mkdir(parent);
+  const script = fileURLToPath(new URL("./swap-parent.py", import.meta.url));
+  execFileSync("/usr/bin/python3", ["-I", "-S", "-B", script, root, sibling]);
+  assert.deepEqual(await fs.readdir(sibling), []);
+  assert.deepEqual(await fs.readdir(moved), ["New"]);
 });
