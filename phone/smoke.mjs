@@ -205,6 +205,47 @@ try {
   assert.equal(await page.evaluate(() => JSON.stringify(history.state)), '{"reading":true}');
   await page.locator("#back").tap();
   await page.locator("#inbox").waitFor();
+  // Forward after a filter change has no valid chat to reopen.
+  const prior = reads.length;
+  await fedoraTab.tap();
+  await search.fill("Camera 2");
+  await page.goForward();
+  await page.locator("#inbox").waitFor();
+  await page.locator(".chat").first().tap();
+  await page.locator("article .assistant").waitFor();
+  await page.goBack();
+  assert.ok(await page.locator("#inbox").isVisible(), "one Back must restore the filtered list");
+  assert.equal(await search.inputValue(), "Camera 2");
+  assert.deepEqual(reads.slice(prior), [["fedora-1", "other-2"]]);
+
+  // Tap a visible sliver directly. Locator.tap() would scroll it into view first.
+  await search.fill("camera");
+  const clipped = page.locator(".chat").nth(23);
+  const point = await clipped.evaluate((el) => {
+    const list = el.parentElement;
+    const top = list.getBoundingClientRect().top;
+    list.scrollTop += el.getBoundingClientRect().bottom - top - 27;
+    const row = el.getBoundingClientRect();
+    if (row.top >= top || row.bottom <= top) throw Error("Expected a partially visible row");
+    return { x: row.left + row.width / 2, y: row.bottom - 12 };
+  });
+  const before = await scroll();
+  await page.touchscreen.tap(point.x, point.y);
+  await page.locator("article .assistant").waitFor();
+  assert.deepEqual(reads.at(-1), ["fedora-1", "other-23"]);
+  await page.locator("#back").tap();
+  await page.locator("#inbox").waitFor();
+  assert.equal(await scroll(), before, "partly visible row moved on Back");
+  assert.ok(await clipped.evaluate((el) => el === document.activeElement));
+
+  await page.goForward();
+  await page.locator("article .assistant").waitFor();
+  const beforeReload = reads.length;
+  await page.reload();
+  await fedoraTab.waitFor();
+  assert.equal(await page.evaluate(() => history.state?.reading), undefined);
+  assert.equal(reads.length, beforeReload);
+  await page.locator('[data-machine="mac"]').tap();
   machines = [fedora, { ...mac, chats: [same, same] }];
   await page.locator("#refresh").tap();
   await page.locator(".notice").waitFor();
@@ -221,15 +262,31 @@ try {
   assert.match(await page.locator("#results").innerText(), /machine is unavailable/);
   await page.locator('[data-machine="mac"]').tap();
   assert.equal(await page.locator(".chat").count(), 1);
-  machines = [mac, { ...fedora, label: "MacBook", chats: [same] }];
+  await page.setViewportSize({ width: 320, height: 640 });
+  const longName = "MacBook Pro in the upstairs studio on the shared network";
+  machines = [
+    { ...mac, label: longName },
+    { ...fedora, label: longName, chats: [same] },
+  ];
   await page.locator("#refresh").tap();
   await fedoraTab.waitFor();
-  assert.equal(await fedoraTab.innerText(), "MacBook (fedora-1)");
-  assert.equal(await page.locator('[data-machine="mac"]').innerText(), "MacBook (mac)");
+  assert.ok((await fedoraTab.innerText()).startsWith("fedora-1"));
+  assert.ok((await page.locator('[data-machine="mac"]').innerText()).startsWith("mac"));
+  await page.getByRole("button", { name: "All", exact: true }).tap();
+  const labels = page.locator(".chat small bdi:first-child");
+  assert.equal(await labels.count(), 2);
+  assert.ok((await labels.first().innerText()).startsWith("mac"));
+  assert.ok((await labels.last().innerText()).startsWith("fedora-1"));
+  await noOverflow(page);
+  await snap(page, "names-320");
+  await page.locator(".chat").last().tap();
+  await page.locator("article .assistant").waitFor();
+  assert.ok((await page.locator("#identity strong").innerText()).startsWith("fedora-1"));
+  await snap(page, "identity-320");
   await noOverflow(page);
   assert.deepEqual(errors, []);
   console.log(
-    "The gateway build requested only saved reads. Verified 111 filtered chats, equal IDs on distinct machines, inert markup, denial and retry, late navigation, scroll, focus, duplicate and missing machine recovery.",
+    "The gateway build requested only saved reads. Verified 111 filtered chats, equal IDs on distinct machines, inert markup, denial and retry, cancellation, Back after Forward and reload, partial-row offset, focus, long duplicate names and missing machine recovery.",
   );
 } finally {
   await browser.close();

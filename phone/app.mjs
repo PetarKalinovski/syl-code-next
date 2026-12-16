@@ -155,7 +155,7 @@ async function refresh() {
       names.add(key);
     }
     for (const m of catalog.machines) {
-      if (repeated.has(m.label.toLowerCase())) m.label += " (" + m.id + ")";
+      if (repeated.has(m.label.toLowerCase())) m.label = m.id + " · " + m.label;
     }
     for (const m of [null, ...catalog.machines]) {
       const button = document.createElement("button");
@@ -211,7 +211,9 @@ async function read() {
   }
 }
 
-function back() {
+function showInbox() {
+  // A reload or filter change can leave a Forward entry without a chat.
+  if (history.state?.reading) history.replaceState(null, "");
   if (reader.hidden) return;
   request?.abort();
   request = null;
@@ -220,13 +222,17 @@ function back() {
   inbox.hidden = false;
   list.scrollTop = currentRead.top;
   currentRead.row.focus({ preventScroll: true });
-  currentRead.row.scrollIntoView({ block: "nearest" });
+  const row = currentRead.row.getBoundingClientRect();
+  const viewport = list.getBoundingClientRect();
+  if (row.bottom <= viewport.top || row.top >= viewport.bottom)
+    currentRead.row.scrollIntoView({ block: "nearest" });
 }
 
 history.scrollRestoration = "manual";
+showInbox();
 window.addEventListener("popstate", (e) => {
   if (e.state?.reading && currentRead) read();
-  else back();
+  else showInbox();
 });
 find("#back").onclick = () => history.back();
 find("#refresh").onclick = refresh;
