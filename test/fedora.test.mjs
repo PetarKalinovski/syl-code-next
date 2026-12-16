@@ -57,6 +57,8 @@ test("the saved list and messages stay on Fedora even while offline", async () =
   ];
   const messages = [
     { role: "user", text: "Hello", at: 123 },
+    { role: "user", createdBy: "agent", text: "Automated task" },
+    { role: "assistant", text: "Hidden notice", notification: true },
     { role: "system", text: "Internal" },
     { role: "assistant", text: 1 },
     null,
@@ -74,6 +76,7 @@ test("the saved list and messages stay on Fedora even while offline", async () =
   });
   assert.deepEqual(await client.read(chat.id), [
     { role: "user", text: "Hello" },
+    { role: "user", text: "Automated task", author: "Agent" },
     { role: "assistant", text: "Hi" },
   ]);
   assert.deepEqual(gateway.calls, [

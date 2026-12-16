@@ -28,6 +28,17 @@ export function savedCatalog(chats) {
 
 export function savedMessages(messages) {
   return messages
-    .filter((m) => ["user", "assistant"].includes(m?.role) && typeof m.text === "string")
-    .map(({ role, text }) => ({ role, text }));
+    .filter(
+      (m) =>
+        ["user", "assistant"].includes(m?.role) &&
+        typeof m.text === "string" &&
+        !m.notification &&
+        !m.idleCompaction &&
+        !m.workflowScript,
+    )
+    .map(({ role, text, author, createdBy }) =>
+      role === "user" && (createdBy === "agent" || author === "Agent")
+        ? { role, text, author: "Agent" }
+        : { role, text },
+    );
 }

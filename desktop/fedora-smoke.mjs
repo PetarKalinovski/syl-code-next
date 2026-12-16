@@ -233,6 +233,7 @@ try {
           window.sylAgents ||
           window.sylFolders ||
           window.sylWorkspace ||
+          window.sylChatFiles ||
           window.sylFedora ||
           window.require
         ),

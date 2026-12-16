@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 import { attachFedora } from "./fedora.mjs";
+import { attachChatFiles } from "./chat-files.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { projectAccess } from "./projects.mjs";
 
@@ -83,6 +84,7 @@ else
     });
 
     attachFedora(win, trusted, app.getPath("userData"));
+    attachChatFiles({ win, trusted, dialog, ipcMain });
     attachAgents({ contents, trusted, ipcMain, verify: (root, path) => access.verify(root, path) });
     ipcMain.handle("syl:folders", async (event, action, root, path, names) => {
       if (!trusted(event) || !access) return { error: "Folder access is unavailable here." };
