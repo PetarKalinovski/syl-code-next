@@ -1,0 +1,157 @@
+import { isUtf8 } from "node:buffer";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import { isAbsolute, join, resolve, sep } from "node:path";
+
+function fields(value, allowed) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.keys(value).every((key) => allowed.includes(key));
+}
+
+function directory(path) {
+  if (typeof path !== "string" || !path.isWellFormed() || path.includes("\0")) return false;
+  return isAbsolute(path) && resolve(path) === path;
+}
+
+function decimal(value) {
+  return typeof value === "string" && /^\d+$/.test(value);
+}
+
+function validMessage(message) {
+  return (
+    fields(message, ["role", "text"]) &&
+    typeof message.text === "string" &&
+    (message.role === "user" || message.role === "assistant")
+  );
+}
+
+function validChat(chat, projects) {
+  if (
+    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent"]) ||
+    chat.machineId !== "local" ||
+    typeof chat.id !== "string" ||
+    typeof chat.title !== "string" ||
+    (chat.project !== null && !projects.has(chat.project)) ||
+    (chat.model !== undefined && typeof chat.model !== "string") ||
+    (chat.mode !== undefined && typeof chat.mode !== "string") ||
+    !Array.isArray(chat.history)
+  ) return false;
+
+  if (chat.unsent === true) return /^draft-[1-9]\d*$/.test(chat.id) && chat.history.length === 0;
+  return (
+    chat.unsent === undefined &&
+    /^chat-[1-9]\d*$/.test(chat.id) &&
+    chat.history.length > 0 &&
+    chat.history.every(validMessage)
+  );
+}
+
+function validWorkspace(value) {
+  if (
+    !fields(value, ["version", "projects", "rows", "selected", "grants"]) ||
+    value.version !== 1 ||
+    !Array.isArray(value.projects) ||
+    !Array.isArray(value.grants) ||
+    !Array.isArray(value.rows)
+  ) return false;
+
+  const projects = new Map();
+  for (const project of value.projects) {
+    if (!fields(project, ["path", "root"])) return false;
+    const { path, root } = project;
+    if (!directory(root) || !directory(path) || projects.has(path)) return false;
+    if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) return false;
+    projects.set(path, root);
+  }
+
+  const granted = new Set();
+  for (const grant of value.grants) {
+    if (
+      !fields(grant, ["path", "root", "device", "inode"]) ||
+      !projects.has(grant.path) ||
+      projects.get(grant.path) !== grant.root ||
+      granted.has(grant.path) ||
+      !decimal(grant.device) ||
+      !decimal(grant.inode)
+    ) return false;
+    granted.add(grant.path);
+  }
+
+  const ids = new Set();
+  for (const row of value.rows) {
+    if (
+      !fields(row, ["chat", "settled", "draft"]) ||
+      typeof row.settled !== "boolean" ||
+      typeof row.draft !== "string" ||
+      !validChat(row.chat, projects) ||
+      ids.has(row.chat.id)
+    ) return false;
+    ids.add(row.chat.id);
+  }
+  return ids.has(value.selected);
+}
+
+export function createWorkspaceStore(profileDirectory) {
+  const file = join(profileDirectory, "workspace.json");
+
+  function load() {
+    let bytes;
+    try {
+      const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+      const fd = fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+      try {
+        if (!fs.fstatSync(fd).isFile()) throw new Error();
+        bytes = fs.readFileSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (error) {
+      if (error.code === "ENOENT") return null;
+      if (error.code === "ELOOP") {
+        throw new Error("Replace the workspace.json symbolic link with a regular file.");
+      }
+      throw new Error("Cannot read workspace.json. Check the file and its permissions.");
+    }
+
+    try {
+      const value = isUtf8(bytes) && JSON.parse(bytes.toString());
+      if (validWorkspace(value)) return value;
+    } catch {
+      // Parse errors can include private chat text.
+    }
+    throw new Error(
+      "Invalid or unsupported workspace.json. Back it up and restore a valid file before restarting.",
+    );
+  }
+
+  function save(snapshot) {
+    // A direct save or damage since the last load must not replace an unreadable workspace.
+    load();
+    let json;
+    try {
+      json = JSON.stringify(snapshot);
+      if (!validWorkspace(JSON.parse(json))) throw new Error();
+    } catch {
+      throw new Error("Cannot save an invalid workspace. Check the chat and project data.");
+    }
+
+    const temporary = join(profileDirectory, ".workspace-" + randomUUID() + ".tmp");
+    try {
+      fs.writeFileSync(temporary, json, { flag: "wx", mode: 0o600, flush: true });
+      fs.renameSync(temporary, file);
+    } catch (error) {
+      if (error.code !== "EEXIST") {
+        try {
+          fs.rmSync(temporary, { force: true });
+        } catch {
+          // Preserve the original save failure if cleanup is also denied.
+        }
+      }
+      throw new Error(
+        "Cannot save workspace.json. Check free space and folder permissions, then try again.",
+      );
+    }
+  }
+
+  return { load, save };
+}
