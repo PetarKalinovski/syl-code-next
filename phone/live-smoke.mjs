@@ -450,6 +450,22 @@ async function exercise() {
   console.log(
     "A live download included exactly the reviewed 20 messages. A late reply, draft and machine metadata stayed out of the file.",
   );
+  await page.locator("#download").tap();
+  const dialog = page.locator("dialog.handoff");
+  await dialog.waitFor();
+  await page.goBack();
+  await dialog.waitFor({ state: "detached" });
+  assert.ok(await send.isVisible(), "Back unexpectedly disconnected the live reader");
+  assert.equal(await field.inputValue(), "Do not include this draft.");
+  assert.equal(await offset(), 238);
+  publishMessage({ ...opening[1], id: "still-live", text: "Connection survived." });
+  await page.locator("article").getByText("Connection survived.").waitFor();
+  await page.goBack();
+  await page.locator("#inbox").waitFor();
+  assert.equal(deliveries.length, sent);
+  console.log(
+    "Browser Back closed the preview, kept live updates, draft and position, then returned to the inbox.",
+  );
   await page.close();
   console.log(
     "Kept separate saved and live reading positions. Recovered early and late message echoes and used a fresh ID only after a proven rejection.",

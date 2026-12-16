@@ -81,7 +81,7 @@ function render(article, { title, messages, partial }, { reset, saved = false })
   if (follow) article.scrollTop = article.scrollHeight;
 }
 
-export function phoneReader(reader, source) {
+export function phoneReader(reader, source, trackDialog) {
   const pairing = __DEMO__ ? null : phonePairing(location.origin);
   const drafts = new Map();
   const positions = new Map();
@@ -125,7 +125,7 @@ export function phoneReader(reader, source) {
     download.onclick = () => {
       if (!displayed || closed) return;
       const canShare = supportsSharing();
-      reviewCopy({
+      const closedDialog = reviewCopy({
         title: displayed.title,
         history: displayed.messages,
         from: machine.label,
@@ -135,6 +135,7 @@ export function phoneReader(reader, source) {
         share: canShare ? shareCopy : undefined,
         commit: downloadCopy,
       });
+      trackDialog("download", closedDialog);
     };
     function remember() {
       if (!showing) return;

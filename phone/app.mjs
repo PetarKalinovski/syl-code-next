@@ -36,7 +36,7 @@ find("main").innerHTML = `
     <div id="identity"></div>
     <small id="mode"></small>
     <button id="disconnect" aria-label="Disconnect from live chat" hidden><i></i>Live ${icon("close", 15)}</button>
-    <button id="download" aria-label="Save chat file" aria-haspopup="dialog" hidden>${icon("save",20)}</button>
+    <button id="download" aria-label="Save chat file" aria-haspopup="dialog" hidden>${icon("save", 20)}</button>
   </div></header>
   <article tabindex="0" aria-label="Messages"></article>
   <footer>
@@ -71,7 +71,20 @@ const list = find("#results");
 const search = find("input");
 const project = find("select");
 const nav = find("nav");
-const conversation = phoneReader(reader, source);
+const conversation = phoneReader(reader, source, trackDialog);
+let dialogSerial = 0;
+
+// Browser Back should leave the underlying stream and draft alone.
+function trackDialog(action, closed) {
+  const serial = ++dialogSerial;
+  const state = { reading: true, action, serial };
+  if (history.state?.action) history.replaceState(state, "");
+  else history.pushState(state, "");
+  closed.then(() => {
+    if (history.state?.serial === serial) history.back();
+  });
+}
+
 let catalog = { machines: [], ambiguous: false };
 let machineId = null;
 let currentRead;
@@ -241,8 +254,15 @@ function showInbox() {
 history.scrollRestoration = "manual";
 showInbox();
 window.addEventListener("popstate", (e) => {
-  if (e.state?.reading && currentRead) read();
-  else showInbox();
+  if (!e.state?.reading || !currentRead) return showInbox();
+  if (reader.hidden) read();
+  const dialog = find("dialog[open]");
+  if (!e.state.action) dialog?.close();
+  else if (!dialog && e.state.action === "download") {
+    const download = find("#download");
+    if (download.hidden) history.back();
+    else download.click();
+  }
 });
 find("#back").onclick = () => history.back();
 find("#refresh").onclick = refresh;
