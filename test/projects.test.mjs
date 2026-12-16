@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { planProject, suggestCloneName } from "../src/projects.mjs";
+
+const sample = {
+  machines: [
+    { id: "laptop", kind: "computer", online: true },
+    { id: "desktop", kind: "computer", online: true },
+    { id: "studio", kind: "pi", online: true },
+  ],
+  selection: { machineId: "laptop", source: "local" },
+  projects: [{ machineId: "laptop", name: "Notes" }],
+  folders: [{ machineId: "laptop", name: "Website" }],
+};
+const desktop = { machineId: "desktop", source: "user" };
+
+function failure(input, reason) {
+  const result = planProject({ ...sample, ...input });
+  assert.equal(result.ok, false);
+  assert.match(result.error, reason);
+  assert.equal("project" in result, false);
+}
+
+test("open uses an available folder on the selected machine and preserves its spelling", () => {
+  const input = structuredClone(sample);
+  assert.deepEqual(planProject({ ...input, action: "open", name: " website " }), {
+    ok: true, project: { machineId: "laptop", name: "Website" },
+  });
+  assert.deepEqual(input, sample);
+  failure({ action: "open", name: "Website", selection: desktop }, /available folder/i);
+  failure({ action: "open", name: "Missing" }, /available folder/i);
+});
+
+test("project and folder conflicts are case insensitive and local to one machine", () => {
+  for (const action of ["open", "create", "clone"]) {
+    const input = { action, repository: "team/example" };
+    failure({ ...input, name: "NOTES" }, /project.*already/i);
+    if (action === "open") continue;
+    failure({ ...input, name: "website" }, /folder.*already/i);
+    for (const name of ["Notes", "Website"]) {
+      assert.deepEqual(planProject({ ...sample, ...input, name, selection: desktop }), {
+        ok: true, project: { machineId: "desktop", name },
+      });
+    }
+  }
+});
+
+test("creating or renaming a clone requires one valid folder name", () => {
+  assert.deepEqual(planProject({ ...sample, action: "create", name: "  Field Notes  " }), {
+    ok: true, project: { machineId: "laptop", name: "Field Notes" },
+  });
+  for (const name of ["", "  ", ".", "..", "a/b", "a\\b", "C:logs", "a\n", "\0", "No Project", "x".repeat(81)]) {
+    failure({ action: "create", name }, /folder name/i);
+    failure({ action: "clone", name, repository: "team/example" }, /folder name/i);
+  }
+  failure({ action: "unknown", name: "Example" }, /choose/i);
+});
+
+test("clone derives a default name and returns only the project on the chosen machine", () => {
+  for (const repository of [
+    " team/my.app ",
+    "https://example.org/team/my.app.git/",
+    "git@example.org:group/team/my.app.git",
+  ]) {
+    assert.equal(suggestCloneName(repository), "my.app");
+    for (const name of [undefined, "Custom"]) {
+      assert.deepEqual(planProject({ ...sample, action: "clone", repository, name }), {
+        ok: true, project: { machineId: "laptop", name: name ?? "my.app" },
+      });
+    }
+  }
+  failure({ action: "clone", repository: "team/NOTES.git" }, /project.*already/i);
+});
+
+test("editing the destination cannot bypass clone source validation", () => {
+  for (const repository of [
+    undefined, "", "team", "team/.git", "team/repo/extra", "../repo", "file:///tmp/repo",
+    "https://user:password@example.org/team/repo", "https://example.org/team/repo?token=abc",
+    "https://example.org/../repo", "git@host:/repo.git", "git@host:team/repo\n",
+  ]) {
+    assert.equal(suggestCloneName(repository), "");
+    failure({ action: "clone", repository, name: "Custom" }, /repository/i);
+  }
+});
+
+test("the Pi requires explicit selection and unavailable targets never fall back", () => {
+  const input = { action: "create", name: "Garden" };
+  const selection = { machineId: "studio", source: "user" };
+  failure({ ...input, selection: { ...selection, source: "local" } }, /Pi explicitly/i);
+  assert.deepEqual(planProject({ ...sample, ...input, selection }), {
+    ok: true, project: { machineId: "studio", name: "Garden" },
+  });
+  const machines = sample.machines.map((item) => ({ ...item, online: item.id !== "studio" }));
+  failure({ ...input, machines, selection }, /offline/i);
+  failure({ ...input, selection: undefined }, /choose a machine/i);
+});

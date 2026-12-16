@@ -4,6 +4,14 @@ export const machines = [
   { id: "pi", kind: "pi", name: "Raspberry Pi", icon: "pi", online: false },
 ];
 
+export const folders = [
+  { name: "Atlas", machineId: "fedora" },
+  { name: "Garden", machineId: "fedora" },
+  { name: "Sketchbook", machineId: "mac" },
+  { name: "Weekends", machineId: "mac" },
+  { name: "Kitchen", machineId: "pi" },
+];
+
 export const projects = [
   { name: "Daybreak", machineId: "fedora" },
   { name: "Fieldnotes", machineId: "mac" },

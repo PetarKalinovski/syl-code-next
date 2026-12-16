@@ -1,4 +1,17 @@
+export const escape = (value) =>
+  String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 const paths = {
+  folderOpen:
+    '<path d="M3 17V6a2 2 0 0 1 2-2h5l2 2.5h7A2 2 0 0 1 21 9M3 18l3-7h16l-3 8H5a2 2 0 0 1-2-1Z"/>',
+  folderPlus:
+    '<path d="M3 7a2 2 0 0 1 2-2h5l2.5 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM12 10.5v5m-2.5-2.5h5"/>',
+  branch:
+    '<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8.5v7M18 9q0 7-10 7"/>',
+  back: '<path d="m14 5-7 7 7 7"/>',
   panel: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
   write:
     '<path d="M12 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-6M16 5l3 3M9 15l.8-3.8L18 3a2.12 2.12 0 0 1 3 3l-8.2 8.2z"/>',

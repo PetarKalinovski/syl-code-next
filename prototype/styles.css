@@ -19,7 +19,7 @@ body { overflow: hidden }
 svg { flex: none }
 input, textarea, button { border: 0; font: inherit; color: inherit; padding: 0; background: transparent }
 button, .find, .group, .brand, .tools, .times, .controls, .choose, .heading,
-.title, .title span, header, .identity, .byline, #terminal div { display: flex; align-items: center }
+header, .identity, .byline, #terminal div { display: flex; align-items: center }
 button {
   gap: 8px; font-weight: 480; border-radius: 8px; cursor: pointer;
   transition: background .12s, color .12s; text-align: left; min-width: 0;
@@ -51,6 +51,12 @@ kbd { font-size: 11px; white-space: nowrap }
 ::placeholder { color: var(--dim); opacity: 1 }
 nav { overflow: auto; flex: 1; margin: 0 -7px; padding: 0 7px 10px }
 nav section { margin-bottom: 16px }
+.projects-line { display: flex; align-items: center; justify-content: space-between; padding-left: 10px; margin-bottom: 4px; color: var(--dim); font-size: 12px; font-weight: 510 }
+.projects-line button { min-height: 33px; padding: 0 9px; color: var(--lilac); gap: 4px }
+.project-label { min-width: 0 }
+.project-label .clip, .project-label small { display: block }
+.project-label small { font-size: 11px }
+.group:has(.project-label small) { height: 46px }
 .group { color: #dedde7; height: 33px; gap: 4px }
 .group button:first-child { flex: 1; font-weight: 560; height: 100%; padding: 0 9px }
 .group button:first-child svg:last-child { color: var(--faint) }
@@ -91,12 +97,10 @@ nav section { margin-bottom: 16px }
 
 main { flex: 1; min-width: 0; display: flex; flex-direction: column; --pad: clamp(24px,4vw,74px) }
 header { padding: 0 24px 0 30px; height: 64px; gap: 8px; flex: none; border-bottom: 1px solid var(--line) }
-.identity { flex: 1; min-width: 0; gap: 12px; justify-content: space-between }
-.title { min-width: 0; gap: 10px }
-.title span { flex: none; color: var(--dim); gap: 10px }
+.identity { flex: 1; min-width: 0; gap: 10px }
+.project-link { max-width: 34%; color: var(--dim); min-height: 32px; gap: 9px }
 h1 { font-size: 15px; font-weight: 560; letter-spacing: -.015em }
-.location { display: flex; align-items: center; flex: none }
-.location small { display: none }
+.location { display: flex; align-items: center; flex: none; margin-left: auto }
 .dot { width: 7px; height: 7px; display: inline-block; border-radius: 50%; background: #88d5ad; flex: none }
 .dot.off { background: #ffad82 }
 .host:has(.off) { color: #f1ceab }
@@ -134,11 +138,11 @@ figcaption { color: #fff8ed; font: 500 clamp(28px,5.9cqi,68px)/1.03 var(--serif)
 @container (width < 333px) {
   .times button svg { display: none }
 }
-.empty { margin: auto; padding: 18px 0; text-align: center }
+.empty { max-width: 100%; margin: auto; padding: 18px 0; text-align: center }
 .empty small { display: block; margin-top: 17px }
 .empty i { font-size: clamp(29px,4vw,48px); color: #f2edf9 }
 .choose { flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px }
-.choose button { padding: 9px 12px; background: #ffffff07; border: 1px solid var(--line); color: #cfced9; border-radius: 10px; font-size: 13px }
+.choose button { max-width: 100%; padding: 9px 12px; background: #ffffff07; border: 1px solid var(--line); color: #cfced9; border-radius: 10px; font-size: 13px }
 .choose button:hover { background: #ffffff12 }
 
 #bottom { padding: 0 var(--pad) max(32px,env(safe-area-inset-bottom)) }
@@ -175,7 +179,7 @@ dialog::backdrop { background: #09090f91 }
 
 @media (max-width: 1000px) {
   aside { width: 232px; padding: 0 10px }
-  .title span { display: none }
+  .project-link { max-width: 26%; font-size: 13px; gap: 4px }
   header { gap: 4px; padding: 0 16px }
   main { --pad: 22px }
   article { font-size: 15px; padding: 26px 0 }
@@ -209,13 +213,14 @@ dialog::backdrop { background: #09090f91 }
   .row small { display: block }
   header { height: 64px; padding: 0 6px; gap: 0 }
   header [data-action="show"], header [data-action="new"] { display: flex }
-  .identity { flex-direction: column; align-items: start; gap: 0; margin: 0 3px 0 6px }
-  .location { max-width: 100%; gap: 6px }
-  .location small { display: block }
-  .location small::before { content: "·"; padding-right: 6px }
-  .host { font-size: 12px; padding: 0; height: 23px; gap: 6px }
-  .title { max-width: 100% }
-  .title h1 { font-size: 14px }
+  .identity { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 6px; margin: 0 3px 0 6px }
+  .location { grid-area: 2 / 1; margin: 0 }
+  .project-link { grid-area: 2 / 2; max-width: 100%; min-height: 26px; font-size: 12px; gap: 5px }
+  .project-link svg { display: none }
+  .project-link::before { content: "·" }
+  .host { font-size: 12px; padding: 0; height: 26px; gap: 6px }
+  .identity h1 { grid-area: 1 / 1 / 2 / -1; font-size: 14px }
+  .projects-line button { min-height: 40px }
   .square { width: 38px; height: 42px }
   header svg { width: 19px; height: 19px }
   .host svg { width: 13px }
@@ -239,7 +244,7 @@ dialog::backdrop { background: #09090f91 }
 }
 @media (max-width: 365px) {
   .controls button:not(.send) svg:first-child { display: none }
-  .location small { display: none }
+  .project-link { font-size: 11px }
   main { --pad: 12px }
   header .square { width: 32px }
   .host { font-size: 11px }
@@ -254,4 +259,59 @@ dialog::backdrop { background: #09090f91 }
   .composer { padding-top: 8px; padding-bottom: 6px }
   .notice { margin: 2px }
   .brand { height: 52px }
+}
+
+
+#project-picker {
+  width: min(470px, 96vw); max-width: none; max-height: calc(100dvh - 24px);
+  padding: 20px; background: #232329; border-radius: 20px; overscroll-behavior: contain;
+}
+#project-picker::backdrop { background: #09090ea1; backdrop-filter: blur(3px) }
+.picker-title, .destinations, .fixed-host, .path, .folder-input, #project-picker footer { display: flex; align-items: center }
+.picker-title { margin-bottom: 16px; gap: 6px }
+.picker-title h2 { font-size: 18px; font-weight: 560; letter-spacing: -.025em; margin: 0 4px }
+.picker-title button:last-child { margin-left: auto }
+.destinations { background: #19191e; border-radius: 12px; padding: 4px; gap: 4px }
+.destinations button { color: var(--dim); padding: 0 6px; min-height: 40px; gap: 7px; flex: 1 0 auto; font-size: 13px; justify-content: center; white-space: nowrap }
+.destinations button[aria-pressed=true] { background: #423951; color: #e9e0ff }
+.destinations button span + span { display: none }
+.destinations .dot { width: 6px; height: 6px }
+.project-options { margin: 12px 0 6px; max-height: min(240px, 34dvh); overflow-y: auto }
+.project-options .option { padding: 0 10px; gap: 12px }
+.project-options .option svg:first-child { color: #bbb5ce }
+.project-options .option[aria-pressed=true] { color: #d7caff }
+.project-options .option[aria-pressed=true] svg { color: var(--lilac) }
+.project-actions { border-top: 1px solid var(--line); padding-top: 9px; margin-top: 7px }
+.project-actions button { width: 100%; padding: 0 10px; min-height: 46px; gap: 12px }
+.project-actions button svg:last-child { margin-left: auto; color: var(--faint) }
+.project-actions button:first-child svg:first-child { color: #9dd5c9 }
+.project-actions button:nth-child(2) svg:first-child { color: var(--lilac) }
+.project-actions button:last-child svg:first-child { color: #f1b992 }
+#project-picker > small { text-align: center; display: block; color: var(--dim); margin: 14px 0 0; font-size: 12px }
+#project-picker form, .path, .unavailable { margin-top: 20px }
+#project-picker label { display: block; margin: 14px 0 6px; font-size: 13px; color: #c9c7d2 }
+#project-picker input, .folder-input { width: 100%; border-radius: 10px; border: 1px solid #ffffff21; background: #1b1b20; margin-top: 6px; padding: 0 13px; min-height: 45px; font-size: 15px; color: var(--ink) }
+#project-picker input::placeholder { color: var(--faint) }
+#project-picker .folder-input input { min-width: 0; padding: 0; min-height: 42px; border: 0; margin: 0; outline: none }
+#project-picker input:focus, .folder-input:focus-within { border-color: var(--lilac); outline: none }
+.folder-input span { color: var(--dim); font-variant-ligatures: none }
+.fixed-host, .path { color: var(--dim); gap: 8px; padding: 0 4px; font-size: 13px }
+.path span { color: var(--ink); font-family: ui-monospace, monospace }
+.unavailable, #project-picker [role=alert] { color: #ffcda6; font-size: 13px }
+#project-picker footer { margin-top: 22px; justify-content: end; gap: 8px }
+#project-picker footer button { padding: 0 15px; height: 42px; justify-content: center; color: var(--dim) }
+#project-picker footer .confirm { color: #282238; font-weight: 580; background: var(--lilac); border-radius: 10px }
+#project-picker footer .confirm:hover { background: #d6caff }
+@media (max-width: 680px) {
+  #project-picker { padding: 14px; margin: auto auto max(8px, env(safe-area-inset-bottom)); max-height: calc(100dvh - 16px); width: min(460px, calc(100vw - 16px)) }
+  .picker-title { margin-bottom: 8px }
+  #project-picker input, .folder-input { font-size: 16px }
+  .destinations button { min-height: 44px }
+  #project-picker > small { font-size: 11px }
+  #project-picker footer button { min-height: 44px }
+}
+@media (max-width: 456px) {
+  .destinations button { flex: 1 1 auto; font-size: 13px; gap: 6px; padding: 0 4px }
+  .destinations button span:first-of-type { display: none }
+  .destinations button span + span { display: inline }
 }

@@ -50,6 +50,21 @@ export function createSession({ machines, chats, localMachineId }) {
         machine.id === machineId ? { ...machine, online } : machine,
       );
     },
+    changeProject(ref, project) {
+      const index = ref == null ? -1 : chatIndex(sidebar, ref);
+      if (index < 0) return { ok: false, error: "Select a chat to change its project." };
+      const previous = sidebar[index].chat;
+      const destination = resolveChatDestination({
+        machines, selection: { machineId: previous.machineId, source: "user" }, project,
+      });
+      if (!destination.ok) return destination;
+      if (project !== null && (typeof project?.name !== "string" || !project.name.trim())) {
+        return { ok: false, error: "Choose a project or select No project." };
+      }
+      const chat = { ...previous, project: project?.name ?? null };
+      sidebar[index].chat = chat;
+      return { ok: true, chat };
+    },
     send({ ref = null, selection, project, text, model }) {
       if (typeof text !== "string" || !text.trim()) {
         return { ok: false, error: "Write a message before sending." };
