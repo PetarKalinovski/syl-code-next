@@ -307,6 +307,14 @@ dialog::backdrop { background: #09090f91 }
 #project-picker footer .confirm { color: #282238; font-weight: 580; background: var(--lilac); border-radius: 10px }
 #project-picker footer .confirm:hover { background: #d6caff }
 #project-picker button:disabled { opacity: .4; pointer-events: none }
+#project-picker .create-actions [data-enter-folder] { color: #b2e5d4; border: 1px solid #9dd5c940; background: #9dd5c90e; border-radius: 10px }
+#project-picker .create-actions [data-enter-folder]:hover { background: #9dd5c91c }
+.entries:has(.new-directory) { height: auto }
+.new-directory { display: grid; justify-items: center; gap: 10px; padding: 24px 14px; font-size: 13px; color: var(--dim); text-align: center; text-wrap: balance }
+.new-directory svg { color: #9dd5c9 }
+@media (max-height: 480px) {
+  .entries:has(.new-directory) { display: none }
+}
 .trail { margin: 14px 0 8px; gap: 3px; align-items: start }
 .trail button { height: 44px; justify-content: center; flex: none; min-width: 36px; color: #cfccd8 }
 .trail > button { background: var(--hover); width: 40px; height: 40px; color: var(--dim) }
@@ -338,6 +346,8 @@ dialog::backdrop { background: #09090f91 }
   .picker-title .square, .trail > button { width: 44px; height: 44px }
   .crumbs button { min-width: 44px; padding-inline: 6px; font-size: 13px }
   #project-picker input { font-size: 16px }
+  #project-picker .create-actions [data-cancel] { display: none }
+  #project-picker .create-actions button { flex: 1; padding: 0 4px; font-size: 13px; gap: 5px }
   .destinations button { min-height: 44px }
   .project-actions { gap: 6px; margin-top: 12px }
   .project-actions button { font-size: 13px; min-height: 94px; gap: 8px; padding: 12px 4px; line-height: 1.3 }

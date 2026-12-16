@@ -1,5 +1,11 @@
 import { createSession } from "../src/session.mjs";
-import { machines, projects as sampleProjects, chats, settled } from "./sample.mjs";
+import {
+  machines,
+  projects as sampleProjects,
+  folders as sampleFolders,
+  chats,
+  settled,
+} from "./sample.mjs";
 import { escape, icon } from "./icons.mjs";
 import { folderLabel, parentPath } from "../src/projects.mjs";
 import { pickProject } from "./project-picker.mjs";
@@ -9,6 +15,7 @@ const session = createSession({ machines, chats: [...chats, ...settled], localMa
 settled.forEach(session.settle);
 
 const $ = (selector) => document.querySelector(selector);
+const folders = [...sampleFolders];
 const projects = sampleProjects.map((project, tone) => ({ ...project, tone }));
 const projectOf = (chat) =>
   projects.find((p) => p.path === chat.project && p.machineId === chat.machineId) ?? null;
@@ -373,6 +380,7 @@ function chooseProject(action) {
   pickProject({
     machines: session.machines(),
     projects,
+    folders,
     machineId: fresh ? computer : current.machineId,
     selected: fresh ? undefined : current.project,
     locked,
@@ -383,8 +391,11 @@ function chooseProject(action) {
       notice();
       return session.machines();
     },
-    accept(machineId, project, added) {
-      if (added) projects.unshift({ ...project, tone: projects.length });
+    accept(machineId, project, added, pending) {
+      if (added) {
+        folders.push(...pending);
+        projects.unshift({ ...project, tone: projects.length });
+      }
       const path = project?.path ?? null;
       if (fresh) start(machineId, path);
       else if (!locked) setDraftDestination(machineId, path);

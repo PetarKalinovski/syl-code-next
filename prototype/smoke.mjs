@@ -441,7 +441,7 @@ async function exercise(browser, width, height) {
   await click("[data-action=projects]");
   await inside("[data-view=create]");
   await enterFolder("Workshop");
-  await inside("footer [data-cancel]");
+  await inside(".picker-title [data-cancel]");
   assert.equal(await projectButton.getAttribute("title"), clone);
   assert.equal(await find("textarea").inputValue(), "Nested project draft");
 
@@ -449,6 +449,15 @@ async function exercise(browser, width, height) {
   await inside("[data-view=create]");
   assert.equal(await find(picker + "[data-folder=Workshop]").count(), 0);
   await enterFolder("Workshop");
+  await inside("[data-host=fedora]");
+  assert.equal(await find(picker + "[data-folder=Workshop]").count(), 0);
+  await inside("[data-host=mac]");
+  await inside('[aria-label="Up one folder"]');
+  await field.fill("workshop");
+  await inside("[data-enter-folder]");
+  assert.match(await alert.innerText(), /already/);
+  await field.fill("");
+  await inside("[data-folder=Workshop]");
   await enterFolder("Tools");
   await inside(".confirm");
   assert.equal(await projectButton.getAttribute("title"), "/Users/petar/src/Workshop/Tools");

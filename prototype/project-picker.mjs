@@ -1,6 +1,6 @@
 import { folderLabel, parentPath, planProject, suggestCloneName } from "../src/projects.mjs";
 import { escape, icon } from "./icons.mjs";
-import { folders, sampleRepositories } from "./sample.mjs";
+import { sampleRepositories } from "./sample.mjs";
 
 const github = __GITHUB_REPOS__;
 const repositories = github ?? sampleRepositories;
@@ -11,7 +11,16 @@ const actions = [
   ["clone", "Clone from Git", "branch"],
 ];
 
-export function pickProject({ machines, projects, machineId, selected, locked, reconnect, accept }) {
+export function pickProject({
+  machines,
+  projects,
+  folders,
+  machineId,
+  selected,
+  locked,
+  reconnect,
+  accept,
+}) {
   const dialog = document.createElement("dialog");
   dialog.id = "project-picker";
   dialog.setAttribute("aria-labelledby", "picker-title");
@@ -34,6 +43,7 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
   let path = paths.get(host.id);
   let query = "";
   let limit = pageSize;
+  const pending = [];
   let creating = "";
   let manual = false;
   let repository = "";
@@ -93,9 +103,22 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
     </div>`;
   }
 
+  function inNewFolder() {
+    return pending.some((item) => item.machineId === host.id && item.path === path);
+  }
+
+  function updateCreateActions() {
+    const useCurrent = !creating && inNewFolder();
+    const blank = !creating.trim();
+    find("[data-enter-folder]").disabled = blank;
+    const confirm = find(".confirm");
+    confirm.disabled = blank && !useCurrent;
+    confirm.textContent = useCurrent ? "Use this folder" : "Create project";
+  }
+
   function browse() {
     const children = new Set();
-    for (const item of [...folders, ...projects]) {
+    for (const item of [...folders, ...pending, ...projects]) {
       if (item.machineId === host.id && parentPath(item.path) === path) children.add(item.path);
     }
     const rows = [...children]
@@ -107,11 +130,15 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
       });
     const openRoot = view === "open" && path === "/";
     const action =
-      view === "destination" ? "Use this folder" : view === "open" ? "Open folder" : "Create folder";
+      view === "destination" ? "Use this folder" : view === "open" ? "Open folder" : "Create project";
+    const creatingHere = view === "create" && inNewFolder();
+    const empty = creatingHere
+      ? `<div class="new-directory">${icon("folderOpen", 26)}Start your project here or add a subfolder.</div>`
+      : "<p>No subfolders</p>";
     return `${crumbs()}
-      <div class="project-options entries">${rows.join("") || "<p>No subfolders</p>"}</div>
+      <div class="project-options entries">${rows.join("") || empty}</div>
       <form autocomplete="off">
-        ${view === "create" ? folderInput(creating) : ""}
+        ${view === "create" ? folderInput(creating, creatingHere ? "Subfolder name (optional)" : "Folder name") : ""}
         ${openRoot ? '<p class="root-note">Choose a folder to open as a project.</p>' : ""}
         ${footer(action, openRoot)}
       </form>`;
@@ -147,14 +174,19 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
     <button class="manual" data-manual>${icon("branch", 17)}Use a Git URL${icon("right", 16)}</button>`;
   }
 
-  function folderInput(value) {
-    return `<label>Folder name
+  function folderInput(value, label = "Folder name") {
+    return `<label>${label}
       <input name="folder" placeholder="my-project" value="${escape(value)}" spellcheck="false" autocapitalize="off">
     </label>`;
   }
 
   function footer(action, disabled = false) {
-    return `<footer><button type="button" data-cancel>Cancel</button>
+    const enter =
+      view === "create"
+        ? `<button type="button" data-enter-folder>${icon("folderPlus", 18)}Create &amp; enter</button>`
+        : "";
+    return `<footer class="${enter ? "create-actions" : ""}"><button type="button" data-cancel>Cancel</button>
+      ${enter}
       <button class="confirm" ${disabled ? "disabled" : ""}>${action}</button></footer>`;
   }
 
@@ -200,6 +232,7 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
     }
     <div role="alert"></div>
     <small>Demo · Folders and Git operations are simulated</small>`;
+    if (host.online && view === "create") updateCreateActions();
     dialog.scrollTop = 0;
     const control =
       (focus && find(focus)) ||
@@ -208,34 +241,50 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
       find(".crumbs [aria-current]") ||
       find("[data-cancel]");
     control.focus();
+    if (view === "create" && control.name === "folder") {
+      find(".create-actions").scrollIntoView({ block: "nearest" });
+    }
   }
 
   function choose(project, added = false) {
     dialog.close("selected");
-    accept(host.id, project, added);
+    accept(
+      host.id,
+      project,
+      added,
+      pending.filter((item) => item.machineId === host.id),
+    );
   }
 
-  function submit(name) {
+  function submit(name, enter = false) {
     if (view === "destination") {
       paths.set(host.id, path);
       view = "checkout";
       return render(".parent");
     }
-    const opening = view === "open";
+    const opening = view === "open" || (view === "create" && !enter && !name && inNewFolder());
     const existing = opening && projectAt(path);
     if (existing) return choose(existing);
     const result = planProject({
       machines,
       projects,
-      folders,
+      folders: [...folders, ...pending],
       name: opening ? folderLabel(path) : name,
       parent: opening ? parentPath(path) : path,
-      action: view === "checkout" ? "clone" : view,
+      action: opening ? "open" : view === "checkout" ? "clone" : "create",
       repository,
       selection: { machineId: host.id, source: "user" },
     });
-    if (result.ok) return choose(result.project, true);
-    find('[role="alert"]').textContent = result.error;
+    if (!result.ok) {
+      find('[role="alert"]').textContent = result.error;
+      return;
+    }
+    if (!enter) return choose(result.project, true);
+    pending.push(result.project);
+    creating = "";
+    path = result.project.path;
+    paths.set(host.id, path);
+    render('[name="folder"]');
   }
 
   dialog.addEventListener("click", (event) => {
@@ -273,6 +322,8 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
       );
     } else if ("project" in data) {
       choose(projectAt(data.project) ?? null);
+    } else if ("enterFolder" in data) {
+      submit(creating, true);
     } else if (data.path) {
       path = data.path;
       if (view !== "destination") paths.set(host.id, path);
@@ -321,8 +372,10 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
         cloneName = suggestCloneName(value);
         find('[name="folder"]').value = cloneName;
       }
-    } else if (view === "create") creating = value;
-    else {
+    } else if (view === "create") {
+      creating = value;
+      updateCreateActions();
+    } else {
       cloneName = value;
       suggested = !value;
     }
