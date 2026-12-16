@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { browser, phone, snap, noOverflow, errors } from "./test-browser.mjs";
+import { browser, phone, snap, noOverflow, errors } from "./touch.mjs";
 
 async function preview() {
   for (const [width, height] of [
