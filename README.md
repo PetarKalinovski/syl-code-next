@@ -30,7 +30,7 @@ Start with the tasks people used Syl for. Consider the changes made after the fo
 
 Consider account-specific model catalogs and usage, voice input and calls, per-chat context levels, paired devices, local diagnostics, themes, and macOS and Linux installation. Evaluate editor and Computer features independently of the tabs they occupied. A preference for fewer prompts is separate from permission to act.
 
-The fork also queued chat and usage snapshots for the Pi. Work out what data a handoff needs, what to send over the tailnet and what can stay on the host. Keep offline reading, live remote control and moving a conversation distinct.
+When home sync was configured and enabled, the fork could queue chat and project lists, individual user and assistant message text, usage events and selected settings for the Pi. See `sylHome.ts` and `SylThreadReports.ts` in the original server. Work out what data a handoff needs, what to send over the tailnet and what can stay on the host. Keep offline reading, live remote control and moving a conversation distinct.
 
 Leave out the old logo and visual shell. Use the name alone until a new identity is chosen. Avoid a permanent tool rail, a mandatory editor mode, automatic Pi routing, and assuming every device needs a copy of every conversation.
 
