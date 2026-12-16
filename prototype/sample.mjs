@@ -1,21 +1,73 @@
+import { folderLabel } from "../src/projects.mjs";
+
 export const machines = [
-  { id: "mac", kind: "computer", name: "MacBook Pro", icon: "laptop", online: true },
-  { id: "fedora", kind: "computer", name: "Fedora", icon: "desktop", online: true },
-  { id: "pi", kind: "pi", name: "Raspberry Pi", icon: "pi", online: false },
+  {
+    id: "mac",
+    home: "/Users/petar",
+    kind: "computer",
+    name: "MacBook Pro",
+    icon: "laptop",
+    online: true,
+  },
+  { id: "fedora", home: "/home/petar", kind: "computer", name: "Fedora", icon: "desktop", online: true },
+  { id: "pi", home: "/home/pi", kind: "pi", name: "Raspberry Pi", icon: "pi", online: false },
 ];
 
-export const folders = [
-  { name: "Atlas", machineId: "fedora" },
-  { name: "Garden", machineId: "fedora" },
-  { name: "Sketchbook", machineId: "mac" },
-  { name: "Weekends", machineId: "mac" },
-  { name: "Kitchen", machineId: "pi" },
-];
+const workspaces = {
+  fedora: [
+    "Atlas",
+    "Atlas/web",
+    "Atlas/web/src",
+    "Atlas/server",
+    "Garden",
+    "Garden/notes",
+    "Daybreak",
+    "Daybreak/src",
+  ],
+  mac: [
+    "Sketchbook",
+    "Sketchbook/Drawings",
+    "Weekends",
+    "Weekends/Maps",
+    "Studio",
+    "Studio/web",
+    "Fieldnotes",
+  ],
+  pi: ["Kitchen", "Kitchen/radio", "Kitchen/lights", "Sensors"],
+};
 
-export const projects = [
-  { name: "Daybreak", machineId: "fedora" },
-  { name: "Fieldnotes", machineId: "mac" },
-  { name: "Studio", machineId: "mac" },
+export const folders = machines.flatMap(({ id: machineId, home }) => {
+  const paths = new Set([
+    "/opt",
+    "/opt/tools",
+    "/var",
+    "/var/log",
+    home.slice(0, home.lastIndexOf("/")),
+    home,
+  ]);
+  for (const part of ["Desktop", "Documents", "Documents/Projects", "Downloads", "Pictures", "src"])
+    paths.add(home + "/" + part);
+  for (const part of workspaces[machineId]) paths.add(home + "/src/" + part);
+  return Array.from(paths, (path) => ({ machineId, path, name: folderLabel(path) }));
+});
+
+export const projects = ["Daybreak", "Fieldnotes", "Studio"].map((name) =>
+  folders.find((folder) => folder.name === name),
+);
+
+export const sampleRepositories = [
+  "northstar/daybreak",
+  "northstar/atlas-web",
+  "fieldwork/fieldnotes",
+  "small-hours/studio",
+  "northstar/atlas-api",
+  "weekend-labs/wayfinder",
+  "fieldwork/orchard",
+  "small-hours/dusk",
+  "weekend-labs/radio",
+  "fieldwork/wayfinder",
+  "northstar/lantern",
+  "small-hours/ink",
 ];
 
 function conversation(id, project, title, age, prompt, answer, machineId) {
@@ -23,7 +75,7 @@ function conversation(id, project, title, age, prompt, answer, machineId) {
     id,
     title,
     age,
-    project: project?.name ?? null,
+    project: project?.path ?? null,
     machineId: machineId ?? project.machineId,
     history: [
       { role: "user", text: prompt },

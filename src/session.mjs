@@ -55,13 +55,15 @@ export function createSession({ machines, chats, localMachineId }) {
       if (index < 0) return { ok: false, error: "Select a chat to change its project." };
       const previous = sidebar[index].chat;
       const destination = resolveChatDestination({
-        machines, selection: { machineId: previous.machineId, source: "user" }, project,
+        machines,
+        selection: { machineId: previous.machineId, source: "user" },
+        project,
       });
       if (!destination.ok) return destination;
       if (project !== null && (typeof project?.name !== "string" || !project.name.trim())) {
         return { ok: false, error: "Choose a project or select No project." };
       }
-      const chat = { ...previous, project: project?.name ?? null };
+      const chat = { ...previous, project: project?.path ?? project?.name ?? null };
       sidebar[index].chat = chat;
       return { ok: true, chat };
     },
@@ -87,7 +89,10 @@ export function createSession({ machines, chats, localMachineId }) {
       const destination = resolveChatDestination({ machines, selection, project });
       if (!destination.ok) {
         if (!previous) return destination;
-        return { ok: false, error: "This chat’s machine is offline or unavailable. Reconnect it to reply." };
+        return {
+          ok: false,
+          error: "This chat’s machine is offline or unavailable. Reconnect it to reply.",
+        };
       }
 
       const message = { role: "user", text };
@@ -96,7 +101,7 @@ export function createSession({ machines, chats, localMachineId }) {
         : {
             id: newId(),
             machineId: destination.machineId,
-            project: project?.name ?? null,
+            project: project?.path ?? project?.name ?? null,
             title: text.trim().match(/^.{1,72}/u)[0],
             history: [message],
           };

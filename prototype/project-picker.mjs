@@ -1,7 +1,10 @@
-import { planProject, suggestCloneName } from "../src/projects.mjs";
+import { folderLabel, parentPath, planProject, suggestCloneName } from "../src/projects.mjs";
 import { escape, icon } from "./icons.mjs";
-import { folders } from "./sample.mjs";
+import { folders, sampleRepositories } from "./sample.mjs";
 
+const github = __GITHUB_REPOS__;
+const repositories = github ?? sampleRepositories;
+const pageSize = 50;
 const actions = [
   ["open", "Open folder", "folderOpen"],
   ["create", "New folder", "folderPlus"],
@@ -27,8 +30,19 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
   const find = (selector) => dialog.querySelector(selector);
   let host = machines.find((m) => m.id === machineId);
   let view = "list";
+  const paths = new Map(machines.map((m) => [m.id, m.home + "/src"]));
+  let path = paths.get(host.id);
+  let query = "";
+  let limit = pageSize;
+  let creating = "";
+  let manual = false;
+  let repository = "";
+  let cloneName = "";
   let suggested = true;
-  const values = { repository: "", clone: "", create: "" };
+
+  function projectAt(path) {
+    return projects.find((p) => p.machineId === host.id && p.path === path);
+  }
 
   function destinations() {
     if (locked) return `<p class="fixed-host">${icon(host.icon, 17)}This chat stays on ${host.name}</p>`;
@@ -47,89 +61,151 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
   }
 
   function list() {
-    const choices = [null, ...projects.filter((p) => p.machineId === host.id)];
-    return `<div class="project-options">
-      ${choices
+    const choices = projects.filter((p) => p.machineId === host.id);
+    return `<div class="project-actions">
+      ${actions.map(([id, label, symbol]) => `<button data-view="${id}"><span>${icon(symbol, 22)}</span>${label}</button>`).join("")}
+    </div>
+    <div class="project-options">
+      ${[null, ...choices]
         .map((p) => {
-          const checked = selected === (p?.name ?? null) && host.id === machineId;
+          const checked = selected === (p?.path ?? null) && host.id === machineId;
           const label = escape(p?.name ?? "No project");
-          return `<button class="option" data-value="${label}" aria-pressed="${checked}">
-          ${icon(p ? "folder" : "chat")}<span class="clip">${label}</span>${checked ? icon("check", 17) : ""}
+          const duplicate =
+            p &&
+            choices.some((other) => p !== other && p.name.toLowerCase() === other.name.toLowerCase());
+          return `<button class="option" data-value="${label}" data-project="${escape(p?.path ?? "")}" title="${escape(p?.path ?? label)}" aria-pressed="${checked}">
+          ${icon(p ? "folder" : "chat")}<span class="project-name">${label}${duplicate ? `<small>${escape(parentPath(p.path))}</small>` : ""}</span>${checked ? icon("check", 17) : ""}
         </button>`;
         })
         .join("")}
-    </div>
-    <div class="project-actions">
-      ${actions.map(([id, label, symbol]) => `<button data-view="${id}">${icon(symbol, 19)}${label}${icon("right", 15)}</button>`).join("")}
+    </div>`;
+  }
+
+  function crumbs() {
+    const segments = [path];
+    while (segments[0] !== "/") segments.unshift(parentPath(segments[0]));
+    return `<div class="trail">
+      <button data-path="${escape(parentPath(path))}" aria-label="Up one folder" title="Up one folder" ${path === "/" ? "disabled" : ""}>${icon("arrow", 17)}</button>
+      <div class="crumbs" role="group" aria-label="Folder path">
+      ${segments.map((part) => `<button data-path="${escape(part)}" title="${escape(part)}" ${part === path ? 'aria-current="location"' : ""}>${part === "/" ? "" : icon("right", 13)}<span>${escape(folderLabel(part) ?? "/")}</span></button>`).join("")}
+      </div>
+      <button data-path="${host.home}" aria-label="Home folder" title="Home folder">${icon("home", 18)}</button>
     </div>`;
   }
 
   function browse() {
-    const available = folders.filter(
-      (folder) =>
-        folder.machineId === host.id &&
-        !projects.some((p) => p.machineId === host.id && p.name === folder.name),
-    );
-    return `<p class="path">${host.name} <span>~/src</span></p>
-      <div class="project-options">
-        ${
-          available
-            .map(
-              ({ name }) => `<button class="option" data-folder="${escape(name)}">
-          ${icon("folder")}${escape(name)}${icon("right", 16)}</button>`,
-            )
-            .join("") || "<p>All sample folders here are already in Projects.</p>"
-        }
-      </div>`;
+    const children = new Set();
+    for (const item of [...folders, ...projects]) {
+      if (item.machineId === host.id && parentPath(item.path) === path) children.add(item.path);
+    }
+    const rows = [...children]
+      .sort((a, b) => a.localeCompare(b))
+      .map((child) => {
+        const label = escape(folderLabel(child));
+        return `<button class="option" data-folder="${label}" data-path="${escape(child)}">
+        ${icon("folder")}<span>${label}</span>${icon("right", 16)}</button>`;
+      });
+    const openRoot = view === "open" && path === "/";
+    const action =
+      view === "destination" ? "Use this folder" : view === "open" ? "Open folder" : "Create folder";
+    return `${crumbs()}
+      <div class="project-options entries">${rows.join("") || "<p>No subfolders</p>"}</div>
+      <form autocomplete="off">
+        ${view === "create" ? folderInput(creating) : ""}
+        ${openRoot ? '<p class="root-note">Choose a folder to open as a project.</p>' : ""}
+        ${footer(action, openRoot)}
+      </form>`;
   }
 
-  function form() {
-    const cloning = view === "clone";
+  function results() {
+    const term = query.trim().toLowerCase();
+    const matches = term
+      ? repositories.filter((repo) => repo.toLowerCase().includes(term))
+      : repositories;
+    const count = term ? `${matches.length} of ${repositories.length}` : repositories.length;
+    return `<div class="result-count" role="status">${github ? "GitHub" : "Sample repositories"} · ${count}</div>
+    <div class="project-options entries">
+    ${
+      matches
+        .slice(0, limit)
+        .map((fullName) => {
+          const [owner, repo] = fullName.split("/");
+          return `<button class="option" data-repo="${escape(fullName)}" title="${escape(fullName)}">
+        ${icon("repository")}<span><span class="owner">${escape(owner)}/</span>${escape(repo)}</span>${icon("right", 16)}</button>`;
+        })
+        .join("") || `<p>${term ? "No matching repositories" : "No repositories available"}</p>`
+    }
+    ${matches.length > limit ? '<button class="option more" data-more>Show more repositories</button>' : ""}
+    </div>`;
+  }
+
+  function search() {
+    return `<div class="repo-search">${icon("search", 18)}
+      <input type="search" aria-label="Search repositories" placeholder="Search by owner or repository" value="${escape(query)}" spellcheck="false" autocapitalize="off" autocomplete="off">
+    </div>
+    <div class="results">${results()}</div>
+    <button class="manual" data-manual>${icon("branch", 17)}Use a Git URL${icon("right", 16)}</button>`;
+  }
+
+  function folderInput(value) {
+    return `<label>Folder name
+      <input name="folder" placeholder="my-project" value="${escape(value)}" spellcheck="false" autocapitalize="off">
+    </label>`;
+  }
+
+  function footer(action, disabled = false) {
+    return `<footer><button type="button" data-cancel>Cancel</button>
+      <button class="confirm" ${disabled ? "disabled" : ""}>${action}</button></footer>`;
+  }
+
+  function checkout() {
     return `<form autocomplete="off">
       ${
-        cloning
+        manual
           ? `<label>Git repository
-        <input name="repository" placeholder="owner/repo or Git URL" value="${escape(values.repository)}" spellcheck="false" autocapitalize="off">
+        <input name="repository" placeholder="owner/repo or Git URL" value="${escape(repository)}" spellcheck="false" autocapitalize="off">
       </label>`
-          : ""
+          : `<button type="button" class="checkout-repo" data-view="clone">${icon("repository")}<span>${escape(repository)}</span>${icon("down", 16)}</button>`
       }
-      <label>Folder name on ${host.name}
-        <span class="folder-input"><span>~/src/</span><input name="folder" placeholder="my-project" value="${escape(values[view])}" spellcheck="false" autocapitalize="off"></span>
-      </label>
-      <footer><button type="button" data-cancel>Cancel</button>
-        <button class="confirm">${cloning ? "Clone repository" : "Create folder"}</button>
-      </footer>
+      <div class="parent-label">Destination</div>
+      <button type="button" class="parent" data-view="destination">
+        ${icon("folderOpen")}<span>${escape(path)}</span><span>Change</span>
+      </button>
+      ${folderInput(cloneName)}
+      ${footer("Clone repository")}
     </form>`;
   }
 
+  const screens = { list, open: browse, create: browse, clone: search, checkout, destination: browse };
+  const titles = {
+    list: selected === undefined ? "Project for new chat" : "Choose project",
+    ...Object.fromEntries(actions.map(([id, label]) => [id, label])),
+    checkout: "Clone repository",
+    destination: "Choose destination",
+  };
+
   function render(focus) {
-    const title =
-      actions.find(([id]) => id === view)?.[1] ??
-      (selected === undefined ? "Project for new chat" : "Choose project");
+    const back = view === "destination" ? "checkout" : view === "checkout" ? "clone" : "list";
     dialog.innerHTML = `<div class="picker-title">
-      ${view === "list" ? "" : `<button class="square" data-view="list" aria-label="Back to projects">${icon("back", 20)}</button>`}
-      <h2 id="picker-title">${title}</h2>
+      ${view === "list" ? "" : `<button class="square" data-view="${back}" aria-label="Back to ${titles[back]}">${icon("back", 20)}</button>`}
+      <h2 id="picker-title">${titles[view]}</h2>
       <button class="square" aria-label="Cancel project selection" data-cancel>${icon("close", 20)}</button>
     </div>
     ${destinations()}
     ${
-      !host.online
-        ? `<p class="unavailable">${host.name} is offline. Your chat hasn’t changed.</p>
-         <button data-reconnect class="connection">Reconnect in demo · ${host.name}</button>`
-        : view === "list"
-          ? list()
-          : view === "open"
-            ? browse()
-            : form()
+      host.online
+        ? screens[view]()
+        : `<p class="unavailable">${host.name} is offline. Your chat hasn’t changed.</p>
+      <button data-reconnect class="connection">Reconnect in demo · ${host.name}</button>`
     }
     <div role="alert"></div>
     <small>Demo · Folders and Git operations are simulated</small>`;
     dialog.scrollTop = 0;
     const control =
       (focus && find(focus)) ||
-      find("input, .option[aria-pressed=true], [data-reconnect]") ||
-      find(".option") ||
-      find("[data-host][aria-pressed=true]") ||
+      find("[data-reconnect], .option[aria-pressed=true]") ||
+      find("input, .option, .confirm:not(:disabled)") ||
+      find(".crumbs [aria-current]") ||
       find("[data-cancel]");
     control.focus();
   }
@@ -140,13 +216,22 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
   }
 
   function submit(name) {
+    if (view === "destination") {
+      paths.set(host.id, path);
+      view = "checkout";
+      return render(".parent");
+    }
+    const opening = view === "open";
+    const existing = opening && projectAt(path);
+    if (existing) return choose(existing);
     const result = planProject({
       machines,
       projects,
       folders,
-      name,
-      action: view,
-      repository: values.repository,
+      name: opening ? folderLabel(path) : name,
+      parent: opening ? parentPath(path) : path,
+      action: view === "checkout" ? "clone" : view,
+      repository,
       selection: { machineId: host.id, source: "user" },
     });
     if (result.ok) return choose(result.project, true);
@@ -175,34 +260,77 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
       host = machines.find((m) => m.id === host.id);
       render();
     } else if (data.host) {
+      if (host.id === data.host) return;
       host = machines.find((m) => m.id === data.host);
+      path = paths.get(host.id);
       render(`[data-host="${host.id}"]`);
     } else if (data.view) {
       const previous = view;
       view = data.view;
-      render(view === "list" ? `[data-view="${previous}"]` : null);
-    } else if (data.value) {
-      choose(projects.find((p) => p.machineId === host.id && p.name === data.value) ?? null);
-    } else if (data.folder) submit(data.folder);
+      if (previous === "destination") path = paths.get(host.id);
+      render(
+        view === "list" ? `[data-view="${previous}"]` : previous === "destination" ? ".parent" : null,
+      );
+    } else if ("project" in data) {
+      choose(projectAt(data.project) ?? null);
+    } else if (data.path) {
+      path = data.path;
+      if (view !== "destination") paths.set(host.id, path);
+      render();
+    } else if ("more" in data) {
+      limit += pageSize;
+      find(".results").innerHTML = results();
+      dialog.querySelectorAll("[data-repo]")[limit - pageSize].focus();
+    } else if (data.repo || "manual" in data) {
+      const fromUrl = "manual" in data;
+      if (manual !== fromUrl || (!fromUrl && data.repo !== repository)) {
+        repository = data.repo ?? "";
+        cloneName = suggestCloneName(repository);
+        suggested = true;
+      }
+      manual = fromUrl;
+      view = "checkout";
+      render(manual ? "[name=repository]" : ".confirm");
+    }
+  });
+
+  dialog.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    const search = event.target.type === "search";
+    if (search && event.key === "Enter") {
+      event.preventDefault();
+      return find("[data-repo]")?.click();
+    }
+    if (!search && !event.target.closest(".entries")) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const rows = [...dialog.querySelectorAll("[type=search], .entries .option")];
+    const index = rows.indexOf(event.target);
+    rows[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
   });
   dialog.addEventListener("input", (event) => {
-    const { name, value } = event.target;
+    const { name, value, type } = event.target;
     find('[role="alert"]').textContent = "";
-    if (name === "repository") {
-      values.repository = value;
+    if (type === "search") {
+      query = value;
+      limit = pageSize;
+      find(".results").innerHTML = results();
+    } else if (name === "repository") {
+      repository = value;
       if (suggested) {
-        values.clone = suggestCloneName(value);
-        find('[name="folder"]').value = values.clone;
+        cloneName = suggestCloneName(value);
+        find('[name="folder"]').value = cloneName;
       }
-    } else {
-      values[view] = value;
-      if (view === "clone") suggested = !value;
+    } else if (view === "create") creating = value;
+    else {
+      cloneName = value;
+      suggested = !value;
     }
   });
   dialog.addEventListener("submit", (event) => {
     event.preventDefault();
     const fields = new FormData(event.target);
-    if (view === "clone") values.repository = fields.get("repository");
+    if (fields.has("repository")) repository = fields.get("repository");
     submit(fields.get("folder"));
   });
   dialog.showModal();

@@ -1,6 +1,7 @@
 import { createSession } from "../src/session.mjs";
 import { machines, projects as sampleProjects, chats, settled } from "./sample.mjs";
 import { escape, icon } from "./icons.mjs";
+import { folderLabel, parentPath } from "../src/projects.mjs";
 import { pickProject } from "./project-picker.mjs";
 import { paint } from "./landscape.mjs";
 
@@ -10,7 +11,7 @@ settled.forEach(session.settle);
 const $ = (selector) => document.querySelector(selector);
 const projects = sampleProjects.map((project, tone) => ({ ...project, tone }));
 const projectOf = (chat) =>
-  projects.find((p) => p.name === chat.project && p.machineId === chat.machineId) ?? null;
+  projects.find((p) => p.path === chat.project && p.machineId === chat.machineId) ?? null;
 const button = (action, label, symbol, size = 18) =>
   `<button class="square" data-action="${action}" title="${escape(label)}" aria-label="${escape(label)}">${icon(symbol, size)}</button>`;
 const machine = (chat) => session.machines().find((m) => m.id === chat.machineId);
@@ -99,18 +100,22 @@ function row(chat, closed = false) {
 function group(project, index, active) {
   const title = project?.name ?? "No project";
   const members = active.filter((c) =>
-    project ? c.project === project.name && c.machineId === project.machineId : c.project === null,
+    project ? c.project === project.path && c.machineId === project.machineId : c.project === null,
   );
   const closed = folded.has(project);
-  const duplicate =
-    project && projects.some((p) => p !== project && p.name.toLowerCase() === title.toLowerCase());
-  const source = duplicate ? `<small>${machine(project).name}</small>` : "";
+  const duplicates = project
+    ? projects.filter((p) => p !== project && p.name.toLowerCase() === title.toLowerCase())
+    : [];
+  const local = duplicates.some((p) => p.machineId === project.machineId);
+  const source = duplicates.length
+    ? `<small class="clip">${machine(project).name}${local ? `<span class="clip"><bdi>${escape(parentPath(project.path))}</bdi></span>` : ""}</small>`
+    : "";
   return `<section>
     <div class="group tone${project ? project.tone % 3 : 3}">
-      <button data-action="fold" data-index="${index}" aria-expanded="${!closed}" title="${escape(title)}${project ? " · " + machine(project).name : ""}">
+      <button data-action="fold" data-index="${index}" aria-expanded="${!closed}" title="${escape(project?.path ?? title)}${project ? " · " + machine(project).name : ""}">
         ${icon(project ? "folder" : "chat", 17)}<span class="project-label"><span class="clip">${escape(title)}</span>${source}</span>${icon(closed ? "right" : "down", 13)}
       </button>
-      ${button("add-" + index, "New chat" + (project ? " in " + title + " on " + machine(project).name : " without a project"), "plus", 16)}
+      ${button("add-" + index, "New chat" + (project ? " in " + project.path + " on " + machine(project).name : " without a project"), "plus", 16)}
     </div>
     ${closed ? "" : `<div class="tree">${members.map((chat) => row(chat)).join("") || "<small>All caught up</small>"}</div>`}
   </section>`;
@@ -152,8 +157,8 @@ function header() {
         current.unsent
           ? ""
           : `<button class="project-link" data-action="attach" aria-haspopup="dialog"
-         title="Change project" aria-label="Change project, ${escape(current.project ?? "No project")}">
-        <span class="clip">${escape(current.project ?? "No project")}</span>${icon("right", 14)}
+         title="${escape(current.project ?? "Change project")}" aria-label="Change project, ${escape(current.project ?? "No project")}">
+        <span class="clip">${escape(folderLabel(current.project) ?? "No project")}</span>${icon("right", 14)}
       </button>`
       }
       <h1 class="clip">${escape(current.title)}</h1>
@@ -190,7 +195,7 @@ function feed() {
       <i>What’s on your mind?</i>
       <div class="choose">
         <button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>
-        <button data-action="projects">${icon("folder")}<span class="clip">${escape(current.project ?? "No project")}</span>${icon("down", 14)}</button>
+        <button data-action="projects" title="${escape(current.project ?? "Choose project")}">${icon("folder")}<span class="clip">${escape(folderLabel(current.project) ?? "No project")}</span>${icon("down", 14)}</button>
       </div>
     <small>Demo · Messages stay in this tab</small></div>`;
     return;
@@ -264,7 +269,7 @@ function runCommand(value) {
   const command = value.trim();
   const result = new Map([
     ["help", "help   pwd   ls   clear"],
-    ["pwd", current.project ? "~/src/" + current.project : "~"],
+    ["pwd", current.project ?? "~"],
     ["ls", current.project ? "README.md   src   tests" : "Documents   src"],
   ]);
   log.set(
@@ -380,11 +385,11 @@ function chooseProject(action) {
     },
     accept(machineId, project, added) {
       if (added) projects.unshift({ ...project, tone: projects.length });
-      const name = project?.name ?? null;
-      if (fresh) start(machineId, name);
-      else if (!locked) setDraftDestination(machineId, name);
+      const path = project?.path ?? null;
+      if (fresh) start(machineId, path);
+      else if (!locked) setDraftDestination(machineId, path);
       else {
-        if (current.project === name) return;
+        if (current.project === path) return;
         const result = session.changeProject(current, project);
         if (!result.ok) return notice(result.error);
         log.delete(current);
@@ -459,7 +464,7 @@ $("#app").addEventListener("click", (event) => {
     return chooseProject(action);
   if (action.startsWith("add-")) {
     const project = projects[Number(action.slice(4))];
-    start(project?.machineId, project?.name);
+    start(project?.machineId, project?.path);
     return;
   }
   switch (action) {
