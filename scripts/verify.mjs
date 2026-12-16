@@ -6,8 +6,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+// Node can omit filtered tests entirely, without a skip event for the reporter.
+const env = { ...process.env };
+delete env.NODE_OPTIONS;
+delete env.NODE_TEST_CONTEXT;
 const execute = (command, args) => spawnSync(command, args, {
-  cwd: root, encoding: "utf8", timeout: 120_000, maxBuffer: 8 * 1024 * 1024,
+  cwd: root, env, encoding: "utf8", timeout: 120_000, maxBuffer: 8 * 1024 * 1024,
 });
 function git(...args) {
   const result = execute("git", args);
