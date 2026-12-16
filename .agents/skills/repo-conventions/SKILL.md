@@ -7,6 +7,12 @@ description: Coordinate Syl Code Next feature branches, check a change against i
 
 Read [AGENTS.md](../../../AGENTS.md) and [REVIEW.md](../../../REVIEW.md). This project adapts the local Claude conventions workflow to Codex. It needs no user-wide Claude installation, review marker, or hook. The steps below are agent instructions. They do not enforce Git permissions.
 
+## Complete the loop
+
+For implementation work, derive acceptance examples from the task and proceed unless an ambiguity changes the outcome. Work through checks, a real behavior probe, independent review and fixes in one session. Handle ordinary findings without asking. Return to the owner for a genuine tradeoff, three unsuccessful rounds or a publication decision.
+
+When the local `repo-flow` command is available, use its host mode on a clean feature branch. Start before editing with the task, `--accept`, `--check 'node scripts/verify.mjs {base}'` and a separate `--exercise` command that asserts the changed path and prints observations. Use `repo-flow advance --more` for intermediate commits and `repo-flow advance` on the candidate. In repair, fix the reported cause and advance a new commit. In review, pass the request file to one fresh Codex reviewer and use `repo-flow submit --token TOKEN --report PATH`. Stop at awaiting_owner. Use `repo-flow status` after interruption. The portable steps below work without the local runner.
+
 ## Assign work
 
 1. Check `git status -sb`, `git remote get-url origin` and `git branch -avv`. Identify the intended base and record its full commit ID. For dependent work specify the prerequisite branch and commit. Use the default branch for independent work once it contains the project setup.
