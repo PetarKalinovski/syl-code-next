@@ -2,7 +2,7 @@
 
 A fresh start for Syl Code. Chat across your machines with explicit control of where work runs.
 
-## Try local folders
+## Start the desktop app
 
 Use Node.js 22.12 or newer and pnpm 12. Folder creation and its tests also use the standard library in `/usr/bin/python3` (available with the command line developer tools on macOS). From the repository root run the following commands.
 
@@ -20,10 +20,18 @@ On a Mac, you can also double-click [Syl Code Next.command](desktop/Syl%20Code%2
 - **Create & enter** plans a subfolder. Repeat to go deeper. **Create project** or Enter in the name field creates the selected path on this computer. Only the last folder becomes a project. Cancel before confirming to leave the disk and draft unchanged.
 - If the app encounters a conflict, it stops without overwriting existing files. A failure partway through can leave already-created folders on disk. The picker skips symbolic links. Avoid directories other processes are actively replacing.
 
-The desktop prototype works only with local folders. Chats, drafts, closed chats, recent projects and the last selection return on the next launch. Messages and terminal commands are simulated. Created directories remain on disk.
+The desktop prototype works only with local folders. Chats, drafts, closed chats, recent projects and the last selection return on the next launch. The terminal is still a simulation. Created directories remain on disk.
+
+### Ask a coding agent
+
+Choose **Codex** or **Claude Code** below the message field. Install and sign in to the corresponding CLI on this computer first. This build uses its default model in read-only mode. It was tested with Codex CLI 0.177.1 and Claude Code 2.1.308. The launcher searches Homebrew, the local user bin directory and your PATH.
+
+Send starts a fresh CLI process in the selected project. Without a project it starts in a private temporary folder on this computer. The selected service receives your new text, up to 20 recent messages from this chat (up to 32,768 characters), and context its CLI gathers. Switching providers or projects keeps the same chat history. Start a new chat to keep contexts separate. The temporary folder sets the working directory. It does not isolate the CLI from all files it can read.
+
+Switch chats while an answer is pending or use **Stop** to cancel. Completed replies stay with the original chat. If a request fails, is stopped or the app closes, your message remains a draft for retry. No request is sent automatically on restart.
 
 The desktop stores this data as plain text in `workspace.json` in its own user profile, with owner-only file permissions. On macOS this is `~/Library/Application Support/Syl Code Next/`. If a project folder was replaced or moved, use **Open folder** to choose it again. A damaged or newer workspace pauses saving and keeps the original file. Back it up and restore a valid copy before restarting. The [offline demo](prototype/README.md) still includes sample machines and the Git picker.
 
 ## Check the prototype
 
-Use `node --test` for unit tests and `pnpm run smoke:desktop` for the Electron check. Run `pnpm run smoke:restart` for reload, quit, recovery and profile isolation. Each runs with a temporary profile and directories, replacing the native dialog selection for the test. The [browser check](prototype/README.md#check-the-demo) exercises the sample file separately.
+Use `node --test` for unit tests and `pnpm run smoke:desktop` for the Electron check. Run `pnpm run smoke:restart` for reload, quit, recovery and profile isolation. Run `pnpm run smoke:agents` for provider selection, project routing, chat switching, failure and cancellation. These checks use temporary profiles and local stand-ins for the CLIs and folder dialog. They do not need a subscription. The [browser check](prototype/README.md#check-the-demo) exercises the sample file separately.

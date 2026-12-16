@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createWorkspaceStore } from "../src/workspace.mjs";
+import { attachAgents } from "./agent-ipc.mjs";
 import { projectAccess } from "./projects.mjs";
 
 app.setName("Syl Code Next");
@@ -80,6 +81,7 @@ else
       }
     });
 
+    attachAgents({ contents, trusted, ipcMain, verify: (root, path) => access.verify(root, path) });
     ipcMain.handle("syl:folders", async (event, action, root, path, names) => {
       if (!trusted(event) || !access) return { error: "Folder access is unavailable here." };
       const active = access;

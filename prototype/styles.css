@@ -153,6 +153,9 @@ textarea { display: block; width: 100%; resize: none; font-size: 16px; padding: 
 .controls { margin-top: 23px; gap: 5px }
 .controls button { height: 34px; font-size: 13px; color: #ceced8; padding: 0 7px; gap: 7px }
 .controls button + button:not(.send) { color: var(--dim) }
+.permissions { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); padding-left: 6px }
+.working { margin: 22px 0 0 }
+.send .stop { width: 12px; height: 12px; border-radius: 3px; background: currentColor }
 .controls .send { width: 36px; height: 36px; border-radius: 12px; padding: 0; justify-content: center; background: var(--lilac); color: #292139 }
 .send:enabled:hover { background: #e0d4ff }
 .send:disabled { opacity: .78 }

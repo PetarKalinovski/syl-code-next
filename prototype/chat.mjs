@@ -47,7 +47,11 @@ const machine = (chat) => session.machines().find((m) => m.id === chat.machineId
 const same = (a, b) => a.id === b.id && a.machineId === b.machineId;
 const isClosed = (chat) => session.list().settled.includes(chat);
 const compact = matchMedia("(max-width: 680px)");
-const models = ["Sonnet 4.6", "GPT-5.5", "Opus 4.7"];
+const agents = window.sylAgents;
+const waiting = new Set();
+const failures = new WeakMap();
+const models = agents ? ["Codex", "Claude Code"] : ["Sonnet 4.6", "GPT-5.5", "Opus 4.7"];
+const modelFor = (chat) => (models.includes(chat.model) ? chat.model : models[0]);
 const periods = { Morning: "sun", Evening: "dusk", Night: "moon" };
 const folded = new Set();
 const drafts = new Set();
@@ -146,7 +150,7 @@ function row(chat, closed = false) {
     <button data-action="open" data-index="${id}" aria-current="${same(current, chat)}"
         title="${escape(title)} · ${reference}">
       <span><span class="clip">${escape(title)}</span><small>${escape(subtitle)}</small></span>
-      ${session.draft(chat) ? "<em>Draft</em>" : `<time>${chat.age ?? "Now"}</time>`}
+      ${waiting.has(chat) ? "<em>Working</em>" : session.draft(chat) ? "<em>Draft</em>" : `<time>${chat.age ?? "Now"}</time>`}
     </button>
     ${
       chat.unsent
@@ -216,7 +220,7 @@ function header() {
       ${
         current.unsent
           ? ""
-          : `<button class="project-link" data-action="attach" aria-haspopup="dialog"
+          : `<button class="project-link" ${waiting.has(current) ? "disabled" : ""} data-action="attach" aria-haspopup="dialog"
          title="${escape(current.project ?? "Change project")}" aria-label="Change project, ${escape(current.project ?? "No project")}">
         <span class="clip">${escape(folderLabel(current.project) ?? "No project")}</span>${icon("right", 14)}
       </button>`
@@ -250,27 +254,28 @@ function preview(enlarged = false) {
 }
 
 function feed() {
-  if (current.unsent) {
+  const running = waiting.has(current);
+  if (current.unsent && !running) {
     $("#feed").innerHTML = `<div class="empty">
       <i>What’s on your mind?</i>
       <div class="choose">
         ${local ? "" : `<button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>`}
         <button data-action="projects" title="${escape(current.project ?? "Choose project")}">${icon("folder")}<span class="clip">${escape(folderLabel(current.project) ?? (local ? "Choose project" : "No project"))}</span>${icon("down", 14)}</button>
       </div>
-    <small>${local ? "Local projects · Demo messages" : "Demo · Messages stay in this tab"}</small></div>`;
+    <small>${local ? "The selected agent receives your message and recent chat history." : "Demo · Messages stay in this tab"}</small></div>`;
     return;
   }
   $("#feed").innerHTML = `<article class="column">${current.history
-    .map(({ role, text }, i) => {
+    .map(({ role, text, provider }, i) => {
       if (role === "user") return `<p class="sent">${escape(text)}</p>`;
       return `<div class="response">
-      <div class="byline"><i>Syl</i><time>${current.age} ago</time></div>
+      <div class="byline"><i>Syl</i>${local ? "<small>" + escape(provider ?? "Assistant") + "</small>" : `<time>${current.age} ago</time>`}</div>
       <p>${escape(text)}</p>
       ${same(current, chats[0]) && i === 1 ? preview() : ""}
     </div>`;
     })
     .join("")}
-  ${current.history.at(-1).role === "user" ? `<small class="receipt">Demo · ${local ? "No agent connected" : "Saved in this tab only"}</small>` : ""}
+  ${running ? `<p class="sent">${escape(session.draft(current))}</p><div class="byline working" role="status"><i>Syl</i><small>${modelFor(current)} is working…</small></div>` : !local && current.history.at(-1).role === "user" ? '<small class="receipt">Demo · Saved in this tab only</small>' : ""}
   </article>`;
   if ($("article canvas")) paint($("article canvas"), period);
 }
@@ -279,7 +284,7 @@ function resizeComposer() {
   const input = $("textarea");
   input.style.height = "auto";
   if (input.scrollHeight) input.style.height = input.scrollHeight + "px";
-  $(".send").disabled = !input.value.trim();
+  $(".send").disabled = !waiting.has(current) && !input.value.trim();
 }
 
 function notice(error) {
@@ -288,25 +293,28 @@ function notice(error) {
   const status = $("#compose .notice");
   let message = closed ? "Reply to reopen this chat." : "";
   if (!host.online) message = `${host.name} is offline. Your draft stays here.`;
-  status.textContent = (closed ? "Closed · " : "") + (error ?? message);
+  status.textContent = (closed ? "Closed · " : "") + (error ?? failures.get(current) ?? message);
   if (!host.online) {
     status.insertAdjacentHTML("beforeend", ' <button data-action="machines">Connection</button>');
   }
 }
 
 function composer() {
+  const running = waiting.has(current);
   $("#compose").innerHTML = `
     <div class="notice" role="status"></div>
     <div class="composer">
       <textarea rows="1" placeholder="Message Syl…" aria-label="Message Syl"></textarea>
       <div class="controls">
-        <button data-action="models">${icon("model", 17)}${escape(current.model ?? models[0])}${icon("down", 14)}</button>
-        <button data-action="mode">${icon("shield", 16)}${escape(current.mode ?? "Ask first")}${icon("down", 14)}</button>
-        <button data-action="send" class="send" title="Send demo message" aria-label="Send">${icon("arrow", 21)}</button>
+        <button data-action="models" ${running ? "disabled" : ""}>${icon("model", 17)}${escape(modelFor(current))}${icon("down", 14)}</button>
+        ${local ? `<span class="permissions">${icon("shield", 16)}Read only</span>` : `<button data-action="mode">${icon("shield", 16)}${escape(current.mode ?? "Ask first")}${icon("down", 14)}</button>`}
+        <button data-action="send" class="send" title="${running ? "Stop" : local ? "Send" : "Send demo message"}" aria-label="${running ? "Stop" : "Send"}">${running ? '<span class="stop"></span>' : icon("arrow", 21)}</button>
       </div>
     </div>`;
   notice();
-  $("textarea").value = session.draft(current);
+  $("textarea").disabled = running;
+  $("textarea").value = running ? "" : session.draft(current);
+  if (running) $("textarea").placeholder = "Waiting for a reply…";
   resizeComposer();
 }
 
@@ -354,7 +362,7 @@ function menu(kind) {
       session.machines().map((m) => m.name),
       host.name,
     ],
-    models: ["Demo model", models, current.model ?? models[0]],
+    models: [local ? "Choose an agent" : "Demo model", models, modelFor(current)],
     mode: ["Demo permissions", ["Ask first", "Allow edits", "Read only"], current.mode ?? "Ask first"],
   };
   const [title, items, selected] = choices[kind];
@@ -450,6 +458,7 @@ function setDraftDestination(machineId, project) {
 function chooseProject(action) {
   const locked = action === "attach";
   const fresh = !locked && !current.unsent;
+  if (!fresh && waiting.has(current)) return notice("Stop the reply before changing projects.");
   pickProject({
     machines: session.machines(),
     projects,
@@ -498,24 +507,79 @@ function select({ kind, index, value }) {
   $("textarea").focus();
 }
 
-function send() {
+async function send() {
+  const chat = current;
+  if (waiting.has(chat)) {
+    await agents.stop(chat.id);
+    return;
+  }
+  const text = session.draft(chat);
+  if (!text.trim()) return;
+  const project = projectOf(chat);
+  const model = modelFor(chat);
+  let answer;
+  if (agents) {
+    if (chat.project && !project) return notice("Choose this project again.");
+    saveWorkspace();
+    if ($("#saving").textContent) return notice("Restore saving before sending. Your draft is here.");
+    waiting.add(chat);
+    failures.delete(chat);
+    sidebar();
+    header();
+    feed();
+    composer();
+    $("#feed").scrollTop = $("#feed").scrollHeight;
+    try {
+      const response = await agents.run({
+        id: chat.id,
+        machineId: chat.machineId,
+        provider: model,
+        project: project && { path: project.path, root: project.root },
+        history: chat.history,
+        text,
+      });
+      if (response.error) throw new Error(response.error);
+      answer = response.answer;
+    } catch (error) {
+      failures.set(chat, error.message);
+    } finally {
+      waiting.delete(chat);
+    }
+    if (!answer) {
+      if (current === chat) {
+        header();
+        feed();
+        composer();
+        $("textarea").focus();
+      }
+      sidebar();
+      return;
+    }
+  }
   const result = session.send({
-    ref: current.unsent ? null : current,
-    selection: { machineId: current.machineId, source: "user" },
-    project: projectOf(current),
-    text: session.draft(current),
-    model: current.model ?? models[0],
+    ref: chat.unsent ? null : chat,
+    selection: { machineId: chat.machineId, source: "user" },
+    project,
+    text,
+    model,
   });
   if (!result.ok) return notice(result.error);
-  drafts.delete(current);
-  session.setDraft(current, "");
-  result.chat.mode = current.mode;
-  if (log.has(current)) {
-    log.set(result.chat, log.get(current));
-    log.delete(current);
+  if (agents) result.chat.history.push({ role: "assistant", text: answer, provider: model });
+  drafts.delete(chat);
+  session.setDraft(chat, "");
+  result.chat.mode = chat.mode;
+  if (log.has(chat)) {
+    log.set(result.chat, log.get(chat));
+    log.delete(chat);
   }
-  openChat(result.chat);
-  $("textarea").focus();
+  if (current === chat) {
+    openChat(result.chat);
+    $("textarea").focus();
+  } else {
+    folded.delete(projectOf(result.chat));
+    sidebar();
+    saveWorkspace();
+  }
 }
 
 function toggleTerminal() {
@@ -640,6 +704,7 @@ $("#app").addEventListener("input", (event) => {
     sidebar();
   }
   if (input.matches("textarea")) {
+    if (failures.delete(current)) notice();
     const prior = session.draft(current);
     session.setDraft(current, input.value);
     if (workspace) {

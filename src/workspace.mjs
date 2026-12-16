@@ -19,7 +19,8 @@ function decimal(value) {
 
 function validMessage(message) {
   return (
-    fields(message, ["role", "text"]) &&
+    fields(message, ["role", "text", "provider"]) &&
+    (message.provider === undefined || ["Codex", "Claude Code"].includes(message.provider)) &&
     typeof message.text === "string" &&
     (message.role === "user" || message.role === "assistant")
   );
@@ -35,7 +36,8 @@ function validChat(chat, projects) {
     (chat.model !== undefined && typeof chat.model !== "string") ||
     (chat.mode !== undefined && typeof chat.mode !== "string") ||
     !Array.isArray(chat.history)
-  ) return false;
+  )
+    return false;
 
   if (chat.unsent === true) return /^draft-[1-9]\d*$/.test(chat.id) && chat.history.length === 0;
   return (
@@ -53,7 +55,8 @@ function validWorkspace(value) {
     !Array.isArray(value.projects) ||
     !Array.isArray(value.grants) ||
     !Array.isArray(value.rows)
-  ) return false;
+  )
+    return false;
 
   const projects = new Map();
   for (const project of value.projects) {
@@ -73,7 +76,8 @@ function validWorkspace(value) {
       granted.has(grant.path) ||
       !decimal(grant.device) ||
       !decimal(grant.inode)
-    ) return false;
+    )
+      return false;
     granted.add(grant.path);
   }
 
@@ -86,7 +90,8 @@ function validWorkspace(value) {
       !validChat(row.chat, projects) ||
       (row.chat.unsent && (row.settled || (!row.draft && row.chat.id !== value.selected))) ||
       ids.has(row.chat.id)
-    ) return false;
+    )
+      return false;
     ids.add(row.chat.id);
   }
   return ids.has(value.selected);

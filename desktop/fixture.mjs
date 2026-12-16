@@ -1,0 +1,46 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export async function offlineEnv(dir) {
+  // Only test executables are on PATH, so a failed setup cannot reach a signed-in CLI.
+  const bin = join(dir, "test-tools");
+  await mkdir(bin, { recursive: true });
+  const script = `#!${process.execPath}
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => { input += chunk; });
+process.stdin.on("end", async () => {
+  const claude = process.argv[1].endsWith("/claude");
+  const fs = require("node:fs");
+  if (process.argv.some(arg=>arg.includes("PRIVATE_TEXT"))) process.exit(4);
+  if (input.includes("Wait for release")) {
+    const watcher = fs.watch(__dirname, () => {
+      if (fs.existsSync(__dirname + "/release")) {
+        watcher.close();
+        console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Background answer"}}));
+        console.log(JSON.stringify({type:"turn.completed",usage:{}}));
+      }
+    });
+    fs.writeFileSync(__dirname + "/ready", "ok");
+    return;
+  }
+  if (input.includes("Wait for stop")) {
+    fs.writeFileSync(__dirname + "/waiting", "ready");
+    setInterval(() => {}, 10000);
+    return;
+  }
+  if (input.includes("Simulate failure")) { console.error("Hidden provider error"); process.exit(1); }
+  const result = (claude ? "Claude" : "Codex") + " in " + (fs.existsSync("test-marker") ? "Project" : "No project") +
+    (input.includes("Follow up") && input.includes("PRIVATE_TEXT") ? " with history" : "") + " <strong>text</strong>";
+  if (claude) console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result}));
+  else {
+    console.log(JSON.stringify({type:"thread.started",thread_id:"test"}));
+    console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:result}}));
+    console.log(JSON.stringify({type:"turn.completed",usage:{}}));
+  }
+});`;
+  for (const name of ["codex", "claude"]) await writeFile(join(bin, name), script, { mode: 0o700 });
+  const env = { ...process.env, PATH: bin };
+  delete env.ELECTRON_RUN_AS_NODE;
+  return env;
+}

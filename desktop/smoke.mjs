@@ -1,3 +1,4 @@
+import { offlineEnv } from "./fixture.mjs";
 import assert from "node:assert/strict";
 import {
   mkdir,
@@ -30,8 +31,7 @@ try {
   await symlink(outside, join(root, "shortcut"));
   await writeFile(join(root, "notes"), "unchanged");
   if (shots) await mkdir(shots, { recursive: true });
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = await offlineEnv(dir);
   app = await electron.launch({
     executablePath: require("electron"),
     args: ["--user-data-dir=" + join(dir, "profile"), join(import.meta.dirname, "main.mjs")],
@@ -127,6 +127,7 @@ try {
   assert.equal(await draft.inputValue(), "Keep this draft");
   await save("selected");
   await click(".send");
+  await page.locator(".response").waitFor();
   assert.equal(await page.locator(".project-link").getAttribute("title"), created);
   await click(".project-link");
   assert.deepEqual(
