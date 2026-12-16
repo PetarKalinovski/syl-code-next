@@ -141,7 +141,7 @@ export function pickProject({ machines, projects, machineId, selected, locked, r
 
   function search() {
     return `<div class="repo-search">${icon("search", 18)}
-      <input type="search" aria-label="Search repositories" placeholder="Search by owner or repository" value="${escape(query)}" spellcheck="false" autocapitalize="off" autocomplete="off">
+      <input type="search" aria-label="Search repositories" placeholder="Search owner or repo" value="${escape(query)}" spellcheck="false" autocapitalize="off" autocomplete="off">
     </div>
     <div class="results">${results()}</div>
     <button class="manual" data-manual>${icon("branch", 17)}Use a Git URL${icon("right", 16)}</button>`;
