@@ -17,7 +17,7 @@ const button = (action, label, symbol, size = 18) =>
   `<button class="square" data-action="${action}" title="${label}" aria-label="${label}">${icon(symbol, size)}</button>`;
 const machine = (chat) => session.machines().find((m) => m.id === chat.machineId);
 const same = (a, b) => a.id === b.id && a.machineId === b.machineId;
-const isSettled = (chat) => session.list().settled.includes(chat);
+const isClosed = (chat) => session.list().settled.includes(chat);
 const compact = matchMedia("(max-width: 680px)");
 const models = ["Sonnet 4.6", "GPT-5.5", "Opus 4.7"];
 const periods = { Morning: "sun", Evening: "dusk", Night: "moon" };
@@ -28,7 +28,7 @@ let serial = 0;
 let current = chats[0];
 let computer = current.machineId;
 let period = "Evening";
-let showSettled = false;
+let showClosed = false;
 let terminalOpen = false;
 let query = "";
 let rows = [];
@@ -73,19 +73,25 @@ compact.addEventListener("change", () => {
 });
 syncSidebar();
 
-function row(chat, done = false) {
+function row(chat, closed = false) {
   const id = rows.push(chat) - 1;
   const host = machine(chat);
   const reference = host.name + (host.online ? "" : " · Offline");
   const title = chat.unsent ? session.draft(chat).trim().slice(0, 72) || "New chat" : chat.title;
-  const subtitle = [reference, (query || showSettled) && chat.project, done && !showSettled && "Settled"]
+  const subtitle = [reference, (query || showClosed) && chat.project, closed && !showClosed && "Closed"]
     .filter(Boolean)
     .join(" · ");
-  return `<button class="row" data-action="open" data-index="${id}" aria-current="${same(current, chat)}"
-      title="${escape(title)} · ${reference}">
-    <span><span class="clip">${escape(title)}</span><small>${subtitle}</small></span>
-    ${session.draft(chat) ? "<em>Draft</em>" : `<time>${chat.age ?? "Now"}</time>`}
-  </button>`;
+  const action = closed ? "reopen" : "close";
+  const label = closed ? "Reopen" : "Close";
+  return `<div class="row">
+    <button data-action="open" data-index="${id}" aria-current="${same(current, chat)}"
+        title="${escape(title)} · ${reference}">
+      <span><span class="clip">${escape(title)}</span><small>${subtitle}</small></span>
+      ${session.draft(chat) ? "<em>Draft</em>" : `<time>${chat.age ?? "Now"}</time>`}
+    </button>
+    ${chat.unsent ? "" : `<button class="row-action" data-action="${action}" data-index="${id}"
+      title="${label} chat" aria-label="${label} ${escape(title)} on ${host.name}">${icon(action, 17)}</button>`}
+  </div>`;
 }
 
 function group(project, index, active) {
@@ -108,7 +114,7 @@ function sidebar() {
   const { active, settled } = session.list();
   const all = [...drafts, ...active];
   const filter = query.trim().toLowerCase();
-  if (filter || showSettled) {
+  if (filter || showClosed) {
     const items = filter
       ? [...all, ...settled].filter((c) =>
           [c.title, c.project, machine(c).name, session.draft(c), ...c.history.map((m) => m.text)].some(
@@ -116,21 +122,20 @@ function sidebar() {
           ),
         )
       : settled;
-    const done = new Set(settled);
+    const closed = new Set(settled);
     $("nav").innerHTML = `<div class="results">
-      <div class="group"><strong>${filter ? "All results" : "Settled chats"}</strong>${button("back", "Show active chats", "close", 15)}</div>
-      ${items.map((chat) => row(chat, done.has(chat))).join("") || "<p>No chats found</p>"}</div>`;
+      <div class="group"><strong>${filter ? "All results" : "Closed chats"}</strong>${button("back", "Show active chats", "close", 15)}</div>
+      ${items.map((chat) => row(chat, closed.has(chat))).join("") || "<p>No chats found</p>"}</div>`;
   } else {
     $("nav").innerHTML = [...projects, null].map((p, i) => group(p, i, all)).join("");
   }
-  $("#shelf").innerHTML = `<button data-action="settled" aria-pressed="${showSettled}">
-    ${icon(showSettled ? "chat" : "archive", 17)}${showSettled ? "Active chats" : "Settled"}
-    <span>${showSettled ? all.length : settled.length}</span></button>`;
+  $("#shelf").innerHTML = `<button data-action="closed" aria-pressed="${showClosed}">
+    ${icon(showClosed ? "chat" : "archive", 17)}${showClosed ? "Active chats" : "Closed"}
+    <span>${showClosed ? all.length : settled.length}</span></button>`;
 }
 
 function header() {
   const host = machine(current);
-  const done = isSettled(current);
   $("header").innerHTML = `
     ${button("show", "Show chats", "panel", 20)}
     <div class="identity">
@@ -143,13 +148,6 @@ function header() {
       </button>${current.project ? `<small class="clip">${current.project}</small>` : ""}</div>
     </div>
     ${button("terminal", "Toggle terminal", "terminal", 19)}
-    ${
-      current.unsent
-        ? ""
-        : `<button class="finish" data-action="finish" aria-label="${done ? "Reopen" : "Settle"}" title="${done ? "Reopen" : "Settle"} chat">
-      ${done ? icon("reopen") + "<span>Reopen</span>" : icon("settle") + "<span>Settle</span>"}
-    </button>`
-    }
     ${button("new", "New chat", "write", 19)}`;
 }
 
@@ -205,18 +203,21 @@ function resizeComposer() {
   $(".send").disabled = !input.value.trim();
 }
 
-function composer() {
+function notice(error) {
   const host = machine(current);
+  const closed = isClosed(current);
+  const status = $(".notice");
+  let message = closed ? "Reply to reopen this chat." : "";
+  if (!host.online) message = `${host.name} is offline. Your draft stays here.`;
+  status.textContent = (closed ? "Closed · " : "") + (error ?? message);
+  if (!host.online) {
+    status.insertAdjacentHTML("beforeend", ' <button data-action="machines">Connection</button>');
+  }
+}
+
+function composer() {
   $("#compose").innerHTML = `
-    <div class="notice" role="status">
-      ${
-        !host.online
-          ? `${host.name} is offline. Your draft stays here. <button data-action="machines">Connection</button>`
-          : isSettled(current)
-            ? "Settled · Reply to reopen this chat."
-            : ""
-      }
-    </div>
+    <div class="notice" role="status"></div>
     <div class="composer">
       <textarea rows="1" placeholder="Message Syl…" aria-label="Message Syl"></textarea>
       <div class="controls">
@@ -225,6 +226,7 @@ function composer() {
         <button data-action="send" class="send" title="Send demo message" aria-label="Send">${icon("arrow", 21)}</button>
       </div>
     </div>`;
+  notice();
   $("textarea").value = session.draft(current);
   resizeComposer();
 }
@@ -307,7 +309,11 @@ function menu(kind) {
 function resetSearch() {
   query = "";
   $("#search").value = "";
-  showSettled = false;
+  showClosed = false;
+}
+
+function focusChatRow(index = 0) {
+  ($('.row [data-action="open"][data-index="' + index + '"]') ?? $("#shelf button")).focus();
 }
 
 function openChat(chat) {
@@ -371,14 +377,7 @@ function send() {
     text: session.draft(current),
     model: current.model ?? models[0],
   });
-  if (!result.ok) {
-    const notice = $(".notice");
-    notice.replaceChildren(result.error + " ");
-    if (!machine(current).online) {
-      notice.insertAdjacentHTML("beforeend", '<button data-action="machines">Connection</button>');
-    }
-    return;
-  }
+  if (!result.ok) return notice(result.error);
   drafts.delete(current);
   session.setDraft(current, "");
   result.chat.mode = current.mode;
@@ -443,18 +442,29 @@ $("#app").addEventListener("click", (event) => {
       break;
     }
     case "back":
-    case "settled": {
-      const wasSettled = showSettled;
+    case "closed": {
+      const wasClosed = showClosed;
       resetSearch();
-      showSettled = action === "settled" && !wasSettled;
+      showClosed = action === "closed" && !wasClosed;
       sidebar();
+      if (event.detail === 0) focusChatRow();
       break;
     }
-    case "finish":
-      if (isSettled(current)) session.reopen(current);
-      else session.settle(current);
-      openChat(current);
+    case "close":
+    case "reopen": {
+      const chat = rows[index];
+      const keyboard = target.matches(":focus-visible");
+      if (action === "close") session.settle(chat);
+      else session.reopen(chat);
+      sidebar();
+      if (same(current, chat)) notice();
+      if (keyboard) {
+        const position = rows.indexOf(chat);
+        const next = position < 0 ? Math.min(index, rows.length - 1) : position;
+        focusChatRow(next);
+      }
       break;
+    }
     case "terminal":
       toggleTerminal();
       break;
@@ -496,7 +506,7 @@ $("#app").addEventListener("input", (event) => {
   const input = event.target;
   if (input.id === "search") {
     query = input.value;
-    showSettled = false;
+    showClosed = false;
     sidebar();
   }
   if (input.matches("textarea")) {
@@ -527,9 +537,11 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     start();
   } else if (key === "escape") {
-    if ((query || showSettled) && !$("aside").inert) {
+    if ((query || showClosed) && !$("aside").inert) {
+      const leavingList = event.target.closest("nav, #shelf");
       resetSearch();
       sidebar();
+      if (leavingList) focusChatRow();
     } else if ($("#app").classList.contains("drawer")) toggleNav(false);
     else if (terminalOpen) toggleTerminal();
   } else if (key === "enter" && event.target.matches("#terminal input")) {

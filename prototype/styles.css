@@ -61,15 +61,27 @@ nav section { margin-bottom: 16px }
 .tone3 { --tint: var(--dim) }
 .tree { border-left: 1px solid #ffffff12; margin: 3px 0 0 17px; padding-left: 7px }
 .tree > small { margin-left: 10px }
-.row { width: 100%; padding: 7px 10px; color: #b4b2c1; font-size: 13px; min-height: 34px; font-weight: 410; margin: 1px 0 }
-.row > span { min-width: 0; flex: 1 }
+.row { display: flex; position: relative; align-items: center; margin: 1px 0; border-radius: 8px; color: #b4b2c1; font-size: 13px; font-weight: 410 }
+.row:hover { background: var(--hover) }
+.row:has([aria-current="true"]) { background: #b399ff23; color: #e6deff; font-weight: 510 }
+.row [data-action="open"] { flex: 1; align-self: stretch; min-height: 34px; padding: 7px 3px 7px 10px; font: inherit; background: transparent }
+.row [data-action="open"]:only-child { padding-right: 10px }
+.row button > span { min-width: 0; flex: 1 }
 .row .clip { display: block }
-.row small { overflow-wrap: anywhere }
-.row time, .row em { font-size: 11px; color: var(--faint) }
-.row em { color: var(--lilac); font-style: normal }
-.row[aria-current="true"] { background: #b399ff23; color: #e6deff; font-weight: 510 }
-.row[aria-current="true"] time { color: #bcaddb }
-.row small { display: none }
+.row small { display: none; overflow-wrap: anywhere }
+.row em { font-size: 11px; color: var(--lilac); font-style: normal }
+.row time { position: absolute; right: 10px; font-size: 11px; pointer-events: none }
+.row-action { flex: none; width: 32px; height: 32px; justify-content: center; color: var(--dim) }
+.row-action:hover { background: #ffffff13; color: white }
+.row:is(:hover, :focus-within, :has([aria-current="true"])) time { display: none }
+@media (min-width: 681px) and (hover: hover) and (not (any-pointer: coarse)) {
+  .row:not(:hover, :focus-within, :has([aria-current="true"])) .row-action { opacity: 0; pointer-events: none }
+}
+@media (max-width: 680px), (hover: none), (any-pointer: coarse) {
+  .row time { display: none }
+  .row-action { width: 44px; height: 44px }
+  .row-action svg { width: 19px; height: 19px }
+}
 .results .row small { display: block }
 .results .group { justify-content: space-between; margin-left: 9px }
 .results p { padding: 20px 8px; color: var(--dim) }
@@ -88,9 +100,8 @@ h1 { font-size: 15px; font-weight: 560; letter-spacing: -.015em }
 .dot { width: 7px; height: 7px; display: inline-block; border-radius: 50%; background: #88d5ad; flex: none }
 .dot.off { background: #ffad82 }
 .host:has(.off) { color: #f1ceab }
-.host, .finish { color: #cfcedb; font-size: 13px; height: 33px; padding: 0 9px; gap: 8px; flex: none }
+.host { color: #cfcedb; font-size: 13px; height: 33px; padding: 0 9px; gap: 8px; flex: none }
 .host svg { color: var(--dim) }
-.finish { border: 1px solid #ffffff1a; margin-left: 5px; padding: 0 11px; gap: 7px }
 header [data-action="show"], header [data-action="new"], #scrim, .collapsed aside { display: none }
 .collapsed header [data-action="show"], .collapsed header [data-action="new"] { display: flex }
 #feed { flex: 1; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; padding: 0 var(--pad); display: flex; flex-direction: column }
@@ -164,8 +175,7 @@ dialog::backdrop { background: #09090f91 }
 
 @media (max-width: 1000px) {
   aside { width: 232px; padding: 0 10px }
-  .title span, .finish span { display: none }
-  .finish { padding: 0; width: 32px; justify-content: center; margin: 0; border: 0 }
+  .title span { display: none }
   header { gap: 4px; padding: 0 16px }
   main { --pad: 22px }
   article { font-size: 15px; padding: 26px 0 }
@@ -178,8 +188,7 @@ dialog::backdrop { background: #09090f91 }
   aside { width: 207px }
   .row { font-size: 12px }
   .tree { margin-left: 10px; padding-left: 3px }
-  .row time { display: none }
-  .row { padding-left: 7px }
+  .row [data-action="open"] { padding-left: 7px }
   .host { padding: 0 4px; gap: 6px }
   main { --pad: 17px }
 }
@@ -195,7 +204,8 @@ dialog::backdrop { background: #09090f91 }
   .find { margin-bottom: 6px }
   .group, .group .square { height: 40px }
   .group .square { width: 40px }
-  .row { font-size: 15px; padding: 8px 12px; gap: 8px }
+  .row { font-size: 15px }
+  .row [data-action="open"] { padding: 8px 3px 8px 12px }
   .row small { display: block }
   header { height: 64px; padding: 0 6px; gap: 0 }
   header [data-action="show"], header [data-action="new"] { display: flex }
@@ -206,7 +216,7 @@ dialog::backdrop { background: #09090f91 }
   .host { font-size: 12px; padding: 0; height: 23px; gap: 6px }
   .title { max-width: 100% }
   .title h1 { font-size: 14px }
-  .square, .finish { width: 38px; height: 42px }
+  .square { width: 38px; height: 42px }
   header svg { width: 19px; height: 19px }
   .host svg { width: 13px }
   main { --pad: 16px }
@@ -231,7 +241,7 @@ dialog::backdrop { background: #09090f91 }
   .controls button:not(.send) svg:first-child { display: none }
   .location small { display: none }
   main { --pad: 12px }
-  header .square, .finish { width: 32px }
+  header .square { width: 32px }
   .host { font-size: 11px }
   article { padding: 10px 0; line-height: 1.48 }
   .scene { height: 145px }
