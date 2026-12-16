@@ -10,7 +10,8 @@
     "desktop": "env -u ELECTRON_RUN_AS_NODE electron desktop/main.mjs",
     "smoke:desktop": "node desktop/smoke.mjs",
     "smoke:restart": "node desktop/restart.mjs",
-    "smoke:agents": "node desktop/agent-smoke.mjs"
+    "smoke:agents": "node desktop/agent-smoke.mjs",
+    "smoke:fedora": "node desktop/fedora-smoke.mjs"
   },
   "devDependencies": {
     "electron": "44.10.1",

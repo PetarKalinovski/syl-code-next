@@ -32,6 +32,14 @@ Switch chats while an answer is pending or use **Stop** to cancel. Completed rep
 
 The desktop stores this data as plain text in `workspace.json` in its own user profile, with owner-only file permissions. On macOS this is `~/Library/Application Support/Syl Code Next/`. If a project folder was replaced or moved, use **Open folder** to choose it again. A damaged or newer workspace pauses saving and keeps the original file. Back it up and restore a valid copy before restarting. The [offline demo](prototype/README.md) still includes sample machines and the Git picker.
 
+## Connect to Fedora
+
+Click the computer name in the chat header to open **Computers**. Search by chat or project. Selecting a chat loads a read-only copy from the Syl Connect gateway. You can read that copy when Fedora is offline as long as your Mac can reach the gateway. Saved copies can be incomplete or older than the live chat.
+
+Click **Open live on Fedora** to continue in the existing Fedora Syl Code client. This opens a separate window with its own session. The first connection pairs this Mac with Fedora. Syl Connect and Syl Code must be running on Fedora. The Mac keeps its local draft. The live Fedora client manages its own providers and project choices. Close its window to return to your Mac workspace.
+
+Use the dedicated desktop profile’s `syl-connect-host` file for the bare Tailscale hostname of your existing gateway. No scheme, port, URL path or secret belongs in this file. The app requests the machine list only when you open Computers, refresh it or request live access. The gateway lists saved chats on port 8894. Only Fedora’s entry and its existing bridge on port 8897 are used. The new client keeps the live Fedora session in a separate Chromium partition. No local project contents or Mac drafts are sent to this gateway.
+
 ## Check the prototype
 
-Use `node --test` for unit tests and `pnpm run smoke:desktop` for the Electron check. Run `pnpm run smoke:restart` for reload, quit, recovery and profile isolation. Run `pnpm run smoke:agents` for provider selection, project routing, chat switching, failure and cancellation. These checks use temporary profiles and local stand-ins for the CLIs and folder dialog. They do not need a subscription. The [browser check](prototype/README.md#check-the-demo) exercises the sample file separately.
+Use `node --test` for unit tests and `pnpm run smoke:desktop` for the Electron check. Run `pnpm run smoke:restart` for reload, quit, recovery and profile isolation. Run `pnpm run smoke:agents` for provider selection, project routing, chat switching, failure and cancellation. Run `pnpm run smoke:fedora` for the machine picker, isolated live window and offline behavior using a simulated gateway. These checks use temporary profiles and local stand-ins for the CLIs and folder dialog. They do not need a subscription. The [browser check](prototype/README.md#check-the-demo) exercises the sample file separately.

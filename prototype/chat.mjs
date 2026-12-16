@@ -1,3 +1,4 @@
+import { showComputers } from "./computers.mjs";
 import { createSession } from "../src/session.mjs";
 import {
   machines,
@@ -226,8 +227,8 @@ function header() {
       </button>`
       }
       <h1 class="clip">${escape(current.title)}</h1>
-      <div class="location"><button class="host" ${local ? "disabled" : 'data-action="machines" aria-haspopup="dialog"'}>
-        <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${local ? "" : icon("down", 14)}
+      <div class="location"><button class="host" data-action="${local ? "computers" : "machines"}" aria-haspopup="dialog">
+        <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${icon("down", 14)}
       </button></div>
     </div>
     ${button("terminal", "Toggle terminal", "terminal", 19)}
@@ -662,6 +663,9 @@ $("#app").addEventListener("click", (event) => {
     }
     case "terminal":
       toggleTerminal();
+      break;
+    case "computers":
+      showComputers();
       break;
     case "mode":
     case "models":

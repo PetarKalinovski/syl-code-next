@@ -372,3 +372,40 @@ dialog::backdrop { background: #09090f91 }
   .project-actions button { font-size: 12px; padding-inline: 1px; gap: 6px; justify-content: start; text-wrap: balance }
   .picker-title h2 { font-size: 16px }
 }
+
+
+#computers { width: min(480px, 95vw); padding: 15px; max-height: 92dvh }
+#computers[open] { display: flex; flex-direction: column }
+#computers .heading { margin: 0 0 9px; font-size: 15px; color: var(--ink) }
+#computers button[hidden] { display:none }
+#computers button:disabled { opacity:.5; cursor:default }
+#computers .this-host { min-height:42px; color: var(--lilac); background: var(--hover) }
+.remote-host, .remote-footer { display:flex; align-items:center; gap:10px; padding:10px 10px 5px }
+.remote-host strong { font-weight:550 }
+.remote-host span { color:var(--dim); font-size:12px }
+.remote-host .connected { color:#93d2b2 }
+.remote-host button { margin-left:auto }
+#remote-body { min-height:0; display:flex; flex-direction:column; padding:0 4px }
+#remote-body .find { background:#1c1c21; padding: 0 11px; margin:3px 0 10px; min-height:40px }
+#remote-body input { width:100% }
+.remote-list,.remote-history { max-height: min(380px,45dvh); overflow:auto; overscroll-behavior:contain }
+.remote-list button { width:100%; gap: 10px; text-align:left; padding:9px 10px; min-height:55px }
+.remote-list button span:first-child { min-width:0; flex:1 }
+.remote-list .clip { display:block }
+.remote-list small { margin-top:1px }
+.remote-list p { color:var(--dim); padding: 22px 10px; text-align:center }
+.remote-list svg { color:var(--faint) }
+#remote-body .source { display:block; margin: 8px 7px 5px; line-height:1.45; font-size:12px }
+#remote-body h2 { font-size:16px; margin: 8px 7px 0; font-weight:550 }
+.remote-history { padding: 8px 8px 0; overflow-wrap:anywhere }
+.remote-history p { margin-bottom:12px; white-space:pre-wrap }
+.remote-footer { padding:10px 0 0; gap:4px; border-top:1px solid var(--line); margin-top: 5px }
+.remote-footer button { font-size:13px; padding: 9px 10px; color:var(--dim); min-height:40px }
+.remote-footer [data-live] { margin-left:auto; color:#292139; background:var(--lilac); font-weight:550; padding: 9px 13px }
+#remote-error:not(:empty) { color:#f1ceab; margin:12px 6px 4px; font-size:13px }
+@media (max-width:480px) {
+  #computers { width: calc(100vw - 16px); padding:12px }
+  .remote-footer button { font-size:12px; padding:6px }
+  .remote-footer [data-live] { padding:7px 10px }
+  .remote-list button { min-height:60px }
+}

@@ -86,6 +86,21 @@ try {
     .getByText(/Stopped/)
     .waitFor();
   assert.equal(await draft.inputValue(), "Wait for stop");
+  await waitForProvider("Wait for stop on reload", "waiting");
+  await click("header .host");
+  await page
+    .locator("#remote-error")
+    .getByText(/configure/i)
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".working").waitFor();
+  await page.reload();
+  await draft.waitFor();
+  assert.equal(await draft.inputValue(), "Wait for stop on reload");
+  assert.equal(await page.locator(".working").count(), 0);
+  assert.equal(await page.locator(".response").count(), 2);
+  assert.ok(await draft.isEnabled());
+  console.log("Reload interrupted a pending request and restored the draft without resubmitting.");
   console.log(
     "Codex and Claude fixtures received text via stdin with chat history, the reply rendered as text and reloaded. Failed and cancelled requests kept the draft.",
   );
