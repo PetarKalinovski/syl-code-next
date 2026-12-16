@@ -1,0 +1,293 @@
+import { icon } from "../prototype/icons.mjs";
+import { phonePairing } from "../src/phone-pairing.mjs";
+import { openChat } from "../src/live-chat.mjs";
+import { sampleConversation } from "./sample.mjs";
+
+const key = (machine, chat) => JSON.stringify([machine, chat]);
+const states = {
+  preparing: "Preparing…",
+  starting: "Starting…",
+  running: "Working…",
+  waiting: "Check the computer for a request.",
+  queued: "Queued",
+  failed: "The last run failed. Check the computer for details.",
+  interrupted: "Stopped",
+  cancelled: "Canceled",
+};
+
+function nearEnd(el) {
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+}
+
+// Keep the rows the reader is looking at in place while a reply streams.
+function render(article, { title, messages, partial }, { reset, saved = false }) {
+  const follow = reset || nearEnd(article);
+  if (reset) article.innerHTML = '<h1 dir="auto"></h1><small hidden>Recent messages</small>';
+  if (article.firstChild.textContent !== title) article.firstChild.textContent = title;
+  article.children[1].hidden = !partial;
+  const rows = article.children;
+  let index = 2;
+  for (const m of messages) {
+    const row = rows[index++] ?? article.appendChild(document.createElement("div"));
+    if (row.className !== m.role) {
+      row.className = m.role;
+      row.innerHTML = '<small></small><p dir="auto"></p>';
+    }
+    const author = m.author ?? (m.role === "user" ? "You" : "Syl");
+    if (row.firstChild.textContent !== author) row.firstChild.textContent = author;
+    const text = m.text || "…";
+    if (row.lastChild.textContent !== text) row.lastChild.textContent = text;
+  }
+  if (!messages.length) {
+    const empty = rows[index++] ?? article.appendChild(document.createElement("div"));
+    empty.className = "empty";
+    empty.textContent = saved ? "No saved messages yet." : "No messages yet.";
+  }
+  while (rows.length > index) article.lastChild.remove();
+  if (follow) article.scrollTop = article.scrollHeight;
+}
+
+export function phoneReader(reader, source) {
+  const pairing = __DEMO__ ? null : phonePairing(location.origin);
+  const drafts = new Map();
+  const find = (selector) => reader.querySelector(selector);
+  const article = find("article"),
+    field = find("textarea"),
+    connect = find("#connect"),
+    send = find("#send"),
+    mode = find("#mode"),
+    disconnect = find("#disconnect"),
+    note = find("#delivery");
+
+  function open(machine, chat, title, identity) {
+    const ref = { machineId: machine.id, chatId: chat.id };
+    const id = key(machine.id, chat.id);
+    const draft = drafts.get(id) ?? { text: "" };
+    let operation;
+    let live;
+    let loading = false,
+      connecting = false,
+      sending = false,
+      closed = false;
+    let notice = "",
+      status = "",
+      refreshed = false;
+    const onScreen = (task) => !closed && operation === task;
+    const project = find("#identity small").textContent;
+    function pinTitle() {
+      const heading = article.querySelector("h1");
+      const caption = find("#identity small");
+      const text =
+        heading && article.scrollTop > heading.offsetHeight + 16 ? heading.textContent : project;
+      if (caption.textContent !== text) caption.textContent = text;
+    }
+    article.onscroll = pinTitle;
+
+    function delivery(retry) {
+      if (connecting) return "Connecting to " + machine.label + "…";
+      if (sending) return "Sending…";
+      if (notice) return notice;
+      if (retry)
+        return live
+          ? "Delivery unconfirmed. Check the chat before retrying."
+          : "Delivery unconfirmed. Reconnect to check.";
+      if (live) return status || (__DEMO__ ? "Preview · Replies are simulated" : "");
+      return !machine.connected ? "Offline · You can still draft a reply." : "";
+    }
+    function controls() {
+      const retry = draft.attempt?.text === draft.text;
+      mode.hidden = Boolean(live);
+      mode.textContent = __DEMO__ ? "Preview" : refreshed ? "Paused" : "Saved";
+      disconnect.hidden = !live;
+      connect.hidden = Boolean(live);
+      connect.disabled = loading;
+      connect.textContent = connecting ? "Cancel" : refreshed ? "Reconnect" : "Connect";
+      send.hidden = !live;
+      send.disabled = sending || !draft.text.trim();
+      send.setAttribute("aria-label", (retry ? "Retry on " : "Send to ") + machine.label);
+      const symbol = retry ? "refresh" : "arrow";
+      if (send.dataset.icon !== symbol) {
+        send.innerHTML = icon(symbol, 21);
+        send.dataset.icon = symbol;
+      }
+      field.readOnly = sending;
+      const info = delivery(retry);
+      if (note.textContent !== info) note.textContent = info;
+      note.hidden = !note.textContent;
+    }
+
+    function size() {
+      const follow = nearEnd(article);
+      field.rows = 1;
+      field.rows = Math.min(4, Math.max(1, Math.ceil((field.scrollHeight - 20) / 22)));
+      if (follow) article.scrollTop = article.scrollHeight;
+    }
+
+    field.value = draft.text;
+    field.placeholder = "Message " + machine.label;
+    field.setAttribute("aria-label", field.placeholder);
+    field.oninput = () => {
+      draft.text = field.value;
+      if (draft.text) drafts.set(id, draft);
+      else drafts.delete(id);
+      notice = "";
+      controls();
+      size();
+    };
+    function delivered() {
+      draft.attempt = null;
+      draft.text = field.value = "";
+      drafts.delete(id);
+      size();
+    }
+
+    function stop(message = "") {
+      operation?.abort();
+      operation = null;
+      live = null;
+      sending = connecting = loading = false;
+      notice = message;
+      controls();
+    }
+
+    async function saved() {
+      stop();
+      refreshed = false;
+      const task = (operation = new AbortController());
+      const timeout = setTimeout(() => task.abort(), 20000);
+      loading = true;
+      controls();
+      article.innerHTML = '<div class="empty" role="status">Loading messages…</div>';
+      try {
+        const messages = await source.read(ref.machineId, ref.chatId, task.signal);
+        if (onScreen(task)) {
+          render(article, { title, messages }, { reset: true, saved: true });
+        }
+      } catch (error) {
+        if (!onScreen(task)) return;
+        article.innerHTML = '<div class="empty"><p role="status"></p><button>Retry</button></div>';
+        find("article p").textContent = task.signal.aborted ? "Loading took too long." : error.message;
+        find("article button").onclick = saved;
+      } finally {
+        clearTimeout(timeout);
+        if (onScreen(task)) {
+          loading = false;
+          controls();
+        }
+      }
+    }
+
+    async function join() {
+      if (connecting) {
+        stop();
+        return;
+      }
+      if (live || loading || closed) return;
+      stop();
+      const task = (operation = new AbortController());
+      const timeout = setTimeout(() => task.abort(), 90000);
+      connecting = true;
+      controls();
+      const { signal } = task;
+      let first = true;
+      const events = {
+        signal,
+        onClose: (error) => {
+          if (onScreen(task)) stop(draft.attempt ? "" : error.message);
+        },
+        onChange: (view) => {
+          if (!onScreen(task)) return;
+          if (
+            draft.attempt &&
+            view.messages.some(
+              (m) => m.role === "user" && m.id === draft.attempt.id && m.text === draft.attempt.text,
+            )
+          ) {
+            if (draft.text === draft.attempt.text) delivered();
+            else draft.attempt = null;
+          }
+          refreshed = true;
+          status = states[view.status] ?? "";
+          render(article, view, { reset: first });
+          first = false;
+          controls();
+        },
+      };
+      try {
+        const target = await source.target(ref.machineId, ref.chatId, signal);
+        if (!target.connected) throw new Error(machine.label + " is offline. Reconnect it to reply.");
+        const session = __DEMO__ ? null : await pairing.connect(target, signal);
+        if (draft.attempt && session && draft.attempt.environment !== session.environmentId)
+          throw new Error("The computer changed. Check the original chat before retrying.");
+        const channel = __DEMO__
+          ? await sampleConversation(ref, events, title, machine.label)
+          : await openChat(session, ref, events);
+        if (!onScreen(task)) return;
+        live = channel;
+        connecting = false;
+        identity({ ...machine, connected: true });
+        pinTitle();
+        controls();
+        size();
+      } catch (error) {
+        if (onScreen(task)) stop(signal.aborted ? "Connection timed out. Try again." : error.message);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    async function submit() {
+      if (!live || sending || !draft.text.trim() || closed) return;
+      if (new TextEncoder().encode(draft.text).length > 128 * 1024) {
+        notice = "Shorten your message to 128 KiB or less.";
+        controls();
+        return;
+      }
+      const task = operation;
+      const attempt =
+        draft.attempt?.text === draft.text
+          ? draft.attempt
+          : { id: crypto.randomUUID(), text: draft.text, environment: live.environmentId };
+      draft.attempt = attempt;
+      notice = "";
+      sending = true;
+      controls();
+      article.scrollTop = article.scrollHeight;
+      try {
+        await live.send(attempt);
+        if (onScreen(task) && draft.attempt === attempt) delivered();
+      } catch (error) {
+        if (onScreen(task)) notice = error.message;
+      } finally {
+        if (onScreen(task)) {
+          sending = false;
+          controls();
+        }
+      }
+    }
+    disconnect.onclick = () => stop("Disconnected. Showing the last live messages.");
+    connect.onclick = join;
+    send.onclick = submit;
+    field.onkeydown = (e) => {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) {
+        e.preventDefault();
+        submit();
+      }
+    };
+    const pause = () => {
+      if (live || connecting) stop();
+    };
+    window.addEventListener("pagehide", pause);
+    saved();
+    size();
+    return () => {
+      window.removeEventListener("pagehide", pause);
+      closed = true;
+      operation?.abort();
+      field.value = "";
+      article.onscroll = null;
+      article.replaceChildren();
+    };
+  }
+  return { open, hasDraft: (machine, chat) => drafts.has(key(machine, chat)) };
+}

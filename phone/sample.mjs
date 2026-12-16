@@ -1,4 +1,5 @@
 // The demo bundle only uses these examples. Nothing leaves the page.
+const replies = new Map();
 export async function sampleRequest(path) {
   const examples = [
     [
@@ -101,6 +102,35 @@ export async function sampleRequest(path) {
   ];
   if (!row) return new Response(null, { status: 404 });
   return Response.json({
-    messages: row.slice(2).map((text, i) => ({ role: i % 2 ? "assistant" : "user", text })),
+    messages: [
+      ...row.slice(2).map((text, i) => ({ role: i % 2 ? "assistant" : "user", text })),
+      ...(replies.get(url.searchParams.get("machine") + ":" + url.searchParams.get("chat")) ?? []),
+    ],
   });
+}
+
+export async function sampleConversation({ machineId, chatId }, { signal, onChange }, title, label) {
+  const key = machineId + ":" + chatId;
+  const initial = await sampleRequest(
+    "/syl-phone/api/chat?" + new URLSearchParams({ machine: machineId, chat: chatId }),
+  );
+  const { messages } = await initial.json();
+  signal.throwIfAborted();
+  onChange({ title, messages });
+  return {
+    environmentId: machineId,
+    async send({ id, text }) {
+      signal.throwIfAborted();
+      const sent = [
+        { id, role: "user", text },
+        {
+          role: "assistant",
+          text: "In a live chat, " + label + " would answer here. This preview stays on your device.",
+        },
+      ];
+      replies.set(key, [...(replies.get(key) ?? []), ...sent]);
+      messages.push(...sent);
+      onChange({ title, messages });
+    },
+  };
 }

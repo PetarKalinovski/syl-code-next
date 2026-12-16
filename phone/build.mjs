@@ -20,7 +20,9 @@ try {
     const js = outputFiles[0].text;
     const policy =
       "default-src 'none'; base-uri 'none'; form-action 'none'; connect-src " +
-      (demo ? "'none'" : "'self'") +
+      (demo
+        ? "'none'"
+        : "'self' https://*.ts.net:8897 https://*.ts.net:8898 wss://*.ts.net:8894 wss://*.ts.net:8897 wss://*.ts.net:8898") +
       "; script-src " +
       hash(js) +
       "; style-src " +

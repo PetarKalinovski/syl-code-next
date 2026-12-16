@@ -24,11 +24,11 @@ input:focus-visible { outline:0 }
 svg { flex:none }
 body, h1, p { margin:0 }
 body { overflow:hidden }
-main { width:min(100%,660px); margin:auto }
+main { position:relative; width:min(100%,660px); margin:auto; height:100vh; height:100dvh; container-type:size }
 section {
   --pad:clamp(16px,5vw,26px);
   display:flex; flex-direction:column;
-  height:100vh; height:100dvh;
+  height:100%;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 header { flex:none; border-bottom:1px solid var(--line); padding:0 var(--pad) }
@@ -89,7 +89,7 @@ article p { white-space:pre-wrap; line-height:1.58 }
   .chat { gap:10px }
   .chat strong { font-size:15px }
 }
-@media (max-height:510px) {
+@container (max-height:510px) {
   .top { min-height:48px }
   .wordmark { font-size:27px }
   #inbox header { display:grid; grid-template-columns:1fr 1fr; gap:4px 14px; padding-block:6px }
@@ -97,9 +97,30 @@ article p { white-space:pre-wrap; line-height:1.58 }
   nav { grid-column:1/-1; grid-row:2 }
   .filters { grid-column:1/-1; min-height:32px }
 }
-@media (max-height:510px) and (max-width:580px) {
+@container (max-height:510px) and (max-width:580px) {
   #inbox header { grid-template-columns:minmax(0,1fr) 44px; column-gap:6px }
   #inbox .top { grid-column:2; grid-row:1 }
   #inbox .top > :not(button) { display:none }
   #refresh { margin:0 }
+}
+
+.chat.draft strong::before { content:"Draft · ";color:var(--lavender);font-size:14px }
+#mode { flex:none }
+#disconnect { gap:6px; font-size:13px; color:#8edbb8; padding:0 4px 0 9px; margin-right:-4px; border-radius:12px }
+#disconnect i { border-radius:50%; width:7px; height:7px; background:currentColor }
+#disconnect svg { margin-left:2px; color:var(--muted) }
+footer { flex:none; padding:9px var(--pad) max(14px,env(safe-area-inset-bottom)); border-top:1px solid var(--line) }
+#compose { display:flex; align-items:flex-end; gap:6px; background:var(--panel); border:1px solid #ffffff19; border-radius:20px; padding:6px }
+#compose:focus-within { border-color:#bca7f599 }
+textarea { background:none; flex:1; color:inherit; font:inherit; line-height:22px; border:0; resize:none; outline:none; padding:10px 4px 10px 8px; margin:1px 0 }
+textarea::placeholder { color:var(--muted) }
+#compose button { flex:none; border-radius:14px; font-size:14px; font-weight:560; color:var(--lavender); padding:0 12px; background:#b398ff20 }
+#compose #send { color:#251c39; background:var(--lavender); width:44px; border-radius:50% }
+#compose #send:disabled { color:#c1b9cc; background:#ffffff18; opacity:.7 }
+#delivery { padding:0 4px 9px; color:var(--muted); font-size:13px; overflow-wrap:anywhere }
+@container (max-height:510px) {
+  footer { padding-block:4px max(4px,env(safe-area-inset-bottom)) }
+  textarea { max-height:66px }
+  #delivery { padding-bottom:4px }
+  article { padding-block:12px }
 }

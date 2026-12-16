@@ -40,15 +40,22 @@ Click **Open live on Fedora** to continue in the existing Fedora Syl Code client
 
 Use the dedicated desktop profile’s `syl-connect-host` file for the bare Tailscale hostname of your existing gateway. No scheme, port, URL path or secret belongs in this file. The app requests the machine list only when you open Computers, refresh it or request live access. The gateway lists saved chats on port 8894. Only Fedora’s entry and its existing bridge on port 8897 are used. The new client keeps the live Fedora session in a separate Chromium partition. No local project contents or Mac drafts are sent to this gateway.
 
-## Find saved chats on a phone
+## Continue a chat on your phone
 
-Run `pnpm run build:phone` and open [the offline phone preview](dist/phone-demo.html). It uses sample chats and makes no network requests. Choose a machine or **All**, filter by project, or search for words from the chat title, project and machine name together. Back returns to the same spot in the results.
+Run `pnpm run build:phone` and open [the offline phone preview](dist/phone-demo.html). You can filter by machine, search for words from a project and title together, and try **Connect** and **Send**. It only uses sample chats. The preview makes no network requests.
 
-The separate `dist/phone.html` build is for the Syl Connect HTTPS gateway under `/syl-phone/`. It reads the machine list from the same origin and requests saved messages only when you choose a chat. These copies can be older than the original. An offline computer’s saved chats remain readable while the gateway is reachable. This page cannot pair devices, send messages, or transfer conversations.
+The separate `dist/phone.html` build is for the Syl Connect HTTPS gateway under `/syl-phone/` on port 8894. Opening a conversation reads its saved copy, which may be incomplete or older than the live chat. When the gateway is reachable you can still read this copy while the computer is offline.
 
-The build does not install the page or modify the current phone link. Before hosting it, check the existing service worker. The gateway version used for development caches every successful navigation under `/`, so it must exclude this page from that cache entry to keep the original app available offline.
+1. Choose a chat. Check the machine at the top. You can draft a message before connecting.
+2. Tap **Connect** to pair this tab with the computer and see its recent live messages. Fedora and Mac need Syl Connect and Syl Code running. The Pi is only used for live work when you choose a Pi chat. Connecting never sends your draft.
+3. Tap the arrow to send. A busy chat queues the reply. Replies use the conversation’s existing provider, project and permissions on that computer. Handle approvals and tool requests there. The phone shows text and run status.
+4. Tap **Live ×** to disconnect, or go Back to the same spot in the results. If delivery is uncertain, reconnect and check the chat. Retrying unchanged text reuses the message ID. There is no automatic resend.
 
-Run `pnpm run smoke:phone` after building. It tests the preview and the gateway build with simulated HTTPS responses in Chromium at phone sizes.
+Drafts and pairing keys stay in memory for this page. Reloading or closing it discards them. The host checks its own permissions and issues a scoped session. The gateway supplies pairing links and the saved chat list. Live messages use the selected host’s protocol 2 connection over the existing Syl Connect bridge on port 8897 for Fedora, 8898 for Mac, or the same gateway origin for Pi. The page does not transfer the workspace.
+
+Building does not install the page or change your current phone link. Before hosting it, check the gateway service worker. The version used for development caches every successful navigation under `/`, so it must exclude this page from that cache entry to keep the original app available offline.
+
+After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exercise the offline preview, saved reads and live replies with simulated gateway and host traffic in Chromium at phone sizes.
 
 ## Check the prototype
 
