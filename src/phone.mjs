@@ -1,0 +1,80 @@
+import { savedCatalog, savedMessages } from "./catalog.mjs";
+
+const validMachineId = (id) =>
+  typeof id === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,199}$/.test(id);
+
+export function phoneSource(request = fetch) {
+  let known = new Map();
+
+  async function get(path, field, signal) {
+    if (signal?.aborted) throw new Error("Request canceled. Try again.");
+    let response;
+    try {
+      response = await request("/syl-phone/api/" + path, {
+        method: "GET",
+        mode: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+        signal,
+      });
+    } catch {
+      throw new Error("Couldn’t reach Syl Connect. Check your connection and try again.");
+    }
+    if (response?.status === 403) throw new Error("This phone isn’t authorized for Syl Connect.");
+    if (!response?.ok || response.redirected) {
+      throw new Error("Syl Connect is unavailable. Try again.");
+    }
+    const data = await response.json().catch(() => null);
+    if (!Array.isArray(data?.[field])) throw new Error("Invalid reply from Syl Connect. Try again.");
+    return data[field];
+  }
+
+  function checkCurrent(ids, signal) {
+    if (signal?.aborted) throw new Error("Request canceled. Try again.");
+    if (ids !== known) throw new Error("Chats refreshed. Choose a chat from the latest list.");
+  }
+
+  async function list(signal) {
+    // Starting a refresh revokes the previous list, even if this refresh fails.
+    const ids = new Map();
+    known = ids;
+    const entries = await get("machines", "machines", signal);
+    checkCurrent(ids, signal);
+
+    const byId = new Map();
+    let ambiguous = false;
+    for (const entry of entries) {
+      if (!validMachineId(entry?.id)) continue;
+      if (byId.has(entry.id)) {
+        ambiguous = true;
+        byId.set(entry.id, null);
+      } else {
+        byId.set(entry.id, entry);
+      }
+    }
+
+    const machines = [];
+    for (const entry of byId.values()) {
+      if (typeof entry?.label !== "string" || !entry.label.trim() || !Array.isArray(entry.chats)) {
+        continue;
+      }
+      const { id, label, connected } = entry;
+      const catalog = savedCatalog(entry.chats);
+      ambiguous ||= catalog.ambiguous;
+      ids.set(id, new Set(catalog.chats.map((chat) => chat.id)));
+      machines.push({ id, label, connected: connected === true, chats: catalog.chats });
+    }
+    return { machines, ambiguous };
+  }
+
+  async function read(machineId, chatId, signal) {
+    const ids = known;
+    if (!ids.get(machineId)?.has(chatId)) throw new Error("Refresh and choose a chat from the list.");
+    const query = new URLSearchParams({ machine: machineId, chat: chatId });
+    const messages = await get("chat?" + query, "messages", signal);
+    checkCurrent(ids, signal);
+    return savedMessages(messages);
+  }
+
+  return { list, read };
+}
