@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node prototype/build.mjs",
+    "build:github": "node prototype/build.mjs --github",
     "test": "node --test",
     "smoke": "node prototype/smoke.mjs"
   },

@@ -1,18 +1,27 @@
 import { build } from "esbuild";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstatSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { githubRepositories } from "./repositories.mjs";
+
+const github = process.argv.includes("--github");
+const shared = "dist/syl.html";
+const personal = "dist/syl-github.html";
+const isLink = (path) => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink();
+await mkdir("dist", { recursive: true });
+if (!lstatSync("dist").isDirectory() || isLink(shared) || (github && isLink(personal))) {
+  throw new Error("Refusing to build through a symbolic link.");
+}
 
 const { outputFiles } = await build({
   entryPoints: ["prototype/chat.mjs"],
+  define: { __GITHUB_REPOS__: JSON.stringify(github ? githubRepositories() : null) },
   bundle: true,
   write: false,
   format: "iife",
   target: "es2023",
 });
 const css = await readFile("prototype/styles.css", "utf8");
-await mkdir("dist", { recursive: true });
-await writeFile(
-  "dist/syl.html",
-  `<!doctype html>
+const html = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -22,5 +31,13 @@ await writeFile(
   <style>${css}</style>
 </head>
 <body><div id="app"></div><script>${outputFiles[0].text}</script></body>
-</html>`,
-);
+</html>`;
+
+// A fresh file keeps the private mode even when replacing a previously shared file.
+const staging = await mkdtemp("dist/.syl-");
+try {
+  await writeFile(`${staging}/index.html`, html, { mode: github ? 0o600 : 0o644 });
+  await rename(`${staging}/index.html`, github ? personal : shared);
+} finally {
+  await rm(staging, { recursive: true, force: true });
+}
