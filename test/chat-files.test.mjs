@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile, readFile, symlink, stat, readdir } from "node:fs/promises";
+import { mkdtemp, open, rm, writeFile, readFile, symlink, stat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -73,6 +73,24 @@ test("chat files reject oversize, wrong format, changed selection and symbolic l
   dialog.showSaveDialog = async () => ({ filePath: join(directory, "copy.md") });
   assert.match((await save()).error, /sylchat/);
   assert.equal(await readFile(privateFile, "utf8"), JSON.stringify(copy));
+});
+
+test("an interrupted write leaves no partial file and the same name can be retried", async (t) => {
+  const fixture = await setup(t);
+  const handle = await open(fixture.directory, "r");
+  const prototype = Object.getPrototypeOf(handle);
+  await handle.close();
+  const original = prototype.writeFile;
+  const injected = t.mock.method(prototype, "writeFile", async function () {
+    await original.call(this, "incomplete");
+    throw Object.assign(new Error("write interrupted"), { code: "EIO" });
+  });
+  assert.ok((await fixture.save()).error);
+  assert.equal(injected.mock.callCount(), 1);
+  injected.mock.restore();
+  assert.deepEqual(await readdir(fixture.directory), []);
+  assert.deepEqual(await fixture.save(), { value: true });
+  assert.deepEqual(await fixture.open(), { value: copy });
 });
 
 test("a single chooser can be canceled without changing disk or returning a file", async (t) => {

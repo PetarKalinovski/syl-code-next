@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
-import { extname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { link, open, unlink } from "node:fs/promises";
+import { dirname, extname, join } from "node:path";
 import { decodeHandoff, encodeHandoff, maxHandoffBytes } from "../src/handoff.mjs";
 
 const filters = [{ name: "Syl chat", extensions: ["sylchat"] }];
@@ -33,6 +34,24 @@ async function readChat(path) {
   }
 }
 
+async function saveChat(path, encoded) {
+  checkExtension(path);
+  const temp = join(dirname(path), ".syl-" + randomUUID() + ".tmp");
+  const file = await open(temp, "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(encoded, "utf8");
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    // A same-directory link publishes the complete file without replacing an existing name.
+    await link(temp, path);
+  } finally {
+    await unlink(temp);
+  }
+}
+
 export function attachChatFiles({ win, trusted, dialog, ipcMain }) {
   let busy = false;
   ipcMain.handle("syl:chat-file", async (event, action, copy) => {
@@ -58,13 +77,7 @@ export function attachChatFiles({ win, trusted, dialog, ipcMain }) {
         filters,
       });
       if (result.canceled || !trusted(event)) return { value: null };
-      checkExtension(result.filePath);
-      const file = await open(result.filePath, "wx", 0o600);
-      try {
-        await file.writeFile(encoded, "utf8");
-      } finally {
-        await file.close();
-      }
+      await saveChat(result.filePath, encoded);
       return { value: true };
     } catch (e) {
       if (e.code === "EEXIST")
