@@ -60,3 +60,11 @@ test("output resembling test totals cannot hide missing tests", async () => {
   assert.equal(result.pass, 0);
   assert.equal(result.skipped, 1);
 });
+
+test("a test named after its file counts while a synthetic file pass does not", async () => {
+  const file = join(root, "test/example.test.mjs");
+  const fileEvent = {type: "test:pass", data: {...pass.data, file, name: file}};
+  const named = {type: "test:pass", data: {...fileEvent.data, entryFile: file}};
+  assert.equal((await report([fileEvent])).pass, 0);
+  assert.equal((await report([named])).pass, 1);
+});

@@ -13,7 +13,9 @@ export default async function* counts(events) {
     }
     if (data.details?.type === "suite") continue;
     // Node emits a synthetic file-level success when no tests register.
-    if (data.file && (data.name === data.file || data.name === relative(process.cwd(), data.file))) continue;
+    // A registered test can have the same name. Its event carries the entry file.
+    if (!data.entryFile && data.file &&
+        (data.name === data.file || data.name === relative(process.cwd(), data.file))) continue;
     result.tests++;
     if (type === "test:pass" && !data.skip && !data.todo) result.pass++;
   }
