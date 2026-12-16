@@ -11,6 +11,12 @@ contextBridge.exposeInMainWorld("sylWorkspace", {
   save: (snapshot) => ipcRenderer.sendSync("syl:workspace", "save", snapshot),
 });
 
+contextBridge.exposeInMainWorld("sylFedora", {
+  list: () => ipcRenderer.invoke("syl:fedora", "list"),
+  read: (id) => ipcRenderer.invoke("syl:fedora", "read", id),
+  open: (id) => ipcRenderer.invoke("syl:fedora", "open", id),
+});
+
 contextBridge.exposeInMainWorld("sylAgents", {
   run: (request) => ipcRenderer.invoke("syl:agent", request),
   stop: (id) => ipcRenderer.invoke("syl:stop", id),

@@ -103,7 +103,10 @@ test("only listed chats can be read or opened, and a live handoff rechecks membe
   await assert.rejects(client.read("unknown"), /refresh/i);
   await assert.rejects(client.destination(chat.id), /refresh/i);
   await assert.rejects(client.read(chat.id), /refresh/i);
-  assert.deepEqual(gateway.calls.map((c) => c.url), [api + "machines", api + "machines"]);
+  assert.deepEqual(
+    gateway.calls.map((c) => c.url),
+    [api + "machines", api + "machines"],
+  );
 });
 
 test("a previously available machine must still be connected with the host open", async () => {
@@ -121,8 +124,13 @@ test("each live handoff verifies Linux and uses the live environment for an exis
   const client = fedoraConnection(host, gateway.request);
   assert.equal(await client.destination(null), origin + "/");
   assert.equal(await client.destination(chat.id), origin + "/test-env/chat-1");
-  assert.deepEqual(gateway.calls, [api + "machines", environment, api + "machines", environment]
-    .map((url) => ({ url, redirect: "error" })));
+  assert.deepEqual(
+    gateway.calls,
+    [api + "machines", environment, api + "machines", environment].map((url) => ({
+      url,
+      redirect: "error",
+    })),
+  );
 });
 
 test("a non-Linux host or malformed environment cannot supply a live destination", async () => {
@@ -143,7 +151,10 @@ test("invalid pairing URLs never reach the browser session exchange", async () =
   ]) {
     const gateway = scripted({ pairingUrl });
     const browser = scripted({ authenticated: false });
-    await assert.rejects(fedoraConnection(host, gateway.request).signIn(browser.request), /invalid Fedora/);
+    await assert.rejects(
+      fedoraConnection(host, gateway.request).signIn(browser.request),
+      /invalid Fedora/,
+    );
     assert.equal(browser.calls.length, 1);
   }
 });
@@ -152,13 +163,15 @@ test("pair only Fedora and exchange the credential only at its browser session e
   const gateway = scripted(pairing);
   const browser = scripted({ authenticated: false }, {}, { authenticated: true });
   await fedoraConnection(host, gateway.request).signIn(browser.request);
-  assert.deepEqual(gateway.calls, [{
-    url: api + "pair-machine",
-    redirect: "error",
-    method: "POST",
-    headers: { "X-Syl-App": "1", "Content-Type": "application/json" },
-    body: JSON.stringify({ machine: "fedora-1", label: "Syl Code Next" }),
-  }]);
+  assert.deepEqual(gateway.calls, [
+    {
+      url: api + "pair-machine",
+      redirect: "error",
+      method: "POST",
+      headers: { "X-Syl-App": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ machine: "fedora-1", label: "Syl Code Next" }),
+    },
+  ]);
   const check = { url: session, credentials: "include", redirect: "error" };
   assert.deepEqual(browser.calls, [
     check,
@@ -188,7 +201,10 @@ test("reuse a signed-in session without minting another pairing link", async () 
 });
 
 test("a refused or rate-limited pairing request leaves the browser session alone", async () => {
-  for (const [status, reason] of [[403, /authorized/], [429, /ten minutes/]]) {
+  for (const [status, reason] of [
+    [403, /authorized/],
+    [429, /ten minutes/],
+  ]) {
     const gateway = scripted(new Response(null, { status }));
     const browser = scripted({ authenticated: false });
     await assert.rejects(fedoraConnection(host, gateway.request).signIn(browser.request), reason);
@@ -202,4 +218,19 @@ test("a failed session check cannot trigger a fresh pairing", async () => {
   await assert.rejects(fedoraConnection(host, gateway.request).signIn(browser.request), /verify/);
   assert.deepEqual(gateway.calls, []);
   assert.equal(browser.calls.length, 1);
+});
+
+test("Fedora keeps composite chat IDs intact through search, saved reads and live routing", async () => {
+  const id = "worker:home%2Ffolder:session42";
+  const record = { ...chat, id };
+  const data = { machines: [{ ...fedora, chats: [record] }] };
+  const gateway = scripted(data, { messages: [] }, data, linux);
+  const client = fedoraConnection(host, gateway.request);
+  assert.deepEqual((await client.list()).chats, [record]);
+  await client.read(id);
+  assert.equal(new URL(gateway.calls[1].url).searchParams.get("chat"), id);
+  const target = new URL(await client.destination(id));
+  assert.equal(target.origin, origin);
+  assert.equal(target.pathname.split("/").length, 3);
+  assert.equal(decodeURIComponent(target.pathname.split("/").at(-1)), id);
 });

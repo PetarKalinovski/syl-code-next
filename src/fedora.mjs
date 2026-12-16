@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 const validId = (value) =>
   typeof value === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,199}$/.test(value);
+const validChatId = (value) =>
+  typeof value === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._:%-]{0,511}$/.test(value);
 const machine = "fedora-1";
 
 export function gatewayHost(profile) {
@@ -42,16 +44,14 @@ export function fedoraConnection(hostname, request = fetch) {
 
   async function list() {
     const data = await get(api + "machines");
-    const matches = Array.isArray(data?.machines)
-      ? data.machines.filter((m) => m?.id === machine)
-      : [];
+    const matches = Array.isArray(data?.machines) ? data.machines.filter((m) => m?.id === machine) : [];
     const [entry] = matches;
     if (matches.length !== 1 || entry.origin !== origin || !Array.isArray(entry.chats)) {
       known.clear();
       throw new Error("The configured Fedora machine isn’t available through Syl Connect.");
     }
     const chats = entry.chats
-      .filter((c) => validId(c?.id) && typeof c.title === "string")
+      .filter((c) => validChatId(c?.id) && typeof c.title === "string")
       .map((c) => ({
         id: c.id,
         title: c.title,
@@ -86,7 +86,7 @@ export function fedoraConnection(hostname, request = fetch) {
     const info = await get(origin + "/.well-known/t3/environment");
     if (info?.platform?.os !== "linux" || !validId(info.environmentId))
       throw new Error("Couldn’t verify the Fedora host.");
-    return origin + (id === null ? "/" : "/" + info.environmentId + "/" + id);
+    return origin + (id === null ? "/" : "/" + info.environmentId + "/" + encodeURIComponent(id));
   }
 
   async function pair() {
