@@ -51,24 +51,29 @@ function verify(ref) {
       if (!match) throw new Error("Missing test count for " + suite + " " + field);
       counts[field] = Number(match[1]);
     }
-    if (!counts.pass || counts.pass !== counts.tests || counts.skipped || counts.todo) {
+    // Node emits a synthetic file-level success when no tests register.
+    const fileOnly = counts.tests === 1 && tap.split("\n").some(line =>
+      line === "ok 1 - " + suite || line === "ok 1 - " + join(root, suite));
+    if (fileOnly || !counts.pass || counts.pass !== counts.tests || counts.skipped || counts.todo) {
       throw new Error("Empty or incomplete suite " + suite);
     }
     observations.push({suite, ...counts});
     tested.add(suite);
   }
   if (!tested.size) throw new Error("No verification suites found.");
-  for (const path of ["destination", "chats"]) {
+  for (const path of ["destination", "chats", "session"]) {
     if (product.includes("src/" + path + ".mjs") && !tested.has("test/" + path + ".test.mjs")) {
       throw new Error("Missing required " + path + " suite.");
     }
   }
   const known = ["src/chats.mjs", "src/destination.mjs"];
-  if (changedCode.some(f => !known.includes(f))) {
+  if (changedCode.some(f => !known.includes(f) && f !== "src/session.mjs")) {
     gaps.push("New or changed modules need a documented behavior probe before publication.");
   }
   if (known.every(f => product.includes(f))) {
-    check(process.execPath, ["scripts/check-chat-flow.mjs"]);
+    const session = product.includes("src/session.mjs");
+    check(process.execPath, ["scripts/check-chat-flow.mjs", ...(session ? ["--session"] : [])]);
+    if (session) observations.push("An offline reply kept the draft. Retry reopened its original chat and cleared the draft.");
     observations.push("Resolved three machines and settled and reopened same-ID chats on each. Offline and implicit Pi choices were rejected.");
   } else {
     gaps.push("Cross-module chat flow requires both routing and sidebar code.");

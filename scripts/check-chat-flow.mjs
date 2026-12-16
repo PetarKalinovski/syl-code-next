@@ -34,3 +34,24 @@ for (const settle of chats) {
     }
   }
 }
+
+if (process.argv.includes("--session")) {
+  const { createSession } = await import("../src/session.mjs");
+  const session = createSession({machines, chats, localMachineId: "mac"});
+  const ref = chats[1];
+  session.settle(ref);
+  session.setDraft(ref, "test reply");
+  session.setOnline("fedora", false);
+  const reply = () => session.send({ref, text: session.draft(ref)});
+  assert.equal(reply().ok, false);
+  assert.equal(session.draft(ref), "test reply");
+  assert.deepEqual(session.list().settled, [ref]);
+  session.setOnline("fedora", true);
+  const result = reply();
+  assert.equal(result.ok, true);
+  assert.equal(result.chat.machineId, "fedora");
+  assert.equal(result.chat.id, ref.id);
+  assert.equal(session.draft(ref), "");
+  assert.deepEqual(session.list().settled, []);
+  assert.deepEqual(result.chat.history, ["fedora", {role: "user", text: "test reply"}]);
+}
