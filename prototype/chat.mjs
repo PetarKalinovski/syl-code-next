@@ -1,4 +1,4 @@
-import { showComputers } from "./computers.mjs";
+import { showComputers, updateExportAvailability } from "./computers.mjs";
 import { createSession } from "../src/session.mjs";
 import {
   machines,
@@ -413,6 +413,7 @@ function continueHere(copy) {
 
 function openChat(chat, persist = true) {
   current = chat;
+  updateExportAvailability(chat);
   if (machine(chat).kind !== "pi") computer = chat.machineId;
   terminalOpen = false;
   if ($("#app").classList.contains("drawer")) toggleNav(false);
@@ -677,7 +678,7 @@ $("#app").addEventListener("click", (event) => {
       toggleTerminal();
       break;
     case "computers":
-      showComputers(current, continueHere);
+      showComputers(() => current, continueHere);
       break;
     case "mode":
     case "models":

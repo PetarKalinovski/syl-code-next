@@ -428,3 +428,17 @@ dialog::backdrop { background: #09090f91 }
 body:has(.handoff[open]) #computers, body:has(.handoff[open]) #computers::backdrop { opacity:0 }
 .remote-footer [data-live]:disabled { background:var(--hover); color:var(--dim) }
 .remote-footer [data-copy]:enabled:has(+ [data-live]:disabled) { color:#292139; background:var(--lilac); font-weight:550 }
+@media (max-height:640px) {
+  #computers[open] { display:block; max-height:calc(100dvh - 16px); overflow-y:auto; overscroll-behavior:contain }
+  #computers .heading { margin-bottom:3px }
+  #computers .remote-host { padding-block:4px }
+  #remote-body { display:block }
+  .remote-list, .remote-history { max-height:max(128px,40dvh) }
+}
+@media (max-height:535px) {
+  #computers .this-host, #computers [data-live]:disabled,
+  .remote-footer:has([data-home][hidden]):has([data-live]:disabled) { display:none }
+  .remote-list { max-height:max(106px,calc(100dvh - 296px)) }
+  .remote-history { max-height:max(102px,calc(100dvh - 258px)) }
+  .remote-footer { padding-top:5px }
+}

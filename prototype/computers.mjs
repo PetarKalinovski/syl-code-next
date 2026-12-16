@@ -1,7 +1,12 @@
 import { icon, escape } from "./icons.mjs";
 import { reviewCopy } from "./handoff.mjs";
 
-export function showComputers(current, continueHere) {
+export function updateExportAvailability(chat) {
+  const button = document.querySelector("#computers[open] [data-export]");
+  if (button) button.disabled = !chat.history.length;
+}
+
+export function showComputers(currentChat, continueHere) {
   const local = window.sylFolders.machine;
   const dialog = document.createElement("dialog");
   dialog.id = "computers";
@@ -11,7 +16,7 @@ export function showComputers(current, continueHere) {
     <button class="option this-host" data-cancel>${icon("laptop", 19)}${local}<small>Current</small>${icon("check", 17)}</button>
     <div class="chat-files">
       <button data-import>${icon("folderOpen", 17)}Open chat file</button>
-      <button data-export ${current.history.length ? "" : "disabled"}>${icon("save", 17)}Save this chat</button>
+      <button data-export>${icon("save", 17)}Save this chat</button>
     </div>
     <div class="file-status" role="status"></div>
     <div class="remote-host">${icon("desktop", 20)}<strong>Fedora</strong><span id="remote-status" role="status"></span>
@@ -149,6 +154,7 @@ export function showComputers(current, continueHere) {
       await createCopy({ title: result.value.title, history: result.value.messages }, false);
   }
   async function saveFile() {
+    const current = currentChat();
     const saved = await reviewCopy({
       title: current.title,
       history: current.history,
@@ -212,5 +218,6 @@ export function showComputers(current, continueHere) {
     }
   });
   dialog.showModal();
+  updateExportAvailability(currentChat());
   refresh();
 }

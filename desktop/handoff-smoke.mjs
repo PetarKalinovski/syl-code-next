@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, watch, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron as electron } from "playwright";
@@ -93,6 +93,13 @@ async function phoneFile() {
       assert.equal(await field().inputValue(), "private phone draft");
       assert.ok(await locate("#reader").isVisible());
       await locate("#download").tap();
+      await preview.waitFor();
+      await page.goBack();
+      await preview.waitFor({ state: "detached" });
+      assert.ok(await locate("#reader").isVisible(), "Back should dismiss the preview first");
+      assert.equal(await field().inputValue(), "private phone draft");
+      await page.goForward();
+      await preview.waitFor();
       await locate(".copy-options button").first().tap();
       if (width === 390 && phoneShots) await screenshot("phone-copy");
       if (width === 320) {
@@ -157,7 +164,13 @@ async function launch(profile) {
               id: "fedora-1",
               origin: "https://gateway.example.ts.net:8897",
               connected: false,
-              chats: [{ id: "chat-1", title: "Smooth out video playback", project: "Remote project" }],
+              chats: [
+                ...Array.from({ length: 5 }, (_, i) => ({
+                  id: "older-" + i,
+                  title: "Earlier chat " + (i + 1),
+                })),
+                { id: "chat-1", title: "Smooth out video playback", project: "Remote project" },
+              ],
             },
           ],
         });
@@ -378,10 +391,93 @@ async function openCopies() {
   );
 }
 
+async function shortWindows() {
+  for (const height of [390, 430]) {
+    await app.evaluate(
+      ({ BrowserWindow }, h) => BrowserWindow.getAllWindows()[0].setContentSize(390, h),
+      height,
+    );
+    await page.waitForFunction((h) => innerHeight === h && innerWidth === 390, height);
+    await click("header .host");
+    const row = locate("[data-chat=chat-1]");
+    await row.waitFor({ state: "attached" });
+    await fits();
+    const listHeight = await locate(".remote-list").evaluate((el) => el.clientHeight);
+    assert.ok(listHeight >= 60, "Only " + listHeight + " pixels left for a chat row at " + height);
+    await row.scrollIntoViewIfNeeded();
+    await click("[data-chat=chat-1]");
+    const feed = locate(".remote-history");
+    await feed.waitFor();
+    assert.ok(await feed.evaluate((el) => el.clientHeight >= 60));
+    await screenshot("handoff-short-" + height);
+    assert.ok(
+      await locate("[data-copy]").evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight),
+    );
+    await click("[data-copy]");
+    await preview().waitFor();
+    await fits();
+    await click(".handoff [data-cancel]");
+    await preview().waitFor({ state: "detached" });
+    await click("#computers .heading [data-cancel]");
+    await locate("#computers").waitFor({ state: "detached" });
+  }
+  console.log(
+    "At 390 × 390 and 390 × 430 a complete row and saved text stayed readable. The last row opened and could be copied or canceled.",
+  );
+}
+
+async function delayedReplies() {
+  const bin = join(dir, "test-tools");
+  for (const turn of [1, 2, 3]) {
+    const events = watch(bin, { signal: AbortSignal.timeout(8000) });
+    const ready = (async () => {
+      for await (const event of events) if (event.filename === "ready-" + turn) return;
+    })();
+    await field().fill("Wait for release-" + turn);
+    await click(".send");
+    await ready;
+    await click("header .host");
+    await locate("[data-chat=chat-1]").waitFor();
+    if (turn === 1) assert.ok(await locate("[data-export]").isDisabled());
+    if (turn === 3) await click("[data-export]");
+    await writeFile(join(bin, "release-" + turn), "done");
+    await locate("#feed .response")
+      .nth(turn - 1)
+      .waitFor();
+    if (turn === 1)
+      assert.ok(await locate("[data-export]").isEnabled(), "first reply did not enable save");
+    if (turn === 3) {
+      assert.equal(await locate(".copy-history p").count(), 4, "new reply changed an open preview");
+      await click(".handoff [data-cancel]");
+      await preview().waitFor({ state: "detached" });
+    }
+    await click("[data-export]");
+    await preview().waitFor();
+    assert.equal(
+      await locate(".copy-history p").count(),
+      turn * 2,
+      "missed a reply received before opening the preview",
+    );
+    await click(".handoff [data-cancel]");
+    await preview().waitFor({ state: "detached" });
+    await click("#computers .heading [data-cancel]");
+    await locate("#computers").waitFor({ state: "detached" });
+  }
+  console.log(
+    "Selecting Save after a delayed first or second reply included the answer. An open preview stayed frozen until reopened.",
+  );
+}
+
 try {
   await phoneFile();
   await copyFedora();
   await openCopies();
+  const delayed = join(dir, "delayed");
+  await mkdir(delayed);
+  await writeFile(join(delayed, "syl-connect-host"), "gateway.example.ts.net\n");
+  await launch(delayed);
+  await delayedReplies();
+  await shortWindows();
   assert.deepEqual(errors, []);
 } finally {
   await app?.close();
