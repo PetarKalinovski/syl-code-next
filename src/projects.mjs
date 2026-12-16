@@ -46,7 +46,11 @@ function childPath(parent, name) {
 }
 
 export function folderLabel(path) {
-  return path?.split("/").at(-1) || null;
+  const name = path?.split("/").at(-1);
+  if (!name || name.trim()) return name || null;
+  return Array.from(name, (char) =>
+    char === " " ? "␠" : "U+" + char.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0"),
+  ).join(" ");
 }
 
 export function planProject({
