@@ -78,7 +78,7 @@ $("#app").innerHTML = `
   <main>
     <header></header>
     <section id="feed" aria-label="Messages" tabindex="0"></section>
-    <div id="bottom"><div id="saving" role="alert" class="column notice"></div><div id="compose" class="column"></div></div>
+    <div id="bottom">${workspace ? '<div id="saving" role="alert" class="column"></div>' : ""}<div id="compose" class="column"></div></div>
     <section id="terminal" aria-label="Demo terminal" hidden></section>
   </main>
   <dialog id="options"></dialog>
