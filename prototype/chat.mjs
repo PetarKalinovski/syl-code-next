@@ -1,0 +1,537 @@
+import { createSession } from "../src/session.mjs";
+import { machines, projects, chats, settled } from "./sample.mjs";
+import { icon } from "./icons.mjs";
+import { paint } from "./landscape.mjs";
+
+const session = createSession({ machines, chats: [...chats, ...settled], localMachineId: "mac" });
+settled.forEach(session.settle);
+
+const $ = (selector) => document.querySelector(selector);
+const escape = (value) =>
+  String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const button = (action, label, symbol, size = 18) =>
+  `<button class="square" data-action="${action}" title="${label}" aria-label="${label}">${icon(symbol, size)}</button>`;
+const machine = (chat) => session.machines().find((m) => m.id === chat.machineId);
+const same = (a, b) => a.id === b.id && a.machineId === b.machineId;
+const isSettled = (chat) => session.list().settled.includes(chat);
+const compact = matchMedia("(max-width: 680px)");
+const models = ["Sonnet 4.6", "GPT-5.5", "Opus 4.7"];
+const periods = { Morning: "sun", Evening: "dusk", Night: "moon" };
+const folded = new Set();
+const drafts = new Set();
+const log = new Map();
+let serial = 0;
+let current = chats[0];
+let computer = current.machineId;
+let period = "Evening";
+let showSettled = false;
+let terminalOpen = false;
+let query = "";
+let rows = [];
+
+$("#app").innerHTML = `
+  <div id="scrim" data-action="hide"></div>
+  <aside aria-label="Chats">
+    <div class="brand"><i>Syl</i><small>Demo</small>${button("hide", "Hide chats", "panel", 19)}</div>
+    <button id="new" data-action="new">${icon("write", 17)}New chat<kbd>⇧ ⌘ O</kbd></button>
+    <label class="find">${icon("search", 17)}<input id="search" type="search" placeholder="Search chats" aria-label="Search chats"><kbd>⌘ K</kbd></label>
+    <nav aria-label="Conversations"></nav>
+    <div id="shelf"></div>
+  </aside>
+  <main>
+    <header></header>
+    <section id="feed" aria-label="Messages" tabindex="0"></section>
+    <div id="bottom"><div id="compose" class="column"></div></div>
+    <section id="terminal" aria-label="Demo terminal" hidden></section>
+  </main>
+  <dialog id="options"></dialog>
+  <dialog id="zoom" aria-label="Welcome screen preview"></dialog>`;
+
+function syncSidebar() {
+  const mobile = compact.matches;
+  const open = mobile
+    ? $("#app").classList.contains("drawer")
+    : !$("#app").classList.contains("collapsed");
+  $("aside").inert = !open;
+  $("main").inert = mobile && open;
+}
+
+function toggleNav(visible) {
+  if (compact.matches) $("#app").classList.toggle("drawer", visible);
+  else $("#app").classList.toggle("collapsed", !visible);
+  syncSidebar();
+  $(visible ? "#new" : '[data-action="show"]').focus();
+}
+
+compact.addEventListener("change", () => {
+  $("#app").classList.remove("drawer");
+  syncSidebar();
+});
+syncSidebar();
+
+function row(chat, done = false) {
+  const id = rows.push(chat) - 1;
+  const host = machine(chat);
+  const reference = host.name + (host.online ? "" : " · Offline");
+  const title = chat.unsent ? session.draft(chat).trim().slice(0, 72) || "New chat" : chat.title;
+  const subtitle = [reference, (query || showSettled) && chat.project, done && !showSettled && "Settled"]
+    .filter(Boolean)
+    .join(" · ");
+  return `<button class="row" data-action="open" data-index="${id}" aria-current="${same(current, chat)}"
+      title="${escape(title)} · ${reference}">
+    <span><span class="clip">${escape(title)}</span><small>${subtitle}</small></span>
+    ${session.draft(chat) ? "<em>Draft</em>" : `<time>${chat.age ?? "Now"}</time>`}
+  </button>`;
+}
+
+function group(project, index, active) {
+  const title = project?.name ?? "No project";
+  const members = active.filter((c) => c.project === (project?.name ?? null));
+  const closed = folded.has(title);
+  return `<section>
+    <div class="group tone${index}">
+      <button data-action="fold" data-index="${index}" aria-expanded="${!closed}">
+        ${icon(project ? "folder" : "chat", 17)}${title}${icon(closed ? "right" : "down", 13)}
+      </button>
+      ${button("add-" + index, "New chat" + (project ? " in " + title + " on " + machine(project).name : " without a project"), "plus", 16)}
+    </div>
+    ${closed ? "" : `<div class="tree">${members.map((chat) => row(chat)).join("") || "<small>All caught up</small>"}</div>`}
+  </section>`;
+}
+
+function sidebar() {
+  rows = [];
+  const { active, settled } = session.list();
+  const all = [...drafts, ...active];
+  const filter = query.trim().toLowerCase();
+  if (filter || showSettled) {
+    const items = filter
+      ? [...all, ...settled].filter((c) =>
+          [c.title, c.project, machine(c).name, session.draft(c), ...c.history.map((m) => m.text)].some(
+            (value) => value?.toLowerCase().includes(filter),
+          ),
+        )
+      : settled;
+    const done = new Set(settled);
+    $("nav").innerHTML = `<div class="results">
+      <div class="group"><strong>${filter ? "All results" : "Settled chats"}</strong>${button("back", "Show active chats", "close", 15)}</div>
+      ${items.map((chat) => row(chat, done.has(chat))).join("") || "<p>No chats found</p>"}</div>`;
+  } else {
+    $("nav").innerHTML = [...projects, null].map((p, i) => group(p, i, all)).join("");
+  }
+  $("#shelf").innerHTML = `<button data-action="settled" aria-pressed="${showSettled}">
+    ${icon(showSettled ? "chat" : "archive", 17)}${showSettled ? "Active chats" : "Settled"}
+    <span>${showSettled ? all.length : settled.length}</span></button>`;
+}
+
+function header() {
+  const host = machine(current);
+  const done = isSettled(current);
+  $("header").innerHTML = `
+    ${button("show", "Show chats", "panel", 20)}
+    <div class="identity">
+      <div class="title">
+        ${current.project ? `<span>${current.project}${icon("right", 14)}</span>` : ""}
+        <h1 class="clip">${escape(current.title)}</h1>
+      </div>
+      <div class="location"><button class="host" data-action="machines" aria-haspopup="dialog">
+        <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${icon("down", 14)}
+      </button>${current.project ? `<small class="clip">${current.project}</small>` : ""}</div>
+    </div>
+    ${button("terminal", "Toggle terminal", "terminal", 19)}
+    ${
+      current.unsent
+        ? ""
+        : `<button class="finish" data-action="finish" aria-label="${done ? "Reopen" : "Settle"}" title="${done ? "Reopen" : "Settle"} chat">
+      ${done ? icon("reopen") + "<span>Reopen</span>" : icon("settle") + "<span>Settle</span>"}
+    </button>`
+    }
+    ${button("new", "New chat", "write", 19)}`;
+}
+
+function preview(enlarged = false) {
+  return `<figure>
+    <div class="tools">
+      <span>${icon("file", 16)}Welcome.tsx</span>
+      <div class="times">${Object.entries(periods)
+        .map(
+          ([name, symbol]) =>
+            `<button data-action="period" data-name="${name}" aria-pressed="${period === name}">${icon(symbol, 15)}${name}</button>`,
+        )
+        .join("")}</div>
+      ${enlarged ? button("shrink", "Close preview", "close") : button("expand", "Expand preview", "expand", 16)}
+    </div>
+    <div class="scene">
+      <canvas aria-hidden="true"></canvas>
+      <figcaption>Good ${period.toLowerCase()},<br>Petar.</figcaption>
+    </div>
+  </figure>`;
+}
+
+function feed() {
+  if (current.unsent) {
+    $("#feed").innerHTML = `<div class="empty">
+      <i>What’s on your mind?</i>
+      <div class="choose">
+        <button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>
+        <button data-action="projects">${icon("folder")}${current.project ?? "No project"}${icon("down", 14)}</button>
+      </div>
+    <small>Demo · Messages stay in this tab</small></div>`;
+    return;
+  }
+  $("#feed").innerHTML = `<article class="column">${current.history
+    .map(({ role, text }, i) => {
+      if (role === "user") return `<p class="sent">${escape(text)}</p>`;
+      return `<div class="response">
+      <div class="byline"><i>Syl</i><time>${current.age} ago</time></div>
+      <p>${escape(text)}</p>
+      ${same(current, chats[0]) && i === 1 ? preview() : ""}
+    </div>`;
+    })
+    .join("")}
+  ${current.history.at(-1).role === "user" ? '<small class="receipt">Demo · Saved in this tab only</small>' : ""}
+  </article>`;
+  if ($("article canvas")) paint($("article canvas"), period);
+}
+
+function resizeComposer() {
+  const input = $("textarea");
+  input.style.height = "auto";
+  input.style.height = input.scrollHeight + "px";
+  $(".send").disabled = !input.value.trim();
+}
+
+function composer() {
+  const host = machine(current);
+  $("#compose").innerHTML = `
+    <div class="notice" role="status">
+      ${
+        !host.online
+          ? `${host.name} is offline. Your draft stays here. <button data-action="machines">Connection</button>`
+          : isSettled(current)
+            ? "Settled · Reply to reopen this chat."
+            : ""
+      }
+    </div>
+    <div class="composer">
+      <textarea rows="1" placeholder="Message Syl…" aria-label="Message Syl"></textarea>
+      <div class="controls">
+        <button data-action="models">${icon("model", 17)}${current.model ?? models[0]}${icon("down", 14)}</button>
+        <button data-action="mode">${icon("shield", 16)}${current.mode ?? "Ask first"}${icon("down", 14)}</button>
+        <button data-action="send" class="send" title="Send demo message" aria-label="Send">${icon("arrow", 21)}</button>
+      </div>
+    </div>`;
+  $("textarea").value = session.draft(current);
+  resizeComposer();
+}
+
+function terminal() {
+  const el = $("#terminal");
+  el.hidden = !terminalOpen;
+  if (!terminalOpen) {
+    el.replaceChildren();
+    return;
+  }
+  el.innerHTML = `<div>${icon("terminal", 17)}Demo terminal · ${machine(current).name}
+    ${button("terminal", "Close terminal", "close", 16)}</div>
+    <pre></pre><label>❯ <input aria-label="Demo command" autocomplete="off" spellcheck="false"></label>`;
+  $("pre").textContent = log.get(current) ?? "Sample commands only. Type help to see them.";
+  $("pre").scrollTop = $("pre").scrollHeight;
+  $("#terminal input").focus();
+}
+
+function runCommand(value) {
+  const command = value.trim();
+  const result = new Map([
+    ["help", "help   pwd   ls   clear"],
+    ["pwd", current.project ? "~/src/" + current.project : "~"],
+    ["ls", current.project ? "README.md   src   tests" : "Documents   src"],
+  ]);
+  log.set(
+    current,
+    command === "clear"
+      ? ""
+      : $("pre").textContent +
+          "\n❯ " +
+          command +
+          "\n" +
+          (result.get(command) ?? "Try help for sample commands."),
+  );
+  terminal();
+}
+
+function menu(kind) {
+  const host = machine(current);
+  const dialog = $("#options");
+  const choices = {
+    machines: [
+      current.unsent ? "Choose machine" : "Start a new chat on",
+      session.machines().map((m) => m.name),
+      host.name,
+    ],
+    projects: [
+      "Project on " + host.name,
+      ["No project", ...projects.filter((p) => p.machineId === host.id).map((p) => p.name)],
+      current.project ?? "No project",
+    ],
+    models: ["Demo model", models, current.model ?? models[0]],
+    mode: ["Demo permissions", ["Ask first", "Allow edits", "Read only"], current.mode ?? "Ask first"],
+  };
+  const [title, items, selected] = choices[kind];
+  dialog.setAttribute("aria-label", title);
+  dialog.innerHTML = `<div class="heading">${title}${button("cancel", "Close menu", "close", 16)}</div>
+    ${items
+      .map((item, i) => {
+        const m = kind === "machines" && session.machines()[i];
+        return `<button class="option" data-action="select" data-kind="${kind}" data-index="${i}" data-value="${item}">
+        ${m ? icon(m.icon) : ""}${item}
+        ${m ? `<small>${m.online ? "Online" : "Offline"}</small>` : ""}
+        ${item === selected && (current.unsent || !m) ? icon("check", 16) : ""}
+      </button>`;
+      })
+      .join("")}
+    ${
+      kind === "machines"
+        ? `<button class="connection" data-action="connection">
+      ${host.online ? "Simulate disconnect" : "Reconnect in demo"} · ${host.name}</button>`
+        : ""
+    }`;
+  dialog.showModal();
+  dialog.querySelector(".option").focus();
+}
+
+function resetSearch() {
+  query = "";
+  $("#search").value = "";
+  showSettled = false;
+}
+
+function openChat(chat) {
+  current = chat;
+  if (machine(chat).kind !== "pi") computer = chat.machineId;
+  terminalOpen = false;
+  if ($("#app").classList.contains("drawer")) toggleNav(false);
+  folded.delete(chat.project ?? "No project");
+  resetSearch();
+  sidebar();
+  header();
+  feed();
+  composer();
+  terminal();
+  $("#feed").scrollTop = $("#feed").scrollHeight;
+  if (chat.unsent && !compact.matches) $("textarea").focus();
+}
+
+function start(machineId = computer, project = null) {
+  openChat({
+    id: "draft-" + ++serial,
+    machineId,
+    project,
+    title: "New chat",
+    history: [],
+    unsent: true,
+  });
+}
+
+function select({ kind, index, value }) {
+  if (kind === "machines") {
+    const id = session.machines()[index].id;
+    if (!current.unsent) return start(id);
+    if (current.machineId !== id) {
+      const text = session.draft(current);
+      session.setDraft(current, "");
+      current.machineId = id;
+      current.project = null;
+      session.setDraft(current, text);
+    }
+    return openChat(current);
+  }
+  if (kind === "projects") {
+    current.project = index === "0" ? null : value;
+    return openChat(current);
+  }
+  if (kind === "models") current.model = value;
+  else current.mode = value;
+  composer();
+  $("textarea").focus();
+}
+
+function send() {
+  const result = session.send({
+    ref: current.unsent ? null : current,
+    selection: { machineId: current.machineId, source: "user" },
+    project: projects.find((p) => p.name === current.project),
+    text: session.draft(current),
+    model: current.model ?? models[0],
+  });
+  if (!result.ok) {
+    const notice = $(".notice");
+    notice.replaceChildren(result.error + " ");
+    if (!machine(current).online) {
+      notice.insertAdjacentHTML("beforeend", '<button data-action="machines">Connection</button>');
+    }
+    return;
+  }
+  drafts.delete(current);
+  session.setDraft(current, "");
+  result.chat.mode = current.mode;
+  if (log.has(current)) {
+    log.set(result.chat, log.get(current));
+    log.delete(current);
+  }
+  openChat(result.chat);
+  $("textarea").focus();
+}
+
+function toggleTerminal() {
+  terminalOpen = !terminalOpen;
+  terminal();
+  if (!terminalOpen) $('header [data-action="terminal"]').focus();
+}
+
+function changePeriod(name) {
+  period = name;
+  document.querySelectorAll("figure").forEach((figure) => {
+    figure.querySelectorAll("[data-name]").forEach((button) => {
+      button.setAttribute("aria-pressed", button.dataset.name === period);
+    });
+    figure.querySelector("figcaption").innerHTML = `Good ${period.toLowerCase()},<br>Petar.`;
+    paint(figure.querySelector("canvas"), period);
+  });
+}
+
+$("#app").addEventListener("click", (event) => {
+  const target = event.target.closest("[data-action]");
+  if (!target) {
+    if (event.target.matches("dialog")) event.target.close();
+    return;
+  }
+  const { action, index, name } = target.dataset;
+  if (target.closest("#options")) $("#options").close();
+  if (action.startsWith("add-")) {
+    const project = projects[Number(action.slice(4))];
+    start(project?.machineId, project?.name);
+    return;
+  }
+  switch (action) {
+    case "hide":
+      toggleNav(false);
+      break;
+    case "show":
+      toggleNav(true);
+      break;
+    case "open":
+      openChat(rows[index]);
+      break;
+    case "new":
+      start();
+      break;
+    case "fold": {
+      const title = projects[index]?.name ?? "No project";
+      if (!folded.delete(title)) folded.add(title);
+      sidebar();
+      break;
+    }
+    case "back":
+    case "settled": {
+      const wasSettled = showSettled;
+      resetSearch();
+      showSettled = action === "settled" && !wasSettled;
+      sidebar();
+      break;
+    }
+    case "finish":
+      if (isSettled(current)) session.reopen(current);
+      else session.settle(current);
+      openChat(current);
+      break;
+    case "terminal":
+      toggleTerminal();
+      break;
+    case "projects":
+    case "mode":
+    case "models":
+    case "machines":
+      menu(action);
+      break;
+    case "select":
+      select(target.dataset);
+      break;
+    case "connection":
+      session.setOnline(current.machineId, !machine(current).online);
+      sidebar();
+      header();
+      composer();
+      $("textarea").focus();
+      break;
+    case "send":
+      send();
+      break;
+    case "expand":
+      $("#zoom").innerHTML = preview(true);
+      $("#zoom").showModal();
+      paint($("#zoom canvas"), period);
+      break;
+    case "shrink":
+      $("#zoom").close();
+      break;
+    case "period":
+      changePeriod(name);
+      break;
+  }
+});
+
+$("#zoom").addEventListener("close", () => $("#zoom").replaceChildren());
+$("#app").addEventListener("input", (event) => {
+  const input = event.target;
+  if (input.id === "search") {
+    query = input.value;
+    showSettled = false;
+    sidebar();
+  }
+  if (input.matches("textarea")) {
+    const prior = session.draft(current);
+    session.setDraft(current, input.value);
+    if (current.unsent) {
+      if (input.value) drafts.add(current);
+      else drafts.delete(current);
+    }
+    if (
+      Boolean(prior) !== Boolean(input.value) ||
+      query ||
+      (current.unsent && prior.slice(0, 72) !== input.value.slice(0, 72))
+    )
+      sidebar();
+    resizeComposer();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.isComposing || $("dialog[open]")) return;
+  const key = event.key.toLowerCase();
+  if ((event.metaKey || event.ctrlKey) && key === "k") {
+    event.preventDefault();
+    toggleNav(true);
+    $("#search").select();
+  } else if ((event.metaKey || event.ctrlKey) && event.shiftKey && key === "o") {
+    event.preventDefault();
+    start();
+  } else if (key === "escape") {
+    if ((query || showSettled) && !$("aside").inert) {
+      resetSearch();
+      sidebar();
+    } else if ($("#app").classList.contains("drawer")) toggleNav(false);
+    else if (terminalOpen) toggleTerminal();
+  } else if (key === "enter" && event.target.matches("#terminal input")) {
+    runCommand(event.target.value);
+  } else if (key === "enter" && !event.shiftKey && event.target.matches("textarea")) {
+    event.preventDefault();
+    if (!$(".send").disabled) send();
+  }
+});
+
+openChat(chats[0]);
