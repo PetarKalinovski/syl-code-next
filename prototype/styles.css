@@ -156,6 +156,7 @@ textarea { display: block; width: 100%; resize: none; font-size: 16px; padding: 
 .controls .send { width: 36px; height: 36px; border-radius: 12px; padding: 0; justify-content: center; background: var(--lilac); color: #292139 }
 .send:enabled:hover { background: #e0d4ff }
 .send:disabled { opacity: .78 }
+#saving:not(:empty) { padding: 6px 8px; color: #f1ceab; font-size: 13px }
 .notice { font-size: 13px; margin: 5px 4px 9px; color: #f1ceab }
 .notice:empty { display: none }
 .notice button { display: inline; text-decoration: underline; padding: 0 4px }

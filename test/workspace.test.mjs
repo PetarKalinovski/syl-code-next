@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { createWorkspaceStore } from "../src/workspace.mjs";
+
+function fixture(t) {
+  const profile = fs.mkdtempSync(join(tmpdir(), "syl-workspace-"));
+  t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+  return { profile, file: join(profile, "workspace.json"), store: createWorkspaceStore(profile) };
+}
+
+function workspace() {
+  const project = { root: "/work", path: "/work/  " };
+  const chat = {
+    id: "chat-1",
+    machineId: "local",
+    project: project.path,
+    title: "Notes",
+    model: "local-model",
+    mode: "plan",
+    history: [
+      { role: "user", text: "One" },
+      { role: "assistant", text: "Two" },
+    ],
+  };
+  const draft = {
+    id: "draft-2",
+    machineId: "local",
+    project: null,
+    title: "",
+    history: [],
+    unsent: true,
+  };
+  return {
+    version: 1,
+    projects: [project, { root: "/other", path: "/other" }],
+    grants: [{ ...project, device: "1", inode: "9007199254740993" }],
+    rows: [
+      { chat, settled: true, draft: " Reply\n📝 " },
+      { chat: draft, settled: false, draft: "" },
+    ],
+    selected: draft.id,
+  };
+}
+
+test("starts empty and restores private local chat history, drafts and grants on a new store", (t) => {
+  const { profile, file, store } = fixture(t);
+  assert.equal(store.load(), null);
+  assert.deepEqual(fs.readdirSync(profile), []);
+  const first = workspace();
+  store.save(first);
+  const reopened = createWorkspaceStore(profile);
+  const restored = reopened.load();
+  assert.deepEqual(restored, first);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+
+  restored.rows[0].settled = false;
+  restored.selected = restored.rows[0].chat.id;
+  restored.rows[1].draft = "Another idea";
+  restored.grants = [];
+  reopened.save(restored);
+  assert.deepEqual(createWorkspaceStore(profile).load(), restored);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.deepEqual(fs.readdirSync(profile), ["workspace.json"]);
+});
+
+test("refuses inconsistent draft rows without dropping them from the saved file", (t) => {
+  const { file, store } = fixture(t);
+  for (const kind of ["closed", "unselected"]) {
+    const data = workspace();
+    data.rows[1].chat.mode = "plan";
+    if (kind === "closed") data.rows[1].settled = true;
+    else data.selected = data.rows[0].chat.id;
+    const bytes = JSON.stringify(data);
+    fs.writeFileSync(file, bytes);
+    assert.throws(() => store.load(), /restore a valid file/, kind);
+    assert.throws(() => store.save(workspace()), /restore a valid file/);
+    assert.equal(fs.readFileSync(file, "utf8"), bytes);
+  }
+});
+
+test("never overwrites damaged or unsupported data, even when saving without loading", (t) => {
+  const { profile, file, store } = fixture(t);
+  store.save(workspace());
+  const invalidEncoding = Buffer.from(JSON.stringify(workspace()));
+  invalidEncoding[invalidEncoding.indexOf("Notes")] = 255;
+  for (const bytes of [
+    Buffer.from("private chat text"),
+    invalidEncoding,
+    Buffer.from(JSON.stringify({ ...workspace(), version: 2 })),
+    Buffer.from(JSON.stringify({ ...workspace(), selected: "missing" })),
+  ]) {
+    fs.writeFileSync(file, bytes);
+    assert.throws(() => store.save(workspace()), /restore a valid file/);
+    assert.throws(
+      () => store.load(),
+      (error) => {
+        assert.match(error.message, /workspace\.json/);
+        assert.doesNotMatch(error.message, /private chat text/);
+        assert.ok(!error.message.includes(profile));
+        return true;
+      },
+    );
+    assert.throws(() => createWorkspaceStore(profile).save(workspace()), /restore a valid file/);
+    assert.deepEqual(fs.readFileSync(file), bytes);
+  }
+});
+
+test("rejects invalid references, chat shapes, project paths and grants before writing", (t) => {
+  const { store } = fixture(t);
+  store.save(workspace());
+  for (const mutate of [
+    (w) => w.rows.push(w.rows[0]),
+    (w) => w.rows.push(null),
+    (w) => (w.rows[0].draft = 1),
+    (w) => (w.rows[0].settled = "yes"),
+    (w) => (w.rows[0].chat.project = "/missing"),
+    (w) => (w.rows[0].chat.machineId = "pi"),
+    (w) => (w.rows[0].chat.history = []),
+    (w) => (w.rows[0].chat.history[0].role = "system"),
+    (w) => (w.rows[0].chat.mode = false),
+    (w) => (w.rows[1].chat.unsent = false),
+    (w) => (w.rows[1].chat.history = w.rows[0].chat.history),
+    (w) => w.projects.push(w.projects[1]),
+    (w) => (w.projects[1].path = "/other-sibling"),
+    (w) => (w.projects[1].path = "/other/../other"),
+    (w) => (w.projects[1] = { root: "a", path: "a/b" }),
+    (w) => w.grants.push(w.grants[0]),
+    (w) => (w.grants[0].path = "/missing"),
+    (w) => (w.grants[0].root = "/"),
+    (w) => (w.grants[0].device = "1e6"),
+    (w) => (w.grants[0].inode = 123),
+    (w) => (w.extra = true),
+  ]) {
+    const value = workspace();
+    mutate(value);
+    assert.throws(() => store.save(value), /invalid workspace/, String(mutate));
+  }
+  assert.deepEqual(store.load(), workspace());
+});
+
+test("refuses both valid and dangling workspace symlinks on load and save", (t) => {
+  const { profile, file, store } = fixture(t);
+  const target = join(profile, "target");
+  fs.symlinkSync(target, file);
+  for (const exists of [false, true]) {
+    if (exists) fs.writeFileSync(target, JSON.stringify(workspace()));
+    assert.throws(() => store.load(), /symbolic link/);
+    assert.throws(() => store.save({ ...workspace(), grants: [] }), /symbolic link/);
+    assert.equal(fs.readlinkSync(file), target);
+    if (exists) assert.deepEqual(JSON.parse(fs.readFileSync(target)), workspace());
+    else assert.equal(fs.existsSync(target), false);
+  }
+});
+
+test("a failed replacement preserves the previous file and removes the private temporary file", (t) => {
+  const { store, file, profile } = fixture(t);
+  store.save(workspace());
+  const next = { ...workspace(), grants: [] };
+  let pending;
+  const rename = t.mock.method(fs, "renameSync", (from, to) => {
+    pending = {
+      to,
+      mode: fs.statSync(from).mode & 0o777,
+      value: JSON.parse(fs.readFileSync(from)),
+      previous: store.load(),
+    };
+    throw new Error("EACCES " + file);
+  });
+  assert.throws(() => store.save(next), /Check free space and folder permissions/);
+  assert.deepEqual(pending, { to: file, mode: 0o600, value: next, previous: workspace() });
+  assert.deepEqual(fs.readdirSync(profile), ["workspace.json"]);
+  assert.deepEqual(store.load(), workspace());
+  rename.mock.restore();
+  store.save(next);
+  assert.deepEqual(store.load(), next);
+});

@@ -26,6 +26,13 @@ export function createSession({ machines, chats, localMachineId }) {
   }
 
   return {
+    snapshot() {
+      return sidebar.map(({ chat, settled }) => ({
+        chat,
+        settled,
+        draft: drafts.get(draftKey(chat)) ?? "",
+      }));
+    },
     list() {
       return listChats(sidebar);
     },

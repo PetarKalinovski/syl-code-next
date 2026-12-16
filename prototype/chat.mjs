@@ -12,11 +12,16 @@ import { pickProject } from "./project-picker.mjs";
 import { paint } from "./landscape.mjs";
 
 const local = window.sylFolders;
+const workspace = window.sylWorkspace;
+const loaded = workspace?.load();
+const saved = loaded?.value;
+const restored = saved?.rows ?? [];
+const sent = restored.filter(({ chat }) => !chat.unsent);
 const session = createSession(
   local
     ? {
         machines: [{ id: "local", kind: "computer", name: local.machine, icon: "laptop", online: true }],
-        chats: [],
+        chats: sent.map(({ chat }) => chat),
         localMachineId: "local",
       }
     : { machines, chats: [...chats, ...settled], localMachineId: "mac" },
@@ -25,7 +30,15 @@ if (!local) settled.forEach(session.settle);
 
 const $ = (selector) => document.querySelector(selector);
 const folders = local ? [] : [...sampleFolders];
-const projects = local ? [] : sampleProjects.map((project, tone) => ({ ...project, tone }));
+const projects = local
+  ? (saved?.projects ?? []).map(({ path, root }, tone) => ({
+      path,
+      root,
+      tone,
+      name: folderLabel(path) ?? "/",
+      machineId: "local",
+    }))
+  : sampleProjects.map((project, tone) => ({ ...project, tone }));
 const projectOf = (chat) =>
   projects.find((p) => p.path === chat.project && p.machineId === chat.machineId) ?? null;
 const button = (action, label, symbol, size = 18) =>
@@ -40,6 +53,11 @@ const folded = new Set();
 const drafts = new Set();
 const log = new Map();
 let serial = 0;
+for (const { chat, settled: closed, draft } of restored) {
+  if (closed && !chat.unsent) session.settle(chat);
+  if (chat.unsent && draft) drafts.add(chat);
+  session.setDraft(chat, draft);
+}
 let current;
 let computer = local ? "local" : chats[0].machineId;
 let period = "Evening";
@@ -60,11 +78,37 @@ $("#app").innerHTML = `
   <main>
     <header></header>
     <section id="feed" aria-label="Messages" tabindex="0"></section>
-    <div id="bottom"><div id="compose" class="column"></div></div>
+    <div id="bottom">${workspace ? '<div id="saving" role="alert" class="column"></div>' : ""}<div id="compose" class="column"></div></div>
     <section id="terminal" aria-label="Demo terminal" hidden></section>
   </main>
   <dialog id="options"></dialog>
   <dialog id="zoom" aria-label="Welcome screen preview"></dialog>`;
+
+let saveTimer;
+function saveWorkspace() {
+  if (!workspace || loaded.error) return;
+  clearTimeout(saveTimer);
+  saveTimer = undefined;
+  const unsent = new Set(drafts);
+  if (current.unsent) unsent.add(current);
+  const snapshot = {
+    projects: projects.map(({ path, root }) => ({ path, root })),
+    rows: [
+      ...Array.from(unsent, (chat) => ({ chat, settled: false, draft: session.draft(chat) })),
+      ...session.snapshot(),
+    ],
+    selected: current.id,
+  };
+  const { error } = workspace.save(snapshot);
+  $("#saving").textContent = error ? "Changes aren’t saved. " + error : "";
+}
+
+if (workspace) {
+  if (loaded.error) $("#saving").textContent = "Saving is paused. " + loaded.error;
+  window.addEventListener("beforeunload", () => {
+    if (saveTimer !== undefined) saveWorkspace();
+  });
+}
 
 function syncSidebar() {
   const mobile = compact.matches;
@@ -213,7 +257,7 @@ function feed() {
         ${local ? "" : `<button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>`}
         <button data-action="projects" title="${escape(current.project ?? "Choose project")}">${icon("folder")}<span class="clip">${escape(folderLabel(current.project) ?? (local ? "Choose project" : "No project"))}</span>${icon("down", 14)}</button>
       </div>
-    <small>${local ? "Real folders · Demo messages stay in this window" : "Demo · Messages stay in this tab"}</small></div>`;
+    <small>${local ? "Local projects · Demo messages" : "Demo · Messages stay in this tab"}</small></div>`;
     return;
   }
   $("#feed").innerHTML = `<article class="column">${current.history
@@ -226,7 +270,7 @@ function feed() {
     </div>`;
     })
     .join("")}
-  ${current.history.at(-1).role === "user" ? `<small class="receipt">Demo · ${local ? "Messages stay in this window until reload" : "Saved in this tab only"}</small>` : ""}
+  ${current.history.at(-1).role === "user" ? `<small class="receipt">Demo · ${local ? "No agent connected" : "Saved in this tab only"}</small>` : ""}
   </article>`;
   if ($("article canvas")) paint($("article canvas"), period);
 }
@@ -241,7 +285,7 @@ function resizeComposer() {
 function notice(error) {
   const host = machine(current);
   const closed = isClosed(current);
-  const status = $(".notice");
+  const status = $("#compose .notice");
   let message = closed ? "Reply to reopen this chat." : "";
   if (!host.online) message = `${host.name} is offline. Your draft stays here.`;
   status.textContent = (closed ? "Closed · " : "") + (error ?? message);
@@ -256,8 +300,8 @@ function composer() {
     <div class="composer">
       <textarea rows="1" placeholder="Message Syl…" aria-label="Message Syl"></textarea>
       <div class="controls">
-        <button data-action="models">${icon("model", 17)}${current.model ?? models[0]}${icon("down", 14)}</button>
-        <button data-action="mode">${icon("shield", 16)}${current.mode ?? "Ask first"}${icon("down", 14)}</button>
+        <button data-action="models">${icon("model", 17)}${escape(current.model ?? models[0])}${icon("down", 14)}</button>
+        <button data-action="mode">${icon("shield", 16)}${escape(current.mode ?? "Ask first")}${icon("down", 14)}</button>
         <button data-action="send" class="send" title="Send demo message" aria-label="Send">${icon("arrow", 21)}</button>
       </div>
     </div>`;
@@ -360,11 +404,16 @@ function openChat(chat) {
   composer();
   $("#feed").scrollTop = $("#feed").scrollHeight;
   if (chat.unsent && !compact.matches) $("textarea").focus();
+  saveWorkspace();
 }
 
 function start(machineId = computer, project = null) {
+  let id;
+  do {
+    id = "draft-" + ++serial;
+  } while ([...drafts].some((chat) => chat.id === id));
   openChat({
-    id: "draft-" + ++serial,
+    id,
     machineId,
     project,
     title: "New chat",
@@ -377,7 +426,7 @@ async function startFromSidebar(project) {
   if (local && project) {
     const prior = current;
     try {
-      await local.open(project.root, project.path);
+      await local.verify(project.root, project.path);
     } catch (error) {
       if (current !== prior) return;
       if (compact.matches) toggleNav(false);
@@ -425,7 +474,7 @@ function chooseProject(action) {
       if (fresh) start(machineId, path);
       else if (!locked) setDraftDestination(machineId, path);
       else {
-        if (current.project === path) return;
+        if (current.project === path) return saveWorkspace();
         const result = session.changeProject(current, project);
         if (!result.ok) return notice(result.error);
         log.delete(current);
@@ -444,6 +493,7 @@ function select({ kind, index, value }) {
   }
   if (kind === "models") current.model = value;
   else current.mode = value;
+  saveWorkspace();
   composer();
   $("textarea").focus();
 }
@@ -536,6 +586,7 @@ $("#app").addEventListener("click", (event) => {
       const keyboard = target.matches(":focus-visible");
       if (action === "close") session.settle(chat);
       else session.reopen(chat);
+      saveWorkspace();
       sidebar();
       if (same(current, chat)) notice();
       if (keyboard) {
@@ -591,6 +642,10 @@ $("#app").addEventListener("input", (event) => {
   if (input.matches("textarea")) {
     const prior = session.draft(current);
     session.setDraft(current, input.value);
+    if (workspace) {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(saveWorkspace, 350);
+    }
     if (current.unsent) {
       if (input.value) drafts.add(current);
       else drafts.delete(current);
@@ -631,5 +686,6 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-if (local) start();
+if (saved) openChat(restored.find(({ chat }) => chat.id === saved.selected).chat);
+else if (local) start();
 else openChat(chats[0]);
