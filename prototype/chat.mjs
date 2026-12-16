@@ -443,6 +443,7 @@ $("#app").addEventListener("click", (event) => {
       resetSearch();
       showClosed = action === "closed" && !wasClosed;
       sidebar();
+      if (event.detail === 0) ($('.row [data-action="open"]') ?? $("#shelf button")).focus();
       break;
     }
     case "close":

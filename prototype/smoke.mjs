@@ -73,6 +73,15 @@ async function exercise(browser, width, height) {
   await save("chats");
   if (phone) assert.match(await find(".row").first().innerText(), /Fedora/);
   assert.equal(await find("header [data-action=close], header [data-action=reopen], header .finish").count(), 0);
+  const switchList = async () => {
+    await find("#shelf button").press("Enter");
+    const first = find(".row [data-action=open]").first();
+    assert.ok(await first.evaluate((button) => button === document.activeElement), "Focus first chat");
+  };
+  await switchList();
+  await page.keyboard.press("Tab");
+  assert.equal(await find(".row button:focus").getAttribute("data-action"), "reopen");
+  await switchList();
   const color = row("Color tokens");
   const close = find(color + " [data-action=close]");
   const opacity = (button) => button.evaluate((el) => getComputedStyle(el).opacity);
