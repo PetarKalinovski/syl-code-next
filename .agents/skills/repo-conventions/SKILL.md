@@ -1,0 +1,33 @@
+---
+name: repo-conventions
+description: Coordinate Syl Code Next feature branches, check a change against its base, and obtain independent Codex review before publishing. Use for kickoff, convention changes, branch handoffs, or review.
+---
+
+# Syl Code Next conventions
+
+Read [AGENTS.md](../../../AGENTS.md). This project adapts the local Claude conventions workflow to Codex. It needs no user-wide Claude installation, review marker, or hook. The steps below are agent instructions. They do not enforce Git permissions.
+
+## Assign work
+
+1. Check `git status -sb`, `git remote get-url origin` and `git branch -avv`. Identify the intended base and record its full commit ID. For dependent work specify the prerequisite branch and commit. Use the default branch for independent work once it contains the project setup.
+2. Give each writer one branch, one outcome, owned paths, acceptance examples and the base. Separate independent changes. Coordinate shared interfaces before splitting the work. In a shared checkout wait for the writer's handoff and check the tree is clean before switching.
+3. Ask the writer for the branch, commit, checks, actual observations and untested cases. The orchestrator owns publication. Keep unrelated changes out of the handoff.
+
+## Check a branch
+
+1. Resolve the base supplied for the task. Confirm the merge base and inspect the full proposed change, even if the branch is already tracking a remote branch. The upstream alone can omit earlier feature commits.
+   ```bash
+   git merge-base "$base" HEAD
+   git log --oneline "$base"..HEAD
+   git diff --stat "$base"...HEAD
+   git diff "$base"...HEAD
+   ```
+2. Read the base version of AGENTS.md and any rules governing changed paths with `git show "$base":AGENTS.md`. If the base predates conventions, identify the approved bootstrap rules used. Review changes to the rules separately.
+3. Follow [verify](../verify/SKILL.md). Investigate failures before rerunning. Report unknowns, including any unavailable environment. Keep evidence in the local Git directory.
+4. Request a fresh, read-only Codex review. Supply the base and head IDs, repository path, acceptance criteria, applicable rules, prior findings and observed evidence. Leave out the author's reasoning. The reviewer should independently inspect the diff, run relevant safe checks and report only triggered rules. Reviewers do not edit, push or approve on behalf of the owner.
+5. Check new duplication, single-use switches in shared code, stale instructions, unjustified dependencies, and claims beyond the evidence. A finding should name file and line, trigger, impact, remedy and severity. Separate introduced violations (`block`), judgment calls (`warn`) and pre-existing issues.
+6. Report verification, findings and unresolved decisions. Fix blockers and repeat verification and independent review on the changed commit. Escalate unresolved tradeoffs to the owner. Before an authorized push confirm the reviewed commit still matches HEAD and use the explicit feature ref. Publication never implies permission to merge.
+
+## Evolve the rules
+
+For a recurring issue, check history for another example. Propose a rule describing when it applies, what to check and why. Automate only deterministic checks that can be shown to catch the previous mistakes. Keep ambiguous decisions with the reviewer. Ask the owner before adopting new conventions and commit them separately.
