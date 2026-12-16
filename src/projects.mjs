@@ -6,7 +6,7 @@ function failure(error) {
 
 const maxFolderLength = 80;
 
-function folderName(value) {
+export function folderName(value) {
   if (typeof value !== "string" || /[\\/:\p{Cc}\p{Zl}\p{Zp}]/u.test(value)) return "";
   const name = value.trim();
   if (name.length > maxFolderLength || [".", "..", "no project"].includes(name.toLowerCase())) return "";
