@@ -409,3 +409,22 @@ dialog::backdrop { background: #09090f91 }
   .remote-footer [data-live] { padding:7px 10px }
   .remote-list button { min-height:60px }
 }
+.chat-files:not([hidden]) { display:flex; gap:6px; margin-top:6px }
+.chat-files button { flex:1; background:#ffffff06; border:1px solid var(--line); color:#d3d0e2; justify-content:center; font-size:13px; padding:5px; min-height:42px }
+.chat-files button:hover:not(:disabled) { background:#ffffff0e }
+.chat-files svg { color:var(--lilac) }
+.file-status:not(:empty) { color:var(--ink); margin:9px 7px 0; font-size:13px }
+.remote-footer [data-copy] { background:#b99cf81a; color:#dbcfff }
+.remote-footer [data-copy]:hover { background:#b99cf82e }
+.remote-footer:has([data-copy]:not([hidden])) { justify-content:space-between }
+.remote-footer:has([data-copy]:not([hidden])) [data-live] { margin-left:0 }
+.remote-footer [data-home] { gap:2px }
+@media (max-width:450px) {
+  .remote-footer { flex-wrap:wrap }
+  .remote-footer [data-live] { flex:1 0 100%; justify-content:center }
+  .remote-footer [data-copy] { padding-inline:12px }
+  .remote-footer button { min-height:44px; font-size:13px }
+}
+body:has(.handoff[open]) #computers, body:has(.handoff[open]) #computers::backdrop { opacity:0 }
+.remote-footer [data-live]:disabled { background:var(--hover); color:var(--dim) }
+.remote-footer [data-copy]:enabled:has(+ [data-live]:disabled) { color:#292139; background:var(--lilac); font-weight:550 }

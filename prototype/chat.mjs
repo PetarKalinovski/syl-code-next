@@ -90,22 +90,24 @@ $("#app").innerHTML = `
   <dialog id="zoom" aria-label="Welcome screen preview"></dialog>`;
 
 let saveTimer;
-function saveWorkspace() {
+function saveWorkspace(incoming = null) {
   if (!workspace || loaded.error) return;
   clearTimeout(saveTimer);
   saveTimer = undefined;
   const unsent = new Set(drafts);
-  if (current.unsent) unsent.add(current);
+  if (current.unsent && !incoming) unsent.add(current);
   const snapshot = {
     projects: projects.map(({ path, root }) => ({ path, root })),
     rows: [
       ...Array.from(unsent, (chat) => ({ chat, settled: false, draft: session.draft(chat) })),
+      ...(incoming ? [{ chat: incoming, settled: false, draft: "" }] : []),
       ...session.snapshot(),
     ],
-    selected: current.id,
+    selected: incoming?.id ?? current.id,
   };
   const { error } = workspace.save(snapshot);
   $("#saving").textContent = error ? "Changes aren’t saved. " + error : "";
+  return !error;
 }
 
 if (workspace) {
@@ -399,7 +401,17 @@ function focusChatRow(index = 0) {
   ($('.row [data-action="open"][data-index="' + index + '"]') ?? $("#shelf button")).focus();
 }
 
-function openChat(chat) {
+function continueHere(copy) {
+  if (loaded.error) throw new Error("Restore workspace saving before copying a chat.");
+  const result = session.continueHere(copy, (chat) => {
+    if (!saveWorkspace(chat)) throw new Error("Couldn’t save this copy.");
+  });
+  if (!result.ok) throw new Error(result.error);
+  openChat(result.chat, false);
+  return true;
+}
+
+function openChat(chat, persist = true) {
   current = chat;
   if (machine(chat).kind !== "pi") computer = chat.machineId;
   terminalOpen = false;
@@ -413,7 +425,7 @@ function openChat(chat) {
   composer();
   $("#feed").scrollTop = $("#feed").scrollHeight;
   if (chat.unsent && !compact.matches) $("textarea").focus();
-  saveWorkspace();
+  if (persist) saveWorkspace();
 }
 
 function start(machineId = computer, project = null) {
@@ -665,7 +677,7 @@ $("#app").addEventListener("click", (event) => {
       toggleTerminal();
       break;
     case "computers":
-      showComputers();
+      showComputers(current, continueHere);
       break;
     case "mode":
     case "models":
