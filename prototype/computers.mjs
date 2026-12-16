@@ -25,6 +25,7 @@ export function showComputers() {
   const back = find("[data-home]");
   let selected = null;
   let query = "";
+  let listOffset = 0;
   let machine;
   let loading = false;
   function buttons() {
@@ -51,11 +52,17 @@ export function showComputers() {
     }
   }
   function renderList() {
+    const previous = selected;
     selected = null;
     buttons();
+    const hint = machine.live
+      ? "Select a chat to read its saved copy."
+      : machine.connected
+        ? "Saved copies only. Open Syl Code on Fedora to continue."
+        : "Saved copies only. Connect Fedora with Syl Connect to continue.";
     body.innerHTML = `<label class="find">${icon("search", 17)}<input type="search" placeholder="Search Fedora chats" aria-label="Search Fedora chats" value="${escape(query)}"></label>
       <div class="remote-list"></div>
-      <small class="source">${machine.live ? "Select a chat to read its saved copy." : "Saved copies only. " + (machine.connected ? "Open Syl Code on Fedora to continue." : "Connect Fedora with Syl Connect to continue.")}</small>`;
+      <small class="source" role="status">${machine.ambiguous ? "Chats with duplicate IDs are hidden. Refresh Fedora to check again." : hint}</small>`;
     const search = find("input");
     const list = find(".remote-list");
     function results() {
@@ -69,12 +76,17 @@ export function showComputers() {
               `<button data-chat="${escape(c.id)}"><span><span class="clip">${escape(c.title || "Chat")}</span>
         <small class="clip">${escape(c.project || "No project")}</small></span>${icon("right", 15)}</button>`,
           )
-          .join("") || "<p>No matching chats</p>";
+          .join("") || (machine.chats.length ? "<p>No matching chats</p>" : "<p>No saved chats available</p>");
       list.scrollTop = 0;
     }
     search.addEventListener("input", results);
     results();
-    if (!matchMedia("(max-width: 680px)").matches) search.focus();
+    if (previous) {
+      const row = [...list.children].find((item) => item.dataset.chat === previous.id);
+      list.scrollTop = listOffset;
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "nearest" });
+    } else if (!matchMedia("(max-width: 680px)").matches) search.focus();
   }
   async function refresh() {
     selected = null;
@@ -113,7 +125,8 @@ export function showComputers() {
     if (button.dataset.chat) {
       const chat = machine.chats.find((c) => c.id === button.dataset.chat);
       const messages = await run("read", chat.id);
-      if (!messages) return;
+      if (!messages || !button.isConnected) return;
+      listOffset = find(".remote-list").scrollTop;
       selected = chat;
       body.innerHTML = `<h2 class="clip">${escape(chat.title)}</h2><small class="source">Saved copy · Read only</small>
         <div class="remote-history" tabindex="0">${messages.map((m) => `<p class="${m.role === "user" ? "sent" : "answer"}">${escape(m.text)}</p>`).join("") || "<p>No saved messages yet.</p>"}</div>`;

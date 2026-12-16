@@ -47,7 +47,17 @@ try {
               connected: state.connected,
               hostOpen: state.connected,
               chats: [
+                ...(state.ambiguous
+                  ? [{ id: "one", title: "A different chat", project: "Workspace" }]
+                  : []),
                 { id: "one", title: "Improve image loading", project: "Gallery" },
+                ...(state.connected
+                  ? []
+                  : Array.from({ length: 36 }, (_, index) => ({
+                      id: "older-" + index,
+                      title: "Saved conversation " + (index + 1),
+                      project: "Workspace",
+                    }))),
                 { id: "two", title: "Restore the project list", project: "Workspace" },
                 { id: "three", title: "Review the mobile layout", project: "Mobile" },
                 { id: "four", title: "Speed up video playback", project: "Gallery" },
@@ -101,6 +111,31 @@ try {
   await page.locator("[data-chat=two]").waitFor();
   assert.equal(await page.locator("[data-chat]").count(), 4);
   await snap("fedora");
+  await app.evaluate(() => {
+    globalThis.remoteFixture.ambiguous = true;
+  });
+  await click("[data-refresh]");
+  await page.locator("[data-chat=two]").waitFor();
+  assert.equal(await page.locator("[data-chat=one]").count(), 0, "ambiguous chat reached the picker");
+  assert.equal(await page.locator("[data-chat]").count(), 3);
+  assert.match(await page.locator(".source").innerText(), /duplicate IDs/);
+  await snap("fedora-conflict");
+  await click("[data-chat=two]");
+  await page.locator(".remote-history").waitFor();
+  await click("[data-home]");
+  assert.equal(await page.locator("[data-chat=one]").count(), 0);
+  assert.match(await page.locator(".source").innerText(), /duplicate IDs/);
+  await app.evaluate(() => {
+    globalThis.remoteFixture.ambiguous = false;
+  });
+  await click("[data-refresh]");
+  await page.locator("[data-chat=one]").waitFor();
+  assert.equal(await page.locator("[data-chat]").count(), 4);
+  assert.doesNotMatch(await page.locator(".source").innerText(), /duplicate IDs/);
+  assert.equal(await draft.inputValue(), "Stay on my Mac");
+  console.log(
+    "Fedora hid both conflicting rows, kept the other chats readable and restored the unique chat on refresh.",
+  );
   await devices.locator("[type=search]").fill("workSPACE");
   assert.equal(await page.locator("[data-chat]").count(), 1);
   await click("[data-chat=two]");
@@ -163,12 +198,27 @@ try {
   await page.locator("[data-chat=two]").waitFor();
   assert.ok(await page.locator("[data-live]").isDisabled());
   assert.ok(await devices.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
-  await snap("fedora-narrow");
+  const filter = devices.locator("[type=search]");
+  await filter.fill("workspace");
+  await page.locator("[data-chat=two]").scrollIntoViewIfNeeded();
+  const offset = await page.locator(".remote-list").evaluate((el) => el.scrollTop);
+  assert.ok(offset > 0);
   await click("[data-chat=two]");
   await page.locator(".remote-history").waitFor();
   assert.ok(await page.locator("[data-live]").isDisabled());
   await page.keyboard.press("Escape");
   await page.locator("[data-chat=two]").waitFor();
+  assert.equal(await filter.inputValue(), "workspace");
+  assert.equal(
+    await page.locator(".remote-list").evaluate((el) => el.scrollTop),
+    offset,
+    "returning to Fedora lost the list position",
+  );
+  assert.ok(await page.locator("[data-chat=two]").evaluate((el) => document.activeElement === el));
+  await snap("fedora-narrow");
+  console.log(
+    "Back restored the filtered Fedora list, scroll offset and keyboard focus after opening the 37th match.",
+  );
   await page.keyboard.press("Escape");
   await devices.waitFor({ state: "detached" });
   assert.equal((await state()).paired, 1);
