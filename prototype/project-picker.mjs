@@ -260,7 +260,7 @@ export function pickProject({
     if (view === "create") return "Create project writes only the selected path to disk.";
     return view === "open"
       ? "Opening a folder leaves its contents unchanged."
-      : "Projects stay in this window until you reload or quit.";
+      : "Choose a recent project or open a folder on this computer.";
   }
 
   function showError(message) {

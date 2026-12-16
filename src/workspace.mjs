@@ -84,6 +84,7 @@ function validWorkspace(value) {
       typeof row.settled !== "boolean" ||
       typeof row.draft !== "string" ||
       !validChat(row.chat, projects) ||
+      (row.chat.unsent && (row.settled || (!row.draft && row.chat.id !== value.selected))) ||
       ids.has(row.chat.id)
     ) return false;
     ids.add(row.chat.id);

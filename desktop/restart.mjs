@@ -77,6 +77,19 @@ try {
   await loaded();
   assert.equal(await draft().inputValue(), "Just before quit");
   assert.equal(await page.locator(".row").count(), 3);
+  await page.getByText("Unsent follow-up", { exact: true }).click();
+  assert.equal(await draft().inputValue(), "Unsent follow-up");
+  await page.getByText("Local message", { exact: true }).click();
+  assert.equal(await page.locator(".sent").innerText(), "Local message");
+  for (const action of ["list", "create"]) {
+    await assert.rejects(
+      page.evaluate(
+        ({ action, project }) => window.sylFolders[action](project, project, ["Do not create"]),
+        { action, project },
+      ),
+      /Choose a folder on this computer first/,
+    );
+  }
   await click("[data-action=closed]");
   await click(".row [data-action=open]");
   assert.equal(await page.locator(".sent").innerText(), "Refine the project picker");
@@ -124,7 +137,15 @@ try {
     .getByText(/paused/)
     .waitFor();
   await draft().fill("Do not overwrite");
+  await click(".send");
+  assert.doesNotMatch(
+    await page.locator("main").innerText(),
+    /Stored on this computer|are saved on this computer/,
+  );
+  assert.match(await page.locator("#saving").innerText(), /paused/);
   await click("#new");
+  await click("[data-action=projects]");
+  assert.doesNotMatch(await page.locator("#project-picker").innerText(), /until you reload or quit/);
   await quit();
   assert.equal(await readFile(file, "utf8"), broken);
   await launch(join(dir, "separate"));

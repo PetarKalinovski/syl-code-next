@@ -257,7 +257,7 @@ function feed() {
         ${local ? "" : `<button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>`}
         <button data-action="projects" title="${escape(current.project ?? "Choose project")}">${icon("folder")}<span class="clip">${escape(folderLabel(current.project) ?? (local ? "Choose project" : "No project"))}</span>${icon("down", 14)}</button>
       </div>
-    <small>${local ? "Projects and demo messages are saved on this computer" : "Demo · Messages stay in this tab"}</small></div>`;
+    <small>${local ? "Local projects · Demo messages" : "Demo · Messages stay in this tab"}</small></div>`;
     return;
   }
   $("#feed").innerHTML = `<article class="column">${current.history
@@ -270,7 +270,7 @@ function feed() {
     </div>`;
     })
     .join("")}
-  ${current.history.at(-1).role === "user" ? `<small class="receipt">Demo · ${local ? "Stored on this computer" : "Saved in this tab only"}</small>` : ""}
+  ${current.history.at(-1).role === "user" ? `<small class="receipt">Demo · ${local ? "No agent connected" : "Saved in this tab only"}</small>` : ""}
   </article>`;
   if ($("article canvas")) paint($("article canvas"), period);
 }

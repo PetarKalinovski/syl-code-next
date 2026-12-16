@@ -58,11 +58,27 @@ test("starts empty and restores private local chat history, drafts and grants on
 
   restored.rows[0].settled = false;
   restored.selected = restored.rows[0].chat.id;
+  restored.rows[1].draft = "Another idea";
   restored.grants = [];
   reopened.save(restored);
   assert.deepEqual(createWorkspaceStore(profile).load(), restored);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(fs.readdirSync(profile), ["workspace.json"]);
+});
+
+test("refuses inconsistent draft rows without dropping them from the saved file", (t) => {
+  const { file, store } = fixture(t);
+  for (const kind of ["closed", "unselected"]) {
+    const data = workspace();
+    data.rows[1].chat.mode = "plan";
+    if (kind === "closed") data.rows[1].settled = true;
+    else data.selected = data.rows[0].chat.id;
+    const bytes = JSON.stringify(data);
+    fs.writeFileSync(file, bytes);
+    assert.throws(() => store.load(), /restore a valid file/, kind);
+    assert.throws(() => store.save(workspace()), /restore a valid file/);
+    assert.equal(fs.readFileSync(file, "utf8"), bytes);
+  }
 });
 
 test("never overwrites damaged or unsupported data, even when saving without loading", (t) => {
@@ -78,12 +94,15 @@ test("never overwrites damaged or unsupported data, even when saving without loa
   ]) {
     fs.writeFileSync(file, bytes);
     assert.throws(() => store.save(workspace()), /restore a valid file/);
-    assert.throws(() => store.load(), (error) => {
-      assert.match(error.message, /workspace\.json/);
-      assert.doesNotMatch(error.message, /private chat text/);
-      assert.ok(!error.message.includes(profile));
-      return true;
-    });
+    assert.throws(
+      () => store.load(),
+      (error) => {
+        assert.match(error.message, /workspace\.json/);
+        assert.doesNotMatch(error.message, /private chat text/);
+        assert.ok(!error.message.includes(profile));
+        return true;
+      },
+    );
     assert.throws(() => createWorkspaceStore(profile).save(workspace()), /restore a valid file/);
     assert.deepEqual(fs.readFileSync(file), bytes);
   }
