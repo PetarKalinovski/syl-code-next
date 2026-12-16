@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planProject, suggestCloneName } from "../src/projects.mjs";
+import { createSession } from "../src/session.mjs";
+import { folderLabel, planProject, suggestCloneName } from "../src/projects.mjs";
 
 const sample = {
   machines: [
@@ -24,6 +25,25 @@ function failure(input, reason) {
   assert.match(result.error, reason);
   assert.equal("project" in result, false);
 }
+
+test("existing whitespace folders have visible labels and keep their exact chat paths", () => {
+  const session = createSession({ machines: sample.machines, chats: [], localMachineId: "laptop" });
+  const { chat } = session.send({ text: "Working draft" });
+  const labels = new Set();
+  for (const value of [" ", "   ", "\r", "\n", "\u00a0"]) {
+    const path = "/src/" + value;
+    const name = folderLabel(path);
+    const result = session.changeProject(chat, { machineId: "laptop", name, path });
+    assert.equal(result.ok, true, "Existing whitespace folder rejected by the chat");
+    assert.equal(result.chat.project, path);
+    assert.ok(name.trim());
+    assert.ok(!labels.has(name));
+    labels.add(name);
+    failure({ action: "create", name: value }, /folder name/);
+  }
+  assert.equal(folderLabel("/src/  Real Name  "), "  Real Name  ");
+  assert.equal(folderLabel(null), null);
+});
 
 test("open uses an available folder on the selected machine and preserves its spelling", () => {
   const input = structuredClone(sample);
