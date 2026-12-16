@@ -92,7 +92,8 @@ let behavior = "accept",
   sequence = 5;
 let catalog = devices,
   archive = opening,
-  releaseEcho;
+  releaseEcho,
+  publishMessage;
 const saved = new Map(devices.map((m) => [m.id, [...opening]]));
 
 async function gatewayFixture(page) {
@@ -190,6 +191,7 @@ async function gatewayFixture(page) {
       if (r.tag === "orchestration.subscribeThread") {
         assert.equal(r.id, "1");
         assert.equal(p.afterSequence, sequence);
+        publishMessage = (message) => chunk(update(message));
         return chunk({ kind: "synchronized" });
       }
       assert.equal(r.tag, "orchestration.dispatchCommand");
@@ -426,6 +428,28 @@ async function exercise() {
   await connect.tap();
   await send.waitFor();
   assert.equal(await offset(), 238, "live position after switching chats");
+  await field.fill("Do not include this draft.");
+  const sent = deliveries.length;
+  await page.locator("#download").tap();
+  assert.equal(await page.locator(".copy-history p").count(), 10);
+  publishMessage({ ...opening[1], id: "new-reply", text: "Arrived after opening the preview." });
+  await page.locator("article").getByText("Arrived after opening the preview.").waitFor();
+  await page.locator(".copy-options button").last().tap();
+  assert.equal(await page.locator(".copy-history p").count(), 20);
+  const ready = page.waitForEvent("download");
+  await page.locator(".handoff [data-confirm]").tap();
+  const result = JSON.parse(await readFile(await (await ready).path(), "utf8"));
+  assert.deepEqual(result, {
+    version: 1,
+    title: chat.title,
+    messages: archive.map(({ role, text }) => ({ role, text })),
+  });
+  assert.equal(await field.inputValue(), "Do not include this draft.");
+  assert.equal(deliveries.length, sent);
+  assert.equal(await offset(), 238);
+  console.log(
+    "A live download included exactly the reviewed 20 messages. A late reply, draft and machine metadata stayed out of the file.",
+  );
   await page.close();
   console.log(
     "Kept separate saved and live reading positions. Recovered early and late message echoes and used a fresh ID only after a proven rejection.",

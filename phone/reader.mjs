@@ -1,7 +1,41 @@
+import { reviewCopy } from "../prototype/handoff.mjs";
+import { encodeHandoff } from "../src/handoff.mjs";
 import { icon } from "../prototype/icons.mjs";
 import { phonePairing } from "../src/phone-pairing.mjs";
 import { confirms, MessageDeclined, openChat } from "../src/live-chat.mjs";
 import { sampleConversation } from "./sample.mjs";
+
+function chatFile(text) {
+  return new File([text], "Conversation.sylchat", { type: "application/octet-stream" });
+}
+
+function supportsSharing() {
+  try {
+    return Boolean(navigator.share && navigator.canShare?.({ files: [chatFile("test")] }));
+  } catch {
+    return false;
+  }
+}
+
+async function shareCopy(copy) {
+  try {
+    await navigator.share({ files: [chatFile(encodeHandoff(copy))] });
+    return true;
+  } catch (error) {
+    if (error.name === "AbortError") return false;
+    throw new Error("Sharing is unavailable. Download the file instead.");
+  }
+}
+
+function downloadCopy(copy) {
+  const data = chatFile(encodeHandoff(copy));
+  const link = document.createElement("a");
+  link.download = data.name;
+  link.href = URL.createObjectURL(data);
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  return true;
+}
 
 const key = (machine, chat) => JSON.stringify([machine, chat]);
 const states = {
@@ -58,6 +92,7 @@ export function phoneReader(reader, source) {
     send = find("#send"),
     mode = find("#mode"),
     disconnect = find("#disconnect"),
+    download = find("#download"),
     note = find("#delivery");
 
   function open(machine, chat, title, identity) {
@@ -85,7 +120,22 @@ export function phoneReader(reader, source) {
     article.onscroll = pinTitle;
 
     const position = positions.get(id) ?? {};
-    let showing;
+    let showing, displayed;
+    download.hidden = true;
+    download.onclick = () => {
+      if (!displayed || closed) return;
+      const canShare = supportsSharing();
+      reviewCopy({
+        title: displayed.title,
+        history: displayed.messages,
+        from: machine.label,
+        to: "Chat file",
+        saved: showing === "saved",
+        save: "Download",
+        share: canShare ? shareCopy : undefined,
+        commit: downloadCopy,
+      });
+    };
     function remember() {
       if (!showing) return;
       position[showing] = nearEnd(article) ? null : article.scrollTop;
@@ -95,6 +145,8 @@ export function phoneReader(reader, source) {
       const reset = type !== showing;
       if (reset) remember();
       showing = type;
+      displayed = view;
+      download.hidden = !view.messages.length;
       render(article, view, { reset, saved: type === "saved" });
       if (reset && position[type] != null) article.scrollTop = position[type];
       pinTitle();
@@ -299,6 +351,8 @@ export function phoneReader(reader, source) {
       remember();
       closed = true;
       operation?.abort();
+      document.querySelector("dialog.handoff[open]")?.close();
+      download.onclick = null;
       field.value = "";
       article.onscroll = null;
       article.replaceChildren();

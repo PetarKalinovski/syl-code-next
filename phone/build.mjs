@@ -2,7 +2,8 @@ import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 
-const css = await readFile("phone/styles.css", "utf8");
+const css =
+  (await readFile("phone/styles.css", "utf8")) + (await readFile("prototype/handoff.css", "utf8"));
 const hash = (text) => "'sha256-" + createHash("sha256").update(text).digest("base64") + "'";
 await mkdir("dist", { recursive: true });
 if (!(await lstat("dist")).isDirectory()) throw new Error("Expected a local dist directory.");
@@ -18,6 +19,8 @@ try {
       define: { __DEMO__: String(demo) },
     });
     const js = outputFiles[0].text;
+    // WebKit adds this exact inline style to the native project selector.
+    const selectStyle = hash("text-overflow:inherit");
     const policy =
       "default-src 'none'; base-uri 'none'; form-action 'none'; connect-src " +
       (demo
@@ -26,7 +29,9 @@ try {
       "; script-src " +
       hash(js) +
       "; style-src " +
-      hash(css);
+      hash(css) +
+      "; style-src-attr 'unsafe-hashes' " +
+      selectStyle;
     const page = `<!doctype html>
 <html lang="en">
 <head>

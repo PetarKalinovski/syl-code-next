@@ -36,6 +36,7 @@ find("main").innerHTML = `
     <div id="identity"></div>
     <small id="mode"></small>
     <button id="disconnect" aria-label="Disconnect from live chat" hidden><i></i>Live ${icon("close", 15)}</button>
+    <button id="download" aria-label="Save chat file" aria-haspopup="dialog" hidden>${icon("save",20)}</button>
   </div></header>
   <article tabindex="0" aria-label="Messages"></article>
   <footer>
@@ -246,7 +247,7 @@ window.addEventListener("popstate", (e) => {
 find("#back").onclick = () => history.back();
 find("#refresh").onclick = refresh;
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !reader.hidden) history.back();
+  if (e.key === "Escape" && !reader.hidden && !find("dialog[open]")) history.back();
 });
 search.oninput = () => {
   currentRead = null;

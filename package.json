@@ -14,6 +14,7 @@
     "smoke:desktop": "node desktop/smoke.mjs",
     "smoke:restart": "node desktop/restart.mjs",
     "smoke:agents": "node desktop/agent-smoke.mjs",
+    "smoke:handoff": "node desktop/handoff-smoke.mjs",
     "smoke:fedora": "node desktop/fedora-smoke.mjs"
   },
   "devDependencies": {

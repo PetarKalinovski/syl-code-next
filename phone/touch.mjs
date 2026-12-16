@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { chromium } from "playwright";
+import { phoneBrowser, phoneShots as out } from "./engine.mjs";
 
-const out = process.env.SYL_SCREENSHOTS;
 if (out) await mkdir(out, { recursive: true });
 const snap = async (page, name) => {
   if (out) await page.screenshot({ path: join(out, "phone-" + name + ".png"), scale: "css" });
 };
 const errors = [];
-const browser = await chromium.launch();
+const browser = await phoneBrowser.launch();
 async function phone(width, height) {
   const page = await browser.newPage({
     viewport: { width, height },

@@ -124,3 +124,9 @@ textarea::placeholder { color:var(--muted) }
   #delivery { padding-bottom:4px }
   article { padding-block:12px }
 }
+#download { color:var(--muted); width:44px; flex:none; border-radius:50%; margin-right:-10px }
+@media (max-width:365px) {
+  #reader .top { gap:4px }
+  #identity { gap:7px }
+  #identity .device { display:none }
+}
