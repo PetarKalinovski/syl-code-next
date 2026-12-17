@@ -89,7 +89,7 @@ else
     attachChatFiles({ win, trusted, dialog, ipcMain });
     attachAgents({
       contents, trusted, ipcMain,
-      verify: (root, path) => access.verify(root, path),
+      verifyGrant: (root, path) => access.verifyGrant(root, path),
       accounts: agentAccounts(app.getPath("userData")),
       previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
       async approve({ provider, account, cwd }) {

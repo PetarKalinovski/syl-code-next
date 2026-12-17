@@ -1,16 +1,14 @@
 import { createHash } from "node:crypto";
-import { stat } from "node:fs/promises";
 import { runAgent } from "../src/agents.mjs";
 import { agentDefaults, validOptions, validSession } from "../src/agent-options.mjs";
 
-async function sessionScope(cwd, provider, account, options, editable) {
-  const { dev, ino } = await stat(cwd, { bigint: true });
-  const fields = [cwd, String(dev), String(ino), provider, account, options.account,
+function sessionScope(project, provider, account, options, editable) {
+  const fields = [project.path, project.device, project.inode, provider, account, options.account,
     options.model, options.effort, editable];
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
-export function attachAgents({ contents, trusted, verify, ipcMain, accounts, approve, previous }) {
+export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts, approve, previous }) {
   const turns = new Map();
   const stop = () => {
     for (const controller of turns.values()) controller.abort();
@@ -54,7 +52,8 @@ export function attachAgents({ contents, trusted, verify, ipcMain, accounts, app
       }
     };
     try {
-      const cwd = project === null ? null : await verify(project.root, project.path);
+      const grant = project === null ? null : await verifyGrant(project.root, project.path);
+      const cwd = grant?.path ?? null;
       const account = await accounts.resolve(provider, options.account);
       signal.throwIfAborted();
       if (editable) {
@@ -64,13 +63,13 @@ export function attachAgents({ contents, trusted, verify, ipcMain, accounts, app
         if (!allowed) return { error: "Edits declined. Your draft is here.", declined: true };
       }
       const scope = options.remember
-        ? await sessionScope(cwd, provider, account, options, editable) : null;
+        ? sessionScope(grant, provider, account, options, editable) : null;
       const prior = scope && await previous(id);
       if (prior && (!validSession(prior) || prior.scope !== scope)) {
         return { error: "The project or sign-in changed. Start a fresh session in agent settings." };
       }
       if (editable) {
-        await verify(project.root, cwd);
+        await verifyGrant(project.root, cwd);
         if (account) await accounts.resolve(provider, options.account, account);
       }
       signal.throwIfAborted();
@@ -78,6 +77,7 @@ export function attachAgents({ contents, trusted, verify, ipcMain, accounts, app
       onProgress({ action: "Working" });
       const { answer, sessionId } = await runAgent({
         provider, cwd, history, text, signal, editable, accountHome: account?.path, onProgress,
+        projectGrant: grant, accountGrant: account,
         model: options.model, effort: options.effort, persist: options.remember,
         sessionId: prior?.id,
       });

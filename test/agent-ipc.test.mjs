@@ -36,7 +36,7 @@ async function fixture(t) {
     contents, accounts,
     trusted: (event) => event === trusted,
     ipcMain: { handle: (name, method) => { handlers[name] = method; } },
-    verify: access.verify,
+    verifyGrant: access.verifyGrant,
     previous: () => { throw new Error("Unexpected resume"); },
     approve(info) {
       approvals.push(info);
@@ -106,6 +106,39 @@ for (const change of ["symlink", "replacement", "remapped"]) {
     const result = await run;
     await assert.rejects(access(called), { code: "ENOENT" });
     assert.match(result.error, /account profile/);
+  });
+}
+
+for (const change of ["project", "account", "neither"]) {
+  test("launch after the final account lookup when the replaced directory is " + change, async (t) => {
+    const { root, path, send, waiting, decide, accounts } = await fixture(t);
+    const profile = join(root, "profile");
+    const called = join(root, "called");
+    await mkdir(profile);
+    await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ Codex: { Work: profile } }));
+    await writeFile(join(root, "codex"), '#!/bin/sh\n: > "$PATH/called"\nexit 1\n', { mode: 0o700 });
+    const resolve = accounts.resolve;
+    let lookups = 0;
+    accounts.resolve = async (...args) => {
+      const result = await resolve(...args);
+      if (++lookups === 2 && change !== "neither") {
+        const target = change === "project" ? path : profile;
+        await rename(target, target + "-before");
+        await mkdir(target);
+      }
+      return result;
+    };
+    const pending = send({ options: { ...agentDefaults, account: "Work" } });
+    await waiting;
+    decide(true);
+    const { error } = await pending;
+    assert.equal(lookups, 2);
+    if (change === "neither") {
+      await access(called);
+    } else {
+      await assert.rejects(access(called), { code: "ENOENT" });
+      assert.match(error, /changed/);
+    }
   });
 }
 

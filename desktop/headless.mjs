@@ -49,7 +49,7 @@ export async function headlessDesktop({ profile, width, choose, setup }, exercis
       } },
       access: () => access,
       previous: async (id) => (await snapshot()).rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
-      verify: (root, path) => access.verify(root, path),
+      verifyGrant: (root, path) => access.verifyGrant(root, path),
     };
     attachFolders(bridge);
     let destroyed = false;

@@ -81,6 +81,17 @@ function cancelled() {
   return new DOMException("Reply cancelled.", "AbortError");
 }
 
+function stillGranted(path, grant) {
+  if (!grant) return true;
+  try {
+    const info = lstatSync(path, { bigint: true });
+    return path === grant.path && info.isDirectory() &&
+      grant.device === String(info.dev) && grant.inode === String(info.ino);
+  } catch {
+    return false;
+  }
+}
+
 function execute(options, cwd, input, env) {
   const { provider, signal } = options;
   const [command, ...args] = commandLine(options);
@@ -95,6 +106,14 @@ function execute(options, cwd, input, env) {
       const directories = (env.PATH ?? "").split(delimiter).filter(isAbsolute);
       const path = executable(command, directories);
       if (!path) return reject(unavailable);
+      // Both paths can change while the user decides or the other path is
+      // being resolved. Do not yield between the last identity checks and spawn.
+      if (!stillGranted(options.accountHome, options.accountGrant)) {
+        return reject(new Error("The account profile changed. Check your sign-in and try again."));
+      }
+      if (!stillGranted(cwd, options.projectGrant)) {
+        return reject(new Error("The project folder changed. Use Open folder to choose it again."));
+      }
       child = spawn(path, args, {
         cwd,
         env: { ...env, PATH: directories.join(delimiter), PWD: cwd },
@@ -165,7 +184,7 @@ function execute(options, cwd, input, env) {
 
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
-  accountHome, persist = false, sessionId, onProgress,
+  accountHome, persist = false, sessionId, onProgress, projectGrant, accountGrant,
 }) {
   if (provider !== "Codex" && provider !== "Claude Code") {
     throw new Error("Choose Codex or Claude Code.");
@@ -179,7 +198,8 @@ export async function runAgent({
   if (sessionId !== undefined && (!persist || !validSessionId(sessionId))) {
     throw new Error("Choose a valid saved session or start a new one.");
   }
-  const options = { provider, editable, model, effort, persist, sessionId, signal, onProgress };
+  const options = { provider, editable, model, effort, persist, sessionId, signal, onProgress,
+    accountHome, accountGrant, projectGrant };
   const env = environment(provider, accountHome);
   const input = prompt(sessionId ? [] : history, text, editable);
   if (cwd !== null) {
