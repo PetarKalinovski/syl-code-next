@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { hostedChat, chatToHost } from "../src/hosted-chat.mjs";
+import { joinChat } from "../src/next-client.mjs";
 import { TurnQueue } from "../src/turn-queue.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 
@@ -100,6 +101,34 @@ test("invitations expire, rotate and are consumed exactly once", async (t) => {
   assert.equal((await call("view", other.token)).error, "ended");
   assert.equal(stops(), 1);
   assert.throws(host.invite);
+});
+
+test("a status change does not retransmit history and a saved answer refreshes it", async (t) => {
+  const snapshot = saved();
+  snapshot.rows[0].chat.history[1].text = "x".repeat(80000);
+  const { host, inbox, update } = fixture(t, snapshot);
+  const sizes = [];
+  const client = await joinChat("https://desktop.team.ts.net:8899/#join=" + host.invite(),
+    async (url, { headers, signal, body }) => {
+      const method = new URL(url).pathname.split("/").at(-1);
+      const result = await host.request(method, headers.Authorization.slice(7), JSON.parse(body), signal);
+      sizes.push(Buffer.byteLength(JSON.stringify(result)));
+      return Response.json(result);
+    });
+  const res = await client.reply({ text: "Continue", id: randomUUID(), version: client.view.revision });
+  assert.equal(res.view.messages[1].text.length, 80000);
+  assert.ok(sizes[0] > 80000);
+  assert.ok(sizes[1] < 512, "resent saved messages for a busy indicator");
+  snapshot.rows[0].chat.history.push({ role: "user", text: "Continue" }, { role: "assistant", text: "Updated" });
+  update();
+  const added = (await client.read(res.view.revision)).view;
+  assert.equal(added.messages.at(-1).text, "Updated");
+  host.finish(inbox[0].ticket, "sent");
+  const done = (await client.read(added.revision)).view;
+  assert.equal(done.receipt.status, "sent");
+  assert.equal(done.messages.at(-1).text, "Updated");
+  assert.ok(sizes[3] < 512);
+  await client.leave();
 });
 
 test("a dropped response or two simultaneous senders cannot start the same turn twice", async (t) => {

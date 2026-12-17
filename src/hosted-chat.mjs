@@ -44,6 +44,7 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
   let chat = initial;
   let history = recent(chat.history);
   let revision = 1;
+  let historyRevision = 1;
   let pending;
   let closed = false;
   let invitation;
@@ -83,10 +84,11 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
     return invitation.token;
   }
 
-  function view(device) {
+  function view(device, known) {
+    const retained = Number.isSafeInteger(known) && known >= historyRevision && known <= revision;
     const { project, provider, options, editable } = chat.route;
     return {
-      revision, title: chat.title.slice(0, 256), ...history,
+      revision, title: chat.title.slice(0, 256), ...(retained ? { sameMessages: true } : history),
       project: project ? folderLabel(project.path) ?? "/" : "No project",
       agent: [provider, options.model].filter(Boolean).join(" · "), editable,
       busy: Boolean(chat.busy || pending), receipt: device.receipt ?? null,
@@ -98,7 +100,10 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
     if (!next || next.id !== chat.id || !isDeepStrictEqual(chat.route, next.route) ||
         (chat.session && !isDeepStrictEqual(chat.session, next.session))) return close();
     const added = next.history.length !== chat.history.length;
-    if (added) history = recent(next.history);
+    if (added) {
+      history = recent(next.history);
+      historyRevision = revision + 1;
+    }
     const modified = added || chat.busy !== next.busy || chat.title !== next.title;
     chat = next;
     if (modified) notify();
@@ -144,6 +149,7 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
     }
     const device = devices.get(key);
     if (!device) return ended;
+    const current = () => view(device, body.known);
     if (action === "leave") {
       devices.delete(key);
       notify();
@@ -157,7 +163,7 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
       }
       // A previously authorized long poll can end normally when the owner stops.
       if (expire() || !devices.has(key)) return { closed: true };
-      return body.after === revision ? { unchanged: true } : { view: view(device) };
+      return body.after === revision ? { unchanged: true } : { view: current() };
     }
     if (action !== "reply") return invalid;
     const { id, text, version } = body;
@@ -165,9 +171,9 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
         !text.isWellFormed() || Buffer.byteLength(text) > 128 * 1024) return invalid;
     if (device.seen.has(id)) {
       if (device.receipt.id !== id || text !== device.text || version !== device.version) return invalid;
-      return { view: view(device) };
+      return { view: current() };
     }
-    if (version !== revision || chat.busy || pending) return { error: "stale", view: view(device) };
+    if (version !== revision || chat.busy || pending) return { error: "stale", view: current() };
     if (device.seen.size >= 4096) return ended;
     device.seen.add(id);
     device.text = text;
@@ -181,7 +187,7 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
     } catch {
       finish(ticket, "failed");
     }
-    return { view: view(device) };
+    return { view: current() };
   }
 
   return {

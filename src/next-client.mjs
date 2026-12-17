@@ -20,8 +20,10 @@ export async function joinChat(link, request = fetch, signal) {
   const { origin } = parsed;
   const connection = new AbortController();
   let key = parsed.token;
+  let latest;
   async function call(action, data) {
     const url = origin + "/api/" + action;
+    const known = latest;
     const timeout = AbortSignal.timeout(action === "view" ? 30000 : 15000);
     try {
       const response = await request(url, {
@@ -29,7 +31,7 @@ export async function joinChat(link, request = fetch, signal) {
         referrerPolicy: "no-referrer",
         signal: AbortSignal.any([connection.signal, timeout, ...(signal ? [signal] : [])]),
         headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        body: JSON.stringify({ ...data, known: known?.revision }),
       });
       if (response.redirected || (response.url && response.url !== url)) return offline;
       if (response.status === 401) return ended;
@@ -39,7 +41,12 @@ export async function joinChat(link, request = fetch, signal) {
       if (action === "leave") return {};
       if (action === "view" && result.closed === true) return ended;
       if (action === "view" && result.unchanged === true) return { unchanged: true };
+      if (known && result.view?.sameMessages === true && result.view.revision >= known.revision) {
+        result.view.messages = known.messages;
+        result.view.earlier = known.earlier;
+      }
       if (!valid(result.view)) return offline;
+      if (!latest || latest.revision < result.view.revision) latest = result.view;
       if (action === "join") {
         if (!response.ok || typeof result.token !== "string" || !/^[\w-]{43}$/.test(result.token) ||
             result.token === key) return offline;
