@@ -332,6 +332,9 @@ async function exercise(width) {
       const sentCount = commands.length;
       await field.fill("Keep my next unsent message");
       fedora.emit(fedora.histories.get(confirmed).thread);
+      await sidebar();
+      // The draft plus six saved chats can push the original below the fold.
+      await on(fedora, "more").click();
       await open(fedora);
       await sidebar();
       await on(fedora, "new").click();
