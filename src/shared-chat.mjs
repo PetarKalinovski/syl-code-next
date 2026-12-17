@@ -12,6 +12,10 @@ const offline = () => ({ error: "offline" });
 // The phone and the second desktop share delivery, recovery and rendering.
 export function sharedChat(root, client, { desktop, disconnect, changed }) {
   let view = client.view;
+  const expires = Number.isSafeInteger(view.expiresAt) ? view.expiresAt : null;
+  const until = expires ? "Linked until " + new Date(expires).toLocaleTimeString([], {
+    hour: "numeric", minute: "2-digit",
+  }) : "";
   let connection = "online";
   let pending;
   let sending = false;
@@ -93,14 +97,15 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
     get("[data-cancel]").hidden = get("[data-leave]").hidden = !confirming;
     get(".link-info span").textContent =
       confirming ? "Disconnect and discard this draft? Work already started may continue." :
-      connection === "ended" ? "Sharing ended. Ask for a new link." :
+      connection === "ended" ? (expires && Date.now() >= expires
+        ? "Access expired. Ask for a new link." : "Sharing ended. Ask for a new link.") :
       connection === "offline" ? "Connection lost. Check Tailscale or ask for a new link." :
       connection === "reconnecting" ? "Checking the chat…" :
       accepted && view.receipt.status === "approval" ? "Waiting for approval on " + client.label + "…" :
       accepted ? "Waiting for a reply from " + client.label + "…" :
       sending ? "Sending…" :
       uncertain ? "Delivery unconfirmed. Retry checks the same message." :
-      note || (view.busy ? client.label + " is busy. You can draft a reply." : "");
+      note || (view.busy ? client.label + " is busy. You can draft a reply." : until);
     const badge = !online ? connection === "ended" ? "Ended" : "Offline" :
       pending ? "Sending" : input.value ? "Draft" : view.busy ? "Busy" : "";
     if (lastBadge !== badge) {
@@ -112,7 +117,7 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
   function receive(result) {
     if (disposed || connection === "ended") return;
     if (result.error === "offline" || result.error === "ended") {
-      connection = result.error;
+      connection = expires && Date.now() >= expires ? "ended" : result.error;
     } else if (result.view && result.view.revision >= view.revision) {
       const previous = view;
       view = result.view;

@@ -32,7 +32,7 @@ async function capturePage(page, name) {
 }
 async function fit(page) {
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(
-    "#app, aside, header, #chat-links, .link-input, main, .link-bottom, .link-tools, .link-history",
+    "#app, aside, header, #chat-links, .link-input, .invite-options, .linked-device, .change-access, main, .link-bottom, .link-tools, .link-history",
   )].filter((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1)
     .map((e) => e.className || e.id || e.localName)), []);
   const button = select(page, "[data-submit]");
@@ -125,6 +125,8 @@ try {
       if (initial) {
         await act("header .host");
         await act("#computers [data-manage]");
+        await select(owner, "#chat-links [data-name]").fill("Travel phone");
+        await select(owner, "#chat-links [data-duration]").selectOption("60");
       } else await act("nav [data-remote=links]");
       await act("[data-invite]");
       await select(owner, ".link-result").filter({ hasText: "Copied" }).waitFor();
@@ -163,7 +165,8 @@ try {
       assert.equal(await select(phone, "h1").innerText(), first);
       assert.equal(await select(phone, ".link-identity strong").innerText(), "fedora");
       assert.equal(await select(phone, ".link-project").innerText(), "Field notes");
-      assert.doesNotMatch(await select(phone, "body").innerText(), /Studio|Private draft|workspace.json/);
+      await status(phone, "Linked until");
+      assert.doesNotMatch(await select(phone, "body").innerText(), /Studio|Travel phone|Private draft|workspace.json/);
       const another = await invite();
       assert.equal(net.routes.length, 1);
       await headlessDesktop({
@@ -178,11 +181,11 @@ try {
         await guestAct("nav [data-remote=links]");
         await page.setViewportSize({ width: 360, height: 390 });
         await fit(page);
-        await select(page, "#chat-links input").fill("invalid");
+        await select(page, "#chat-links [type=password]").fill("invalid");
         await guestAct("[data-join]");
         await select(page, "#chat-links [role=alert]").filter({ hasText: "full private link" }).waitFor();
         await page.setViewportSize({ width: 390, height: 820 });
-        await select(page, "#chat-links input").fill(another);
+        await select(page, "#chat-links [type=password]").fill(another);
         await guestAct("[data-join]");
         await input.waitFor();
         await select(owner, ".link-action small").filter({ hasText: "2 linked" }).waitFor();
@@ -205,6 +208,7 @@ try {
         await status(page, "busy");
         assert.ok(await select(page, "[data-submit]").isDisabled());
         await select(owner, "#linked-approval").waitFor();
+        assert.equal(await select(owner, "#linked-approval small").textContent(), "Request from Travel phone");
         assert.equal(await select(owner, "#linked-approval pre").textContent(), second);
         assert.equal(await select(owner, "#linked-approval strong").textContent(), first);
         await status(phone, "Waiting for approval on fedora");
@@ -288,8 +292,10 @@ try {
         assert.equal(await input.inputValue(), long);
         assert.equal(permissions.length, 4);
         assert.equal((await calls()).length, 4);
-        await guestAct("[data-disconnect]");
-        await guestAct("[data-cancel]");
+        await guestAct("nav [data-remote=connections]");
+        await guestAct("#connections [data-links]");
+        await guestAct("#chat-links .joined-chats button");
+        await guestAct(".linked-chat [data-cancel]");
         assert.equal(await input.inputValue(), long);
         await input.fill("Withdraw this request before approval");
         await guestAct("[data-submit]");
@@ -349,6 +355,69 @@ try {
     await select(owner, "#app:not(.sharing)").waitFor();
     await writeFile(accountsFile, JSON.stringify({ Codex: { Studio: account } }));
     console.log("Pointing the named account at a different profile ended an idle connection on reconnect without a chat save.");
+
+    const kept = await joinChat(await invite(), net.forward);
+    await act("nav [data-remote=connections]");
+    await act("#connections [data-links]");
+    const devices = select(owner, "#chat-links .linked-device");
+    const pair = async (name) => {
+      await select(owner, "#chat-links [data-name]").fill(name);
+      await select(owner, "#chat-links [data-duration]").selectOption("15");
+      await act("#chat-links [data-invite]");
+      await select(owner, ".link-result").filter({ hasText: "Copied" }).waitFor();
+      await devices.filter({ hasText: name }).filter({ hasText: "15 minutes" }).waitFor();
+      return clipboard.at(-1);
+    };
+    const canceled = await pair("Spare tablet");
+    await devices.filter({ hasText: "Spare tablet" }).locator("[data-revoke]").click();
+    await act(".change-access [type=submit]");
+    await devices.filter({ hasText: "Spare tablet" }).waitFor({ state: "detached" });
+    assert.equal((await joinChat(canceled, net.forward)).error, "ended");
+    assert.equal((await kept.read()).view.messages.length, 6);
+    const short = await pair("Phone");
+    const start = Date.now();
+    const phone = await joinChat(short, net.forward);
+    assert.ok(phone.view.expiresAt >= start + 900_000 && phone.view.expiresAt <= Date.now() + 900_000);
+    await devices.filter({ hasText: "Phone" }).locator("[data-rename]").click();
+    await select(owner, ".change-access input").fill("Device 1");
+    await act(".change-access [type=submit]");
+    await select(owner, ".change-access [role=alert]").filter({ hasText: "unique" }).waitFor();
+    await select(owner, ".change-access input").fill("Travel phone");
+    await act(".change-access [type=submit]");
+    const travel = devices.filter({ hasText: "Travel phone" });
+    await travel.waitFor();
+    await fit(owner);
+    await capture("linked-devices");
+    await owner.setViewportSize({ width: 390, height: 820 });
+    await fit(owner);
+    await capturePage(owner, "390-linked-devices");
+    await travel.locator("[data-revoke]").click();
+    await capturePage(owner, "390-revoke-device");
+    await act(".change-access [data-cancel]");
+    assert.ok((await phone.read()).view);
+    await travel.locator("[data-revoke]").click();
+    await act(".change-access [type=submit]");
+    await travel.waitFor({ state: "detached" });
+    assert.equal((await phone.read()).error, "ended");
+    assert.equal((await joinChat(short, net.forward)).error, "ended");
+    assert.equal((await kept.read()).view.messages.length, 6);
+    assert.equal(original().draft, draft);
+    await owner.setViewportSize({ width: 1170, height: 820 });
+    await act("#chat-links [data-close]");
+    const during = await joinChat(await invite(), net.forward);
+    const before = (await calls()).length;
+    await during.reply({ text: "Do not run", id: crypto.randomUUID(), version: during.view.revision });
+    await act("#linked-approval [data-revoke]");
+    await act(".change-access [type=submit]");
+    await select(owner, "#linked-approval").waitFor({ state: "detached" });
+    await select(owner, ".change-access").waitFor({ state: "detached" });
+    assert.equal((await during.read()).error, "ended");
+    assert.equal((await kept.read()).view.messages.length, 6);
+    assert.equal((await calls()).length, before);
+    assert.equal(permissions.at(-1).signal.aborted, true);
+    await kept.leave();
+    await select(owner, "#app:not(.sharing)").waitFor();
+    console.log("Canceled an unused link, renamed a timed device, canceled then confirmed revocation and revoked a sender at approval. The other link and local draft survived.");
 
     const retained = [];
     for (let i = 0; i < 7; i++) retained.push(await joinChat(await invite(), net.forward));

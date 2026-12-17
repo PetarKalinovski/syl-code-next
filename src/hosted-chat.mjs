@@ -56,9 +56,13 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
   let timer;
   let number = 0;
 
+  function wakeReaders() {
+    for (const wake of [...readers]) wake();
+  }
+
   function notify() {
     revision++;
-    for (const wake of [...readers]) wake();
+    wakeReaders();
   }
 
   function close() {
@@ -78,7 +82,8 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
     let next = invitation?.until ?? expires;
     for (const device of devices.values()) next = Math.min(next, device.expiresAt);
     timer = setTimeout(() => {
-      if (!expire()) schedule();
+      timer = undefined;
+      if (!expire() && !timer) schedule();
     }, next - now());
     timer.unref();
   }
@@ -89,7 +94,8 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
       pending.controller.abort();
       if (!pending.claimed) finish(pending.ticket, "stopped");
     }
-    notify();
+    // End this device's long poll without invalidating another device's reply.
+    wakeReaders();
   }
 
   function refresh() {
@@ -279,7 +285,10 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
   return {
     invite, close, request, update, finish, expire, rename, revoke,
     get count() { return devices.size; },
-    get sender() { return pending?.device.name; },
+    get sender() {
+      const device = pending?.device;
+      return device && { id: device.id, name: device.name };
+    },
     access() {
       // Management IDs are never accepted as credentials, including after redemption.
       return {

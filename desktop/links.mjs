@@ -1,6 +1,8 @@
 import { escape, icon } from "../prototype/icons.mjs";
 import { folderLabel } from "../src/projects.mjs";
 import { sharedChat } from "../src/shared-chat.mjs";
+import { durations } from "../src/connection-options.mjs";
+import { changeAccess, durationOptions, localTime } from "./connections.mjs";
 
 const errors = {
   invalid: "Paste the full private link copied from Syl Code Next.",
@@ -8,6 +10,16 @@ const errors = {
   offline: "Check Tailscale and keep Syl open on the host. You may need a new link.",
   limit: "Disconnect one of your linked chats before opening another.",
 };
+
+function confirmRevoke(host, { id, name }, pending = false) {
+  return changeAccess({
+    title: pending ? "Cancel the link for " + name + "?" : "Revoke access for " + name + "?",
+    action: pending ? "Cancel link" : "Revoke",
+    hint: pending ? "The copied link will stop working. Other devices stay linked." :
+      "Pending requests from this device will stop. Work already running can finish here. A new link is needed to reconnect.",
+    apply: () => host.revoke(id),
+  });
+}
 
 function confirmLinked(host) {
   let active;
@@ -21,7 +33,7 @@ function confirmLinked(host) {
     dialog.id = "linked-approval";
     dialog.setAttribute("aria-labelledby", "linked-request-title");
     dialog.innerHTML = `
-      <small>Request from a linked device</small>
+      <div class="linked-sender"><small></small><button data-revoke>Revoke device</button></div>
       <h2 id="linked-request-title"></h2><strong></strong><p class="review-location"></p>
       <p class="check-login"></p>
       <pre tabindex="0" aria-label="Full message"></pre>
@@ -29,6 +41,9 @@ function confirmLinked(host) {
       <footer><button data-end>Stop sharing</button><button data-decline autofocus>Decline</button>
         <button data-allow>Allow once</button></footer>`;
     const get = (selector) => dialog.querySelector(selector);
+    get("small").textContent = "Request from " + request.device.name;
+    let revoking;
+    get("[data-revoke]").onclick = () => { revoking = confirmRevoke(host, request.device); };
     get("h2").textContent = request.editable ? "Allow this edit?" : "Allow a read-only reply?";
     get("strong").textContent = request.title;
     get(".review-location").textContent = [
@@ -44,6 +59,7 @@ function confirmLinked(host) {
     get("[data-decline]").onclick = () => dialog.close();
     get("[data-allow]").onclick = () => dialog.close("allow");
     dialog.onclose = () => {
+      revoking?.close();
       if (active?.dialog === dialog) active = null;
       dialog.remove();
       host.decide(request.id, dialog.returnValue === "allow");
@@ -51,6 +67,42 @@ function confirmLinked(host) {
     document.body.append(dialog);
     dialog.showModal();
   });
+}
+
+function showDevices(list, state, host) {
+  const invitation = state?.invitation;
+  const paired = state?.paired ?? [];
+  list.hidden = !paired.length && !invitation;
+  if (list.hidden) return list.replaceChildren();
+  const rows = [];
+  function add(device, hint, pending) {
+    const { id, name } = device;
+    const row = document.createElement("div");
+    row.className = "linked-device";
+    row.innerHTML = `<div><strong></strong><small></small></div>
+      ${pending ? "" : `<button class="square" data-rename>${icon("write", 15)}</button>`}
+      <button data-revoke>${pending ? "Cancel link" : "Revoke"}</button>`;
+    row.querySelector("strong").textContent = name;
+    row.querySelector("small").textContent = hint;
+    const rename = row.querySelector("[data-rename]");
+    if (rename) {
+      rename.title = "Rename " + name;
+      rename.setAttribute("aria-label", rename.title);
+      rename.onclick = () => changeAccess({
+        title: "Rename device", name, action: "Save",
+        hint: "Only this computer sees the name.",
+        apply: (value) => host.rename(id, value),
+      });
+    }
+    const revoke = row.querySelector("[data-revoke]");
+    revoke.setAttribute("aria-label", revoke.textContent + " for " + name);
+    revoke.onclick = () => confirmRevoke(host, device, pending);
+    rows.push(row);
+  }
+  if (invitation) add(invitation, "Pair by " + localTime(invitation.until) +
+    " · Up to " + durations.get(invitation.minutes), true);
+  for (const device of paired) add(device, "Linked until " + localTime(device.expiresAt), false);
+  list.replaceChildren(...rows);
 }
 
 export function chatLinks({ app, sidebar, shareable, enter, leave, back }) {
@@ -120,11 +172,17 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back }) {
         <div class="link-source">${icon("chat", 17)}<strong class="clip"></strong><small></small></div>
         <small class="link-access clip"></small>
         <p class="link-hint"></p>
+        <div class="invite-options">
+          <label>Device name<input data-name maxlength="40" autocomplete="off" placeholder="Optional"></label>
+          <label>Access for<select data-duration>${durationOptions(480)}</select></label>
+        </div>
         <div class="link-actions">
           <button data-invite>${icon("copy", 16)}<span>Copy private link</span></button>
           <button data-stop hidden>Stop sharing</button>
         </div>
         <p role="status" class="link-result"></p>
+        <div class="device-list" role="group" aria-label="Linked devices and unused link" hidden></div>
+        <p class="sharing-end"></p>
       </section>
       <section>
         <h2>Open a link</h2>
@@ -134,13 +192,16 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back }) {
           <button data-join disabled>Open</button>
         </div>
         <p role="alert"></p>
+        <div class="joined-chats"></div>
       </section>`;
     document.body.append(dialog);
     const get = (s) => dialog.querySelector(s);
     const copy = get("[data-invite]");
     const stop = get("[data-stop]");
     const result = get(".link-result");
-    const input = get("input");
+    const input = get("input[type=password]");
+    const name = get("[data-name]");
+    const duration = get("[data-duration]");
     const open = get("[data-join]");
     let inviting = false;
     let starting = false;
@@ -156,8 +217,13 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back }) {
       get(".link-access").textContent = source ? (folderLabel(source.project) ?? "No project") +
         (editable ? " · Approve edits here" : " · Read only") : "";
       get(".link-hint").textContent = source
-        ? "Use only your own devices on Tailscale. They can read recent messages and ask the agent to read files. Sharing ends when you quit Syl or after 8 hours."
+        ? "Only use your own devices on Tailscale. Anyone with the link can read recent messages and ask the agent to read files."
         : "Open a saved chat on this computer to share it with another device.";
+      get(".invite-options").hidden = !source;
+      name.disabled = duration.disabled = inviting || connecting;
+      get(".sharing-end").textContent = sharing?.expiresAt
+        ? "Sharing ends by " + localTime(sharing.expiresAt) + " or when you quit. Pending requests stop. Running work can finish here."
+        : source ? "Access starts when the link opens. All links end within 8 hours or when you quit." : "";
       copy.hidden = !source;
       copy.disabled = inviting || connecting || Boolean(sharing?.starting);
       get("[data-invite] span").textContent = inviting ? "Preparing…" : sharing ? "Copy another link" : "Copy private link";
@@ -166,10 +232,12 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back }) {
       open.disabled = inviting || connecting || !input.value.trim();
       open.textContent = connecting ? "Opening…" : "Open";
     }
-    refresh = () => {
-      if (!sharing && !inviting) result.textContent = "Sharing stopped.";
+    function devices() {
+      showDevices(get(".device-list"), sharing, host);
+      if (!inviting) result.textContent = !sharing ? "Sharing stopped." : "";
       update();
-    };
+    }
+    refresh = devices;
     copy.onclick = async () => {
       const source = sharing ?? chat;
       if (!source || copy.disabled) return;
@@ -177,13 +245,31 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back }) {
       inviting = true;
       result.textContent = "";
       update();
-      const response = await host.invite(source.id).catch(() => ({ error: "Couldn’t start sharing." }));
+      const response = await host.invite(source.id, {
+        name: name.value, minutes: Number(duration.value),
+      }).catch(() => ({ error: "Couldn’t start sharing." }));
       inviting = starting = false;
-      result.textContent = response.error ??
-        "Copied. Open on one device within 10 minutes. This replaces any unused link.";
+      if (!response.error) name.value = "";
+      result.textContent = response.error ?? "Copied. Use once by the time below. Any previous unused link is canceled.";
       update();
     };
     stop.onclick = () => host.stop();
+    for (const { id, label, view, panel } of connections.values()) {
+      const row = document.createElement("div");
+      row.className = "linked-device";
+      row.innerHTML = `<div><strong></strong><small></small></div><button></button>`;
+      row.querySelector("strong").textContent = view.title;
+      row.querySelector("small").textContent = label;
+      const button = row.querySelector("button");
+      const leave = panel.querySelector("[data-disconnect]");
+      button.textContent = leave.textContent;
+      button.onclick = () => {
+        dialog.close();
+        select(id);
+        leave.click();
+      };
+      get(".joined-chats").append(row);
+    }
     input.oninput = update;
     input.onkeydown = (event) => {
       if (event.key === "Enter" && !event.isComposing && !event.repeat) open.click();
@@ -218,6 +304,7 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back }) {
       refresh = null;
       dialog.remove();
     };
+    showDevices(get(".device-list"), sharing, host);
     update();
     dialog.showModal();
     if (!chat && !sharing) input.focus();

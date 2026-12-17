@@ -135,7 +135,10 @@ test("device controls expose no credentials, distinguish replacement links and p
   assert.equal((await call("view", a.token)).error, "ended");
   assert.equal((await call("reply", a.token)).error, "ended");
   assert.equal(host.revoke(device.id), false);
-  assert.ok((await call("view", b.token)).view);
+  assert.equal((await call("view", b.token)).view.revision, b.view.revision,
+    "removing another device unexpectedly invalidated an unchanged chat");
+  const reply = await call("reply", b.token, { id: randomUUID(), text: "Still open", version: b.view.revision });
+  assert.equal(reply.view.receipt.status, "working");
   assert.equal(host.revoke(host.access().paired[0].id), true);
   assert.equal(stops(), 1);
 });
@@ -161,6 +164,25 @@ test("time starts on redemption, ends before a late claim, and never extends the
   assert.equal(c.view.expiresAt, 480 * 60_000);
   advance(3);
   assert.equal((await call("view", c.token)).error, "ended");
+  assert.equal(stops(), 1);
+});
+
+test("an idle device expires on its own timer and the next deadline stays armed", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { host, call, stops, advance } = fixture(t);
+  await call("join", host.invite({ minutes: 15 }));
+  const b = await call("join", host.invite({ minutes: 60 }));
+  host.invite({ minutes: 60 });
+  advance(10);
+  t.mock.timers.tick(600_000);
+  assert.equal(host.access().invitation, undefined);
+  assert.equal(host.count, 2);
+  advance(5);
+  t.mock.timers.tick(300_000);
+  assert.equal(host.count, 1);
+  assert.ok((await call("view", b.token)).view);
+  advance(45);
+  t.mock.timers.tick(45 * 60_000);
   assert.equal(stops(), 1);
 });
 

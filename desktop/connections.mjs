@@ -50,6 +50,7 @@ export function changeAccess({ title, name, hint, action, apply }) {
   document.body.append(dialog);
   dialog.showModal();
   input?.select();
+  return dialog;
 }
 
 const key = (id) => "syl:computer-name:" + id;
@@ -77,7 +78,7 @@ export function manageConnections({ computers, api, connect, disconnect, redraw,
       <button data-refresh>${icon("refresh", 15)}Refresh</button>
     </div>
     <div class="hosts"></div>
-    <p>Disconnecting keeps work on its host. Drafts stay here until you reload or quit. Reconnecting never sends them.</p>
+    <p>Work already running can finish on its host after you disconnect. Drafts stay here until you reload or quit. Reconnecting never sends them.</p>
     <button data-links>${icon("link", 17)}<span></span>${icon("right", 16)}</button>`;
   document.body.append(dialog);
   const get = (s) => dialog.querySelector(s);

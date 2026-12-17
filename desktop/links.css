@@ -10,9 +10,9 @@
 #computers [data-manage] { min-height: 44px; width: 100%; padding: 0 11px; gap: 9px }
 #computers [data-manage] span { font-size: 13px; color: var(--lilac); margin-left: auto }
 #computers [data-manage] svg:last-child { color: var(--lilac) }
-#chat-links { width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 20px; overflow-y: auto }
+#chat-links { width: min(470px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 20px; overflow-y: auto }
 #chat-links [hidden] { display: none }
-#chat-links .heading { margin: -4px -4px 0 0; font-size: 18px; font-weight: 570; color: var(--ink) }
+#chat-links .heading { padding-left: 0; margin: -4px -4px 0 0; font-size: 18px; font-weight: 570; color: var(--ink) }
 #chat-links .heading button { margin-left: auto }
 #chat-links section { padding: 17px 0 2px }
 #chat-links section + section { margin-top: 17px; border-top: 1px solid var(--line) }
@@ -21,6 +21,23 @@
 #chat-links p:empty { display: none }
 #chat-links .link-result { color: #ded5ff }
 #chat-links [role=alert] { color: #f1ceab }
+.invite-options { display: flex; gap: 10px; margin-top: 14px }
+.invite-options label { font-size: 13px; color: #c9c6d5 }
+.invite-options label:first-child { min-width: 0; flex: 1 }
+.invite-options input, #chat-links .invite-options select {
+  display: block; margin-top: 5px; font-size: 14px; color: var(--ink); height: 40px;
+}
+#chat-links .sharing-end { color: #b6b3c4; font-size: 13px; margin-top: 10px }
+.device-list, .joined-chats:not(:empty) { margin-top: 12px }
+.linked-device {
+  display: flex; gap: 7px; align-items: center; min-height: 58px; padding-block: 6px;
+  border-top: 1px solid var(--line);
+}
+.linked-device > div { min-width: 0; flex: 1; overflow-wrap: anywhere }
+.linked-device strong { font-weight: 530 }
+.linked-device small { display: block; color: #b8b4c9 }
+.linked-device button:not(.square) { color: #ffccb9; font-size: 13px; min-height: 36px; padding: 0 8px; flex: none }
+.linked-device button:not(.square):hover { background: #ffc4b411 }
 .link-source, .link-actions, .link-input { display: flex; gap: 9px; align-items: center; margin-top: 13px }
 .link-source { color: #d8ccfa; margin-top: 9px }
 .link-source small { color: #a1dcc6; margin-left: auto; flex: none }
@@ -36,6 +53,10 @@
 .link-input input { flex: 1; min-width: 0; padding: 0 12px; height: 43px; background: #1c1c21; border-radius: 9px }
 @media (max-width: 680px) {
   #chat-links { padding: 16px }
+  #chat-links .invite-options input, #chat-links .invite-options select { font-size: 16px; height: 44px }
+  #chat-links .linked-device button { min-height: 44px }
+  #chat-links .linked-device .square { width: 42px }
+  .linked-device { gap: 2px }
   #chat-links .heading button, .link-actions button, .link-input button { min-height: 44px }
   .link-input input { height: 44px; font-size: 16px }
   #app.sharing .host[data-action=computers] { gap: 4px }
@@ -48,7 +69,9 @@
   width: min(530px, calc(100vw - 24px)); padding: 21px; max-height: calc(100dvh - 24px);
   overflow: auto; overflow-wrap: anywhere;
 }
-#linked-approval > small { color: var(--lilac); font-weight: 540; font-size: 13px }
+#linked-approval .linked-sender { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+#linked-approval small { color: var(--lilac); font-weight: 540; font-size: 13px }
+#linked-approval [data-revoke] { color: #ffc3b2; padding: 0 5px; flex: none; font-size: 13px }
 #linked-approval h2 { font-size: 19px; margin: 4px 0 14px }
 #linked-approval strong { font-size: 15px; font-weight: 550 }
 #linked-approval p { color: #c5c2d0; font-size: 13px; margin-top: 3px }
