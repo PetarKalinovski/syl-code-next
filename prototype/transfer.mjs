@@ -47,13 +47,14 @@ export function transferDialog({ current, projects, local, continueHere }) {
     stop.textContent = "Stop receiving";
     status.textContent = "";
   }
-  const unsubscribe = api.onChange(({ id, ended, copy }) => {
+  const unsubscribe = api.onChange(({ id, ended, sender, copy }) => {
     if (receiving?.id !== id || receiving.copy) return;
     if (ended) {
       clear();
       status.textContent = "Receiving ended. Copy a new link to try again.";
       return;
     }
+    receiving.sender = sender;
     receiving.copy = copy;
     accept.hidden = false;
     stop.textContent = "Discard copy";
@@ -75,10 +76,10 @@ export function transferDialog({ current, projects, local, continueHere }) {
   };
   stop.onclick = clear;
   accept.onclick = async () => {
-    const { copy, project } = receiving;
+    const { copy, project, sender } = receiving;
     if (await reviewCopy({
-      title: copy.title, history: copy.messages, from: "Incoming text", to: local,
-      note: "Create a separate chat under " + (project?.path ?? "No project") +
+      title: copy.title, history: copy.messages, from: sender, to: local,
+      note: "The sender supplied this computer name. Create a separate chat under " + (project?.path ?? "No project") +
         ". No files or permissions transfer. Nothing runs until you send.",
       commit: (copy) => continueHere(copy, project),
     })) dialog.close();
@@ -97,8 +98,9 @@ export function transferDialog({ current, projects, local, continueHere }) {
       }
       status.textContent = "";
       const sent = await reviewCopy({
-        title: current.title, history: current.history, from: local, to: result.host, save: "Send copy",
-        note: "Destination project · " + result.project + ". Sends only the title and selected text. No files. Review again on the other computer.",
+        title: current.title, history: current.history, from: result.sender, to: result.host, save: "Send copy",
+        note: (result.project === null ? "No project" : "Folder · " + result.project) +
+          ". Sends your computer name, the title and selected text. No files. Review again on the other computer.",
         commit: async (copy) => {
           const result = await api.send(link, copy);
           if (!result.received) throw new Error(result.error || "Check the receiving computer before retrying.");

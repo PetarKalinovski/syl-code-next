@@ -30,7 +30,7 @@ async function openTransfer(page) {
 
 async function exercise(width) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "syl-copy-")));
-  const project = join(dir, "Trail");
+  const project = join(dir, "No project");
   const path = join(dir, "Selected.sylchat");
   const link = hostFixture();
   let receivingLink, lose = true;
@@ -48,9 +48,14 @@ async function exercise(width) {
           showSaveDialog: () => ({ filePath: path }), showOpenDialog: () => ({ filePaths: [path] }),
         } });
         attachTransfers({
-          ...bridge, tunnel: link.tunnel, copyLink: (value) => { receivingLink = value; },
+          ...bridge, sender: name === "sender" ? "studio-mac" : "lab-fedora", tunnel: link.tunnel, copyLink: (value) => { receivingLink = value; },
           async request(url, options) {
-            if (url.endsWith("/api/transfer")) requests.push(JSON.parse(options.body));
+            if (url.endsWith("/api/transfer")) {
+              const payload = JSON.parse(options.body);
+              assert.deepEqual(Object.keys(payload), ["sender", "copy"]);
+              assert.equal(payload.sender, "studio-mac");
+              requests.push(payload.copy);
+            }
             const response = await link.forward(url, options);
             if (requests.length && lose) {
               lose = false;
@@ -86,21 +91,27 @@ async function exercise(width) {
         await fit(other);
         const picker = other.locator("#transfer select");
         assert.equal(await picker.inputValue(), "No project");
+        await act("#transfer [data-receive]");
+        await other.getByText(/Link copied for/).waitFor();
+        const input = page.locator("#transfer input");
+        await input.fill(receivingLink);
+        await click(page, "#transfer [data-check]");
+        assert.match(await page.locator(".copy-note").innerText(), /^No project\./);
+        await page.keyboard.press("Escape");
+        await page.locator(".handoff").waitFor({ state: "detached" });
+        await act("#transfer [data-stop]");
+        assert.equal(link.routes[0].signal.aborted, true);
         await picker.selectOption(project);
         await act("#transfer [data-receive]");
         await other.getByText(/Link copied for/).waitFor();
         await incomingShot("transfer-receive");
-        await act("#transfer [data-stop]");
-        assert.equal(link.routes[0].signal.aborted, true);
-        await act("#transfer [data-receive]");
-        await other.getByText(/Link copied for/).waitFor();
-        const input = page.locator("#transfer input");
         await input.fill(receivingLink);
         const preview = async () => {
           await click(page, "#transfer [data-check]");
           await page.locator(".handoff").waitFor();
           assert.match(await page.locator(".copy-route").innerText(), /fedora.studio-tail.ts.net/);
-          assert.match(await page.locator(".copy-note").innerText(), /Trail/);
+          assert.equal(await page.locator(".copy-route span").innerText(), "studio-mac");
+          assert.match(await page.locator(".copy-note").innerText(), /^Folder · No project\./);
           await click(page, '.copy-options [value="2"]');
           assert.equal(await page.locator('.copy-options [aria-pressed="true"]').innerText(), "Last 2");
           await fit(page);
@@ -123,6 +134,8 @@ async function exercise(width) {
         assert.deepEqual(requests, [requests[0], requests[0]]);
         await act("#transfer [data-accept]");
         await fit(other);
+        assert.equal(await other.locator(".copy-route span").innerText(), "studio-mac");
+        assert.match(await other.locator(".copy-note").innerText(), /sender supplied/);
         assert.ok((await other.locator(".copy-note").innerText()).includes(project));
         await incomingShot("transfer-incoming");
         await act(".handoff [data-cancel]");
@@ -162,10 +175,18 @@ async function exercise(width) {
       await click(page, ".handoff [data-confirm]");
       await page.getByText(/Saved. Open the file/).waitFor();
       assert.deepEqual(JSON.parse(await readFile(path, "utf8")), requests[0]);
+      const original = await snapshot();
       await click(page, "#computers [data-import]");
       await click(page, ".handoff [data-confirm]");
       await page.locator("#computers").waitFor({ state: "detached" });
-      assert.equal((await snapshot()).rows[0].chat.project, null);
+      const after = await snapshot();
+      assert.equal(after.rows.length, original.rows.length + 1);
+      assert.notEqual(after.selected, original.selected);
+      const imported = after.rows.find((row) => row.chat.id === after.selected);
+      assert.ok(!original.rows.some((row) => row.chat.id === imported.chat.id));
+      assert.equal(imported.chat.project, null);
+      assert.deepEqual(imported.chat.history, requests[0].messages);
+      assert.equal(after.rows.find((row) => row.chat.id === original.selected).draft, "Private draft");
       if (!await page.locator("aside").isVisible()) await click(page, "main:visible [data-action=show]");
       await click(page, 'nav [data-machine="fedora-1"][data-remote=connect]');
       await click(page, 'nav [data-machine="fedora-1"][data-remote=open][data-chat="chat-1"]');

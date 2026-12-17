@@ -41,9 +41,11 @@ async function serve(req, res, origin, service, receiving) {
   if (h["content-type"] !== "application/json") return reply(415);
   let size = 0;
   const chunks = [];
+  // Allow the transfer envelope and a 63-character sender name outside the chat limit.
+  const limit = receiving ? maxHandoffBytes + 96 : 800 * 1024;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > (receiving ? maxHandoffBytes : 800 * 1024)) return reply(413);
+    if (size > limit) return reply(413);
     chunks.push(chunk);
   }
   let body;

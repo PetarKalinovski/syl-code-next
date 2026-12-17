@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { hostname } from "node:os";
 import { basename } from "node:path";
 import { encodeHandoff } from "../src/handoff.mjs";
 import { hostHttp } from "../src/host-http.mjs";
@@ -11,12 +12,19 @@ const ended = "This receiving link ended. Check the other computer before starti
 const offline = "Check Tailscale and the receiving computer, then try again.";
 const unconfirmed = "Delivery unconfirmed. Check the other computer or retry with this same link.";
 
-async function send(link, copy, signal, request) {
+const validSender = (name) => typeof name === "string" && /^[A-Za-z0-9_][A-Za-z0-9_-]{0,62}$/.test(name);
+
+function envelope(sender, copy) {
+  if (!validSender(sender)) throw new Error("Check the sending computer’s name.");
+  return `{"sender":"${sender}","copy":${encodeHandoff(copy)}}`;
+}
+
+async function send(link, copy, sender, signal, request) {
   const match = typeof link === "string" && /\/#receive=([A-Za-z0-9_-]{43})$/.exec(link);
   const origin = match && link.slice(0, match.index);
   if (!isNextOrigin(origin)) return { error: "Paste the private receiving link from the other computer." };
   const checking = copy === undefined;
-  const body = checking ? "{}" : encodeHandoff(copy);
+  const body = checking ? "{}" : envelope(sender, copy);
   const url = origin + (checking ? "/api/destination" : "/api/transfer");
   try {
     const response = await request(url, {
@@ -30,9 +38,9 @@ async function send(link, copy, signal, request) {
     if (!response.ok) throw new Error();
     const result = await readResponse(response, 2048);
     if (checking) {
-      if (typeof result.project !== "string" || !result.project || result.project.length > 255 ||
-          /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(result.project)) throw new Error();
-      return { host: new URL(origin).hostname, project: result.project };
+      if (result.project !== null && (typeof result.project !== "string" || !result.project || result.project.length > 255 ||
+          /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(result.project))) throw new Error();
+      return { host: new URL(origin).hostname, project: result.project, sender };
     }
     if (result.receipt !== receipt(body)) throw new Error();
     return { received: true };
@@ -41,7 +49,9 @@ async function send(link, copy, signal, request) {
   }
 }
 
-export function attachTransfers({ contents, ipcMain, trusted, copyLink, verifyGrant, tunnel = serveTailnet, request = fetch }) {
+export function attachTransfers({ contents, ipcMain, trusted, copyLink, verifyGrant,
+  tunnel = serveTailnet, request = fetch, sender = hostname().split(".")[0] }) {
+  if (!validSender(sender)) sender = process.platform === "darwin" ? "Mac" : "Computer";
   let receiver;
   let outbound;
 
@@ -77,7 +87,7 @@ export function attachTransfers({ contents, ipcMain, trusted, copyLink, verifyGr
     }
     try {
       const grant = folder && await verifyGrant(folder.root, folder.path);
-      const project = grant ? basename(grant.path) || "/" : "No project";
+      const project = grant ? basename(grant.path) || "/" : null;
       signal.throwIfAborted();
       const service = {
         request(method, key, body) {
@@ -85,7 +95,8 @@ export function attachTransfers({ contents, ipcMain, trusted, copyLink, verifyGr
           if (method === "destination") return { project };
           let hash;
           try {
-            hash = receipt(encodeHandoff(body));
+            if (Object.keys(body).length !== 2) return { error: "invalid" };
+            hash = receipt(envelope(body.sender, body.copy));
           } catch {
             return { error: "invalid" };
           }
@@ -93,7 +104,7 @@ export function attachTransfers({ contents, ipcMain, trusted, copyLink, verifyGr
           if (active.hash && active.hash !== hash) return { error: "stale" };
           if (!active.hash) {
             if (contents.isDestroyed()) return { error: "ended" };
-            contents.send("syl:transfer-event", { id, copy: body });
+            contents.send("syl:transfer-event", { id, sender: body.sender, copy: body.copy });
             active.hash = hash;
           }
           return { receipt: hash };
@@ -124,7 +135,7 @@ export function attachTransfers({ contents, ipcMain, trusted, copyLink, verifyGr
     outbound = new AbortController();
     try {
       if (action === "send" && !value) return { error: "Choose messages first." };
-      return await send(ref, action === "check" ? undefined : value, outbound.signal, request);
+      return await send(ref, action === "check" ? undefined : value, sender, outbound.signal, request);
     } catch {
       return { error: "Check the selected messages and try again." };
     } finally {
