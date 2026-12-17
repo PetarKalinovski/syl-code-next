@@ -66,6 +66,29 @@ test("starts empty and restores private local chat history, drafts and grants on
   assert.deepEqual(fs.readdirSync(profile), ["workspace.json"]);
 });
 
+test("only opted-in project chats can save a validated CLI session", (t) => {
+  const { store } = fixture(t);
+  const data = workspace();
+  const { chat } = data.rows[0];
+  chat.model = "Codex";
+  chat.agent = { model: "agent-model", account: "Work", effort: "high", remember: true };
+  chat.agentSession = { id: "0df98b90-0ee9-4882-9ba4-cc8f391ddfd9", scope: "a".repeat(64) };
+  store.save(data);
+  for (const patch of [
+    { project: null }, { agent: { ...chat.agent, remember: false } },
+    { agent: { ...chat.agent, effort: "anything" } },
+    { agent: { ...chat.agent, model: "--unsafe" } },
+    { agent: { ...chat.agent, token: "secret" } },
+    { agentSession: { ...chat.agentSession, id: "--last" } },
+    { agentSession: { ...chat.agentSession, scope: null } },
+  ]) {
+    const changed = structuredClone(data);
+    Object.assign(changed.rows[0].chat, patch);
+    assert.throws(() => store.save(changed), /invalid/);
+  }
+  assert.deepEqual(store.load(), data);
+});
+
 test("refuses inconsistent draft rows without dropping them from the saved file", (t) => {
   const { file, store } = fixture(t);
   for (const kind of ["closed", "unselected"]) {

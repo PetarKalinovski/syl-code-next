@@ -48,17 +48,36 @@ export async function headlessDesktop({ profile, width, choose, setup }, exercis
         return path ? { filePaths: [path] } : { canceled: true };
       } },
       access: () => access,
+      previous: async (id) => (await snapshot()).rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
       verify: (root, path) => access.verify(root, path),
     };
     attachFolders(bridge);
+    let destroyed = false;
+    contents.isDestroyed = () => destroyed;
+    contents.on("destroyed", () => { destroyed = true; });
+    contents.send = (name, ...args) => {
+      if (destroyed) return;
+      page.evaluate(([name, args]) => window.deliver(name, args), [name, args]).catch((error) => {
+        if (!destroyed) errors.push(error.message);
+      });
+    };
     setup?.(bridge);
     await page.exposeFunction("invoke", (name, ...args) => callbacks.get(name)(event, ...args));
     const preload = await readFile(join(import.meta.dirname, "preload.cjs"), "utf8");
     await page.addInitScript({ content: `(() => {
       const process = { platform: ${JSON.stringify(process.platform)} };
       const contextBridge = { exposeInMainWorld(name, value) { window[name] = value; } };
+      const listeners = new Map();
+      window.deliver = (name, args) => {
+        for (const handler of listeners.get(name) ?? []) handler({}, ...args);
+      };
       const ipcRenderer = {
         invoke: window.invoke,
+        on(name, handler) {
+          if (!listeners.has(name)) listeners.set(name, new Set());
+          listeners.get(name).add(handler);
+        },
+        removeListener(name, handler) { listeners.get(name)?.delete(handler); },
         sendSync(channel, action, value) {
           if (channel !== "syl:workspace") throw Error(channel);
           if (action === "load") return { value: JSON.parse(sessionStorage.getItem(channel)) };

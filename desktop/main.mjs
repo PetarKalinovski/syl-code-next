@@ -5,6 +5,7 @@ import { createWorkspaceStore } from "../src/workspace.mjs";
 import { attachFedora } from "./fedora.mjs";
 import { attachChatFiles } from "./chat-files.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
+import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { projectAccess } from "./projects.mjs";
 
@@ -86,7 +87,25 @@ else
 
     attachFedora(win, trusted, app.getPath("userData"));
     attachChatFiles({ win, trusted, dialog, ipcMain });
-    attachAgents({ contents, trusted, ipcMain, verify: (root, path) => access.verify(root, path) });
+    attachAgents({
+      contents, trusted, ipcMain,
+      verify: (root, path) => access.verify(root, path),
+      accounts: agentAccounts(app.getPath("userData")),
+      previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
+      async approve({ provider, account, cwd }) {
+        const { response } = await dialog.showMessageBox(win, {
+          type: "question",
+          message: "Allow " + provider + " to edit this project for one message?",
+          detail: [cwd, account || "Current CLI sign-in", provider === "Codex"
+            ? "Codex can change files and run commands in its workspace sandbox."
+            : "Claude Code can read and edit project files."].join("\\n\\n"),
+          buttons: ["Decline", "Allow once"],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        return response === 1;
+      },
+    });
     attachFolders({ win, trusted, dialog, ipcMain, access: () => access });
     app.on("window-all-closed", () => app.quit());
     win.once("ready-to-show", () => win.show());

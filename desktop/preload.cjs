@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld("sylFedora", {
 });
 
 contextBridge.exposeInMainWorld("sylAgents", {
+  accounts: (provider) => ipcRenderer.invoke("syl:accounts", provider),
+  onProgress: (receive) => {
+    const listener = (_event, update) => receive(update);
+    ipcRenderer.on("syl:progress", listener);
+    return () => ipcRenderer.removeListener("syl:progress", listener);
+  },
   run: (request) => ipcRenderer.invoke("syl:agent", request),
   stop: (id) => ipcRenderer.invoke("syl:stop", id),
 });

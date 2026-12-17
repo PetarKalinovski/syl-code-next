@@ -153,7 +153,26 @@ textarea { display: block; width: 100%; resize: none; font-size: 16px; padding: 
 .controls { margin-top: 23px; gap: 5px }
 .controls button { height: 34px; font-size: 13px; color: #ceced8; padding: 0 7px; gap: 7px }
 .controls button + button:not(.send) { color: var(--dim) }
-.permissions { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); padding-left: 6px }
+.controls [data-action=models] { min-width: 0; max-width: 54% }
+.controls [data-action=mode], .controls .send { flex: none }
+.mode-note { padding: 8px 12px; color: var(--dim); font-size: 13px; line-height: 1.45 }
+#options button:disabled { opacity: .5; cursor: default }
+#agent-settings { width: min(402px, 94vw); padding: 20px }
+#agent-settings .heading { padding: 0; color: var(--ink) }
+#agent-settings h2 { margin: 0; font-size: 18px; font-weight: 550 }
+#agent-settings label { display: grid; gap: 7px; font-size: 13px; color: #dad8e5; margin: 14px 0 }
+#agent-settings select, #agent-settings input:not([type=checkbox]) {
+  border: 1px solid #ffffff21; border-radius: 10px; background: #1b1b20;
+  padding: 0 12px; font: inherit; color: var(--ink); min-height: 43px; width: 100%
+}
+#agent-settings .check { display: flex; align-items: center; gap: 8px; margin-bottom: 5px }
+#agent-settings .check input { width: 16px; height: 16px; accent-color: var(--lilac) }
+#agent-settings p { line-height: 1.5; color: var(--dim); font-size: 13px }
+#agent-settings [role=alert] { color: #ffcda6; margin-top: 10px }
+#agent-settings .fresh { color: var(--lilac); font-size: 13px; padding: 8px 0 }
+#agent-settings footer { margin-top: 16px; display: flex; justify-content: end; gap: 6px }
+#agent-settings footer button { min-height: 42px; padding: 0 14px; font-size: 14px }
+#agent-settings .apply { color: #282238; font-weight: 580; background: var(--lilac) }
 .working { margin: 22px 0 0 }
 .send .stop { width: 12px; height: 12px; border-radius: 3px; background: currentColor }
 .controls .send { width: 36px; height: 36px; border-radius: 12px; padding: 0; justify-content: center; background: var(--lilac); color: #292139 }

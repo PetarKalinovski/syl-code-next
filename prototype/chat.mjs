@@ -1,4 +1,5 @@
 import { showComputers, updateExportAvailability } from "./computers.mjs";
+import { editAgentSettings } from "./agent-settings.mjs";
 import { createSession } from "../src/session.mjs";
 import {
   machines,
@@ -50,6 +51,28 @@ const isClosed = (chat) => session.list().settled.includes(chat);
 const compact = matchMedia("(max-width: 680px)");
 const agents = window.sylAgents;
 const waiting = new Set();
+const progress = new WeakMap();
+const accessFor = (chat) => chat.project && chat.mode === "Ask to edit" ? "Ask to edit" : "Read only";
+
+agents?.onProgress(({ id, action, delta, reset }) => {
+  const chat = [...waiting].find((item) => item.id === id);
+  if (!chat) return;
+  const entry = progress.get(chat);
+  if (action) entry.action = action;
+  if (reset) entry.text = "";
+  if (delta) entry.text += delta;
+  if (current !== chat || entry.scheduled) return;
+  entry.scheduled = true;
+  requestAnimationFrame(() => {
+    entry.scheduled = false;
+    if (current !== chat || progress.get(chat) !== entry || !$(".working")) return;
+    const feed = $("#feed");
+    const atEnd = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 60;
+    $(".working small").textContent = modelFor(chat) + " · " + entry.action;
+    $(".partial").textContent = entry.text;
+    if (atEnd) feed.scrollTop = feed.scrollHeight;
+  });
+});
 const failures = new WeakMap();
 const models = agents ? ["Codex", "Claude Code"] : ["Sonnet 4.6", "GPT-5.5", "Opus 4.7"];
 const modelFor = (chat) => (models.includes(chat.model) ? chat.model : models[0]);
@@ -221,14 +244,14 @@ function header() {
     ${button("show", "Show chats", "panel", 20)}
     <div class="identity">
       ${
-        current.unsent
+        current.unsent && !waiting.has(current)
           ? ""
           : `<button class="project-link" ${waiting.has(current) ? "disabled" : ""} data-action="attach" aria-haspopup="dialog"
          title="${escape(current.project ?? "Change project")}" aria-label="Change project, ${escape(current.project ?? "No project")}">
         <span class="clip">${escape(folderLabel(current.project) ?? "No project")}</span>${icon("right", 14)}
       </button>`
       }
-      <h1 class="clip">${escape(current.title)}</h1>
+      <h1 class="clip">${escape(current.unsent && waiting.has(current) ? session.draft(current).trim().slice(0, 72) : current.title)}</h1>
       <div class="location"><button class="host" data-action="${local ? "computers" : "machines"}" aria-haspopup="dialog">
         <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${icon("down", 14)}
       </button></div>
@@ -278,7 +301,7 @@ function feed() {
     </div>`;
     })
     .join("")}
-  ${running ? `<p class="sent">${escape(session.draft(current))}</p><div class="byline working" role="status"><i>Syl</i><small>${modelFor(current)} is working…</small></div>` : !local && current.history.at(-1).role === "user" ? '<small class="receipt">Demo · Saved in this tab only</small>' : ""}
+  ${running ? `<p class="sent">${escape(session.draft(current))}</p><div class="byline working" role="status"><i>Syl</i><small>${modelFor(current)} · ${escape(progress.get(current)?.action ?? "Working")}</small></div><p class="partial">${escape(progress.get(current)?.text ?? "")}</p>` : !local && current.history.at(-1).role === "user" ? '<small class="receipt">Demo · Saved in this tab only</small>' : ""}
   </article>`;
   if ($("article canvas")) paint($("article canvas"), period);
 }
@@ -304,13 +327,15 @@ function notice(error) {
 
 function composer() {
   const running = waiting.has(current);
+  const agentLabel = [modelFor(current), current.agent?.model, current.agent?.effort,
+    current.agent?.account].filter(Boolean).join(" · ");
   $("#compose").innerHTML = `
     <div class="notice" role="status"></div>
     <div class="composer">
       <textarea rows="1" placeholder="Message Syl…" aria-label="Message Syl"></textarea>
       <div class="controls">
-        <button data-action="models" ${running ? "disabled" : ""}>${icon("model", 17)}${escape(modelFor(current))}${icon("down", 14)}</button>
-        ${local ? `<span class="permissions">${icon("shield", 16)}Read only</span>` : `<button data-action="mode">${icon("shield", 16)}${escape(current.mode ?? "Ask first")}${icon("down", 14)}</button>`}
+        <button data-action="models" title="${escape(agentLabel)}" ${running ? "disabled" : ""}>${icon("model", 17)}<span class="clip">${escape(agentLabel)}</span>${icon("down", 14)}</button>
+        ${local ? `<button data-action="mode" ${running ? "disabled" : ""}>${icon("shield", 16)}${accessFor(current)}${icon("down", 14)}</button>` : `<button data-action="mode">${icon("shield", 16)}${escape(current.mode ?? "Ask first")}${icon("down", 14)}</button>`}
         <button data-action="send" class="send" title="${running ? "Stop" : local ? "Send" : "Send demo message"}" aria-label="${running ? "Stop" : "Send"}">${running ? '<span class="stop"></span>' : icon("arrow", 21)}</button>
       </div>
     </div>`;
@@ -366,7 +391,8 @@ function menu(kind) {
       host.name,
     ],
     models: [local ? "Choose an agent" : "Demo model", models, modelFor(current)],
-    mode: ["Demo permissions", ["Ask first", "Allow edits", "Read only"], current.mode ?? "Ask first"],
+    mode: local ? ["Project access", ["Read only", "Ask to edit"], accessFor(current)] :
+      ["Demo permissions", ["Ask first", "Allow edits", "Read only"], current.mode ?? "Ask first"],
   };
   const [title, items, selected] = choices[kind];
   dialog.setAttribute("aria-label", title);
@@ -374,13 +400,18 @@ function menu(kind) {
     ${items
       .map((item, i) => {
         const m = kind === "machines" && session.machines()[i];
-        return `<button class="option" data-action="select" data-kind="${kind}" data-index="${i}" data-value="${item}">
+        return `<button class="option" data-action="select" data-kind="${kind}" data-index="${i}" data-value="${item}"
+          ${local && item === "Ask to edit" && !current.project ? "disabled" : ""}>
         ${m ? icon(m.icon) : ""}${item}
         ${m ? `<small>${m.online ? "Online" : "Offline"}</small>` : ""}
         ${item === selected && (current.unsent || !m) ? icon("check", 16) : ""}
       </button>`;
       })
       .join("")}
+    ${local && kind === "models" ? '<button class="connection" data-action="agent-settings">Account, model &amp; effort</button>' : ""}
+    ${local && kind === "mode" ? `<p class="mode-note">${current.project
+        ? "Syl asks before each message that can change project files."
+        : "Choose a project to enable editing."}</p>` : ""}
     ${
       kind === "machines"
         ? `<button class="connection" data-action="connection">
@@ -459,8 +490,18 @@ async function startFromSidebar(project) {
   start(project?.machineId, project?.path);
 }
 
+function resetProjectAccess(chat) {
+  if (!agents) return;
+  delete chat.mode;
+  delete chat.agentSession;
+  if (chat.agent) chat.agent = { ...chat.agent, remember: false };
+}
+
 function setDraftDestination(machineId, project) {
-  if (current.machineId !== machineId || current.project !== project) log.delete(current);
+  if (current.machineId !== machineId || current.project !== project) {
+    log.delete(current);
+    resetProjectAccess(current);
+  }
   const text = session.draft(current);
   session.setDraft(current, "");
   current.machineId = machineId;
@@ -501,6 +542,7 @@ function chooseProject(action) {
         const result = session.changeProject(current, project);
         if (!result.ok) return notice(result.error);
         log.delete(current);
+        resetProjectAccess(result.chat);
         openChat(result.chat);
         $(".project-link").focus({ preventScroll: true });
       }
@@ -514,8 +556,17 @@ function select({ kind, index, value }) {
     if (!current.unsent) return start(id);
     return setDraftDestination(id, id === current.machineId ? current.project : null);
   }
-  if (kind === "models") current.model = value;
-  else current.mode = value;
+  if (kind === "models") {
+    if (agents && modelFor(current) !== value) {
+      delete current.agent;
+      delete current.agentSession;
+      delete current.mode;
+    }
+    current.model = value;
+  } else {
+    if (agents && accessFor(current) !== value) delete current.agentSession;
+    current.mode = value;
+  }
   saveWorkspace();
   composer();
   $("textarea").focus();
@@ -532,11 +583,13 @@ async function send() {
   const project = projectOf(chat);
   const model = modelFor(chat);
   let answer;
+  let nextSession;
   if (agents) {
     if (chat.project && !project) return notice("Choose this project again.");
     saveWorkspace();
     if ($("#saving").textContent) return notice("Restore saving before sending. Your draft is here.");
     waiting.add(chat);
+    progress.set(chat, { action: "Starting", text: "" });
     failures.delete(chat);
     sidebar();
     header();
@@ -548,16 +601,24 @@ async function send() {
         id: chat.id,
         machineId: chat.machineId,
         provider: model,
+        editable: accessFor(chat) === "Ask to edit",
+        options: chat.agent,
         project: project && { path: project.path, root: project.root },
         history: chat.history,
         text,
       });
+      if (response.interrupted && chat.agentSession) {
+        delete chat.agentSession;
+        saveWorkspace();
+      }
       if (response.error) throw new Error(response.error);
+      nextSession = response.session;
       answer = response.answer;
     } catch (error) {
       failures.set(chat, error.message);
     } finally {
       waiting.delete(chat);
+      progress.delete(chat);
     }
     if (!answer) {
       if (current === chat) {
@@ -578,7 +639,11 @@ async function send() {
     model,
   });
   if (!result.ok) return notice(result.error);
-  if (agents) result.chat.history.push({ role: "assistant", text: answer, provider: model });
+  if (agents) {
+    result.chat.history.push({ role: "assistant", text: answer, provider: model });
+    result.chat.agent = chat.agent;
+    result.chat.agentSession = nextSession;
+  }
   drafts.delete(chat);
   session.setDraft(chat, "");
   result.chat.mode = chat.mode;
@@ -679,6 +744,16 @@ $("#app").addEventListener("click", (event) => {
       break;
     case "computers":
       showComputers(() => current, continueHere);
+      break;
+    case "agent-settings":
+      editAgentSettings({
+        agents, provider: modelFor(current), chat: current,
+        save() {
+          saveWorkspace();
+          composer();
+          $("textarea").focus();
+        },
+      });
       break;
     case "mode":
     case "models":

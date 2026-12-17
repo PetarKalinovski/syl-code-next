@@ -26,11 +26,28 @@ Desktop projects are local to this computer. Chats, drafts, closed chats, recent
 
 ### Ask a coding agent
 
-Choose **Codex** or **Claude Code** below the message field. Install and sign in to the corresponding CLI on this computer first. This build uses its default model in read-only mode. It was tested with Codex CLI 0.177.1 and Claude Code 2.1.308. The launcher searches Homebrew, the local user bin directory and your PATH.
+Install and sign in to the Codex or Claude Code CLI on this computer. Choose an agent under the message field. Open **Account, model & effort** in the same menu to override the CLI defaults. Use a model ID and an effort level supported by that account. The agent and account choices never switch computers.
 
-Send starts a fresh CLI process in the selected project. Without a project it starts in a private temporary folder on this computer. The selected service receives your new text, up to 20 recent messages from this chat (up to 32,768 characters), and context its CLI gathers. Switching providers or projects keeps the same chat history. Start a new chat to keep contexts separate. The temporary folder sets the working directory. It does not isolate the CLI from all files it can read.
+**Read only** is the default. With a project selected, choose **Ask to edit** and send your message. Check the agent and directory in the confirmation before you allow this one turn. Approval lets Codex change files and run commands in its workspace sandbox, or lets Claude Code read and edit project files using its restricted file tools. Declining keeps your message as a draft. Changing the project or agent returns to read-only access. Only open projects you trust. These launches skip custom Codex configuration and execution rules, and disable extra Claude tools and MCP servers. The selected CLI can still apply its managed restrictions.
 
-Switch chats while an answer is pending or use **Stop** to cancel. Completed replies stay with the original chat. If a request fails, is stopped or the app closes, your message remains a draft for retry. No request is sent automatically on restart.
+Without a project, the CLI starts in a private temporary folder on this computer. This sets its working directory. It does not isolate the CLI from all files it can read. A fresh run receives your message, up to 20 recent messages from this chat (up to 32,768 characters) and context the CLI gathers. Switching providers or projects keeps your chat history. Start a new chat to keep contexts separate.
+
+In a project, enable **Resume the CLI session** in agent settings to keep a session in the CLI’s local history. Subsequent messages use the recorded session ID. The CLI receives the new message and retains its own context. Changing the account, model, effort, permissions or project starts a fresh session. **Start fresh next time** and **Save settings** forget the link to the current session. The chat remains in Syl and the old session remains with the CLI.
+
+You can switch chats as work progresses. Syl shows visible messages and action updates as the CLI supplies them. Only completed answers join the saved conversation. Use **Stop** to cancel. If a turn stops or fails, check the files before retrying because changes already made stay on disk. Your message remains a draft. Nothing is sent automatically on restart.
+
+#### Optional accounts
+
+The default uses your CLI sign-in. For multiple accounts, prepare separate signed-in CLI profiles and put their labels and absolute directories in `agent-accounts.json` in the Syl Code Next user profile. The directories correspond to `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. Keep tokens and passwords out of this file.
+
+```json
+{
+  "Codex": { "Work": "/absolute/path/to/work-codex" },
+  "Claude Code": { "Personal": "/absolute/path/to/personal-claude" }
+}
+```
+
+Open the account menu again to refresh the list. If a selected profile disappears, choose a different one before sending. Authentication and any keychain integration remain with the installed CLI.
 
 The desktop stores this data as plain text in `workspace.json` in its own user profile, with owner-only file permissions. On macOS this is `~/Library/Application Support/Syl Code Next/`. If a project folder was replaced or moved, use **Open folder** to choose it again. A damaged or newer workspace pauses saving and keeps the original file. Back it up and restore a valid copy before restarting. The [offline demo](prototype/README.md) still includes sample machines and the Git picker.
 
@@ -76,6 +93,8 @@ After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exerc
 ## Check the prototype
 
 After `pnpm run build:phone`, use `pnpm run smoke:handoff` to download a phone copy, continue from a simulated Fedora gateway, and transfer files between two isolated desktop profiles. The checks use a simulated share sheet and native dialog stand-ins.
+
+Run `node desktop/edit-smoke.mjs` to check editing, refusal, cancellation, session resumption and retry in temporary projects. It substitutes the CLI programs and the approval dialog.
 
 Run `node desktop/clone-smoke.mjs` to test GitHub search, cancellation, conflicts, a local Git clone and restoration in headless Chromium. It uses a temporary Git configuration, a GitHub CLI stand-in and a simulated Electron bridge.
 
