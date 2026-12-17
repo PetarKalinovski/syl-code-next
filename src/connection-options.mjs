@@ -11,8 +11,15 @@ export const computers = [
 
 // The gateway reports the list snapshot, not the time of each saved message.
 export function snapshotTime(value) {
-  const at = typeof value === "number" ? Math.round(value < 1e11 ? value * 1000 : value) :
-    typeof value === "string" && /^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(value) ? Date.parse(value) : NaN;
+  let at;
+  if (typeof value === "number") {
+    at = Math.round(value < 1e11 ? value * 1000 : value);
+  } else if (typeof value === "string" && /^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(value)) {
+    // Date.parse can roll February 31 into March. Check the day before applying the offset.
+    const date = new Date(value.slice(0, 10));
+    if (date.getUTCDate() !== Number(value.slice(8, 10))) return null;
+    at = Date.parse(value);
+  }
   return Number.isSafeInteger(at) && at > 0 && at <= Date.now() ? at : null;
 }
 

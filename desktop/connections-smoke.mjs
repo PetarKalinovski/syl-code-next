@@ -17,6 +17,7 @@ async function exercise(width) {
   mac.machine.hostOpen = false;
   mac.machine.snapshotAt = at - 5 * 60_000;
   pi.machine.connected = false;
+  pi.machine.snapshotAt = "2025-02-31T10:00:00Z";
   let offline = false;
   try {
     await headlessDesktop({
@@ -74,6 +75,7 @@ async function exercise(width) {
       assert.match(await row.innerText(), /2h ago · Stale/);
       assert.match(await manager.innerText(), /Syl Code closed/);
       assert.match(await manager.innerText(), /Offline or asleep/);
+      assert.equal(await manager.locator('[data-host="pi"] .saved-age').innerText(), "Saved list · Sync time unknown");
       assert.equal(await manager.locator("[data-connect]:disabled").count(), 2);
       await check("connections");
       await row.locator("[data-rename]").click();
@@ -96,7 +98,7 @@ async function exercise(width) {
       assert.ok(calls.length >= 3 && calls.every((c) => c.method === "GET" && c.path.endsWith("/machines")));
       assert.equal(commands.length, 0);
       assert.equal(fedora.sockets.size, 0);
-      console.log(width, "gateway and saved-list status, closed, offline, unknown, retry and rename passed without pairing.");
+      console.log(width, "gateway, stale list, invalid sync date, closed, offline, unknown, retry and rename passed without pairing.");
 
       await row.locator("[data-rename]").click();
       await editor.fill("Studio");

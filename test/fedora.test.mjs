@@ -109,6 +109,15 @@ test("a closed app still has a dated saved list, with a visible age and an hour-
   }
 });
 
+test("the saved list rejects impossible calendar dates and honors leap days across time zones", (t) => {
+  t.mock.method(Date, "now", () => Date.UTC(2026, 0, 1));
+  for (const value of ["2025-02-31T10:00:00Z", "2025-02-29T23:30:00-04:00", "2024-04-31T08:00:00Z"]) {
+    assert.equal(savedList(snapshotTime(value)), "Saved list · Sync time unknown");
+  }
+  assert.equal(snapshotTime("2024-02-29T00:30:00+02:00"), Date.UTC(2024, 1, 28, 22, 30));
+  assert.equal(snapshotTime("2024-02-29T23:30:00-04:00"), Date.UTC(2024, 2, 1, 3, 30));
+});
+
 test("a missing, ambiguous, or redirected Fedora never resolves to the Pi", async () => {
   for (const machines of [
     [pi],
