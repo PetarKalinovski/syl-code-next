@@ -38,11 +38,11 @@ export class TurnQueue {
     return this.paused ? "Paused" : this.status;
   }
 
-  begin(text) {
+  begin(text, fromLink = false) {
     if (this.active || !text.trim()) return;
     this.error = "";
     this.status = "";
-    this.active = { turnId: crypto.randomUUID(), text, action: "Starting", partial: "" };
+    this.active = { turnId: crypto.randomUUID(), text, fromLink, action: "Starting", partial: "" };
     return this.active;
   }
 
@@ -92,6 +92,8 @@ export class TurnQueue {
     if (!answer) {
       this.status = stopped ? "Stopped" : "Failed";
       this.error = error || "No complete answer. Check the project before retrying.";
+      // The sender keeps a failed linked message. A local retry would duplicate it.
+      if (turn.fromLink) return { draft };
       if (!draft && !this.items.length) draft = turn.text;
       else {
         this.items.unshift({ text: turn.text });

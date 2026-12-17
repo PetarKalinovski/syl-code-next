@@ -1,0 +1,194 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { agentDefaults, validSessionId } from "./agent-options.mjs";
+import { folderLabel } from "./projects.mjs";
+
+const secret = () => randomBytes(32).toString("base64url");
+const ended = { error: "ended" };
+const invalid = { error: "invalid" };
+
+export function chatToHost(snapshot, id) {
+  const row = snapshot?.rows.find(({ chat }) => chat.id === id);
+  if (!row || row.settled || row.chat.unsent || row.chat.machineId !== "local") return;
+  const { chat } = row;
+  const project = chat.project === null ? null : snapshot.grants.find((g) => g.path === chat.project);
+  if (project === undefined) return;
+  const provider = chat.model ?? "Codex";
+  if (!["Codex", "Claude Code"].includes(provider)) return;
+  return {
+    id, title: chat.title, history: chat.history, session: chat.agentSession,
+    busy: Boolean(row.inFlight || row.queue?.length),
+    route: {
+      project, provider, options: chat.agent ?? agentDefaults,
+      editable: Boolean(project && chat.mode === "Ask to edit"),
+    },
+  };
+}
+
+// Keep an explicit allowlist here. The desktop row also contains drafts, CLI
+// sessions, account names, queue items and filesystem grants.
+function recent(history) {
+  const messages = [];
+  let remaining = 192 * 1024;
+  for (let i = history.length - 1; i >= 0 && messages.length < 60; i--) {
+    const { role, text } = history[i];
+    if (text.length > remaining && messages.length) break;
+    messages.push({ role, text: text.length > remaining ? "…" + text.slice(-remaining) : text });
+    remaining -= text.length;
+    if (remaining <= 0) break;
+  }
+  return { messages: messages.reverse(), earlier: messages.length < history.length || remaining < 0 };
+}
+
+export function hostedChat(initial, { dispatch, changed, stop, now = Date.now }) {
+  let chat = initial;
+  let history = recent(chat.history);
+  let revision = 1;
+  let pending;
+  let closed = false;
+  let invitation;
+  const devices = new Map();
+  const readers = new Set();
+  const expires = now() + 8 * 60 * 60 * 1000;
+  const timer = setInterval(expire, 30000);
+  timer.unref();
+
+  function notify() {
+    revision++;
+    for (const wake of [...readers]) wake();
+  }
+
+  function close() {
+    if (closed) return;
+    closed = true;
+    clearInterval(timer);
+    devices.clear();
+    invitation = undefined;
+    notify();
+    stop();
+  }
+
+  function expire() {
+    if (closed) return true;
+    if (invitation && now() >= invitation.until) invitation = undefined;
+    if (now() >= expires || (!invitation && !devices.size)) close();
+    return closed;
+  }
+
+  function invite() {
+    if (closed || now() >= expires) throw new Error("Start sharing again.");
+    if (devices.size >= 8) throw new Error("Eight devices are connected. Disconnect a device first.");
+    // Copying again replaces the unused invitation. Existing devices stay connected.
+    invitation = { token: secret(), until: now() + 10 * 60 * 1000 };
+    return invitation.token;
+  }
+
+  function view(device) {
+    const { project, provider, options, editable } = chat.route;
+    return {
+      revision, title: chat.title.slice(0, 256), ...history,
+      project: project ? folderLabel(project.path) ?? "/" : "No project",
+      agent: [provider, options.model].filter(Boolean).join(" · "), editable,
+      busy: Boolean(chat.busy || pending), receipt: device.receipt ?? null,
+    };
+  }
+
+  function update(next) {
+    if (closed) return;
+    if (!next || next.id !== chat.id || !isDeepStrictEqual(chat.route, next.route) ||
+        (chat.session && !isDeepStrictEqual(chat.session, next.session))) return close();
+    const added = next.history.length !== chat.history.length;
+    if (added) history = recent(next.history);
+    const modified = added || chat.busy !== next.busy || chat.title !== next.title;
+    chat = next;
+    if (modified) notify();
+  }
+
+  function wait(signal) {
+    return new Promise((resolve) => {
+      function wake() {
+        readers.delete(wake);
+        signal.removeEventListener("abort", wake);
+        clearTimeout(timeout);
+        resolve();
+      }
+      const timeout = setTimeout(wake, 20000);
+      readers.add(wake);
+      signal.addEventListener("abort", wake, { once: true });
+      if (signal.aborted) wake();
+    });
+  }
+
+  function finish(ticket, status) {
+    if (closed || !pending || pending.ticket !== ticket) return;
+    const { device, length, text } = pending;
+    const message = chat.history[length];
+    const saved = status === "sent" && message?.role === "user" && message.text === text &&
+      chat.history[length + 1]?.role === "assistant";
+    device.receipt = { id: device.receipt.id, status: saved ? "sent" :
+      ["declined", "stopped", "failed"].includes(status) ? status : "unknown" };
+    pending = null;
+    notify();
+  }
+
+  async function request(action, key, body, signal) {
+    if (expire()) return ended;
+    if (action === "join") {
+      if (!invitation || invitation.token !== key) return ended;
+      invitation = undefined;
+      const token = secret();
+      const device = { seen: new Set() };
+      devices.set(token, device);
+      changed();
+      return { token, view: view(device) };
+    }
+    const device = devices.get(key);
+    if (!device) return ended;
+    if (action === "leave") {
+      devices.delete(key);
+      notify();
+      if (!expire()) changed();
+      return {};
+    }
+    if (action === "view") {
+      if (body.after === revision) {
+        if (readers.size >= 16) return { error: "busy" };
+        await wait(signal);
+      }
+      if (expire() || !devices.has(key)) return ended;
+      return body.after === revision ? { unchanged: true } : { view: view(device) };
+    }
+    if (action !== "reply") return invalid;
+    const { id, text, version } = body;
+    if (!validSessionId(id) || typeof text !== "string" || !text.trim() ||
+        !text.isWellFormed() || Buffer.byteLength(text) > 128 * 1024) return invalid;
+    if (device.seen.has(id)) {
+      if (device.receipt.id !== id || text !== device.text || version !== device.version) return invalid;
+      return { view: view(device) };
+    }
+    if (version !== revision || chat.busy || pending) return { error: "stale", view: view(device) };
+    if (device.seen.size >= 4096) return ended;
+    device.seen.add(id);
+    device.text = text;
+    device.version = version;
+    device.receipt = { id, status: "working" };
+    const ticket = randomUUID();
+    pending = { ticket, device, text, length: chat.history.length };
+    notify();
+    try {
+      dispatch({ ticket, text, id: chat.id, length: pending.length });
+    } catch {
+      finish(ticket, "failed");
+    }
+    return { view: view(device) };
+  }
+
+  return {
+    invite, close, request, update, finish,
+    get count() { return devices.size; },
+    authorized(ticket, id, text) {
+      return !expire() && pending && id === chat.id && pending.ticket === ticket && pending.text === text &&
+        chat.history.length === pending.length;
+    },
+  };
+}
