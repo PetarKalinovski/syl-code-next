@@ -1,0 +1,190 @@
+import { escape, icon } from "../prototype/icons.mjs";
+
+const mode = {
+  "approval-required": "Ask first", "auto-accept-edits": "Auto edits",
+  auto: "Auto", "full-access": "Full access",
+};
+const action = (name, label) => `<button data-remote="${name}">${label}</button>`;
+
+export function projectName(catalog, projectId) {
+  if (projectId === null) return "No project";
+  return catalog.projects.find((p) => p.id === projectId)?.title ?? "Unavailable project";
+}
+
+export function choices(catalog, draft) {
+  const id = draft.projectId ?? catalog.scratchId;
+  return catalog.models.filter((m) => !m.disabledProjects.includes(id));
+}
+
+export function route(target) {
+  const { host, ref, draft, original } = target;
+  const current = host.live && ref.connectionId === host.connectionId && ref.environmentId === host.environmentId;
+  const list = current ? host.catalog : target.catalog;
+  const chat = list.chats.find((row) => row.id === ref.chatId);
+  const fresh = ref.chatId === null;
+  const projectId = fresh ? draft.projectId : original.projectId;
+  const models = fresh ? choices(list, draft) : [];
+  const selected = models.findIndex((m) => m.model === draft.model && m.instanceId === draft.instanceId);
+  const project = list.projects.find((p) => p.id === projectId);
+  let block = "";
+  if (!current) {
+    block = host.connecting ? "Connecting…" : host.live
+      ? "The computer changed. Select a chat from the new list."
+      : "Disconnected. Your draft stays here. " + action("connect", "Reconnect");
+  } else if (target.error) {
+    block = escape(target.error) + " " + action("reload", "Try again");
+  } else if (fresh) {
+    if (projectId !== null && (!project || project.workspaceRoot !== draft.workspaceRoot))
+      block = "This project changed. Choose a project again.";
+    else if (projectId === null && draft.scratchId && draft.scratchId !== list.scratchId)
+      block = "The workspace changed. Choose No project again.";
+    else if (selected < 0)
+      block = models.length ? "Choose an available model." : "No available Codex or Claude models for this project.";
+  } else if (!chat) {
+    block = "This chat is no longer available.";
+  } else if (chat.closed) {
+    block = "Closed. " + action("reopen", "Reopen chat");
+  } else if (chat.readOnly) {
+    block = "Read only. This chat’s agent or permissions aren’t supported here.";
+  } else if (["projectId", "model", "instanceId", "runtimeMode"].some((k) => original[k] !== chat[k])) {
+    block = "The chat changed. " + action("reload", "Reload chat");
+  } else if (!target.ready) block = "Connecting…";
+  return { list, chat, fresh, projectId, models, selected, current, block };
+}
+
+function picker(name, label, symbol, title, options, disabled) {
+  return `<label class="remote-picker">${icon(symbol, 17)}<span class="clip">${escape(title)}</span>
+    ${icon("down", 14)}<select name="${name}" aria-label="${label}" ${disabled ? "disabled" : ""}>${options}</select>
+  </label>`;
+}
+
+function newChat({ list, projectId }, draft, locked, label) {
+  const changed = projectId === null
+    ? draft.scratchId && draft.scratchId !== list.scratchId
+    : !list.projects.some((p) => p.id === projectId && p.workspaceRoot === draft.workspaceRoot);
+  const project = changed ? "Choose project" : projectName(list, projectId);
+  const options = (changed ? '<option disabled selected>Choose project</option>' : "") +
+    '<option value="">No project</option>' +
+    list.projects.map((p) => `<option value="${escape(p.id)}" ${!changed && p.id === projectId ? "selected" : ""}>
+      ${escape(p.title)} · ${escape(p.workspaceRoot)}</option>`).join("");
+  return `<div class="empty"><i>What’s on your mind?</i>
+    <div class="choose">${picker("project", "Remote project", "folder", project, options, locked)}</div>
+    <small>${escape(draft.workspaceRoot || "A new workspace")} on ${label} · Created on send</small></div>`;
+}
+
+function transcript(view, label, error) {
+  if (!view) return `<div class="empty"><small>${error ? "Chat unavailable" : "Opening on " + label + "…"}</small></div>`;
+  const rows = view.messages.map(({ role, text, author }) => {
+    if (role === "user" && author !== "Agent") return `<p class="sent">${escape(text)}</p>`;
+    return `<div class="response"><div class="byline"><i>${author === "Agent" ? "Agent" : "Syl"}</i>
+      <small>${label}</small></div><p>${escape(text)}</p></div>`;
+  });
+  const status = { preparing: "Preparing…", starting: "Starting…", queued: "Queued",
+    running: "Working…", waiting: "Waiting for input on " + label, failed: "Reply failed" }[view.status];
+  return `<article class="column">
+    ${view.partial ? '<small class="recent">Most recent messages</small>' : ""}
+    ${rows.join("") || "<small>No messages yet</small>"}
+    ${status ? `<small role="status">${escape(status)}</small>` : ""}</article>`;
+}
+
+export function remotePanel(app, { change, edit, send }) {
+  const main = document.createElement("main");
+  main.id = "remote-chat";
+  main.innerHTML = `<header></header>
+    <section id="remote-feed" aria-label="Live messages" tabindex="0"></section>
+    <div id="remote-bottom"><div class="column">
+      <div class="notice" role="status"></div>
+      <div class="composer">
+        <textarea rows="1" maxlength="100000" aria-label="Remote message"></textarea>
+        <div class="controls"><div class="routing"></div>
+          <button class="send" data-remote="send" aria-label="Send">${icon("arrow", 21)}</button>
+        </div>
+      </div>
+    </div></div>`;
+  const find = (selector) => main.querySelector(selector);
+  const input = find("textarea");
+  const feed = find("#remote-feed");
+  let previous, lastView, lastError;
+  let enabled = false;
+
+  const update = (el, html) => {
+    if (el.markup === html) return;
+    el.markup = html;
+    el.innerHTML = html;
+  };
+
+  function resize() {
+    input.style.height = "auto";
+    input.style.height = input.scrollHeight + "px";
+    find(".send").disabled = !enabled || !input.value.trim();
+  }
+
+  main.addEventListener("change", ({ target }) => {
+    if (target.matches("select")) change(target.name, target.value);
+  });
+  input.addEventListener("input", () => { edit(input.value); resize(); });
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    if (!event.repeat && !find(".send").disabled) send();
+  });
+
+  function render(target) {
+    if (!main.isConnected) {
+      main.inert = false;
+      app.append(main);
+    }
+    const { draft, host, view, original } = target;
+    const { label } = host;
+    const state = route(target);
+    const { list, chat, fresh, projectId, models, selected, current, block } = state;
+    const locked = Boolean(draft.pending || draft.attempt);
+    const jump = previous !== target || feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 64;
+    const title = fresh ? "New chat" : chat?.title ?? original.title;
+    update(find("header"), `
+      <button class="square" data-action="show" aria-label="Show chats">${icon("panel", 20)}</button>
+      <div class="identity">
+        <span class="project-link clip">${escape(projectName(list, projectId))}</span>
+        <h1 class="clip">${escape(title)}</h1>
+        <div class="location"><button class="host" data-remote="machines" title="Show computers">
+          <b class="dot ${current ? "" : "off"}"></b>${label}${icon("down", 14)}</button></div>
+      </div>
+      <button class="square" data-action="new" aria-label="New chat on ${label}" ${!current ? "disabled" : ""}>
+        ${icon("write", 19)}</button>`);
+    if (fresh || previous !== target || lastView !== view || lastError !== target.error)
+      update(feed, fresh ? newChat(state, draft, locked || !current, label) : transcript(view, label, target.error));
+    const access = fresh ? "approval-required" : original.runtimeMode;
+    const labelForModel = !fresh && list.models.find((m) =>
+      m.instanceId === original.instanceId && m.model === original.model)?.label;
+    const model = fresh ? picker("model", "Remote model", "model", models[selected]?.label ?? "Choose model",
+      (selected < 0 ? '<option value="" disabled selected>Choose model</option>' : "") +
+      models.map((m, i) => `<option value="${i}" ${i === selected ? "selected" : ""}>${escape(m.label)}</option>`).join(""),
+      !models.length || locked || !current)
+      : `<span class="clip" title="${escape(original.instanceId)}">${escape(labelForModel || original.model)}</span>`;
+    update(find(".routing"), `${model}<small class="access" data-mode="${access}">
+      ${icon("shield", 15)}${mode[access] ?? "Read only"}</small>`);
+    let notice = block || escape(draft.error || "");
+    if (draft.pending) notice = "Sending to " + label + "…";
+    else if (draft.attempt) {
+      if (!block) notice += " " + action("retry", "Retry same message");
+      notice += " " + action("edit", "Edit draft");
+    }
+    update(find(".notice"), notice);
+    input.readOnly = locked;
+    input.placeholder = "Message on " + label + "…";
+    find(".send").title = "Send to " + label;
+    if (input.value !== draft.text) input.value = draft.text;
+    enabled = !locked && !block;
+    resize();
+    if (jump) feed.scrollTop = feed.scrollHeight;
+    if (previous !== target) {
+      if (matchMedia("(max-width: 680px)").matches) find('[data-action="show"]').focus({ preventScroll: true });
+      else input.focus();
+    }
+    lastView = view;
+    lastError = target.error;
+    previous = target;
+  }
+
+  return { render, remove() { main.remove(); previous = null; } };
+}

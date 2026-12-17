@@ -1,0 +1,328 @@
+import { escape, icon } from "../prototype/icons.mjs";
+import { confirms } from "../src/live-chat.mjs";
+import { choices, projectName, remotePanel, route } from "./remote-chat.mjs";
+
+const hosts = [
+  ["fedora-1", "Fedora", "desktop"],
+  ["petars-macbook-pro", "MacBook", "laptop"],
+  ["pi", "Pi", "pi"],
+];
+const key = ({ machineId, environmentId, chatId }) => JSON.stringify([machineId, environmentId, chatId]);
+const ref = ({ machineId, connectionId, environmentId }, chatId) =>
+  ({ machineId, connectionId, environmentId, chatId });
+const button = (host, name, label, image) => `<button class="square" data-machine="${host.machineId}"
+  data-remote="${name}" aria-label="${label}" title="${label}">${icon(image, 16)}</button>`;
+
+export function mountRemotes({ app, api, sidebar, enter, back, localName, showChats }) {
+  const computers = hosts.map(([machineId, label, image]) => ({ machineId, label, image }));
+  const drafts = new Map();
+  const panel = remotePanel(app, { change, edit, send });
+  let selected;
+
+  function redraw() {
+    sidebar();
+    if (selected) panel.render(selected);
+  }
+
+  function leave() {
+    if (!selected) return;
+    if (selected.ref.watchId) api.leave(selected.ref);
+    selected = null;
+    panel.remove();
+  }
+
+  function receive(target, view) {
+    const { draft } = target;
+    const attempt = draft.attempt;
+    if (attempt && view.messages.some((m) => confirms(m, attempt))) {
+      draft.text = draft.error = "";
+      draft.attempt = null;
+      sidebar();
+    }
+    target.view = view;
+    panel.render(target);
+  }
+
+  async function select(host, chatId) {
+    if (!host.live) return;
+    const { catalog } = host;
+    const original = catalog.chats.find((row) => row.id === chatId);
+    if (chatId !== null && !original) return;
+    leave();
+    const address = ref(host, chatId);
+    const id = key(address);
+    if (!drafts.has(id)) {
+      const draft = { text: "", projectId: null, scratchId: catalog.scratchId };
+      const first = choices(catalog, draft)[0];
+      if (first) Object.assign(draft, { instanceId: first.instanceId, model: first.model });
+      drafts.set(id, draft);
+    }
+    const target = { host, ref: address, catalog, original, draft: drafts.get(id) };
+    selected = target;
+    host.folded = false;
+    if (catalog.chats.indexOf(original) >= 6) host.expanded = true;
+    enter();
+    redraw();
+    if (!original) return;
+    address.watchId = crypto.randomUUID();
+    const result = await api.open(address);
+    if (selected !== target || !route(target).current) return;
+    if (result.error) {
+      target.error = result.error;
+      panel.render(target);
+    } else {
+      target.ready = true;
+      receive(target, target.view ?? result.view);
+    }
+  }
+
+  function start() {
+    if (!selected) return;
+    if (route(selected).current) return select(selected.host, null);
+    showChats();
+  }
+
+  function disconnected(host, error) {
+    host.error = error;
+    host.connecting = host.live = false;
+    host.connectionId = host.catalog = host.closing = null;
+    redraw();
+  }
+
+  async function connect(host) {
+    if (host.connecting || host.live) return;
+    const connectionId = crypto.randomUUID();
+    Object.assign(host, { connectionId, connecting: true, error: "" });
+    redraw();
+    const result = await api.connect({ machineId: host.machineId, connectionId });
+    if (host.connectionId !== connectionId) return;
+    if (result.error) return disconnected(host, result.error);
+    Object.assign(host, {
+      live: true, connecting: false, folded: false,
+      environmentId: result.environmentId, catalog: result.catalog,
+    });
+    if (selected?.host === host && selected.ref.environmentId === host.environmentId &&
+        (!selected.original || result.catalog.chats.some((c) => c.id === selected.ref.chatId))) {
+      return select(host, selected.ref.chatId);
+    }
+    redraw();
+  }
+
+  api.onChange((event) => {
+    const host = computers.find((h) => h.machineId === event.machineId);
+    if (!host || host.connectionId !== event.connectionId) return;
+    if (event.error && !event.watchId) return disconnected(host, event.error);
+    if (!host.live || host.environmentId !== event.environmentId) return;
+    if (event.catalog) {
+      host.catalog = event.catalog;
+      redraw();
+    } else if (selected?.host === host && selected.ref.watchId === event.watchId &&
+        selected.ref.chatId === event.chatId && selected.ref.connectionId === event.connectionId) {
+      if (event.error) {
+        selected.error = event.error;
+        panel.render(selected);
+      } else if (event.view) receive(selected, event.view);
+    }
+  });
+
+  function edit(text) {
+    const { draft } = selected;
+    if (draft.pending || draft.attempt) return;
+    const update = Boolean(draft.text) !== Boolean(text) || !selected.original;
+    draft.text = text;
+    if (draft.error) {
+      draft.error = "";
+      panel.render(selected);
+    }
+    if (update) sidebar();
+  }
+
+  function change(name, value) {
+    const { draft } = selected;
+    const { current, list, models, fresh } = route(selected);
+    if (!fresh || !current || draft.pending || draft.attempt) return;
+    if (name === "project") {
+      const project = list.projects.find((p) => p.id === value);
+      if (value && !project) return;
+      draft.projectId = project?.id ?? null;
+      draft.workspaceRoot = project?.workspaceRoot;
+      draft.scratchId = list.scratchId;
+    } else if (name === "model" && models[value]) {
+      const { instanceId, model } = models[value];
+      Object.assign(draft, { instanceId, model });
+    }
+    draft.error = "";
+    redraw();
+  }
+
+  async function send(retry = false) {
+    const { ref: address, draft, host } = selected;
+    if (draft.pending || Boolean(draft.attempt) !== retry || !draft.text.trim() || route(selected).block)
+      return;
+    const fresh = address.chatId === null;
+    const { projectId, workspaceRoot, scratchId, model, instanceId, text } = draft;
+    const attempt = draft.attempt ?? (fresh ? {
+      text, projectId, workspaceRoot, scratchId, model, instanceId, threadId: crypto.randomUUID(),
+      commandId: crypto.randomUUID(), messageId: crypto.randomUUID(),
+    } : { id: crypto.randomUUID(), text });
+    Object.assign(draft, { pending: true, attempt, error: "" });
+    redraw();
+    const result = await (fresh ? api.launch(address, attempt) : api.reply(address, attempt))
+      .catch(() => ({ error: "Delivery unconfirmed. Check the chat before retrying.", uncertain: true }));
+    draft.pending = false;
+    if (draft.attempt !== attempt) return redraw();
+    if (result.error) {
+      draft.error = result.error;
+      if (result.declined || (!retry && !result.uncertain)) draft.attempt = null;
+    } else {
+      draft.attempt = null;
+      draft.text = "";
+      if (fresh) {
+        drafts.delete(key(address));
+        if (host.connectionId === address.connectionId && selected?.draft === draft) {
+          if (host.catalog.chats.some((row) => row.id === result.chatId)) return select(host, result.chatId);
+          draft.error = "Sent. Reconnect to see the new chat.";
+        }
+      }
+    }
+    redraw();
+  }
+
+  async function setClosed(host, chatId, closed, keyboard) {
+    if (!host.live || host.closing) return;
+    const address = ref(host, chatId);
+    host.error = "";
+    host.closing = chatId;
+    sidebar();
+    const result = await api.setClosed(address, closed);
+    if (host.connectionId !== address.connectionId) return;
+    host.closing = null;
+    host.error = result.error;
+    redraw();
+    if (keyboard && !document.querySelector("aside").inert) {
+      const next = document.querySelector(`[data-machine="${host.machineId}"][data-remote="open"]`);
+      (next ?? document.querySelector("#shelf button")).focus();
+    }
+  }
+
+  function reveal(host) {
+    showChats();
+    const row = document.querySelector(`nav [data-machine="${host.machineId}"]`);
+    row?.scrollIntoView({ block: "nearest" });
+  }
+
+  async function fromSaved(chatId, dialog) {
+    const host = computers.find((h) => h.machineId === "fedora-1");
+    if (host.connecting) throw new Error("Already connecting to Fedora. Try again in a moment.");
+    if (!host.live) await connect(host);
+    if (!dialog.open) return;
+    if (!host.live) throw new Error(host.error || "Connect to Fedora and try again.");
+    if (chatId && !host.catalog.chats.some((row) => row.id === chatId))
+      throw new Error("This saved chat is missing from Fedora’s live list. You can still copy it here.");
+    dialog.close();
+    if (chatId) return select(host, chatId);
+    host.folded = false;
+    sidebar();
+    reveal(host);
+  }
+
+  function act(el) {
+    const { remote, machine, chat } = el.dataset;
+    const host = machine ? computers.find((h) => h.machineId === machine) : selected?.host;
+    const chatId = chat === undefined ? selected?.ref.chatId : chat || null;
+    switch (remote) {
+      case "home": return back();
+      case "machines": return reveal(host);
+      case "connect": return connect(host);
+      case "disconnect":
+        api.disconnect(ref(host));
+        return disconnected(host, "");
+      case "new": return select(host, null);
+      case "open":
+      case "reload": return select(host, chatId);
+      case "fold": host.folded = !host.folded; return sidebar();
+      case "more": host.expanded = !host.expanded; return sidebar();
+      case "close":
+      case "reopen": return setClosed(host, chatId, remote === "close", el.matches(":focus-visible"));
+      case "send": return send();
+      case "retry": return send(true);
+      case "edit":
+        if (selected.draft.pending) return;
+        selected.draft.attempt = null;
+        selected.draft.error = "Sending again will start a new message.";
+        return redraw();
+    }
+  }
+
+  function list(filter, closed) {
+    const results = filter || closed;
+    const newButton = app.querySelector("#new");
+    newButton.innerHTML = `${icon("write", 17)}<span class="clip">New chat${selected ? " · " + selected.host.label : ""}</span>
+      ${selected ? "" : "<kbd>⇧ ⌘ O</kbd>"}`;
+    const count = computers.filter((h) => h.live).length;
+    app.querySelector(".brand small").textContent = count ? count + " live" : "Local";
+    let active = 0, hidden = 0;
+    let html = results ? "" : `<div class="projects-line computers-title">Computers
+      ${selected ? `<button data-remote="home">${icon("back", 14)}${escape(localName)}</button>` : ""}
+      </div>`;
+    for (const host of computers) {
+      const { label, machineId, catalog } = host;
+      const problem = host.error ? `<small class="connection-error" role="alert">${escape(host.error)}</small>` : "";
+      if (!host.live) {
+        if (!results) html += `<div><button data-remote="${host.connecting ? "disconnect" : "connect"}"
+          class="connect" data-machine="${machineId}" aria-label="${host.connecting ? "Cancel" : "Connect to"} ${label}">
+          ${icon(host.image, 17)}${label}<small>${host.connecting ? "Cancel" : "Connect"}</small>
+          </button>${problem}</div>`;
+        continue;
+      }
+      const rows = [];
+      const fresh = drafts.get(key(ref(host, null)));
+      const entries = fresh?.text ? [{ id: null, title: fresh.text.slice(0, 72), projectId: fresh.projectId },
+        ...catalog.chats] : catalog.chats;
+      for (const chat of entries) {
+        if (chat.closed) hidden++;
+        else active++;
+        const draft = drafts.get(key(ref(host, chat.id)));
+        const project = projectName(catalog, chat.projectId);
+        if (filter ? ![label, chat.title, project, draft?.text].some((s) => s?.toLowerCase().includes(filter))
+          : Boolean(chat.closed) !== closed) continue;
+        if (!results && (host.folded || (!host.expanded && rows.length >= 6))) continue;
+        const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;
+        const current = selected?.host === host && selected.ref.connectionId === host.connectionId &&
+          selected.ref.chatId === chat.id;
+        const toggle = chat.closed ? "Reopen" : "Close";
+        const subtitle = [results && label, project, filter && chat.closed && "Closed"].filter(Boolean).join(" · ");
+        rows.push(`<div class="row remote-row">
+          <button data-remote="open" ${attrs} aria-current="${current}" title="${escape(chat.title)} · ${label}">
+            <span><span class="clip">${escape(chat.title)}</span><small class="clip">${escape(subtitle)}</small></span>
+            ${draft?.text ? `<em>${draft.pending ? "Sending" : "Draft"}</em>` : ""}
+          </button>
+          ${chat.id === null ? "" : `<button class="row-action" data-remote="${toggle.toLowerCase()}" ${attrs}
+            ${host.closing ? "disabled" : ""} title="${toggle} chat" aria-label="${toggle} ${escape(chat.title)} on ${label}">
+            ${icon(toggle.toLowerCase(), 17)}</button>`}
+        </div>`);
+      }
+      if (results) {
+        html += rows.join("") + problem;
+        continue;
+      }
+      const total = entries.filter((row) => !row.closed).length;
+      html += `<section class="computer">
+        <div class="group tone1">
+          <button data-remote="fold" data-machine="${machineId}" aria-expanded="${!host.folded}">
+            ${icon(host.image, 17)}${label}<b class="dot"></b>${icon(host.folded ? "right" : "down", 13)}
+          </button>
+          ${button(host, "disconnect", "Disconnect " + label, "power")}
+          ${button(host, "new", "New chat on " + label, "plus")}
+        </div>${problem}
+        ${host.folded ? "" : `<div class="tree">${rows.join("") || "<small>No active chats</small>"}
+          ${total > 6 ? `<button class="more" data-remote="more" data-machine="${machineId}">
+            ${host.expanded ? "Show fewer" : "Show all " + total}</button>` : ""}
+        </div>`}
+      </section>`;
+    }
+    return { html, active, closed: hidden };
+  }
+
+  return { list, act, start, leave, fromSaved, get active() { return Boolean(selected); } };
+}

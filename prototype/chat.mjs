@@ -114,6 +114,29 @@ let drawer;
 let loadDrawer;
 let query = "";
 let rows = [];
+let remote;
+let navigation = 0;
+
+export function registerRemote(mount) {
+  remote = mount({
+    app: $("#app"), api: window.sylRemote, localName: local.machine, sidebar,
+    showChats() {
+      resetSearch();
+      sidebar();
+      toggleNav(true);
+    },
+    enter() {
+      navigation++;
+      terminalOpen = false;
+      terminal();
+      resetSearch();
+      if ($("#app").classList.contains("drawer")) toggleNav(false);
+      $("main").hidden = true;
+    },
+    back: () => openChat(current),
+  });
+  sidebar();
+}
 
 export function registerTerminal(loader) {
   loadDrawer = loader;
@@ -186,14 +209,14 @@ function syncSidebar() {
     ? $("#app").classList.contains("drawer")
     : !$("#app").classList.contains("collapsed");
   $("aside").inert = !open;
-  $("main").inert = mobile && open;
+  for (const main of document.querySelectorAll("main")) main.inert = mobile && open;
 }
 
 function toggleNav(visible) {
   if (compact.matches) $("#app").classList.toggle("drawer", visible);
   else $("#app").classList.toggle("collapsed", !visible);
   syncSidebar();
-  $(visible ? "#new" : '[data-action="show"]').focus();
+  $(visible ? "#new" : 'main:not([hidden]) [data-action="show"]')?.focus();
 }
 
 compact.addEventListener("change", () => {
@@ -216,7 +239,7 @@ function row(chat, closed = false) {
   const action = closed ? "reopen" : "close";
   const label = closed ? "Reopen" : "Close";
   return `<div class="row">
-    <button data-action="open" data-index="${id}" aria-current="${same(current, chat)}"
+    <button data-action="open" data-index="${id}" aria-current="${!remote?.active && same(current, chat)}"
         title="${escape(title)} · ${reference}">
       <span><span class="clip">${escape(title)}</span><small>${escape(subtitle)}</small>${badge}</span>
       ${badge ? "" : session.draft(chat) ? "<em>Draft</em>" : `<time>${chat.age ?? "Now"}</time>`}
@@ -259,6 +282,7 @@ function sidebar() {
   const { active, settled } = session.list();
   const all = [...drafts, ...active];
   const filter = query.trim().toLowerCase();
+  const extra = remote?.list(filter, showClosed);
   if (filter || showClosed) {
     const matches = (value) => value?.toLowerCase().includes(filter);
     const matchesMessage = ({ text }) => matches(text);
@@ -272,15 +296,15 @@ function sidebar() {
     const closed = new Set(settled);
     $("nav").innerHTML = `<div class="results">
       <div class="group"><strong>${filter ? "All results" : "Closed chats"}</strong>${button("back", "Show active chats", "close", 15)}</div>
-      ${items.map((chat) => row(chat, closed.has(chat))).join("") || "<p>No chats found</p>"}</div>`;
+      ${(items.map((chat) => row(chat, closed.has(chat))).join("") + (extra?.html ?? "")) || "<p>No chats found</p>"}</div>`;
   } else {
-    $("nav").innerHTML = `<div class="projects-line">Projects
+    $("nav").innerHTML = `<div class="projects-line">Projects${remote?.active ? " · " + escape(local.machine) : ""}
       <button data-action="add-project" aria-label="Add project" aria-haspopup="dialog">${icon("plus", 15)}Add</button>
-    </div>${[...projects, null].map((p, i) => group(p, i, all)).join("")}`;
+    </div>${[...projects, null].map((p, i) => group(p, i, all)).join("")}${extra?.html ?? ""}`;
   }
   $("#shelf").innerHTML = `<button data-action="closed" aria-pressed="${showClosed}">
     ${icon(showClosed ? "chat" : "archive", 17)}${showClosed ? "Active chats" : "Closed"}
-    <span>${showClosed ? all.length : settled.length}</span></button>`;
+    <span>${showClosed ? all.length + (extra?.active ?? 0) : settled.length + (extra?.closed ?? 0)}</span></button>`;
 }
 
 function header() {
@@ -523,6 +547,9 @@ function continueHere(copy) {
 }
 
 function openChat(chat, persist = true) {
+  navigation++;
+  remote?.leave();
+  $("main").hidden = false;
   current = chat;
   updateExportAvailability(chat);
   if (machine(chat).kind !== "pi") computer = chat.machineId;
@@ -558,15 +585,16 @@ function start(machineId = computer, project = null) {
 
 async function startFromSidebar(project) {
   if (local && project) {
-    const prior = current;
+    const prior = navigation;
     try {
       await local.verify(project.root, project.path);
     } catch (error) {
-      if (current !== prior) return;
+      if (navigation !== prior) return;
+      if (remote?.active) openChat(current);
       if (compact.matches) toggleNav(false);
       return notice(error.message);
     }
-    if (current !== prior || $("dialog[open]")) return;
+    if (navigation !== prior || $("dialog[open]")) return;
   }
   start(project?.machineId, project?.path);
 }
@@ -593,7 +621,7 @@ function setDraftDestination(machineId, project) {
 
 function chooseProject(action) {
   const locked = action === "attach";
-  const fresh = !locked && !current.unsent;
+  const fresh = !locked && (remote?.active || !current.unsent);
   if (!fresh && workByChat.get(current)?.active) return notice("Stop the reply before changing projects.");
   pickProject({
     machines: session.machines(),
@@ -820,6 +848,7 @@ function queueAction(action, index) {
 }
 
 async function toggleTerminal() {
+  if (remote?.active) return;
   if (!terminalOpen && local) {
     const project = projectOf(current);
     if (!project) return notice("Choose a project to open a terminal on this computer.");
@@ -830,7 +859,7 @@ async function toggleTerminal() {
     if (!drawer) {
       try {
         const create = await loadDrawer();
-        if (chat !== current || projectOf(current) !== project || terminalOpen || $("dialog[open]")) return;
+        if (remote?.active || chat !== current || projectOf(current) !== project || terminalOpen || $("dialog[open]")) return;
         drawer ??= create($("#terminal"), window.sylTerminal);
       } catch {
         return notice("Couldn’t load the terminal. Check the desktop installation.");
@@ -857,6 +886,8 @@ function changePeriod(name) {
 }
 
 $("#app").addEventListener("click", (event) => {
+  const other = event.target.closest("[data-remote]");
+  if (other) return remote?.act(other);
   const target = event.target.closest("[data-action]");
   if (!target) {
     if (event.target.matches("dialog")) event.target.close();
@@ -881,6 +912,7 @@ $("#app").addEventListener("click", (event) => {
       openChat(rows[index]);
       break;
     case "new":
+      if (remote?.active) return remote.start();
       start();
       break;
     case "fold": {
@@ -936,7 +968,7 @@ $("#app").addEventListener("click", (event) => {
       toggleTerminal();
       break;
     case "computers":
-      showComputers(() => current, continueHere);
+      showComputers(() => current, continueHere, remote?.fromSaved);
       break;
     case "agent-settings":
       editAgentSettings({
@@ -1040,6 +1072,7 @@ document.addEventListener("keydown", (event) => {
     $("#search").select();
   } else if ((event.metaKey || event.ctrlKey) && event.shiftKey && key === "o") {
     event.preventDefault();
+    if (remote?.active) return remote.start();
     start();
   } else if (key === "escape") {
     if ((query || showClosed) && !$("aside").inert) {

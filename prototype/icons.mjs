@@ -22,6 +22,7 @@ const paths = {
     '<path d="M12 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-6M16 5l3 3M9 15l.8-3.8L18 3a2.12 2.12 0 0 1 3 3l-8.2 8.2z"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  power: '<path d="M12 3v9M6 6a9 9 0 1 0 12 0"/>',
   refresh: '<path d="M20 4v6h-6M20 10a8 8 0 1 0-1 7"/>',
   check: '<path d="m5 12 4.5 4.5L19 7"/>',
   archive:

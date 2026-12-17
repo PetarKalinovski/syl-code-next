@@ -6,7 +6,7 @@ export function updateExportAvailability(chat) {
   if (button) button.disabled = !chat.history.length;
 }
 
-export function showComputers(currentChat, continueHere) {
+export function showComputers(currentChat, continueHere, openHere) {
   const local = window.sylFolders.machine;
   const dialog = document.createElement("dialog");
   dialog.id = "computers";
@@ -26,7 +26,9 @@ export function showComputers(currentChat, continueHere) {
     <div class="remote-footer">
       <button data-home aria-label="All Fedora chats">${icon("back", 17)}Chats</button>
       <button data-copy hidden>${icon("copy", 16)}Continue here</button>
-      <button data-live>Open live on Fedora ${icon("expand", 15)}</button>
+      <button data-live aria-label="Open Fedora in a separate window" title="Open Fedora in a separate window">
+        ${openHere ? "" : "Open live on Fedora"} ${icon("expand", 15)}</button>
+      ${openHere ? '<button data-here hidden></button>' : ""}
     </div>
     <div id="remote-error" role="alert"></div>`;
   document.body.append(dialog);
@@ -35,6 +37,7 @@ export function showComputers(currentChat, continueHere) {
   const body = find("#remote-body");
   const error = find("#remote-error");
   const open = find("[data-live]");
+  const here = find("[data-here]");
   const back = find("[data-home]");
   const copy = find("[data-copy]");
   const files = find(".chat-files");
@@ -50,6 +53,11 @@ export function showComputers(currentChat, continueHere) {
     copy.hidden = !selected;
     copy.disabled = loading || !selected?.history.length;
     open.disabled = loading || !machine?.live;
+    if (here) {
+      here.hidden = !machine?.live;
+      here.disabled = loading;
+      here.textContent = selected ? "Open live here" : "Show live chats";
+    }
     find("[data-refresh]").disabled = loading;
     back.disabled = loading;
   }
@@ -180,6 +188,20 @@ export function showComputers(currentChat, continueHere) {
     if (button === copy) return createCopy(selected, true);
     if (button.hasAttribute("data-refresh")) return refresh();
     if (button === back) return returnToList();
+    if (button === here) {
+      loading = true;
+      error.textContent = "";
+      buttons();
+      try {
+        await openHere(selected?.id, dialog);
+      } catch (e) {
+        error.textContent = e.message;
+      } finally {
+        loading = false;
+        buttons();
+      }
+      return;
+    }
     if (button === open) {
       status.textContent = "Opening…";
       if (await run("open", selected?.id)) return dialog.close();

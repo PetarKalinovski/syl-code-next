@@ -71,8 +71,8 @@ nav section { margin-bottom: 16px }
 .row { display: flex; position: relative; align-items: center; margin: 1px 0; border-radius: 8px; color: #b4b2c1; font-size: 13px; font-weight: 410 }
 .row:hover { background: var(--hover) }
 .row:has([aria-current="true"]) { background: #b399ff23; color: #e6deff; font-weight: 510 }
-.row [data-action="open"] { flex: 1; align-self: stretch; min-height: 34px; padding: 7px 3px 7px 10px; font: inherit; background: transparent }
-.row [data-action="open"]:only-child { padding-right: 10px }
+.row :is([data-action="open"], [data-remote="open"]) { flex: 1; align-self: stretch; min-height: 34px; padding: 7px 3px 7px 10px; font: inherit; background: transparent }
+.row :is([data-action="open"], [data-remote="open"]):only-child { padding-right: 10px }
 .row button > span { min-width: 0; flex: 1 }
 .row .clip { display: block }
 .row small { display: none; overflow-wrap: anywhere }
@@ -109,7 +109,7 @@ h1 { font-size: 15px; font-weight: 560; letter-spacing: -.015em }
 .host svg { color: var(--dim) }
 header [data-action="show"], header [data-action="new"], #scrim, .collapsed aside { display: none }
 .collapsed header [data-action="show"], .collapsed header [data-action="new"] { display: flex }
-#feed { flex: 1; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; padding: 0 var(--pad); display: flex; flex-direction: column }
+#feed, #remote-feed { flex: 1; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; padding: 0 var(--pad); display: flex; flex-direction: column }
 .column { max-width: 736px; width: 100%; margin: 0 auto }
 article { padding: clamp(26px,5.8dvh,76px) 0 24px; font-size: 16px; line-height: 1.58; color: #e4e3ec }
 article p { white-space: pre-wrap }
@@ -146,7 +146,7 @@ figcaption { color: #fff8ed; font: 500 clamp(28px,5.9cqi,68px)/1.03 var(--serif)
 .choose button { max-width: 100%; padding: 9px 12px; background: #ffffff07; border: 1px solid var(--line); color: #cfced9; border-radius: 10px; font-size: 13px }
 .choose button:hover { background: #ffffff12 }
 
-#bottom { padding: 0 var(--pad) max(32px,env(safe-area-inset-bottom)) }
+#bottom, #remote-bottom { padding: 0 var(--pad) max(32px,env(safe-area-inset-bottom)) }
 .composer { border-radius: 20px; border: 1px solid #ffffff24; background: #28282f; padding: 16px 14px 12px; box-shadow: 0 8px 24px #0001 }
 .composer:focus-within { border-color: #a191ceaa }
 textarea { display: block; width: 100%; resize: none; font-size: 16px; padding: 0 6px; outline: none !important; max-height: min(24dvh,180px) }
@@ -209,13 +209,13 @@ dialog::backdrop { background: #09090f91 }
   .sent { max-width: 90% }
   .response { margin: 18px 0 }
   .brand { height: 62px }
-  #bottom { padding-bottom: 22px }
+  #bottom, #remote-bottom { padding-bottom: 22px }
 }
 @media (max-width: 800px) and (min-width: 681px) {
   aside { width: 207px }
   .row { font-size: 12px }
   .tree { margin-left: 10px; padding-left: 3px }
-  .row [data-action="open"] { padding-left: 7px }
+  .row :is([data-action="open"], [data-remote="open"]) { padding-left: 7px }
   .host { padding: 0 4px; gap: 6px }
   main { --pad: 17px }
 }
@@ -232,7 +232,7 @@ dialog::backdrop { background: #09090f91 }
   .group, .group .square { height: 40px }
   .group .square { width: 40px }
   .row { font-size: 15px }
-  .row [data-action="open"] { padding: 8px 3px 8px 12px }
+  .row :is([data-action="open"], [data-remote="open"]) { padding: 8px 3px 8px 12px }
   .row small { display: block }
   header { height: 64px; padding: 0 6px; gap: 0 }
   header [data-action="show"], header [data-action="new"] { display: flex }
@@ -254,7 +254,7 @@ dialog::backdrop { background: #09090f91 }
   .byline { margin-bottom: 3px }
   figure { margin-top: 15px }
   .times button { height: 32px }
-  #bottom { padding: 0 12px max(12px,env(safe-area-inset-bottom)) }
+  #bottom, #remote-bottom { padding: 0 12px max(12px,env(safe-area-inset-bottom)) }
   .composer { border-radius: 17px; padding: 13px 10px 9px }
   .controls { margin-top: 14px; gap: 0 }
   .controls button { padding: 0 5px; gap: 5px; font-size: 12px }
@@ -277,7 +277,7 @@ dialog::backdrop { background: #09090f91 }
 @media (max-height: 560px) {
   header { height: 49px }
   #app:has(#terminal:not([hidden])) #bottom { display: none }
-  #bottom { padding-bottom: 6px }
+  #bottom, #remote-bottom { padding-bottom: 6px }
   .controls { margin-top: 5px }
   .composer { padding-top: 8px; padding-bottom: 6px }
   .notice { margin: 2px }
