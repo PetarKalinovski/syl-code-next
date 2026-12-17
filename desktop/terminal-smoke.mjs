@@ -47,10 +47,11 @@ for (const width of [1170, 390]) {
       };
       const open = async () => { await toggle(); await ready(); };
       const hide = () => click("#terminal [data-action=terminal]");
-      const chooseFolder = async () => {
-        await click("[data-action=projects]");
+      const chooseFolder = async (action = "projects") => {
+        await click(`[data-action=${action}]`);
         await click("[data-view=open]");
         await click("#project-picker .confirm");
+        await page.locator("#project-picker").waitFor({ state: "detached" });
       };
       await toggle();
       assert.ok(await panel.isHidden());
@@ -131,6 +132,7 @@ for (const width of [1170, 390]) {
       await displayed("got-INT");
       await command("echo continued-$(echo ok)");
       await displayed("continued-ok");
+      await page.keyboard.type("echo kept-$(echo un");
 
       await click(width > 680 ? "#new" : "header [data-action=new]");
       assert.ok(await panel.isHidden());
@@ -173,14 +175,40 @@ for (const width of [1170, 390]) {
       await page.locator(".row").filter({ hasText: "Make the sample change" }).locator("[data-action=open]").click();
       await open();
       await displayed("continued-ok");
+      await command("sent)");
+      await displayed("kept-unsent");
       await command("echo first-$SYL_DEMO");
       await displayed("first-canvas");
-      await hide();
       await rename(target, target + "-original");
       await mkdir(target);
+      await writeFile(join(target, "replacement.txt"), "replacement");
+      choice = target;
+      await chooseFolder("attach");
+      const warning = panel.locator(".terminal-note");
+      await warning.filter({ hasText: /changed/ }).waitFor();
+      assert.ok(await panel.isVisible());
+      await capture("terminal-replaced-folder");
+      await panel.locator(".shell-display:not([hidden]) .xterm-screen").click();
+      await page.keyboard.type("echo stale > should-not-exist");
+      await page.keyboard.press("Enter");
+      await hide();
       await toggle();
       await panel.locator(".terminal-note").filter({ hasText: /changed/ }).waitFor();
       assert.equal(await draft.inputValue(), "Keep the next question");
+      await click(".shell-action");
+      await panel.getByRole("button", { name: "Confirm end" }).click();
+      await panel.getByRole("button", { name: "Restart", exact: true }).click();
+      await ready();
+      await command("test -f replacement.txt && echo replacement-$(echo OK)");
+      await displayed("replacement-OK");
+      await command("export SYL_DEMO=fresh");
+      await chooseFolder("attach");
+      await ready();
+      await command("echo reselected-$SYL_DEMO");
+      await displayed("reselected-fresh");
+      for (const path of [target, target + "-original"]) {
+        await assert.rejects(readFile(join(path, "should-not-exist")), { code: "ENOENT" });
+      }
       await hide();
       await restart();
       assert.ok(await panel.isHidden());
@@ -188,7 +216,7 @@ for (const width of [1170, 390]) {
       assert.equal(await page.locator(".sent").count(), 1);
       assert.equal(await readFile(join(target + "-original", "notes.txt"), "utf8"), "Personal notes");
       assert.doesNotMatch(JSON.stringify(await snapshot()), /first-canvas|saved-canvas/);
-      console.log(width, "Real local clone → approved edit fixture → shell diff, file check, declined retry. Paste, Ctrl+C, resize, hide, project isolation, exit, restart, stale grants during startup, saved chat and draft passed.");
+      console.log(width, "Real local clone → approved edit fixture → shell diff, file check, declined retry. Paste, Ctrl+C, resize, hide, project isolation, exit, restart, partial input, stale grants during startup and same-path reselection, saved chat and draft passed.");
     });
   });
 }

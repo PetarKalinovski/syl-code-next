@@ -559,7 +559,14 @@ function chooseProject(action) {
       if (fresh) start(machineId, path);
       else if (!locked) setDraftDestination(machineId, path);
       else {
-        if (current.project === path) return saveWorkspace();
+        if (current.project === path) {
+          // A fresh grant can point to a different directory at the same path.
+          if (local && terminalOpen) {
+            drawer.hide();
+            terminal();
+          }
+          return saveWorkspace();
+        }
         const result = session.changeProject(current, project);
         if (!result.ok) return notice(result.error);
         log.delete(current);
