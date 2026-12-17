@@ -6,7 +6,7 @@ export function updateExportAvailability(chat) {
   if (button) button.disabled = !chat.history.length;
 }
 
-export function showComputers(currentChat, continueHere, openHere) {
+export function showComputers(currentChat, continueHere, openHere, manage) {
   const local = window.sylFolders.machine;
   const dialog = document.createElement("dialog");
   dialog.id = "computers";
@@ -14,6 +14,7 @@ export function showComputers(currentChat, continueHere, openHere) {
   dialog.innerHTML = `
     <div class="heading">Computers<button class="square" data-cancel aria-label="Close computers">${icon("close", 18)}</button></div>
     <button class="option this-host" data-cancel>${icon("laptop", 19)}${local}<small>Current</small>${icon("check", 17)}</button>
+    ${manage ? `<button data-manage>${icon("link", 18)}Link a chat<span>Share or join</span>${icon("right", 15)}</button>` : ""}
     <div class="chat-files">
       <button data-import>${icon("folderOpen", 17)}Open chat file</button>
       <button data-export>${icon("save", 17)}Save this chat</button>
@@ -50,6 +51,7 @@ export function showComputers(currentChat, continueHere, openHere) {
   function buttons() {
     back.hidden = !selected;
     files.hidden = Boolean(selected);
+    if (manage) find("[data-manage]").hidden = Boolean(selected);
     copy.hidden = !selected;
     copy.disabled = loading || !selected?.history.length;
     open.disabled = loading || !machine?.live;
@@ -182,6 +184,10 @@ export function showComputers(currentChat, continueHere, openHere) {
     if (e.target === dialog || button?.hasAttribute("data-cancel")) return dialog.close();
     if (!button) return;
     fileStatus.textContent = "";
+    if (button.hasAttribute("data-manage")) {
+      dialog.close();
+      return manage();
+    }
     if (button.hasAttribute("data-import")) return openFile();
     if (button.hasAttribute("data-export")) return saveFile();
     if (loading) return;

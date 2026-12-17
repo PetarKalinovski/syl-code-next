@@ -21,7 +21,7 @@ function fixture(t) {
     agent: { ...agentDefaults, account: "Work" }, mode: "Ask to edit",
     history: [{ role: "user", text: "Check" }, { role: "assistant", text: "Okay" }],
   };
-  const snapshot = { rows: [{ chat }], grants: [grant] };
+  const snapshot = { selected: chat.id, rows: [{ chat }], grants: [grant] };
   const profile = { path: "/other", device: "2", inode: "45" };
   const bridge = {
     contents, trusted: (e) => e === contents,
@@ -72,11 +72,16 @@ function fixture(t) {
 }
 
 test("hosting requires a trusted invitation and stops even during asynchronous startup", async (t) => {
-  const { contents, states, events, invite, clipboard, hosting } = fixture(t);
+  const { contents, states, events, invite, clipboard, hosting, snapshot } = fixture(t);
   assert.ok((await invite({})).error);
+  snapshot.selected = "another";
+  assert.ok((await invite()).error);
+  snapshot.selected = "chat-1";
   assert.deepEqual(events, []);
   const starting = invite();
-  assert.deepEqual(states[0], { id: "chat-1", title: "Notes", devices: 0, starting: true });
+  assert.deepEqual(states[0], {
+    id: "chat-1", title: "Notes", project: "/workspace/notes", editable: true, devices: 0, starting: true,
+  });
   contents.emit("did-start-navigation", { isMainFrame: true });
   assert.ok((await starting).error);
   assert.deepEqual(clipboard, []);

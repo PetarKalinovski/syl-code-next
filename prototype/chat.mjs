@@ -120,6 +120,7 @@ let navigation = 0;
 export function registerRemote(mount) {
   remote = mount({
     app: $("#app"), api: window.sylRemote, localName: local.machine, sidebar,
+    shareable: () => !remote?.active && !current.unsent && !isClosed(current) ? current : null,
     showChats() {
       resetSearch();
       sidebar();
@@ -981,7 +982,7 @@ $("#app").addEventListener("click", (event) => {
       toggleTerminal();
       break;
     case "computers":
-      showComputers(() => current, continueHere, remote?.fromSaved);
+      showComputers(() => current, continueHere, remote?.fromSaved, remote?.manage);
       break;
     case "agent-settings":
       editAgentSettings({

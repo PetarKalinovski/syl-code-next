@@ -1,0 +1,45 @@
+#app.sharing .brand small { padding: 0; border-color: #a0dec846 }
+#app.sharing .brand small button { padding: 3px 8px; color: #a1dcc6; font-size: 12px }
+#app.sharing .host[data-action=computers]::after { content: "Sharing"; color: #a1dcc6; font-size: 12px }
+.connect-label { margin: 12px 10px 3px; color: var(--dim); font-size: 12px }
+.link-access { display: block; color: #bab7c8; padding-left: 26px; margin-top: 2px }
+.link-access:empty { display: none }
+.linked-row [data-remote=linked] { width: 100%; padding: 8px 10px; font: inherit }
+.linked-row small.clip { color: #a1dcc6 }
+.link-action svg, #computers [data-manage] svg:first-child { color: var(--lilac) }
+#computers [data-manage] { min-height: 44px; width: 100%; padding: 0 11px; gap: 9px }
+#computers [data-manage] span { font-size: 13px; color: var(--lilac); margin-left: auto }
+#computers [data-manage] svg:last-child { color: var(--lilac) }
+#chat-links { width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 20px; overflow-y: auto }
+#chat-links [hidden] { display: none }
+#chat-links .heading { margin: -4px -4px 0 0; font-size: 18px; font-weight: 570; color: var(--ink) }
+#chat-links .heading button { margin-left: auto }
+#chat-links section { padding: 17px 0 2px }
+#chat-links section + section { margin-top: 17px; border-top: 1px solid var(--line) }
+#chat-links h2 { margin: 0; font-weight: 550; font-size: 15px }
+#chat-links p { color: #bebcca; font-size: 14px; margin: 7px 0 0; line-height: 1.5 }
+#chat-links p:empty { display: none }
+#chat-links .link-result { color: #ded5ff }
+#chat-links [role=alert] { color: #f1ceab }
+.link-source, .link-actions, .link-input { display: flex; gap: 9px; align-items: center; margin-top: 13px }
+.link-source { color: #d8ccfa; margin-top: 9px }
+.link-source small { color: #a1dcc6; margin-left: auto; flex: none }
+.link-source strong { font-weight: 480 }
+.link-actions { flex-wrap: wrap }
+.link-actions button, .link-input button {
+  padding: 0 14px; min-height: 42px; background: #c4b5fa; color: #292139; font-weight: 550; justify-content: center;
+}
+.link-actions button:enabled:hover, .link-input button:enabled:hover { background: #d9ceff; color: #292139 }
+.link-actions button:disabled, .link-input button:disabled { opacity: .5 }
+.link-actions [data-stop] { background: #ffffff0c; color: #ffccb9 }
+.link-actions [data-stop]:hover { background: #ffc4b41c; color: #ffd5bf }
+.link-input input { flex: 1; min-width: 0; padding: 0 12px; height: 43px; background: #1c1c21; border-radius: 9px }
+@media (max-width: 680px) {
+  #chat-links { padding: 16px }
+  #chat-links .heading button, .link-actions button, .link-input button { min-height: 44px }
+  .link-input input { height: 44px; font-size: 16px }
+  #app.sharing .host[data-action=computers] { gap: 4px }
+  #app.sharing .host[data-action=computers]::after { font-size: 11px }
+  .link-actions button { padding: 0 10px }
+  .linked-row button { font-size: 15px }
+}

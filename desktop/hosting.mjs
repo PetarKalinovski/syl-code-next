@@ -10,7 +10,8 @@ export function attachHosting({
   let owner;
   const unavailable = { error: "Open a saved, active chat on this computer first." };
   const state = () => owner ? {
-    id: owner.id, title: owner.title, starting: !owner.origin, devices: owner.chat.count,
+    id: owner.id, title: owner.title, project: owner.project, editable: owner.editable,
+    starting: !owner.origin, devices: owner.chat.count,
   } : null;
 
   function notify() {
@@ -23,7 +24,10 @@ export function attachHosting({
 
   function begin(initial) {
     const { id, title } = initial;
-    const host = { id, title, controller: new AbortController() };
+    const host = {
+      id, title, project: initial.route.project?.path ?? null, editable: initial.route.editable,
+      controller: new AbortController(),
+    };
     host.chat = hostedChat(initial, {
       dispatch(message) {
         host.ticket = message.ticket;
@@ -56,7 +60,9 @@ export function attachHosting({
   async function invite(id) {
     if (owner && (owner.id !== id || !owner.origin))
       return { error: "Stop the current share before starting another one." };
-    const initial = chatToHost(load(), id);
+    const snapshot = load();
+    if (!owner && snapshot?.selected !== id) return unavailable;
+    const initial = chatToHost(snapshot, id);
     if (!initial) return unavailable;
     const host = owner ?? begin(initial);
     const { signal } = host.controller;

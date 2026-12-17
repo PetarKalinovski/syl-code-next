@@ -1,3 +1,4 @@
+import { chatLinks } from "./links.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { confirms } from "../src/live-chat.mjs";
 import { replyRoute } from "../src/remote-catalog.mjs";
@@ -14,11 +15,12 @@ const ref = ({ machineId, connectionId, environmentId }, chatId) =>
 const button = (host, name, label, image) => `<button class="square" data-machine="${host.machineId}"
   data-remote="${name}" aria-label="${label}" title="${label}">${icon(image, 16)}</button>`;
 
-export function mountRemotes({ app, api, sidebar, enter, back, localName, showChats }) {
+export function mountRemotes({ app, api, sidebar, enter, back, localName, showChats, shareable }) {
   const computers = hosts.map(([machineId, label, image]) => ({ machineId, label, image }));
   const drafts = new Map();
   const panel = remotePanel(app, { change, edit, send });
   let selected;
+  const links = chatLinks({ app, sidebar, enter, back, shareable, leave });
 
   function redraw() {
     sidebar();
@@ -26,6 +28,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
   }
 
   function leave() {
+    links.hide();
     if (!selected) return;
     if (selected.ref.watchId) api.leave(selected.ref);
     selected = null;
@@ -82,6 +85,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
   }
 
   function start() {
+    if (links.active) return links.manage();
     if (!selected) return;
     if (route(selected).current) return select(selected.host, null);
     showChats();
@@ -242,6 +246,8 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     const host = machine ? computers.find((h) => h.machineId === machine) : selected?.host;
     const chatId = chat === undefined ? selected?.ref.chatId : chat || null;
     switch (remote) {
+      case "links": return links.manage();
+      case "linked": return links.select(el.dataset.entry);
       case "home": return back();
       case "machines": return reveal(host);
       case "connect": return connect(host);
@@ -276,14 +282,17 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
   function list(filter, closed) {
     const results = filter || closed;
     const newButton = app.querySelector("#new");
-    newButton.innerHTML = `${icon("write", 17)}<span class="clip">New chat${selected ? " · " + selected.host.label : ""}</span>
+    newButton.innerHTML = links.active ? `${icon("link", 17)}Open a link` : `${icon("write", 17)}<span class="clip">New chat${selected ? " · " + selected.host.label : ""}</span>
       ${selected ? "" : "<kbd>⇧ ⌘ O</kbd>"}`;
-    const count = computers.filter((h) => h.live).length;
-    app.querySelector(".brand small").textContent = count ? count + " live" : "Local";
-    let active = 0, hidden = 0;
+    const count = computers.filter((h) => h.live).length + links.online;
+    app.querySelector(".brand small").innerHTML = links.sharing
+      ? '<button data-remote="links" aria-label="Manage sharing">Sharing</button>'
+      : count ? count + " live" : links.active ? "Offline" : "Local";
+    let active = links.count, hidden = 0;
     let html = results ? "" : `<div class="projects-line computers-title">Computers
-      ${selected ? `<button data-remote="home">${icon("back", 14)}${escape(localName)}</button>` : ""}
+      ${selected || links.active ? `<button data-remote="home">${icon("back", 14)}${escape(localName)}</button>` : ""}
       </div>`;
+    html += links.list(filter, closed);
     for (const host of computers) {
       const { label, machineId, catalog } = host;
       const problem = host.error ? `<small class="connection-error" role="alert">${escape(host.error)}</small>` : "";
@@ -343,5 +352,5 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     return { html, active, closed: hidden };
   }
 
-  return { list, act, start, leave, fromSaved, get active() { return Boolean(selected); } };
+  return { list, act, start, leave, fromSaved, manage: links.manage, get active() { return Boolean(selected) || links.active; } };
 }
