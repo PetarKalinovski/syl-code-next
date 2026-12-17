@@ -230,6 +230,141 @@ async function lostLaunch() {
   }
 }
 
+async function forwardDuringLaunch() {
+  const page = await phone(390, 812);
+  try {
+    const { mac, pi, calls, commands } = await mount(page);
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const tap = (s) => page.locator(s).tap();
+    await button("Live chats").tap();
+    await button("Connect to Pi").tap();
+    await page.locator("#live-rows .chat").filter({ hasText: "Map the shoreline" }).tap();
+    await page.locator("#send").waitFor();
+    await tap("#back");
+    await button("Disconnect from computer").tap();
+    await button("Connect to MacBook").tap();
+    await tap("#new-live");
+    await page.locator("#new-model").selectOption({ label: "Codex · Mini" });
+    await page.locator("#workspace textarea").fill("Mac project notes");
+    const held = Promise.withResolvers();
+    mac.intercept = ({ tag, socket, id }) => {
+      if (tag !== "orchestration.launchThread") return;
+      const receive = socket.receive.bind(socket);
+      socket.receive = (frame) => {
+        if (frame._tag !== "Exit" || frame.requestId !== id) return receive(frame);
+        socket.receive = receive;
+        held.resolve(() => receive(frame));
+      };
+    };
+    await tap("#launch");
+    const release = await held.promise;
+    const before = calls.length;
+    await page.goForward();
+    await page.waitForFunction(() => (history.state?.workspace && !document.querySelector("#workspace").hidden) ||
+      document.querySelector("#reader:not([hidden]) #send:not([hidden])"));
+    const returned = calls.slice(before);
+    release();
+    const macId = commands.at(-1).payload.threadId;
+    await page.locator("#reader .user").filter({ hasText: "Mac project notes" }).waitFor();
+    await page.locator("#send").waitFor();
+    pi.append("chat-1", "assistant", "Late Pi message");
+    mac.append(macId, "assistant", "Mac answer");
+    await page.locator("#reader .assistant").filter({ hasText: "Mac answer" }).waitFor();
+    assert.deepEqual(returned.map((call) => call.path), [], "Forward implicitly reconnected a previous computer");
+    assert.doesNotMatch(await page.locator("#reader article").innerText(), /Late Pi message/);
+    assert.match(await page.locator("#identity").innerText(), /MacBook/);
+    await page.locator("#compose textarea").fill("Only on the Mac");
+    await tap("#send");
+    await page.locator("#reader .user").filter({ hasText: "Only on the Mac" }).waitFor();
+    assert.equal(commands.at(-1).machine, mac.id);
+    assert.equal(commands.at(-1).payload.threadId, macId);
+    assert.ok(commands.every((c) => c.machine === mac.id));
+    console.log("Forward during a delayed launch did not revive a disconnected Pi reader or redirect the next reply.");
+  } finally {
+    await page.close();
+  }
+}
+
+async function movedProject(saved) {
+  const page = await phone(390, 812);
+  try {
+    const { fedora, commands } = await mount(page);
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const field = page.locator("#compose textarea");
+    const move = () => {
+      const { thread } = fedora.histories.get("chat-1");
+      thread.projectId = "side";
+      fedora.emit(thread);
+    };
+    if (saved) {
+      await page.locator("#results .chat").filter({ hasText: "Fedora" }).tap();
+      await page.locator("#reader .assistant").waitFor();
+      assert.match(await page.locator("#identity").innerText(), /Field notes/);
+      await field.fill("Review the new project");
+      move();
+      await page.locator("#connect").tap();
+    } else {
+      await button("Live chats").tap();
+      await button("Connect to Fedora").tap();
+      await page.locator("#live-rows .chat").filter({ hasText: "Map the shoreline" }).tap();
+      await page.locator("#send").waitFor();
+      await field.fill("Review the new project");
+      move();
+      await button("Use updated chat").waitFor();
+      assert.ok(await page.locator("#send").isDisabled());
+      await button("Use updated chat").tap();
+    }
+    await page.locator("#send:enabled").waitFor();
+    assert.equal(await page.locator("#identity small").innerText(), "Garden", saved ? "saved to live" : "accepted move");
+    assert.match(await page.locator("#identity").getAttribute("aria-description"), /Garden/);
+    await page.locator("#identity").tap();
+    assert.equal(await page.locator("#info-project").innerText(), "Garden");
+    assert.match(await page.locator("#route-info").innerText(), /work\/garden/);
+    await button("Close chat details").tap();
+    await page.waitForFunction(() => !history.state.action);
+    assert.deepEqual(commands, []);
+    assert.equal(await field.inputValue(), "Review the new project");
+    await page.locator("#send").tap();
+    await page.locator("article .user").filter({ hasText: "Review the new project" }).waitFor();
+    assert.equal(commands[0].machine, fedora.id);
+    assert.equal(commands[0].payload.threadId, "chat-1");
+    console.log((saved ? "Saved reader" : "Live reader") + " showed Garden before sending in the moved chat.");
+  } finally {
+    await page.close();
+  }
+}
+
+async function detailsAfterReview() {
+  const page = await phone(390, 812);
+  try {
+    const { fedora, commands } = await mount(page);
+    const tap = (name) => page.getByRole("button", { name, exact: true }).tap();
+    const open = async (name) => {
+      await tap("Connect to " + name);
+      await page.locator("#live-rows .chat").filter({ hasText: "Map the shoreline" }).tap();
+      await page.locator("#send").waitFor();
+      await page.locator("#identity").tap();
+      assert.equal((await page.locator("#chat-info .info-header strong").innerText()).trim(), name);
+      await tap("Close chat details");
+      await page.waitForFunction(() => !history.state.action);
+    };
+    await tap("Live chats");
+    await open("Fedora");
+    approval(fedora, "checking");
+    await tap("Review command");
+    await page.locator("#question button").first().waitFor();
+    await tap("Cancel review");
+    await page.waitForFunction(() => !history.state.action);
+    await page.locator("#back").tap();
+    await tap("Disconnect from computer");
+    await open("MacBook");
+    assert.deepEqual(commands, []);
+    console.log("Chat details named the current computer after a command review on another host.");
+  } finally {
+    await page.close();
+  }
+}
+
 async function exercise(width, height) {
   const page = await phone(width, height);
   const { fedora, mac, pi, calls, commands, errors: hostErrors } = await mount(page);
@@ -493,7 +628,10 @@ async function exercise(width, height) {
 }
 
 try {
-  const checks = await Promise.allSettled([denial(), lostLaunch(), unavailableStorage()]);
+  const checks = await Promise.allSettled([
+    denial(), lostLaunch(), unavailableStorage(), forwardDuringLaunch(),
+    movedProject(false), movedProject(true), detailsAfterReview(),
+  ]);
   const failures = checks.filter((r) => r.status === "rejected").map((r) => r.reason);
   if (failures.length) throw new AggregateError(failures, "Phone connection or retry failed");
   await exercise(390, 812);

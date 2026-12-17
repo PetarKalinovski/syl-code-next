@@ -264,19 +264,31 @@ async function refresh() {
   }
 }
 
+function leaveReader() {
+  if (details.open) details.close();
+  stopReading?.();
+  stopReading = null;
+  reader.hidden = true;
+}
+
 function read() {
-  const { m, chat, link } = currentRead;
+  leaveReader();
+  const entry = currentRead;
+  const { m, chat, link } = entry;
   work.hidden = true;
   inbox.hidden = true;
   reader.hidden = false;
-  const identity = (machine) => {
+  const identity = (machine, project = projectName(chat)) => {
+    if (currentRead !== entry) return;
+    entry.project = project;
+    if (details.open) details.querySelector("#info-project").textContent = project;
     const button = find("#identity");
     button.setAttribute("aria-label", "Chat details on " + machine.label);
     button.setAttribute(
       "aria-description",
-      (machine.connected ? "Connected" : "Offline") + " · " + projectName(chat),
+      (machine.connected ? "Connected" : "Offline") + " · " + project,
     );
-    button.innerHTML = `${badge(machine)}<span><strong>${label(machine)}${machine.connected ? "" : " · Offline"}</strong><small>${escape(projectName(chat))}</small></span>${icon("down", 14)}`;
+    button.innerHTML = `${badge(machine)}<span><strong>${label(machine)}${machine.connected ? "" : " · Offline"}</strong><small>${escape(project)}</small></span>${icon("down", 14)}`;
   };
   identity(m);
   find("#back").focus({ preventScroll: true });
@@ -286,11 +298,11 @@ function read() {
 function showDetails() {
   if (reader.hidden || !currentRead || details.open) return;
   const { m, chat } = currentRead;
-  find(".info-header strong").innerHTML = icon(m.icon, 20) + label(m);
+  details.querySelector(".info-header strong").innerHTML = icon(m.icon, 20) + label(m);
   find("#info-title").textContent = find("article h1")?.textContent || name(chat);
   find("#info-machine").textContent = m.fullLabel;
   find("#info-id").textContent = m.id;
-  find("#info-project").textContent = projectName(chat);
+  details.querySelector("#info-project").textContent = currentRead.project;
   find("#more-chats").textContent = currentRead.link ? "Back to live chats" : "Show " + m.label + " chats";
   details.showModal();
   const closed = new Promise((resolve) => {
@@ -303,7 +315,7 @@ function showDetails() {
 }
 
 find("#identity").onclick = showDetails;
-find(".info-header button").onclick = () => details.close();
+details.querySelector(".info-header button").onclick = () => details.close();
 find("#more-chats").onclick = () => {
   if (!currentRead || currentRead.browse) return;
   if (currentRead.link) return history.go(-2);
@@ -312,12 +324,10 @@ find("#more-chats").onclick = () => {
 };
 
 function showWorkspace(goal) {
+  if (!work.hidden) return;
   inbox.hidden = true;
   if (!reader.hidden) {
-    if (details.open) details.close();
-    stopReading();
-    stopReading = null;
-    reader.hidden = true;
+    leaveReader();
     workspace.resume();
     return;
   }
@@ -328,10 +338,8 @@ function showInbox() {
   // A reload or filter change can leave a Forward entry without a chat.
   if (history.state?.reading || history.state?.workspace) history.replaceState(null, "");
   if (!work.hidden || (!reader.hidden && currentRead?.link)) {
-    if (!reader.hidden) {
-      stopReading();
-      reader.hidden = true;
-    }
+    leaveReader();
+    currentRead = null;
     workspace.stop();
     work.hidden = true;
     inbox.hidden = false;
@@ -339,10 +347,7 @@ function showInbox() {
     return;
   }
   if (reader.hidden) return;
-  if (details.open) details.close();
-  stopReading();
-  stopReading = null;
-  reader.hidden = true;
+  leaveReader();
   currentRead.row.classList.toggle(
     "draft",
     conversation.hasDraft(currentRead.m.id, currentRead.chat.id),
@@ -369,6 +374,8 @@ showInbox();
 window.addEventListener("popstate", (e) => {
   if (e.state?.workspace && workspace && (e.state.workspace === "drafts" || !search.disabled)) return showWorkspace(e.state.workspace);
   if (!e.state?.reading || !currentRead) return showInbox();
+  // A Forward entry can outlive its live connection or a switch to New chat.
+  if (reader.hidden && currentRead.link && !workspace.canResume(currentRead.link)) return history.back();
   if (reader.hidden) read();
   const dialog = find("dialog[open]");
   if (!e.state.action) dialog?.close();

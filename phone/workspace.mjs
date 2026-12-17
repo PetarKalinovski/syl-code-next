@@ -141,6 +141,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
   }
 
   function open(id) {
+    if (screen.hidden || !connection || connection.signal.aborted || creating) return;
     const { host, machine } = connection;
     const chat = host.catalog.chats.find((row) => row.id === id);
     if (!chat) return notice("Reconnect to check this chat on " + machine.label + ".");
@@ -249,6 +250,8 @@ export function phoneWorkspace(screen, source, drafts, read) {
     const target = draft.destination;
     let sending = false;
     const save = () => drafts.save(machine.id, null, draft);
+    const active = () => link === connection && !link.signal.aborted && creating &&
+      !screen.hidden && send.isConnected;
     const projects = [{ id: null, title: "No project", workspaceRoot: undefined }, ...catalog.projects];
     for (const p of projects) project.add(new Option(p.title + (p.workspaceRoot ? " · " + p.workspaceRoot : "")));
     project.selectedIndex = projects.findIndex((p) => p.id === target.projectId &&
@@ -302,7 +305,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
       notice("Sending again will start a separate chat.");
     };
     send.onclick = async () => {
-      if (link !== connection || send.disabled || sending) return;
+      if (!active() || send.disabled || sending) return;
       if (new TextEncoder().encode(draft.text).length > 128 * 1024)
         return notice("Shorten your message to 128 KiB or less.");
       sending = true;
@@ -314,7 +317,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
       try {
         const id = await host.launch({ ...target, ...attempt, text: draft.text }, {
           beforeDispatch(projectId) {
-            if (link !== connection || !send.isConnected || drafts.get(machine.id, null) !== draft) throw new Error();
+            if (!active() || drafts.get(machine.id, null) !== draft) throw new Error();
             // A dropped socket can retire this screen before the launch promise settles.
             if (target.projectId === null) target.scratchId = projectId;
             draft.attempt = attempt;
@@ -324,7 +327,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
             }
           },
         });
-        if (link !== connection) return;
+        if (!active()) return;
         draft.text = "";
         drafts.save(machine.id, null, draft);
         filter = "recent";
@@ -332,7 +335,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
         if (host.catalog.chats.some((c) => c.id === id)) open(id);
         else notice("Sent. Reconnect to see the new chat.");
       } catch (error) {
-        if (link !== connection) return;
+        if (!active()) return;
         sending = false;
         if (error instanceof LaunchUnconfirmed) target.scratchId ??= error.scratchId;
         else if (!retry) draft.attempt = null;
@@ -351,6 +354,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
   });
   return {
     connect, stop, disconnect: () => choose(false, "Disconnected."),
+    canResume: (link) => link === connection && !link.signal.aborted && !creating && !screen.hidden,
     show(catalog, goal) {
       machines = catalog.machines;
       screen.hidden = false;

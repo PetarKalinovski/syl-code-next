@@ -134,7 +134,17 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
       status = "",
       refreshed = false;
     const onScreen = (task) => !closed && operation === task;
-    const project = find("#identity small").textContent;
+    let project = find("#identity small").textContent;
+    let identified = false;
+    function identify(active) {
+      const next = link ? !active ? "Project unavailable" :
+        link.host.catalog.projects.find((p) => p.id === active.projectId)?.title ?? "No project" : project;
+      if (identified && next === project) return;
+      identified = true;
+      project = next;
+      identity({ ...machine, connected: true }, project);
+      pinTitle();
+    }
     function pinTitle() {
       const heading = article.querySelector("h1");
       const caption = find("#identity small");
@@ -205,6 +215,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
       connect.textContent = connecting ? "Cancel" : refreshed ? "Reconnect" : "Connect";
       send.hidden = !live;
       const active = current();
+      if (live) identify(active);
       send.disabled = sending || changing || !draft.text.trim() || Boolean(blocked());
       policy.hidden = !active || !live;
       policy.textContent = active ?
@@ -353,9 +364,8 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
         if (!onScreen(task)) return;
         live = channel;
         connecting = false;
-        identity({ ...machine, connected: true });
-        pinTitle();
         controls();
+        pinTitle();
         size();
       } catch (error) {
         if (onScreen(task)) stop(signal.aborted ? "Connection timed out. Try again." : error.message);
