@@ -37,6 +37,7 @@ export async function joinChat(link, request = fetch, signal) {
       if (!response.ok && response.status !== 409) return offline;
       const result = await response.json();
       if (action === "leave") return {};
+      if (action === "view" && result.closed === true) return ended;
       if (action === "view" && result.unchanged === true) return { unchanged: true };
       if (!valid(result.view)) return offline;
       if (action === "join") {

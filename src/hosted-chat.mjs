@@ -155,7 +155,8 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
         if (readers.size >= 16) return { error: "busy" };
         await wait(signal);
       }
-      if (expire() || !devices.has(key)) return ended;
+      // A previously authorized long poll can end normally when the owner stops.
+      if (expire() || !devices.has(key)) return { closed: true };
       return body.after === revision ? { unchanged: true } : { view: view(device) };
     }
     if (action !== "reply") return invalid;

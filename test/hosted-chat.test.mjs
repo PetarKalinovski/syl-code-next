@@ -160,7 +160,23 @@ test("closing the chat, changing its scope or clearing a remembered session revo
     change(snapshot);
     update();
     assert.equal(stops(), 1);
-    assert.deepEqual(await waiting, { error: "ended" });
+    assert.deepEqual(await waiting, { closed: true });
+    assert.deepEqual(await call("view", token), { error: "ended" });
+  }
+});
+
+test("a reload marks a linked turn interrupted without putting its text in the local composer or queue", () => {
+  for (const draft of ["", "Keep this draft"]) {
+    const work = new TurnQueue();
+    work.begin("Guest message", true);
+    if (draft) work.enqueue("Local follow-up");
+    const saved = work.snapshot();
+    assert.doesNotMatch(JSON.stringify(saved), /Guest message/);
+    const restored = new TurnQueue();
+    assert.equal(restored.restore({ ...saved, draft }), draft);
+    assert.equal(restored.status, "Stopped");
+    assert.deepEqual(restored.items, draft ? [{ text: "Local follow-up" }] : []);
+    assert.equal(restored.paused, Boolean(draft));
   }
 });
 

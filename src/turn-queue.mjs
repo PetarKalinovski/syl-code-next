@@ -13,9 +13,13 @@ export class TurnQueue {
     this.items = queue?.map((text) => ({ text })) ?? [];
     if (inFlight) {
       this.status = "Stopped";
-      this.error = "The previous reply was interrupted. Check for any edits before retrying.";
-      if (draft || this.items.length) this.items.unshift({ text: inFlight });
-      else draft = inFlight;
+      if (inFlight.source === "link") {
+        this.error = "A linked reply was interrupted. Check for any edits before trying again.";
+      } else {
+        this.error = "The previous reply was interrupted. Check for any edits before retrying.";
+        if (draft || this.items.length) this.items.unshift({ text: inFlight });
+        else draft = inFlight;
+      }
     }
     this.paused = this.items.length > 0;
     return draft;
@@ -25,7 +29,7 @@ export class TurnQueue {
     const queue = this.items.map((item) => item.text);
     if (this.active?.replacement) queue.unshift(this.active.replacement);
     return {
-      ...(this.active && { inFlight: this.active.text }),
+      ...(this.active && { inFlight: this.active.fromLink ? { source: "link" } : this.active.text }),
       ...(queue.length && { queue }),
     };
   }

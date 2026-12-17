@@ -109,6 +109,7 @@ test("recovers running prompts, follow-ups and composer text independently witho
   const data = workspace();
   data.selected = data.rows[0].chat.id;
   data.rows[0].queue = ["one\ntwo", "three"];
+  data.rows[0].inFlight = { source: "link" };
   data.rows[1].inFlight = "Waiting for the first answer";
   store.save(data);
   assert.deepEqual(createWorkspaceStore(profile).load(), data);
@@ -118,6 +119,7 @@ test("recovers running prompts, follow-ups and composer text independently witho
   for (const patch of [
     { queue: [] }, { queue: "text" }, { queue: [null] }, { queue: ["  "] },
     { queue: [{ text: "one", approved: true }] }, { inFlight: false }, { inFlight: "" },
+    { inFlight: { source: "link" } }, { inFlight: { source: "link", text: "unsolicited" } },
     { turnId: "untrusted" }, { autoSend: true },
   ]) {
     const invalid = structuredClone(data);

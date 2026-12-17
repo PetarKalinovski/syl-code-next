@@ -92,11 +92,12 @@ function validWorkspace(value) {
   for (const row of value.rows) {
     if (
       !fields(row, ["chat", "settled", "draft", "inFlight", "queue"]) ||
-      (row.inFlight !== undefined && !validPrompt(row.inFlight)) ||
       (row.queue !== undefined && (!Array.isArray(row.queue) || !row.queue.length || !row.queue.every(validPrompt))) ||
       typeof row.settled !== "boolean" ||
       typeof row.draft !== "string" ||
       !validChat(row.chat, projects) ||
+      (row.inFlight !== undefined && !validPrompt(row.inFlight) &&
+        (row.chat.unsent || !fields(row.inFlight, ["source"]) || row.inFlight.source !== "link")) ||
       (row.chat.unsent && (row.settled || (!row.draft && !row.inFlight && !row.queue && row.chat.id !== value.selected))) ||
       ids.has(row.chat.id)
     )
