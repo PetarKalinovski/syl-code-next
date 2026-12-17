@@ -63,9 +63,10 @@ function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
     },
   });
   t.after(hosting.stop);
-  const invite = (sender = contents) => handlers["syl:hosting"](sender, "invite", chat.id);
-  async function join() {
-    assert.deepEqual(await invite(), {});
+  const manage = (action, value, options, sender = contents) => handlers["syl:hosting"](sender, action, value, options);
+  const invite = (sender, options) => manage("invite", chat.id, options, sender);
+  async function join(options) {
+    assert.deepEqual(await invite(contents, options), {});
     const { host, signal } = events.at(-1);
     const link = parseNextLink(clipboard.at(-1));
     const { token, view } = await host.request("join", link.token, {}, signal);
@@ -82,7 +83,7 @@ function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
       project: grant, options: chat.agent, editable: true, history: chat.history };
   }
   const run = (request) => handlers["syl:agent"](contents, request);
-  return { contents, states, profile, hosting, invite, join, remote, clipboard, events, run, approvals,
+  return { contents, states, profile, hosting, invite, join, remote, clipboard, events, run, approvals, manage,
     approval: approval.promise, snapshot };
 }
 
@@ -108,6 +109,33 @@ test("hosting requires a trusted invitation and stops even during asynchronous s
   assert.equal(events[0].signal.aborted, true);
   assert.equal(states.at(-1), null);
   hosting.stop();
+});
+
+test("only the owner can name and remove a device or cancel its unredeemed link", async (t) => {
+  const { manage, clipboard, invite, join, states, run, approval, remote } = fixture(t);
+  const client = await join({ name: "Tablet", minutes: 15 });
+  const second = await join();
+  const { id, name } = states.at(-1).paired[0];
+  assert.equal(name, "Tablet");
+  assert.ok((await manage("rename", id, "Wrong", {})).error);
+  assert.ok((await manage("revoke", id, undefined, {})).error);
+  assert.deepEqual(await manage("rename", id, "Office"), {});
+  assert.equal(states.at(-1).paired[0].name, "Office");
+  assert.deepEqual(await invite(), {});
+  const unused = states.at(-1).invitation;
+  assert.ok((await invite(undefined, { name: "Office" })).error);
+  assert.equal(states.at(-1).invitation.id, unused.id);
+  assert.deepEqual(await manage("revoke", unused.id), {});
+  assert.ok(!JSON.stringify(states).includes(client.token));
+  assert.ok(clipboard.every((link) => !JSON.stringify(states).includes(parseNextLink(link).token)));
+  const pending = run(await remote(client));
+  const { signal, decide } = await approval;
+  assert.deepEqual(await manage("revoke", id), {});
+  decide(true);
+  assert.equal(signal.aborted, true);
+  assert.equal((await pending).stopped, true);
+  assert.equal(states.at(-1).devices, 1);
+  assert.ok((await second.host.request("view", second.token, {}, second.signal)).view);
 });
 
 test("stopping sharing while a linked edit awaits approval prevents startup", async (t) => {
@@ -436,6 +464,22 @@ test("expiry during approval cancels startup without waiting for a timer", async
   assert.equal(response.stopped, true);
   assert.equal(response.interrupted, false);
   assert.ok(client.signal.aborted);
+});
+
+test("one device timing out during approval blocks that launch and leaves the other device linked", async (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  const { run, join, remote, approval, states } = await readOnly(t, "Codex");
+  const a = await join({ minutes: 15 });
+  const b = await join({ minutes: 60 });
+  const result = run({ ...await remote(a), editable: false, project: null });
+  const { decide } = await approval;
+  now += 15 * 60_000;
+  decide(true);
+  assert.equal((await result).stopped, true);
+  assert.ok(!existsSync(pathJoin(process.env.PATH, "calls")));
+  assert.equal(states.at(-1).devices, 1);
+  assert.ok((await b.host.request("view", b.token, {}, b.signal)).view);
 });
 
 test("host teardown and closing a chat invalidate an outstanding ticket", async (t) => {

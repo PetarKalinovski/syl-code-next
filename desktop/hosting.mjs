@@ -15,6 +15,7 @@ export function attachHosting({
   const state = () => owner ? {
     id: owner.id, title: owner.title, project: owner.project, editable: owner.editable,
     starting: !owner.origin, devices: owner.chat.count,
+    ...(owner.origin && owner.chat.access()),
   } : null;
 
   function notify() {
@@ -75,7 +76,7 @@ export function attachHosting({
     return { scope, provider, account, profile };
   }
 
-  async function invite(id) {
+  async function invite(id, options) {
     if (owner && (owner.id !== id || !owner.origin))
       return { error: "Stop the current share before starting another one." };
     const snapshot = load();
@@ -94,20 +95,33 @@ export function attachHosting({
       host.chat.close();
       return { error: "Check this chat’s folder and agent account before sharing." };
     }
+    host.chat.expire();
     if (host.chat.count >= 8) return { error: "Disconnect a device or choose Stop sharing to remove all eight." };
     try {
       signal.throwIfAborted();
       host.origin ??= await listen(host.chat, { signal, tunnel, onExit: () => host.chat.close() });
       checkLogin(host);
       signal.throwIfAborted();
-      copy(host.origin + "/#join=" + host.chat.invite());
-      notify();
-      return {};
     } catch (error) {
       const canceled = signal.aborted;
       host.chat.close();
       return { error: canceled ? "Sharing stopped." : error.message || "Check Tailscale and try again." };
     }
+    let token;
+    try {
+      token = host.chat.invite(options);
+    } catch (error) {
+      if (!host.chat.count && !host.chat.access().invitation) host.chat.close();
+      return { error: error.message };
+    }
+    try {
+      copy(host.origin + "/#join=" + token);
+    } catch {
+      host.chat.revoke(host.chat.access().invitation.id);
+      return { error: "Couldn’t copy the link. Check your clipboard and try again." };
+    }
+    notify();
+    return {};
   }
 
   function approve(info, signal, text) {
@@ -128,14 +142,14 @@ export function attachHosting({
       review = { id, decide };
       signal.addEventListener("abort", cancel, { once: true });
       try {
-        contents.send("syl:linked-approval", { id, ...info, text, title: owner.title });
+        contents.send("syl:linked-approval", { id, ...info, text, title: owner.title, device: chat.sender });
       } catch {
         decide(false);
       }
     });
   }
 
-  ipcMain.handle("syl:hosting", async (event, action, value) => {
+  ipcMain.handle("syl:hosting", async (event, action, value, options) => {
     if (!trusted(event)) return unavailable;
     if (action === "decide") {
       if (review && value?.id === review.id) review.decide(value.allowed === true);
@@ -145,13 +159,16 @@ export function attachHosting({
       stop();
       return {};
     }
+    if (action === "revoke") return owner?.chat.revoke(value) ? {} : { error: "This link has already changed." };
+    if (action === "rename") return owner?.chat.rename(value, options) ? {} :
+      { error: "Check that the device is linked and choose a unique name." };
     if (action === "finish") {
       owner?.chat.finish(value?.ticket, value?.status);
       return {};
     }
     if (action !== "invite") return unavailable;
     try {
-      return await invite(value);
+      return await invite(value, options);
     } catch {
       stop();
       return { error: "Restore workspace saving before sharing." };

@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { agentDefaults, validSessionId } from "./agent-options.mjs";
+import { connectionName, durations } from "./connection-options.mjs";
 import { folderLabel } from "./projects.mjs";
 
 const secret = () => randomBytes(32).toString("base64url");
@@ -52,8 +53,8 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
   const devices = new Map();
   const readers = new Set();
   const expires = now() + 8 * 60 * 60 * 1000;
-  const timer = setInterval(expire, 30000);
-  timer.unref();
+  let timer;
+  let number = 0;
 
   function notify() {
     revision++;
@@ -63,7 +64,7 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
   function close() {
     if (closed) return;
     closed = true;
-    clearInterval(timer);
+    clearTimeout(timer);
     clearTimeout(pending?.deadline);
     pending?.controller.abort();
     devices.clear();
@@ -72,19 +73,89 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
     stop();
   }
 
+  function schedule() {
+    clearTimeout(timer);
+    let next = invitation?.until ?? expires;
+    for (const device of devices.values()) next = Math.min(next, device.expiresAt);
+    timer = setTimeout(() => {
+      if (!expire()) schedule();
+    }, next - now());
+    timer.unref();
+  }
+
+  function remove(key, device) {
+    devices.delete(key);
+    if (pending?.device === device) {
+      pending.controller.abort();
+      if (!pending.claimed) finish(pending.ticket, "stopped");
+    }
+    notify();
+  }
+
+  function refresh() {
+    if (!invitation && !devices.size) return close();
+    schedule();
+    changed();
+  }
+
   function expire() {
     if (closed) return true;
-    if (invitation && now() >= invitation.until) invitation = undefined;
-    if (now() >= expires || (!invitation && !devices.size)) close();
+    const time = now();
+    if (time >= expires) close();
+    else {
+      const count = devices.size;
+      for (const [key, device] of devices) {
+        if (time >= device.expiresAt) remove(key, device);
+      }
+      const unused = invitation && time >= invitation.until;
+      if (unused) invitation = undefined;
+      if (unused || devices.size !== count) refresh();
+    }
     return closed;
   }
 
-  function invite() {
-    if (closed || now() >= expires) throw new Error("Start sharing again.");
+  function taken(name, except) {
+    return [...devices.values(), invitation].some((d) =>
+      d && d !== except && d.name.toLowerCase() === name.toLowerCase());
+  }
+
+  function invite({ name = "", minutes = 480 } = {}) {
+    if (expire()) throw new Error("Start sharing again.");
     if (devices.size >= 8) throw new Error("Eight devices are connected. Disconnect a device first.");
+    if (!durations.has(minutes)) throw new Error("Choose a connection duration.");
+    name = connectionName(name);
+    if (name === undefined || taken(name, invitation)) throw new Error("Choose a different device name.");
+    if (!name) {
+      do { name = "Device " + ++number; } while (taken(name, invitation));
+    }
     // Copying again replaces the unused invitation. Existing devices stay connected.
-    invitation = { token: secret(), until: now() + 10 * 60 * 1000 };
+    invitation = {
+      id: randomUUID(), name, minutes, token: secret(), until: Math.min(expires, now() + 600_000),
+    };
+    schedule();
     return invitation.token;
+  }
+
+  function rename(id, value) {
+    if (expire()) return false;
+    const device = [...devices.values()].find((d) => d.id === id);
+    const name = connectionName(value);
+    if (!device || !name || taken(name, device)) return false;
+    device.name = name;
+    changed();
+    return true;
+  }
+
+  function revoke(id) {
+    if (expire() || !id) return false;
+    if (invitation?.id === id) invitation = undefined;
+    else {
+      const entry = [...devices].find(([, d]) => d.id === id);
+      if (!entry) return false;
+      remove(...entry);
+    }
+    refresh();
+    return true;
   }
 
   function view(device, known) {
@@ -94,7 +165,7 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
       revision, title: chat.title.slice(0, 256), ...(retained ? { sameMessages: true } : history),
       project: project ? folderLabel(project.path) ?? "/" : "No project",
       agent: [provider, options.model].filter(Boolean).join(" · "), editable,
-      busy: Boolean(chat.busy || pending), receipt: device.receipt ?? null,
+      busy: Boolean(chat.busy || pending), receipt: device.receipt ?? null, expiresAt: device.expiresAt,
     };
   }
 
@@ -152,23 +223,19 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
       if (expire() || !recognized(action, key)) return ended;
     }
     if (action === "join") {
+      const { name, minutes } = invitation;
       invitation = undefined;
       const token = secret();
-      const device = { seen: new Set() };
+      const device = { id: randomUUID(), name, expiresAt: Math.min(expires, now() + minutes * 60_000), seen: new Set() };
       devices.set(token, device);
-      changed();
+      refresh();
       return { token, view: view(device) };
     }
     const device = devices.get(key);
     const current = () => view(device, body.known);
     if (action === "leave") {
-      devices.delete(key);
-      if (pending?.device === device) {
-        pending.controller.abort();
-        if (!pending.claimed) finish(pending.ticket, "stopped");
-      }
-      notify();
-      if (!expire()) changed();
+      remove(key, device);
+      refresh();
       return {};
     }
     if (action === "view") {
@@ -210,8 +277,19 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
   }
 
   return {
-    invite, close, request, update, finish, expire,
+    invite, close, request, update, finish, expire, rename, revoke,
     get count() { return devices.size; },
+    get sender() { return pending?.device.name; },
+    access() {
+      // Management IDs are never accepted as credentials, including after redemption.
+      return {
+        expiresAt: expires,
+        paired: [...devices.values()].map(({ id, name, expiresAt }) => ({ id, name, expiresAt })),
+        invitation: invitation && {
+          id: invitation.id, name: invitation.name, minutes: invitation.minutes, until: invitation.until,
+        },
+      };
+    },
     approval(waiting) {
       if (closed || !pending?.claimed) return;
       const { device } = pending;

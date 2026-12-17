@@ -57,7 +57,7 @@ test("clients see saved messages and labels only, even with a busy or queued tur
   const { join, inbox, call } = fixture(t, snapshot);
   const { view, token } = await join();
   assert.deepEqual(view, {
-    revision: 1, title: "Weather", busy: true, earlier: false, editable: true, receipt: null,
+    revision: 1, title: "Weather", busy: true, earlier: false, editable: true, receipt: null, expiresAt: 28_800_000,
     project: "Cloud", agent: "Codex · gpt",
     messages: [{ role: "user", text: "Will it rain?" }, { role: "assistant", text: "Yes." }],
   });
@@ -101,6 +101,67 @@ test("invitations expire, rotate and are consumed exactly once", async (t) => {
   assert.equal((await call("view", other.token)).error, "ended");
   assert.equal(stops(), 1);
   assert.throws(host.invite);
+});
+
+test("device controls expose no credentials, distinguish replacement links and preserve other readers", async (t) => {
+  const { host, call, stops } = fixture(t);
+  const key = host.invite({ name: "Work phone", minutes: 15 });
+  const { invitation } = host.access();
+  assert.equal(invitation.name, "Work phone");
+  assert.equal(invitation.minutes, 15);
+  assert.equal(invitation.until, 600_000);
+  assert.ok(!JSON.stringify(host.access()).includes(key));
+  const a = await call("join", key);
+  const [device] = host.access().paired;
+  assert.notEqual(device.id, invitation.id);
+  assert.ok(!JSON.stringify(host.access()).includes(a.token));
+  assert.deepEqual(await call("view", device.id), { error: "ended" });
+  assert.equal(host.revoke(invitation.id), false);
+  assert.equal(host.rename(device.id, "  Phone  "), true);
+  assert.equal(host.access().paired[0].name, "Phone");
+  assert.throws(() => host.invite({ name: "phone" }), /name/);
+  assert.throws(() => host.invite({ minutes: -1 }), /duration/);
+  const old = host.invite();
+  const canceled = host.access().invitation;
+  const replacement = host.invite();
+  assert.equal(host.revoke(canceled.id), false);
+  assert.equal(host.revoke(host.access().invitation.id), true);
+  for (const token of [old, replacement]) assert.equal((await call("join", token)).error, "ended");
+  const b = await call("join", host.invite());
+  assert.equal(host.rename(device.id, host.access().paired[1].name), false);
+  const waiting = call("view", a.token, { after: a.view.revision });
+  assert.equal(host.revoke(device.id), true);
+  assert.deepEqual(await waiting, { closed: true });
+  assert.equal((await call("view", a.token)).error, "ended");
+  assert.equal((await call("reply", a.token)).error, "ended");
+  assert.equal(host.revoke(device.id), false);
+  assert.ok((await call("view", b.token)).view);
+  assert.equal(host.revoke(host.access().paired[0].id), true);
+  assert.equal(stops(), 1);
+});
+
+test("time starts on redemption, ends before a late claim, and never extends the share", async (t) => {
+  const { host, advance, call, inbox, stops, join } = fixture(t);
+  const b = await join();
+  const key = host.invite({ minutes: 15 });
+  advance(9);
+  const a = await call("join", key);
+  assert.equal(a.view.expiresAt, 24 * 60_000);
+  advance(14);
+  const text = "Too late";
+  await call("reply", a.token, { text, version: a.view.revision, id: randomUUID() });
+  advance(1);
+  assert.equal(host.claim(inbox[0].ticket, "chat-1", text), undefined);
+  assert.equal((await call("view", a.token)).error, "ended");
+  assert.equal((await call("view", b.token)).view.busy, false);
+  advance(453);
+  const last = host.invite({ minutes: 60 });
+  assert.equal(host.access().invitation.until, 480 * 60_000);
+  const c = await call("join", last);
+  assert.equal(c.view.expiresAt, 480 * 60_000);
+  advance(3);
+  assert.equal((await call("view", c.token)).error, "ended");
+  assert.equal(stops(), 1);
 });
 
 test("a status change does not retransmit history and a saved answer refreshes it", async (t) => {

@@ -12,7 +12,9 @@ contextBridge.exposeInMainWorld("sylWorkspace", {
 });
 
 contextBridge.exposeInMainWorld("sylHost", {
-  invite: (id) => ipcRenderer.invoke("syl:hosting", "invite", id),
+  invite: (id, options) => ipcRenderer.invoke("syl:hosting", "invite", id, options),
+  rename: (id, name) => ipcRenderer.invoke("syl:hosting", "rename", id, name),
+  revoke: (id) => ipcRenderer.invoke("syl:hosting", "revoke", id),
   stop: () => ipcRenderer.invoke("syl:hosting", "stop"),
   finish: (ticket, status) => ipcRenderer.invoke("syl:hosting", "finish", { ticket, status }),
   decide: (id, allowed) => ipcRenderer.invoke("syl:hosting", "decide", { id, allowed }),
