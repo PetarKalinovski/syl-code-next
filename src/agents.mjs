@@ -77,10 +77,6 @@ function prompt(history, text, editable) {
   return `Answer the last user message in this conversation. ${access}\n` + JSON.stringify(messages);
 }
 
-function cancelled() {
-  return new DOMException("Reply cancelled.", "AbortError");
-}
-
 function stillGranted(path, grant) {
   if (!grant) return true;
   try {
@@ -96,7 +92,7 @@ function execute(options, cwd, input, env) {
   const { provider, signal } = options;
   const [command, ...args] = commandLine(options);
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(cancelled());
+    if (signal?.aborted) return reject(signal.reason);
     const unavailable = new Error(
       `Cannot start ${provider}. Check that ${command} is installed on PATH and the folder is available.`,
     );
@@ -131,19 +127,25 @@ function execute(options, cwd, input, env) {
     const output = agentOutput(options);
     let bytes = 0;
     let failure;
+    let cancelSent = false;
+    function terminate() {
+      if (!child.pid) return false;
+      // CLI launchers may leave a worker holding the output pipe open.
+      try {
+        if (group) return process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // The process group may already be gone.
+      }
+      return child.kill("SIGKILL");
+    }
     function stop(error) {
       if (failure) return;
       failure = error;
-      if (!child.pid) return;
-      // CLI launchers may leave a worker holding the output pipe open.
-      try {
-        if (group) process.kill(-child.pid, "SIGKILL");
-        else child.kill("SIGKILL");
-      } catch {
-        child.kill("SIGKILL");
-      }
+      if (!cancelSent) terminate();
     }
-    const abort = () => stop(cancelled());
+    const abort = () => {
+      if (!failure) cancelSent = terminate();
+    };
     const timeout = setTimeout(
       () => stop(new Error(`${provider} timed out. Try a shorter request.`)),
       5 * 60_000,
@@ -170,9 +172,12 @@ function execute(options, cwd, input, env) {
     // A worker can hold stdout open after the CLI exits. Stop accepting
     // replacements at exit, but keep collecting output and own the chat until close.
     child.once("exit", () => options.onExit?.());
-    child.once("close", (code) => {
+    child.once("close", (code, exitSignal) => {
       clearTimeout(timeout);
       signal?.removeEventListener("abort", abort);
+      // A signal request can succeed after a normal exit. Keep reading the
+      // original result until the child's status confirms termination.
+      if (cancelSent && code === null && exitSignal === "SIGKILL") return reject(signal.reason);
       if (failure || code !== 0) return reject(failure ?? failed);
       try {
         const reply = output.finish();

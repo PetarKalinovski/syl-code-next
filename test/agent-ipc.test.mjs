@@ -213,6 +213,60 @@ for (const provider of ["Codex", "Claude Code"]) {
   }
 }
 
+for (const provider of ["Codex", "Claude Code"]) {
+  for (const outcome of ["success", "failure", "cancellation"]) {
+    test(provider + " releases a replacement only on confirmed cancellation — " + outcome, async (t) => {
+      const { root, send, stop } = await fixture(t);
+      const bin = await installEditFixture(root);
+      process.env.PATH = bin;
+      const cancelled = outcome === "cancellation";
+      if (cancelled) await writeFile(join(bin, "hold"), "");
+      if (outcome === "failure") await writeFile(join(bin, "fail"), "");
+      const work = new TurnQueue();
+      const turn = work.begin("Original");
+      let accepted, exit;
+      const spawn = ChildProcess.prototype.spawn;
+      t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+        const result = spawn.call(this, options);
+        const replace = () => {
+          if (!work.stop(turn, "Replacement")) return;
+          accepted = stop(turn.turnId);
+        };
+        if (!cancelled) {
+          // Model a successful signal request that loses to a natural exit.
+          // Keep the real CLI's output and exit status, even if exit precedes data.
+          const kill = process.kill;
+          t.mock.method(process, "kill", (pid, signal) =>
+            pid === -this.pid && signal === "SIGKILL" ? true : kill(pid, signal));
+          this.once("exit", replace);
+        }
+        this.stdout.once("data", replace);
+        this.once("exit", (code, signal) => { exit = [code, signal]; });
+        return result;
+      });
+      const response = await send({ turnId: turn.turnId, text: turn.text, provider, project: null, editable: false });
+      assert.equal(accepted, true);
+      const result = work.finish(turn, response, "");
+      if (cancelled) {
+        assert.deepEqual(exit, [null, "SIGKILL"]);
+        assert.equal(response.stopped, true);
+        assert.deepEqual(result, { draft: "", next: "Replacement", scope: response.scope });
+        assert.equal(work.finish(turn, response, ""), undefined);
+      } else {
+        assert.deepEqual(exit, [outcome === "success" ? 0 : 3, null]);
+        assert.deepEqual(result, { draft: "Replacement" });
+        assert.equal(response.stopped, undefined);
+        if (outcome === "success") assert.equal(response.answer, "Read only");
+        else {
+          assert.match(response.error, /couldn’t reply/);
+          assert.deepEqual(work.snapshot().queue, [turn.text]);
+          assert.equal(work.paused, true);
+        }
+      }
+    });
+  }
+}
+
 // CLI launchers can exit before a worker closes its inherited stdout.
 async function holdOutput(bin, provider, failure) {
   const file = join(bin, provider === "Codex" ? "codex" : "claude");
@@ -277,32 +331,37 @@ for (const provider of ["Codex", "Claude Code"]) {
   }
 }
 
-test("a stop during file comparison keeps the completed edit and its review", async (t) => {
-  const { send, stop, waiting, root } = await fixture(t);
-  await writeFile(join(root, "codex"), `#!/bin/sh
+for (const timing of ["before exit notification", "during file comparison"]) {
+  test("a stop " + timing + " keeps the completed edit and its review", async (t) => {
+    const { send, stop, waiting, root } = await fixture(t);
+    await writeFile(join(root, "codex"), `#!/bin/sh
 while IFS= read -r line; do :; done
 echo "done" > note.txt
 echo '{"type":"item.completed","item":{"type":"file_change","status":"completed","changes":[{"path":"note.txt","kind":"add"}]}}'
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"Changed"}}'
 echo '{"type":"turn.completed"}'
 `, { mode: 0o700 });
-  const turnId = randomUUID();
-  let accepted;
-  const spawn = ChildProcess.prototype.spawn;
-  t.mock.method(ChildProcess.prototype, "spawn", function (options) {
-    const result = spawn.call(this, options);
-    if (this.spawnargs.at(-1) === "changes") this.once("spawn", () => { accepted = stop(turnId); });
-    return result;
+    const turnId = randomUUID();
+    let accepted;
+    const spawn = ChildProcess.prototype.spawn;
+    t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+      const result = spawn.call(this, options);
+      if (timing === "before exit notification" && this.spawnfile === join(root, "codex"))
+        this.once("exit", () => { accepted = stop(turnId); });
+      if (timing === "during file comparison" && this.spawnargs.at(-1) === "changes")
+        this.once("spawn", () => { accepted = stop(turnId); });
+      return result;
+    });
+    const run = send({ turnId });
+    const [{ decide }] = await waiting;
+    decide(true);
+    const response = await run;
+    assert.equal(accepted, timing === "before exit notification");
+    assert.equal(response.answer, "Changed");
+    assert.equal(response.stopped, undefined);
+    assert.deepEqual(response.review.files, [{ path: "note.txt", kind: "Added" }]);
   });
-  const run = send({ turnId });
-  const [{ decide }] = await waiting;
-  decide(true);
-  const response = await run;
-  assert.equal(accepted, false);
-  assert.equal(response.answer, "Changed");
-  assert.equal(response.stopped, undefined);
-  assert.deepEqual(response.review.files, [{ path: "note.txt", kind: "Added" }]);
-});
+}
 
 test("only the trusted, matching turn stops consent, and stale consent cannot authorize its successor", async (t) => {
   const { send, stop, waiting, contents, root, events } = await fixture(t);
@@ -340,8 +399,11 @@ test("only the trusted, matching turn stops consent, and stale consent cannot au
 });
 
 test("stopping a running edit warns about possible changes and holds the chat until exit", async (t) => {
-  const { send, stop, contents, root, events, waiting } = await fixture(t);
-  await installCodex(root);
+  const { send, stop, contents, root, path, events, waiting } = await fixture(t);
+  const bin = await installEditFixture(root);
+  process.env.PATH = bin;
+  await writeFile(join(path, ".fixture"), bin);
+  await writeFile(join(bin, "hold"), "");
   const turnId = randomUUID();
   const running = send({ turnId });
   const [{ decide }] = await waiting;
@@ -356,13 +418,15 @@ test("stopping a running edit warns about possible changes and holds the chat un
   assert.equal(result.stopped, true);
   assert.match(result.error, /Stopped.*edits before retrying/);
   assert.equal(events.length, 2);
+  await rm(join(bin, "hold"));
   const approval = once(contents, "approval");
   const retry = send({ expectedScope: result.scope });
   const [next] = await approval;
   assert.equal(stop(turnId), false);
   next.decide(true);
   const reply = await retry;
-  assert.equal(reply.answer, "Ready");
+  assert.equal(reply.answer, "Updated sample.txt");
+  assert.equal(await readFile(join(path, "sample.txt"), "utf8"), "Codex edit");
   assert.equal(reply.scope, result.scope);
   assert.equal(reply.stopped, undefined);
 });

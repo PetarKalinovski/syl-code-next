@@ -31,9 +31,10 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
   ipcMain.handle("syl:stop", (event, id, turnId) => {
     if (!trusted(event)) return false;
     const turn = turns.get(id);
-    if (!turn || turn.turnId !== turnId || turn.exited || turn.controller.signal.aborted) return false;
-    turn.stopped = true;
-    turn.controller.abort();
+    if (!turn || turn.turnId !== turnId || turn.exited || turn.abandoned) return false;
+    const target = turn.agent ?? turn.controller;
+    if (target.signal.aborted) return false;
+    target.abort();
     return true;
   });
   ipcMain.handle("syl:accounts", async (event, provider) => {
@@ -58,14 +59,14 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
         typeof editable !== "boolean") return { error: "Check the agent settings." };
     if (!project && (editable || options.remember)) return { error: "Choose a project first." };
     if (turns.has(id)) return { error: "Wait for the current reply or stop it." };
-    const turn = { turnId, controller: new AbortController(), stopped: false };
+    const turn = { turnId, controller: new AbortController() };
     const { signal } = turn.controller;
     turns.set(id, turn);
     let scope;
     let started = false;
     let capture;
     const onProgress = (update) => {
-      if (turns.get(id) === turn && !signal.aborted) {
+      if (turns.get(id) === turn && !signal.aborted && !turn.agent?.signal.aborted) {
         contents.send("syl:progress", { id, turnId, ...update });
       }
     };
@@ -101,8 +102,12 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
         if (account) await accounts.resolve(provider, options.account, account);
       }
       signal.throwIfAborted();
+      // Stop targets the CLI once dispatched. If it finishes first, the
+      // original signal must still allow file review. Navigation cancels both.
+      turn.agent = new AbortController();
       const { answer, sessionId } = await runAgent({
-        provider, cwd, history, text, signal, editable, accountHome: account?.path, onProgress,
+        provider, cwd, history, text, editable, accountHome: account?.path, onProgress,
+        signal: AbortSignal.any([signal, turn.agent.signal]),
         projectGrant: grant, accountGrant: account, onFileEdit: capture?.report,
         // Once the process exits, cleanup and file review still own the chat.
         // A late stop must not discard that result or dispatch a replacement.
@@ -120,7 +125,8 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
       signal.throwIfAborted();
       return { answer, scope, session: validSession(session) ? session : undefined, review };
     } catch (error) {
-      const stopped = turn.stopped && error.name === "AbortError";
+      const target = turn.agent ?? turn.controller;
+      const stopped = target.signal.aborted && error === target.signal.reason;
       const message = stopped || turn.abandoned ? "Stopped." : error.message;
       return {
         error: message + (editable && started ? " Check the project for edits before retrying." : ""),
