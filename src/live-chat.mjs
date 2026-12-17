@@ -67,7 +67,8 @@ function timeline(threadId, route) {
       if (
         t.projectId !== route.projectId || t.modelSelection?.instanceId !== route.instanceId ||
         t.modelSelection?.model !== route.model || t.providerInstanceId !== route.instanceId ||
-        (t.runtimeMode ?? null) !== route.runtimeMode
+        t.worktreePath !== route.worktreePath || (t.runtimeMode ?? null) !== route.runtimeMode ||
+        (t.interactionMode ?? null) !== route.interactionMode
       ) throw changed();
       selection = t.modelSelection;
     }
@@ -111,6 +112,7 @@ function timeline(threadId, route) {
         run(e.payload);
         break;
       case "thread.runtime-mode-updated":
+      case "thread.interaction-mode-updated":
       case "thread.model-selection-updated":
       case "thread.provider-switched":
       case "thread.metadata-updated":

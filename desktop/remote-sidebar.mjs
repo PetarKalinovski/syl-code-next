@@ -1,5 +1,6 @@
 import { escape, icon } from "../prototype/icons.mjs";
 import { confirms } from "../src/live-chat.mjs";
+import { replyRoute } from "../src/remote-catalog.mjs";
 import { choices, projectName, remotePanel, route } from "./remote-chat.mjs";
 
 const hosts = [
@@ -52,12 +53,16 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     const address = ref(host, chatId);
     const id = key(address);
     if (!drafts.has(id)) {
-      const draft = { text: "", projectId: null, scratchId: catalog.scratchId };
+      const draft = { text: "", projectId: null, scratchId: catalog.scratchId, scratchRoot: catalog.scratchRoot };
       const first = choices(catalog, draft)[0];
       if (first) Object.assign(draft, { instanceId: first.instanceId, model: first.model });
       drafts.set(id, draft);
     }
-    const target = { host, ref: address, catalog, original, draft: drafts.get(id) };
+    const draft = drafts.get(id);
+    // Reconnecting or reopening can replace the reader, never the destination of an unsent reply.
+    if (original && !draft.text && !draft.attempt && !draft.pending)
+      draft.destination = replyRoute(catalog, chatId);
+    const target = { host, ref: address, catalog, original, draft };
     selected = target;
     host.folded = false;
     if (catalog.chats.indexOf(original) >= 6) host.expanded = true;
@@ -71,7 +76,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       target.error = result.error;
       panel.render(target);
     } else {
-      target.ready = true;
+      target.reader = result.destination;
       receive(target, target.view ?? result.view);
     }
   }
@@ -147,6 +152,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       draft.projectId = project?.id ?? null;
       draft.workspaceRoot = project?.workspaceRoot;
       draft.scratchId = list.scratchId;
+      draft.scratchRoot = list.scratchRoot;
     } else if (name === "model" && models[value]) {
       const { instanceId, model } = models[value];
       Object.assign(draft, { instanceId, model });
@@ -160,19 +166,23 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     if (draft.pending || Boolean(draft.attempt) !== retry || !draft.text.trim() || route(selected).block)
       return;
     const fresh = address.chatId === null;
-    const { projectId, workspaceRoot, scratchId, model, instanceId, text } = draft;
+    const { projectId, workspaceRoot, scratchId, scratchRoot, model, instanceId, text } = draft;
     const attempt = draft.attempt ?? (fresh ? {
-      text, projectId, workspaceRoot, scratchId, model, instanceId, threadId: crypto.randomUUID(),
+      text, projectId, workspaceRoot, scratchId, scratchRoot, model, instanceId, threadId: crypto.randomUUID(),
       commandId: crypto.randomUUID(), messageId: crypto.randomUUID(),
     } : { id: crypto.randomUUID(), text });
     Object.assign(draft, { pending: true, attempt, error: "" });
     redraw();
-    const result = await (fresh ? api.launch(address, attempt) : api.reply(address, attempt))
+    const result = await (fresh ? api.launch(address, attempt) :
+      api.reply({ ...address, destination: draft.destination }, attempt))
       .catch(() => ({ error: "Delivery unconfirmed. Check the chat before retrying.", uncertain: true }));
     draft.pending = false;
     if (draft.attempt !== attempt) return redraw();
     if (result.error) {
       draft.error = result.error;
+      // The host may have assigned its first scratch project immediately before losing the receipt.
+      if (fresh && projectId === null && !scratchId && result.scratchId)
+        draft.scratchId = attempt.scratchId = result.scratchId;
       if (result.declined || (!retry && !result.uncertain)) draft.attempt = null;
     } else {
       draft.attempt = null;
@@ -247,6 +257,14 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       case "reopen": return setClosed(host, chatId, remote === "close", el.matches(":focus-visible"));
       case "send": return send();
       case "retry": return send(true);
+      case "accept": {
+        const { destination, current } = route(selected);
+        const { draft } = selected;
+        if (!current || draft.pending || draft.attempt || !destination || destination.closed || destination.readOnly)
+          return;
+        draft.destination = destination;
+        return select(host, chatId);
+      }
       case "edit":
         if (selected.draft.pending) return;
         selected.draft.attempt = null;

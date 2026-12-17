@@ -17,6 +17,7 @@ main[hidden] { display: none }
 #remote-chat .empty small { max-width: 420px; margin-inline: auto }
 #remote-chat .recent { display: block; margin: 0 0 18px; text-align: center }
 #remote-bottom { min-height: 0; max-height: calc(100dvh - 110px); overflow: auto; flex-shrink: 0 }
+#remote-bottom .notice { overflow-wrap: anywhere }
 #remote-bottom .notice button { color: var(--lilac) }
 #remote-bottom .routing, .remote-picker, #remote-bottom .access {
   min-width: 0; display: flex; align-items: center; gap: 6px; color: #ceced8; font-size: 13px;

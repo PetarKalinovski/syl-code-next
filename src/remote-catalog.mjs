@@ -95,6 +95,7 @@ export function remoteCatalog(session, shell, config) {
     if (
       !validChatId(t.id) || archived.has(t.id) || t.archivedAt !== null || t.deletedAt !== null ||
       !projectIds.has(t.projectId) || !label(t.title) || !Number.isFinite(updated) ||
+      (t.worktreePath !== null && !root(t.worktreePath)) ||
       ![null, "active", "settled"].includes(t.settledOverride) ||
       t.lineage?.relationshipToParent === "subagent" || t.lineage?.sideChat || t.lineage?.workflowStep ||
       !instance(t.providerInstanceId) || t.modelSelection?.instanceId !== t.providerInstanceId ||
@@ -106,13 +107,31 @@ export function remoteCatalog(session, shell, config) {
   const chats = visible.map(({ thread: t }) => {
     const { id, title, projectId, modelSelection: { instanceId, model } } = t;
     const runtimeMode = modes.includes(t.runtimeMode) ? t.runtimeMode : null;
+    const interactionMode = ["default", "plan"].includes(t.interactionMode) ? t.interactionMode : null;
     return {
       id, title, projectId: projectId === scratchId ? null : projectId,
-      closed: t.settledOverride === "settled", instanceId, model, runtimeMode,
-      readOnly: !runtimeMode || !allows(models, projectId, instanceId, model),
+      worktreePath: t.worktreePath, closed: t.settledOverride === "settled",
+      instanceId, model, runtimeMode, interactionMode,
+      readOnly: !runtimeMode || !interactionMode || !allows(models, projectId, instanceId, model),
     };
   });
-  return { chats, projects, scratchId, models };
+  return { chats, projects, scratchId, scratchRoot: scratch || null, models };
+}
+
+// A thread can move to another worktree without changing its ID or its project.
+export function replyRoute(catalog, id) {
+  const chat = catalog.chats.find((c) => c.id === id);
+  if (!chat) return;
+  const projectId = chat.projectId ?? catalog.scratchId;
+  const workspaceRoot = chat.projectId === null ? catalog.scratchRoot :
+    catalog.projects.find((p) => p.id === projectId)?.workspaceRoot;
+  if (projectId && workspaceRoot) return { ...chat, projectId, workspaceRoot };
+}
+
+export function sameDestination(a, b) {
+  return Boolean(a && b && [
+    "id", "projectId", "workspaceRoot", "worktreePath", "instanceId", "model", "runtimeMode", "interactionMode",
+  ].every((key) => a[key] === b[key]));
 }
 
 export function launchPayload(catalog, input, ensuredId) {

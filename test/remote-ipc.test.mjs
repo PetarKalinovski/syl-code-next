@@ -30,7 +30,7 @@ function setup(t, overrides = {}) {
     const selection = { ...ref, chatId, watchId: crypto.randomUUID() };
     const result = await call("open", selection);
     assert.equal(result.error, undefined);
-    return { selection, view: result.view };
+    return { selection: { ...selection, destination: result.destination }, view: result.view };
   };
   t.after(() => {
     contents.emit("destroyed");
@@ -43,7 +43,7 @@ function setup(t, overrides = {}) {
 
 const reply = () => ({ text: "A follow-up", id: crypto.randomUUID() });
 const launch = () => ({
-  projectId: null, scratchId: "scratch", model: "gpt-5", instanceId: "codex",
+  projectId: null, scratchId: "scratch", scratchRoot: "/scratch", model: "gpt-5", instanceId: "codex",
   messageId: crypto.randomUUID(), commandId: crypto.randomUUID(), threadId: crypto.randomUUID(),
   text: "Where are the field notes?",
 });
@@ -172,10 +172,13 @@ test("a new projectless chat always uses the chosen host, including explicit Pi,
     assert.equal(payload.projectId, "scratch");
     assert.equal(payload.modelSelection.instanceId, "codex");
     assert.equal(payload.runtimeMode, "approval-required");
-    const { view } = await open(ref, result.chatId);
+    const { view, selection } = await open(ref, result.chatId);
     assert.deepEqual(view.messages.map((m) => m.text), [input.text]);
+    assert.deepEqual(await call("reply", selection, reply()), {});
+    assert.equal(commands.at(-1).payload.threadId, input.threadId);
+    assert.equal(commands.at(-1).machine, host.id);
   }
-  assert.equal(commands.length, 6);
+  assert.equal(commands.length, 9);
 });
 
 test("the selected project must still exist at its original path and support the chosen model", async (t) => {
@@ -228,6 +231,19 @@ test("a new scratch root is verified after provisioning, with no fallback on a m
   assert.equal(commands.at(-1).payload.projectId, "scratch");
 });
 
+test("a workspace move under the same scratch ID cannot redirect a first message", async (t) => {
+  const { connect, fedora, call, commands } = setup(t);
+  const ref = { ...await connect(fedora), chatId: null };
+  const input = launch();
+  fedora.config.scratchWorkspaceRoot = fedora.shell.projects.at(-1).workspaceRoot = "/another/scratch";
+  fedora.shell.snapshotSequence++;
+  const result = await call("launch", ref, input);
+  assert.ok(!commands.some((c) => c.tag === "orchestration.launchThread"), "launched in a replacement workspace");
+  assert.ok(result.error);
+  const next = { ...input, scratchRoot: "/another/scratch" };
+  assert.equal((await call("launch", ref, next)).chatId, input.threadId);
+});
+
 test("a reader pins its verified model and rejects a changed bounded snapshot", async (t) => {
   const { connect, fedora, call, commands } = setup(t);
   const ref = await connect(fedora);
@@ -241,7 +257,9 @@ test("a reader pins its verified model and rejects a changed bounded snapshot", 
 });
 
 for (const [type, change] of [
+  ["thread.metadata-updated", { worktreePath: "/worktrees/replacement" }],
   ["thread.runtime-mode-updated", { runtimeMode: "full-access" }],
+  ["thread.interaction-mode-updated", { interactionMode: "plan" }],
   ["thread.model-selection-updated", { modelSelection: { instanceId: "codex", model: "mini" } }],
   ["thread.provider-switched", { providerInstanceId: "syl", modelSelection: { instanceId: "syl", model: "pi" } }],
 ]) test(type + " invalidates a reader even before the sidebar catches up", async (t) => {
@@ -256,6 +274,87 @@ for (const [type, change] of [
   assert.ok(result.error);
   assert.equal(deliveries.at(-1).watchId, selection.watchId);
   assert.ok(deliveries.at(-1).error);
+});
+
+test("a changed worktree in the bounded snapshot cannot open with the old destination", async (t) => {
+  const { connect, fedora, call, commands } = setup(t);
+  const { thread } = fedora.histories.get("chat-1");
+  thread.worktreePath = "/worktrees/original";
+  const ref = await connect(fedora);
+  thread.worktreePath = "/worktrees/replacement";
+  const stale = { ...ref, chatId: thread.id, watchId: crypto.randomUUID() };
+  assert.ok((await call("open", stale)).error, "opened a different worktree");
+  assert.equal(commands.length, 0);
+});
+
+for (const [before, after] of [
+  ["/worktrees/original", "/worktrees/replacement"], [null, "/worktrees/new"], ["/worktrees/old", null],
+]) test("a reply cannot move from " + before + " to " + after + " without reselection", async (t) => {
+  const { connect, fedora, open, call, commands } = setup(t);
+  const { thread } = fedora.histories.get("chat-1");
+  thread.worktreePath = before;
+  const ref = await connect(fedora);
+  const { selection } = await open(ref);
+  thread.worktreePath = after;
+  fedora.emit(thread);
+  const result = await call("reply", selection, reply());
+  assert.equal(commands.length, 0, "sent to the replacement worktree");
+  assert.ok(result.error);
+  const next = await open(ref);
+  const staleDraft = { ...next.selection, destination: selection.destination };
+  assert.ok((await call("reply", staleDraft, reply())).error, "sent a previous draft on a new reader");
+  assert.equal(commands.length, 0);
+  assert.deepEqual(await call("reply", next.selection, reply()), {});
+  assert.equal(commands.length, 1);
+});
+
+for (const families of [true, false]) test(
+  "before either update arrives, verify the latest " + (families ? "thread family" : "legacy shell"),
+  async (t) => {
+    const { fedora, connect, open, call, commands, calls, deliveries } = setup(t);
+    if (!families) delete fedora.config.shellThreadFamilies;
+    const { thread } = fedora.histories.get("chat-1");
+    const { selection } = await open(await connect(fedora));
+    for (const patch of [{ worktreePath: "/unseen" }, { runtimeMode: "full-access" }, { settledOverride: "settled" }]) {
+      const original = { ...thread };
+      Object.assign(thread, patch);
+      fedora.shell.snapshotSequence++;
+      const result = await call("reply", selection, reply());
+      assert.equal(commands.length, 0, "sent ahead of a delayed change");
+      assert.ok(result.error);
+      const listing = deliveries.at(-1)?.catalog?.chats.find((row) => row.id === thread.id);
+      assert.ok(listing, "refresh the stale sidebar for reselection");
+      assert.equal(listing.worktreePath, thread.worktreePath);
+      assert.equal(listing.runtimeMode, thread.runtimeMode);
+      assert.equal(listing.closed, thread.settledOverride === "settled");
+      Object.assign(thread, original);
+      fedora.emit(thread);
+    }
+    const reads = calls.length;
+    assert.deepEqual(await call("reply", selection, reply()), {});
+    assert.equal(commands.length, 1);
+    assert.ok(calls.slice(reads).every((c) => c.path === (families ? "/api/projects" : "/api/orchestration/shell")));
+  },
+);
+
+test("a reply rechecks reader and sidebar changes during the last host read", async (t) => {
+  const { connect, open, fedora, call, commands } = setup(t);
+  const ref = await connect(fedora);
+  for (const change of ["move", "leave"]) {
+    const { selection } = await open(ref);
+    const started = Promise.withResolvers(), resume = Promise.withResolvers();
+    fedora.delayProjects = () => { started.resolve(); return resume.promise; };
+    const pending = call("reply", selection, reply());
+    await started.promise;
+    if (change === "move") {
+      const { thread } = fedora.histories.get("chat-1");
+      thread.worktreePath = "/new/during-read";
+      fedora.emit(thread);
+    } else await call("leave", selection);
+    resume.resolve();
+    assert.ok((await pending).error);
+    assert.equal(commands.length, 0);
+  }
 });
 
 test("a project move ahead of its sidebar event blocks launch into the replacement folder", async (t) => {

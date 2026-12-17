@@ -2,6 +2,7 @@ import { gatewayOrigin } from "../src/fedora.mjs";
 import { phoneSource } from "../src/phone.mjs";
 import { LiveAccessDenied, phonePairing } from "../src/phone-pairing.mjs";
 import { openChat, MessageDeclined } from "../src/live-chat.mjs";
+import { sameDestination } from "../src/remote-catalog.mjs";
 import { remoteHost, LaunchUnconfirmed } from "../src/remote-host.mjs";
 
 const uuid = (v) => typeof v === "string" &&
@@ -121,7 +122,7 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
         },
       }, Socket);
       if (host.watch !== watch) return stale;
-      return { view: watch.view };
+      return { view: watch.view, destination: route };
     } catch (error) {
       if (error instanceof LiveAccessDenied) return expired(host);
       if (host.watch === watch) leave(host);
@@ -129,24 +130,17 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
     }
   }
 
-  async function reply(host, { chatId, watchId }, input) {
+  async function reply(host, { chatId, watchId, destination }, input) {
     const watch = host.watch;
     if (!watch?.chat || watch.watchId !== watchId || watch.route.id !== chatId ||
         watch.sending || !uuid(input.id)) return stale;
-    if (watch.route.readOnly) return stale;
+    if (watch.route.readOnly || !sameDestination(watch.route, destination)) return stale;
     watch.sending = true;
     let dispatched = false;
     try {
-      // Check the folder on the host without downloading other chats. Shell
-      // updates can arrive later, and project IDs survive moves.
-      const { projects } = await host.session.projects(host.controller.signal);
-      if (host.watch !== watch) return stale;
+      if (!await host.live.checkReply(watch.route) || host.watch !== watch) return stale;
       const route = host.live.route(chatId);
-      const matches = projects.filter((p) => p?.id === route.projectId);
-      if (route.closed || route.readOnly || matches.length !== 1 || matches[0].archivedAt ||
-          matches[0].deletedAt || matches[0].workspaceRoot !== watch.route.workspaceRoot ||
-          ["projectId", "workspaceRoot", "instanceId", "model", "runtimeMode"].some((k) => route[k] !== watch.route[k]))
-        return stale;
+      if (route.closed || route.readOnly || !sameDestination(route, watch.route)) return stale;
       dispatched = true;
       await watch.chat.send(input);
       return {};
@@ -193,7 +187,8 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
       }
     } catch (error) {
       if (error instanceof LiveAccessDenied) return expired(host);
-      if (error instanceof LaunchUnconfirmed) return { error: error.message, uncertain: true };
+      if (error instanceof LaunchUnconfirmed)
+        return { error: error.message, uncertain: true, scratchId: error.scratchId };
       if (action === "setClosed")
         return { error: "Couldn’t change this chat. Check for running work and try again." };
       if (action === "launch")

@@ -55,6 +55,61 @@ async function exercise(width) {
         await capture("remote-" + name);
       }
 
+      async function checkDestination(uncertain) {
+        const text = uncertain ? "Check delivery before changing folders" : "Draft for the original folder";
+        await field.fill(text);
+        let previousId;
+        if (uncertain) {
+          fedora.intercept = ({ socket, payload }) => {
+            if (payload.type !== "message.dispatch") return;
+            socket.drop();
+            return true;
+          };
+          await field.press("Enter");
+          await button("Try again").waitFor();
+          fedora.intercept = null;
+          previousId = commands.at(-1).payload.messageId;
+        }
+        const before = commands.length;
+        [...fedora.sockets].find((socket) => socket.stream === "shell").drop();
+        await button("Reconnect").waitFor();
+        const { thread } = fedora.histories.get("chat-1");
+        if (uncertain) {
+          thread.runtimeMode = "full-access";
+          thread.worktreePath = "/worktrees/replacement";
+        } else {
+          fedora.shell.projects[0].workspaceRoot = "/another/notes";
+        }
+        fedora.shell.snapshotSequence++;
+        await button("Reconnect").click();
+        await feed.locator("article").waitFor();
+        assert.equal(await field.inputValue(), text);
+        assert.ok(await find("#remote-chat .send").isDisabled(), "allowed sending a draft to the new folder");
+        assert.equal(await button("Retry same message").count(), 0, "allowed retry at a different destination");
+        const notice = find("#remote-chat .notice");
+        assert.match(await notice.textContent(), uncertain ? /worktrees\/replacement/ : /another\/notes/);
+        await field.press("Enter");
+        await open(mac);
+        await open(fedora);
+        assert.equal(await field.inputValue(), text);
+        assert.equal(await button("Retry same message").count(), 0);
+        if (uncertain) {
+          assert.match(await notice.textContent(), /Full access/);
+          assert.equal(await button("Use updated chat").count(), 0);
+          await button("Edit draft").click();
+        }
+        await check(uncertain ? "changed-retry" : "changed-folder");
+        await button("Use updated chat").click();
+        await feed.locator("article").waitFor();
+        assert.equal(commands.length, before);
+        assert.ok(await find("#remote-chat .send").isEnabled());
+        await field.press("Enter");
+        await feed.locator(".sent").filter({ hasText: text }).waitFor();
+        assert.equal(commands.length, before + 1);
+        assert.notEqual(commands.at(-1).payload.messageId, previousId);
+        assert.equal(commands.at(-1).machine, fedora.id);
+      }
+
       await draft.fill("Keep this local draft");
       await sidebar();
       assert.equal(calls.length, 0);
@@ -198,6 +253,10 @@ async function exercise(width) {
       assert.equal(await field.inputValue(), "Hold this while offline");
       assert.equal(commands.length, count + 1);
 
+      await checkDestination(false);
+      await checkDestination(true);
+      console.log(width, "drafts and uncertain replies stayed pinned across reconnect, folder and permission changes.");
+
       await sidebar();
       await on(fedora, "new").click();
       await field.fill("A first message with a lost receipt");
@@ -298,6 +357,9 @@ async function exercise(width) {
       assert.equal(commands.length, sentCount);
       await open(fedora);
       assert.equal(await field.inputValue(), "Do not send after re-pairing");
+      assert.ok(await find("#remote-chat .send").isDisabled());
+      await button("Use updated chat").click();
+      await feed.locator("article").waitFor();
       assert.ok(await find("#remote-chat .send").isEnabled());
       console.log(width, "retained a second draft through a delayed listing, re-paired after denial without sending, and blocked replies across a folder move.");
 
@@ -336,6 +398,38 @@ async function exercise(width) {
       await field.press("Enter");
       assert.equal(commands.length, beforeBridge);
       console.log(width, "missing project, unavailable model and legacy Pi runner kept the unsent text on the intended machine.");
+
+      const scratch = mac.shell.projects.pop();
+      await connect(mac);
+      await on(mac, "new").click();
+      mac.intercept = ({ tag, socket }) => {
+        if (tag === "projects.ensureScratch") {
+          mac.shell.projects.push(scratch);
+          mac.shell.snapshotSequence++;
+        }
+        if (tag !== "orchestration.launchThread") return;
+        socket.drop();
+        return true;
+      };
+      await field.fill("Check the new Mac workspace");
+      await field.press("Enter");
+      await button("Reconnect").waitFor();
+      const original = commands.at(-1).payload;
+      assert.equal(original.projectId, scratch.id);
+      mac.intercept = null;
+      scratch.id = "replacement";
+      mac.shell.snapshotSequence++;
+      await button("Reconnect").click();
+      await find("#remote-chat .host .dot:not(.off)").waitFor();
+      assert.equal(await button("Retry same message").count(), 0, "retried in a replacement scratch project");
+      assert.match(await find("#remote-chat .notice").textContent(), /workspace changed/);
+      await button("Edit draft").click();
+      await project.selectOption("");
+      await field.press("Enter");
+      await feed.getByText("Check the new Mac workspace").waitFor();
+      assert.equal(commands.at(-1).payload.projectId, "replacement");
+      assert.notEqual(commands.at(-1).payload.commandId, original.commandId);
+      console.log(width, "the first projectless launch pinned the provisioned workspace even after a dropped receipt.");
     });
     assert.deepEqual(fixture.errors, []);
   } finally {

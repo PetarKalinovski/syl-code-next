@@ -10,7 +10,7 @@ const selection = { instanceId: "codex", model: "gpt-5" };
 const thread = {
   id: "thread:1", title: "Earlier", projectId: project.id,
   providerInstanceId: selection.instanceId, modelSelection: selection,
-  runtimeMode: "approval-required", interactionMode: "default",
+  runtimeMode: "approval-required", interactionMode: "default", worktreePath: null,
   updatedAt: "2026-01-01T10:00:00Z", archivedAt: null, deletedAt: null, settledOverride: null,
 };
 const shell = {
@@ -52,10 +52,12 @@ test("only sidebar fields survive, with scratch identified by root and settled c
     ...shell, projects: [{ ...project, scripts: ["private"] }, scratch], threads: [thread, later],
   }, { ...config, auth: { secret: "private" } });
   assert.deepEqual(catalog, {
-    projects: [project], scratchId: scratch.id,
+    projects: [project], scratchId: scratch.id, scratchRoot: "/scratch",
     chats: [
-      { id: "last", title: "Later", projectId: null, ...selection, runtimeMode: "full-access", closed: true, readOnly: false },
-      { id: thread.id, title: thread.title, projectId: project.id, ...selection, runtimeMode: "approval-required", closed: false, readOnly: false },
+      { id: "last", title: "Later", projectId: null, worktreePath: null, ...selection,
+        runtimeMode: "full-access", interactionMode: "default", closed: true, readOnly: false },
+      { id: thread.id, title: thread.title, projectId: project.id, worktreePath: null, ...selection,
+        runtimeMode: "approval-required", interactionMode: "default", closed: false, readOnly: false },
     ],
     models: [{ ...selection, label: "Codex · GPT-5", disabledProjects: [] }],
   });
@@ -71,6 +73,7 @@ test("ambiguous, removed and nested rows cannot grant access to a project or cha
     ...[
       { projectId: "twice" }, { projectId: scratch.id }, { projectId: "gone" }, { projectId: "missing" },
       { deletedAt: "today" }, { archivedAt: "today" }, { title: {} }, { providerInstanceId: "other" },
+      { worktreePath: "relative" }, { worktreePath: undefined }, { worktreePath: {} },
       { lineage: { relationshipToParent: "subagent" } }, { lineage: { sideChat: true } },
       { lineage: { workflowStep: true } }, { updatedAt: "invalid" }, { id: "../bad" },
     ].map((patch, index) => ({ ...thread, id: String(index), ...patch })),

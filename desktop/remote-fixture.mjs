@@ -18,7 +18,7 @@ function computer(id, label, port) {
     { id: "scratch", title: "Scratch", workspaceRoot: "/scratch" },
   ].map((p) => ({ ...p, archivedAt: null, deletedAt: null }));
   const config = {
-    environment, scratchWorkspaceRoot: "/scratch", cwd: "private-path",
+    environment, shellThreadFamilies: true, scratchWorkspaceRoot: "/scratch", cwd: "private-path",
     providers: [{
       instanceId: "codex", driver: "codex", displayName: "Codex",
       enabled: true, installed: true, status: "ready",
@@ -35,7 +35,7 @@ function computer(id, label, port) {
   function add(threadId, title, projectId, modelSelection = selection) {
     const thread = {
       id: threadId, title, projectId, providerInstanceId: modelSelection.instanceId, modelSelection,
-      runtimeMode: "approval-required", interactionMode: "default", settledOverride: null,
+      runtimeMode: "approval-required", interactionMode: "default", worktreePath: null, settledOverride: null,
       settledAt: null, deletedAt: null, archivedAt: null, updatedAt: new Date().toISOString(),
       lineage: { relationshipToParent: null },
     };
@@ -108,6 +108,7 @@ export function remoteFixture() {
     });
     assert.equal(options.headers["x-t3-orchestration-protocol"], "2");
     if (path === "/api/projects") {
+      await host.delayProjects?.();
       if (host.denyProjects) return new Response("", { status: 401 });
       return Response.json({ projects: host.shell.projects });
     }
@@ -164,14 +165,23 @@ export function remoteFixture() {
         assert.equal(payload.requestCompletionMarker, true);
         return this.chunk({ kind: "synchronized" });
       }
+      if (tag === "orchestration.getThreadFamily") {
+        assert.equal(host.config.shellThreadFamilies, true);
+        return exit({
+          snapshotSequence: host.shell.snapshotSequence,
+          threads: host.shell.threads.filter((t) => t.id === payload.threadId),
+        });
+      }
       commands.push({ machine: host.id, tag, payload });
       const { threadId, projectId, modelSelection, initialMessage, type } = payload;
       if (host.intercept?.({ tag, payload, socket: this, exit, id })) return;
-      if (tag === "projects.ensureScratch") return exit({ projectId: "scratch" });
+      const scratch = host.shell.projects.find((p) => p.workspaceRoot === host.config.scratchWorkspaceRoot);
+      if (tag === "projects.ensureScratch") return exit({ projectId: scratch?.id });
       if (tag === "orchestration.launchThread") {
         const resumed = host.histories.has(threadId);
         if (!resumed) {
           const thread = host.add(threadId, payload.title, projectId, modelSelection);
+          if (projectId === scratch?.id) thread.worktreePath = scratch.workspaceRoot + "/" + threadId;
           const projection = host.histories.get(threadId);
           const runId = crypto.randomUUID();
           projection.messages.push({

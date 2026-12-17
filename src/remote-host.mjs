@@ -1,9 +1,16 @@
 import { isDeepStrictEqual } from "node:util";
 import { LiveAccessDenied } from "./phone-pairing.mjs";
 import { openStream } from "./live-stream.mjs";
-import { remoteCatalog, launchPayload, confirmsLaunch, confirmsFirstTurn } from "./remote-catalog.mjs";
+import {
+  remoteCatalog, replyRoute, sameDestination, launchPayload, confirmsLaunch, confirmsFirstTurn,
+} from "./remote-catalog.mjs";
 
-export class LaunchUnconfirmed extends Error {}
+export class LaunchUnconfirmed extends Error {
+  constructor(scratchId) {
+    super("Check the original chat before retrying.");
+    this.scratchId = scratchId;
+  }
+}
 
 const changed = () => new Error("The chat or project changed. Choose it again.");
 const sequence = (n) => Number.isSafeInteger(n) && n >= 0;
@@ -87,11 +94,31 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
   }
 
   function route(id) {
-    const entry = chat(id);
-    const projectId = entry.projectId ?? catalog.scratchId;
-    const workspaceRoot = shell.projects.find((p) => p?.id === projectId)?.workspaceRoot;
-    if (!projectId || !workspaceRoot) throw changed();
-    return { ...entry, projectId, workspaceRoot };
+    signal.throwIfAborted();
+    const destination = replyRoute(catalog, id);
+    if (!destination) throw changed();
+    return destination;
+  }
+
+  async function checkReply(destination) {
+    // Both streams can lag a move. Fetch current metadata without reloading
+    // message history. Older hosts only offer the full sidebar snapshot.
+    const families = config.shellThreadFamilies === true;
+    let snapshot;
+    if (families) {
+      const [{ projects }, { snapshotSequence, threads }] = await Promise.all([
+        session.projects(signal),
+        call("orchestration.getThreadFamily", { threadId: destination.id }),
+      ]);
+      snapshot = { schemaVersion: shell.schemaVersion, snapshotSequence, threads, projects, archivedThreads: [] };
+    } else {
+      snapshot = await refresh();
+    }
+    signal.throwIfAborted();
+    const current = replyRoute(remoteCatalog(session, snapshot, config), destination.id);
+    if (sameDestination(destination, current) && !current.closed && !current.readOnly) return true;
+    if (families) await refresh();
+    return false;
   }
 
   async function setClosed(id, closed) {
@@ -116,12 +143,13 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
         modelSelection: { instanceId: input.instanceId, model: input.model },
         initialMessage: { messageId: input.messageId, text: input.text },
         runtimeMode: "approval-required", interactionMode: "default",
-      }, snapshot?.projection)) throw new LaunchUnconfirmed("Check the original chat before retrying.");
+      }, snapshot?.projection)) throw new LaunchUnconfirmed(input.scratchId);
       return found.id;
     }
     const scratch = input.projectId === null;
     let ensured;
     if (scratch) {
+      if (!input.scratchRoot || input.scratchRoot !== catalog.scratchRoot) throw changed();
       ensured = (await call("projects.ensureScratch", {}))?.projectId;
       if (!ensured || (input.scratchId && input.scratchId !== ensured)) throw changed();
     }
@@ -134,6 +162,7 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     const current = scratch ? ensured : input.projectId;
     const matches = snapshot.projects.filter((p) => p?.id === current);
     if (matches.length !== 1 || matches[0].archivedAt || matches[0].deletedAt) throw changed();
+    if (scratch && catalog.scratchRoot !== input.scratchRoot) throw changed();
     if (!scratch && (matches[0].workspaceRoot !== input.workspaceRoot ||
         !catalog.projects.some((p) => p.id === current && p.workspaceRoot === input.workspaceRoot)))
       throw changed();
@@ -142,7 +171,7 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
       const receipt = await call("orchestration.launchThread", payload);
       if (!confirmsLaunch(payload, receipt)) throw changed();
     } catch {
-      throw new LaunchUnconfirmed("Check this computer for your new chat before retrying.");
+      throw new LaunchUnconfirmed(ensured);
     }
     // A receipt can arrive ahead of the shell event. A failed read after this
     // point cannot turn the committed first message into a new attempt.
@@ -153,5 +182,5 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     return payload.threadId;
   }
 
-  return { route, launch, setClosed, get catalog() { return catalog; } };
+  return { route, checkReply, launch, setClosed, get catalog() { return catalog; } };
 }
