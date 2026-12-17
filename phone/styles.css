@@ -160,3 +160,81 @@ textarea::placeholder { color:var(--muted); white-space:nowrap; text-overflow:el
 @media (max-width:520px) and (min-height:500px) {
   #chat-info { top:auto; bottom:max(10px,env(safe-area-inset-bottom)) }
 }
+
+main { display:flex; flex-direction:column }
+section { min-height:0; flex:1 }
+#storage-note { font-size:13px; padding:6px 14px; color:#ffdbb1; background:#492d24 }
+#dock, #reader-actions, .new-compose, .live-row, .tabs { display:flex; align-items:center; gap:8px }
+#dock, #reader-actions { justify-content:space-between }
+#dock button, #reader-actions button, #workspace button:where(:not(.chat)), #approval button {
+  border-radius:12px; gap:6px; font-size:14px; color:var(--lavender); padding:0 8px;
+}
+#dock .primary, #workspace .primary, #approval .primary {
+  color:#251c39; background:var(--lavender); font-weight:570; padding:0 14px;
+}
+#workspace :is(.return,.end,.toggle) { width:44px; flex:none }
+#workspace .return { margin-left:-10px }
+#workspace .end { margin-left:auto }
+#workspace .top h1 { padding:0; border:0 }
+.work-body { overflow:auto; flex:1; overscroll-behavior:contain }
+.padded, .work-status { padding:12px var(--pad); overflow-wrap:anywhere }
+.work-status { font-size:14px; color:#ded5f5; background:#b398ff0e; padding-bottom:max(12px,env(safe-area-inset-bottom)) }
+#workspace h2, #approval h2 { font-size:21px; letter-spacing:-.45px; font-weight:560; margin:10px 0 }
+#workspace p, #approval p, #route-info { font-size:15px; color:var(--muted); margin:8px 0 16px; overflow-wrap:anywhere }
+#workspace .padded button, #workspace footer > button, #approval #question button { width:100%; margin-top:6px }
+#workspace label { align-items:stretch; flex-direction:column; gap:6px; color:var(--muted); font-size:14px; margin-top:14px }
+#workspace select { position:static; opacity:1; padding:0 10px; border-radius:12px; background:var(--panel); color:var(--text); height:46px; font-size:16px }
+#workspace .host { justify-content:flex-start }
+.tabs { padding:8px var(--pad); position:sticky; top:0; background:var(--bg); z-index:1 }
+.tabs button { flex:auto }
+#workspace .tabs button[aria-pressed=true] { background:#b398ff20; color:#e4dcff }
+.live-row { padding-right:var(--pad); gap:0 }
+.live-row .chat { flex:1 }
+#workspace .toggle { color:var(--muted) }
+.new-compose { background:var(--panel); border-radius:18px; padding:6px }
+.new-compose textarea { padding:6px 10px }
+#workspace #launch { width:44px; height:44px; padding:0; border-radius:50% }
+#reader-actions { gap:4px; overflow-x:auto }
+#reader-actions button { white-space:nowrap; flex:none; font-size:13px }
+#reader-actions #settle-chat { margin-left:auto; color:var(--muted) }
+#reader-actions #review-command { background:#e4995910; color:#ffdaab }
+#approval {
+  color:var(--text); background:var(--panel); width:min(430px,calc(100vw - 20px)); max-width:none;
+  max-height:calc(100dvh - 24px - env(safe-area-inset-bottom)); padding:12px 20px 20px;
+  border-radius:22px; border:1px solid #ffffff1c; overflow-wrap:anywhere;
+}
+#approval::backdrop { background:#06060cb0 }
+#approval pre { white-space:pre-wrap; background:var(--bg); padding:14px; border-radius:10px; font-size:14px }
+#approval small { display:block; margin:10px 0 }
+#approval [role=status]:empty { display:none }
+@media (max-width:365px) {
+  #dock, .tabs { gap:2px }
+  #dock .primary, #dock button, #workspace .tabs button { font-size:13px; padding:0 7px }
+}
+@container (max-height:360px) {
+  #reader #delivery, .work-status { max-height:45px; overflow-y:auto; padding-block:3px }
+  #reader article { min-height:0; padding-block:0 }
+  #workspace .tabs { position:static }
+  #dock { padding-block:2px }
+  #workspace footer { padding-block:4px }
+  #workspace .new-compose textarea { max-height:40px }
+}
+#policy { font-size:13px; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted) }
+#reader-actions:has(button:not([hidden]):not(#settle-chat)) #policy { display:none }
+@media (max-height:420px) and (min-width:530px) {
+  #approval { width:min(610px,calc(100vw - 22px)); padding:4px 14px 10px }
+  #approval h2 { font-size:17px; margin:0 }
+  #approval p, #approval small, #approval pre { margin:5px 0; line-height:1.35 }
+  #approval pre { padding:7px 9px }
+  #approval #question button { display:inline-flex; width:49%; margin:0 }
+}
+@container (max-height:360px) and (min-width:520px) {
+  #workspace .padded:has(#new-project) { display:grid; grid-template-columns:1fr 1fr; gap:2px 16px; padding-block:4px; line-height:1.25 }
+  #workspace .padded:has(#new-project) p { grid-column:1/-1; margin:0; font-size:13px }
+  #workspace label { margin:0; gap:0; grid-row:2 }
+  #workspace select { height:44px }
+  #workspace #edit-new { grid-column:1/-1 }
+}
+#recovered details { border-block-start:1px solid var(--line); padding:4px 0 }
+#recovered summary { cursor:pointer; padding:12px 0 }
+#recovered pre { background:var(--bg); border:1px solid var(--line); padding:10px; white-space:pre-wrap; max-height:220px; overflow:auto }

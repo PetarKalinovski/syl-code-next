@@ -3,6 +3,8 @@ import { describeMachines } from "../src/phone-labels.mjs";
 import { phoneSource } from "../src/phone.mjs";
 import { sampleRequest } from "./sample.mjs";
 import { phoneReader } from "./reader.mjs";
+import { phoneDrafts } from "../src/phone-drafts.mjs";
+import { phoneWorkspace } from "./workspace.mjs";
 
 const source = phoneSource(__DEMO__ ? sampleRequest : undefined);
 const find = (selector) => document.querySelector(selector);
@@ -13,6 +15,7 @@ const badge = (m) =>
   `<span class="device ${m.icon}">${icon(m.icon, 20)}<i class="${m.connected ? "online" : "offline"}" role="img" aria-label="${m.connected ? "Connected" : "Offline"}"></i></span>`;
 
 find("main").innerHTML = `
+<p id="storage-note" role="alert" hidden></p>
 <section id="inbox" aria-label="Saved chats">
   <header>
     <div class="top"><i class="wordmark">Syl</i><h1>Saved chats</h1>${__DEMO__ ? '<small class="preview">Preview</small>' : ""}
@@ -29,6 +32,13 @@ find("main").innerHTML = `
     </div>
   </header>
   <div id="results" tabindex="-1"></div>
+  <footer id="dock" hidden>
+    <button data-view="live">${icon("desktop")}Live chats</button>
+    <button data-view="drafts">Drafts</button>
+    <button data-view="new" class="primary">${icon("write")}New chat</button>
+  </footer>
+</section>
+<section id="workspace" aria-label="Live workspace" hidden>
 </section>
 <section id="reader" aria-label="Conversation" hidden>
   <header><div class="top">
@@ -40,6 +50,13 @@ find("main").innerHTML = `
   </div></header>
   <article tabindex="0" aria-label="Messages"></article>
   <footer>
+    <div id="reader-actions">
+      <small id="policy" hidden></small>
+      <button id="review-command" hidden>Review command</button>
+      <button id="update-chat" hidden>Use updated chat</button>
+      <button id="edit-attempt" hidden>Edit draft</button>
+      <button id="settle-chat" hidden></button>
+    </div>
     <div id="delivery" role="status" hidden></div>
     <div id="compose">
       <textarea rows="1" autocomplete="off" dir="auto"></textarea>
@@ -48,6 +65,7 @@ find("main").innerHTML = `
     </div>
   </footer>
 </section>
+<dialog id="approval" aria-labelledby="approval-title"></dialog>
 <dialog id="chat-info" aria-labelledby="info-title">
   <div class="info-header">
     <strong></strong>
@@ -58,6 +76,7 @@ find("main").innerHTML = `
     <dt>Computer</dt><dd><bdi id="info-machine"></bdi><small id="info-id"></small></dd>
     <dt>Project</dt><dd id="info-project" dir="auto"></dd>
   </dl>
+  <p id="route-info" hidden></p>
   <button id="more-chats"></button>
 </dialog>`;
 
@@ -84,7 +103,21 @@ const list = find("#results");
 const search = find("input");
 const project = find("select");
 const nav = find("nav");
-const conversation = phoneReader(reader, source, trackDialog);
+const work = find("#workspace");
+const drafts = phoneDrafts(__DEMO__ ? null : {
+  getItem: (key) => localStorage.getItem(key),
+  setItem: (key, value) => localStorage.setItem(key, value),
+  removeItem: (key) => localStorage.removeItem(key),
+}, (text) => {
+  find("#storage-note").textContent = text;
+  find("#storage-note").hidden = !text;
+});
+const workspace = __DEMO__ ? null : phoneWorkspace(work, source, drafts, (m, chat, link) => {
+  currentRead = { m, chat, link };
+  history.pushState({ reading: true }, "");
+  read();
+});
+const conversation = phoneReader(reader, source, trackDialog, drafts, workspace);
 let dialogSerial = 0;
 
 // Browser Back should leave the underlying stream and draft alone.
@@ -192,6 +225,7 @@ function filters() {
 async function refresh() {
   currentRead = null;
   find("#refresh").disabled = search.disabled = true;
+  find("#dock").hidden = true;
   find("#project").hidden = find("#clear").hidden = true;
   nav.replaceChildren();
   find("#count").textContent = "";
@@ -216,16 +250,23 @@ async function refresh() {
       nav.append(button);
     }
     search.disabled = false;
+
     filters();
   } catch (error) {
     state(error.message, "Try again", refresh);
   } finally {
+    if (workspace) {
+      find("#dock").hidden = search.disabled && !drafts.enabled && !drafts.size;
+      for (const button of find("#dock").children)
+        button.disabled = search.disabled && button.dataset.view !== "drafts";
+    }
     find("#refresh").disabled = false;
   }
 }
 
 function read() {
-  const { m, chat } = currentRead;
+  const { m, chat, link } = currentRead;
+  work.hidden = true;
   inbox.hidden = true;
   reader.hidden = false;
   const identity = (machine) => {
@@ -239,7 +280,7 @@ function read() {
   };
   identity(m);
   find("#back").focus({ preventScroll: true });
-  stopReading = conversation.open(m, chat, name(chat), identity);
+  stopReading = conversation.open(m, chat, name(chat), identity, link);
 }
 
 function showDetails() {
@@ -250,7 +291,7 @@ function showDetails() {
   find("#info-machine").textContent = m.fullLabel;
   find("#info-id").textContent = m.id;
   find("#info-project").textContent = projectName(chat);
-  find("#more-chats").textContent = "Show " + m.label + " chats";
+  find("#more-chats").textContent = currentRead.link ? "Back to live chats" : "Show " + m.label + " chats";
   details.showModal();
   const closed = new Promise((resolve) => {
     details.onclose = () => {
@@ -265,13 +306,38 @@ find("#identity").onclick = showDetails;
 find(".info-header button").onclick = () => details.close();
 find("#more-chats").onclick = () => {
   if (!currentRead || currentRead.browse) return;
+  if (currentRead.link) return history.go(-2);
   currentRead.browse = true;
   history.go(-2);
 };
 
+function showWorkspace(goal) {
+  inbox.hidden = true;
+  if (!reader.hidden) {
+    if (details.open) details.close();
+    stopReading();
+    stopReading = null;
+    reader.hidden = true;
+    workspace.resume();
+    return;
+  }
+  workspace.show(catalog, goal);
+}
+
 function showInbox() {
   // A reload or filter change can leave a Forward entry without a chat.
-  if (history.state?.reading) history.replaceState(null, "");
+  if (history.state?.reading || history.state?.workspace) history.replaceState(null, "");
+  if (!work.hidden || (!reader.hidden && currentRead?.link)) {
+    if (!reader.hidden) {
+      stopReading();
+      reader.hidden = true;
+    }
+    workspace.stop();
+    work.hidden = true;
+    inbox.hidden = false;
+    if (!search.disabled) results();
+    return;
+  }
   if (reader.hidden) return;
   if (details.open) details.close();
   stopReading();
@@ -301,10 +367,12 @@ function showInbox() {
 history.scrollRestoration = "manual";
 showInbox();
 window.addEventListener("popstate", (e) => {
+  if (e.state?.workspace && workspace && (e.state.workspace === "drafts" || !search.disabled)) return showWorkspace(e.state.workspace);
   if (!e.state?.reading || !currentRead) return showInbox();
   if (reader.hidden) read();
   const dialog = find("dialog[open]");
   if (!e.state.action) dialog?.close();
+  else if (!dialog && e.state.action === "approval") history.back();
   else if (!dialog && e.state.action === "details") showDetails();
   else if (!dialog && e.state.action === "download") {
     const download = find("#download");
@@ -312,10 +380,15 @@ window.addEventListener("popstate", (e) => {
     else download.click();
   }
 });
+for (const button of find("#dock").children) button.onclick = () => {
+  currentRead = null;
+  history.pushState({ workspace: button.dataset.view }, "");
+  showWorkspace(button.dataset.view);
+};
 find("#back").onclick = () => history.back();
 find("#refresh").onclick = refresh;
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !reader.hidden && !find("dialog[open]")) history.back();
+  if (e.key === "Escape" && (!reader.hidden || !work.hidden) && !find("dialog[open]")) history.back();
 });
 search.oninput = () => {
   currentRead = null;

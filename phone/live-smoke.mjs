@@ -83,6 +83,16 @@ const devices = [
   },
   { id: "pi", label: "Pi", live: true },
 ].map((m) => ({ ...m, connected: true, chats: [chat] }));
+const thread = {
+  id: threadId, title: chat.title, projectId: "gallery", modelSelection: { instanceId: "codex", model: "mini" },
+  providerInstanceId: "codex", runtimeMode: "approval-required", interactionMode: "default",
+  updatedAt: "2026-01-01T00:00:00Z", worktreePath: null, settledOverride: null, archivedAt: null, deletedAt: null,
+};
+const environment = (machine) => ({
+  environmentId: "host-" + machine.id,
+  platform: { os: machine.label === "MacBook" ? "darwin" : "linux" },
+  orchestrationProtocolVersion: 2,
+});
 const byHost = (url) =>
   devices.find((m) => (m.origin ?? gateway) === url.origin.replace("wss:", "https:"));
 const opening = [
@@ -140,11 +150,7 @@ async function gatewayFixture(page) {
         hold.started.resolve();
         await hold.release.promise;
       }
-      return respond({
-        environmentId: "host-" + machine.id,
-        platform: { os: machine.label === "MacBook" ? "darwin" : "linux" },
-        orchestrationProtocolVersion: 2,
-      });
+      return respond(environment(machine));
     }
     assert.equal(req.headers().dpop?.split(".").length, 3);
     if (path === "/oauth/token") {
@@ -164,12 +170,16 @@ async function gatewayFixture(page) {
         ticket: "ws-" + machine.id,
         expiresAt: new Date(Date.now() + 60000).toISOString(),
       });
+    if (path === "/api/orchestration/shell") return respond({
+      schemaVersion: 1, snapshotSequence: sequence, threads: [thread], archivedThreads: [],
+      projects: [{ id: "gallery", title: "Gallery", workspaceRoot: "/gallery" }],
+    });
     assert.equal(path, "/api/orchestration/threads/" + encodeURIComponent(threadId) + "/bounded");
     assert.equal(req.headers()["x-t3-orchestration-protocol"], "2");
     return respond({
       snapshotSequence: sequence,
       projection: {
-        thread: { id: threadId, title: chat.title, archivedAt: null },
+        thread,
         runs: [],
         messages: saved.get(machine.id),
       },
@@ -194,6 +204,15 @@ async function gatewayFixture(page) {
       if (r._tag === "Ping") return write({ _tag: "Pong" });
       if (r._tag === "Ack") return;
       const p = r.payload;
+      if (r.tag === "orchestration.subscribeShell") return chunk({ kind: "synchronized" });
+      if (r.tag === "server.getConfig") return write({
+        _tag: "Exit", requestId: r.id, exit: { _tag: "Success", value: {
+          environment: environment(machine),
+          providers: [{ instanceId: "codex", driver: "codex", enabled: true, installed: true,
+            status: "ready", auth: { status: "authenticated" }, models: [{ slug: "mini" }] }],
+          settings: { providerInstances: {}, projectSettingsOverrides: {} },
+        } },
+      });
       assert.equal(p.threadId, threadId);
       if (r.tag === "orchestration.subscribeThread") {
         assert.equal(r.id, "1");

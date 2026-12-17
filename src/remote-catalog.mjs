@@ -108,7 +108,12 @@ export function remoteCatalog(session, shell, config) {
     const { id, title, projectId, modelSelection: { instanceId, model } } = t;
     const runtimeMode = modes.includes(t.runtimeMode) ? t.runtimeMode : null;
     const interactionMode = ["default", "plan"].includes(t.interactionMode) ? t.interactionMode : null;
+    const request = t.pendingRuntimeRequest;
+    const pending = validChatId(request?.id)
+      ? { id: request.id, kind: request.kind === "command" && !request.userOnly ? "command" : "other" }
+      : undefined;
     return {
+      ...(pending && { pending }),
       id, title, projectId: projectId === scratchId ? null : projectId,
       worktreePath: t.worktreePath, closed: t.settledOverride === "settled",
       instanceId, model, runtimeMode, interactionMode,

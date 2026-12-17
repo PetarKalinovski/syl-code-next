@@ -47,6 +47,12 @@ try {
     const file = demo ? "phone-demo.html" : "phone.html";
     await writeFile(stage + "/" + file, page);
     await rename(stage + "/" + file, "dist/" + file);
+    console.log(file, Buffer.byteLength(page), "bytes");
+    if (!demo) {
+      await writeFile(stage + "/phone-workspace.html", page);
+      await rename(stage + "/phone-workspace.html", "dist/phone-workspace.html");
+      console.log("phone-workspace.html", Buffer.byteLength(page), "bytes");
+    }
   }
 } finally {
   await rm(stage, { recursive: true, force: true });

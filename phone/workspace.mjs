@@ -1,0 +1,348 @@
+import { escape, icon } from "../prototype/icons.mjs";
+import { phonePairing } from "../src/phone-pairing.mjs";
+import { LaunchUnconfirmed, remoteHost } from "../src/remote-host.mjs";
+
+export function phoneWorkspace(screen, source, drafts, read) {
+  const pairing = phonePairing(location.origin, fetch, "Syl Code Next");
+  const find = (selector) => screen.querySelector(selector);
+  let machines, operation, connection, filter, creating, busy;
+
+  // A saved record must still be on the gateway. A live row can be newer than
+  // that index, so it is checked on the selected host instead.
+  async function connect(machine, savedId, signal, onClose) {
+    const target = savedId === undefined
+      ? await source.machine(machine.id, signal)
+      : await source.target(machine.id, savedId, signal);
+    if (!target.connected) throw new Error(machine.label + " is offline. Reconnect it to reply.");
+    const session = await pairing.connect(target, signal);
+    signal.throwIfAborted();
+    const link = { session, machine, signal };
+    link.host = await remoteHost(session, {
+      signal, onClose, onCatalog: () => link.changed?.(),
+    });
+    signal.throwIfAborted();
+    return link;
+  }
+
+  function stop() {
+    const previous = connection;
+    screen.replaceChildren();
+    operation?.abort();
+    connection = operation = null;
+    busy = creating = false;
+    previous?.lost?.();
+  }
+
+  function frame(title, back = () => history.back()) {
+    screen.innerHTML = `<header><div class="top">
+      <button class="return" aria-label="Go back">${icon("back", 22)}</button>
+      <h1>${escape(title)}</h1></div></header>
+      <div class="work-body"></div><div class="work-status" role="status" hidden></div>`;
+    find(".return").onclick = back;
+    find(".return").focus({ preventScroll: true });
+    return find(".work-body");
+  }
+
+  function notice(text) {
+    const status = find(".work-status");
+    status.hidden = !text;
+    status.textContent = text;
+  }
+
+  function recovery() {
+    const body = frame("Phone drafts");
+    body.innerHTML = `<div class="padded">
+      <h2>${drafts.enabled ? "Recovery is on" : "Keep drafts after reload?"}</h2>
+      <p>On a private phone you can save unsent text, its destination and retry IDs in this browser. These are unencrypted and accessible to this site. Avoid secrets on shared devices.</p>
+      <p>Pairing keys and messages you receive stay out of recovery. Reconnecting never sends a draft.</p>
+      <p>${drafts.size} draft${drafts.size === 1 ? "" : "s"} in this tab</p>
+      <div id="recovered"></div>
+      ${drafts.enabled ? "" : '<button class="primary" id="enable-drafts">Enable recovery</button>'}
+      ${drafts.size || drafts.enabled ? '<button id="erase-drafts">Delete drafts and turn off</button>' : ""}
+    </div>`;
+    for (const { machine, chat, text, unconfirmed } of drafts.entries()) {
+      const label = machines.find((m) => m.id === machine)?.label ?? machine;
+      const item = document.createElement("details");
+      const title = machines.find((m) => m.id === machine)?.chats.find((c) => c.id === chat)?.title;
+      item.innerHTML = `<summary>${escape(label)} · ${escape(title || chat || "New chat")}</summary>
+        ${unconfirmed ? "<small>Check delivery before deleting the retry ID.</small>" : ""}
+        <pre>${escape(text)}</pre><button>Delete draft</button>`;
+      const remove = item.querySelector("button");
+      remove.onclick = () => {
+        remove.textContent = "Confirm deletion";
+        remove.onclick = () => { if (drafts.remove(machine, chat)) recovery(); };
+      };
+      find("#recovered").append(item);
+    }
+    const enable = find("#enable-drafts");
+    if (enable) enable.onclick = () => { if (drafts.enable()) recovery(); };
+    const erase = find("#erase-drafts");
+    if (erase) erase.onclick = () => {
+      erase.textContent = "Confirm deletion of all phone drafts";
+      erase.onclick = () => { if (drafts.erase()) recovery(); };
+    };
+  }
+
+  function choose(fresh, message = "") {
+    stop();
+    const body = frame(fresh ? "New chat" : "Live chats");
+    body.innerHTML = '<div class="padded"><h2>Choose a computer</h2><p>' +
+      (fresh ? "Choose the computer where the new chat will run." :
+        "Connect to see recent chats, pending requests and closed chats.") + '</p></div>';
+    for (const machine of machines) {
+      const choice = document.createElement("button");
+      choice.className = "chat host";
+      choice.setAttribute("aria-label", (fresh ? "New chat on " : "Connect to ") + machine.label);
+      choice.innerHTML = `<span class="device ${machine.icon}">${icon(machine.icon, 20)}</span>
+        <span class="text"><strong>${escape(machine.label)}</strong>
+        <small><bdi>${escape(machine.id)}</bdi> · ${machine.connected ? "Check live access" : "Offline"}</small></span>
+        ${icon("right", 17)}`;
+      choice.onclick = () => start(machine, fresh);
+      body.append(choice);
+    }
+    if (!machines.length) notice("Refresh saved chats to find your computers.");
+    else notice(message);
+  }
+
+  async function start(machine, fresh) {
+    stop();
+    const task = operation = new AbortController();
+    const timer = setTimeout(() => task.abort(), 90000);
+    const lost = () => {
+      if (operation === task) choose(false, "Lost connection to " + machine.label + ". Reconnect to check your chat.");
+    };
+    frame(machine.label, () => choose(fresh)).innerHTML =
+      '<div class="empty" role="status">Connecting to ' + escape(machine.label) + '…</div>';
+    try {
+      const link = await connect(machine, undefined, task.signal, lost);
+      if (operation !== task) return;
+      connection = link;
+      filter = "recent";
+      link.changed = () => {
+        if (link !== connection) return;
+        if (link.updateReader) link.updateReader();
+        else if (!creating) rows();
+      };
+      if (fresh) compose();
+      else list();
+    } catch (error) {
+      if (operation === task) choose(fresh, task.signal.aborted ? "Connection timed out." : error.message);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function project(chat) {
+    return connection.host.catalog.projects.find((p) => p.id === chat.projectId)?.title ?? "No project";
+  }
+
+  function open(id) {
+    const { host, machine } = connection;
+    const chat = host.catalog.chats.find((row) => row.id === id);
+    if (!chat) return notice("Reconnect to check this chat on " + machine.label + ".");
+    read(machine, { ...chat, project: project(chat) }, connection);
+  }
+
+  function list() {
+    creating = false;
+    const { machine } = connection;
+    const body = frame(machine.label + " · Live", () => choose(false));
+    find(".top").insertAdjacentHTML("beforeend", '<button class="end" aria-label="Disconnect from computer">' + icon("power") + '</button>');
+    find(".end").onclick = () => choose(false, "Disconnected from " + machine.label + ".");
+    body.innerHTML = `<div class="tabs" aria-label="Live chats">
+      <button data-tab="recent">Recent chats</button><button data-tab="needs">Needs you</button>
+      <button data-tab="closed">Closed</button></div><div id="live-rows"></div>`;
+    for (const button of find(".tabs").children) button.onclick = () => {
+      filter = button.dataset.tab;
+      rows();
+    };
+    const draft = drafts.get(machine.id, null);
+    screen.insertAdjacentHTML("beforeend", `<footer><button class="primary" id="new-live">${icon("write")}
+      New chat on ${escape(machine.label)}${draft ? " · Draft" : ""}</button></footer>`);
+    find("#new-live").onclick = compose;
+    rows();
+  }
+
+  function rows() {
+    const { machine, host } = connection;
+    const { chats } = host.catalog;
+    const pending = chats.filter((chat) => chat.pending);
+    find('[data-tab="needs"]').textContent = "Needs you" + (pending.length ? " · " + pending.length : "");
+    for (const button of find(".tabs").children)
+      button.setAttribute("aria-pressed", String(button.dataset.tab === filter));
+    const visible = filter === "needs" ? pending : chats.filter((chat) => chat.closed === (filter === "closed"));
+    const container = find("#live-rows");
+    container.replaceChildren();
+    if (!visible.length) {
+      const empty = { needs: "No requests waiting.", closed: "No closed chats.", recent: "No active chats yet." };
+      container.innerHTML = '<div class="empty">' + empty[filter] + '</div>';
+    }
+    for (const chat of visible) {
+      const action = chat.closed ? "Reopen" : "Close";
+      const row = document.createElement("div");
+      row.className = "live-row";
+      const status = chat.pending ? "Needs you" : chat.closed ? "Closed" : chat.readOnly ? "Read only" : "";
+      row.innerHTML = `<button class="chat${drafts.get(machine.id, chat.id) ? " draft" : ""}">
+        <span class="text"><strong dir="auto">${escape(chat.title)}</strong>
+        <small><bdi>${escape(project(chat))}</bdi>${status ? " · " + status : ""}</small></span></button>
+        <button class="toggle" aria-label="${action} ${escape(chat.title)} on ${escape(machine.label)}">
+        ${icon(chat.closed ? "reopen" : "archive", 19)}</button>`;
+      row.firstChild.onclick = () => open(chat.id);
+      const toggle = row.lastChild;
+      toggle.disabled = busy;
+      toggle.onclick = async () => {
+        const link = connection;
+        if (busy || link.host !== host) return;
+        busy = true;
+        notice("");
+        rows();
+        try {
+          await host.setClosed(chat.id, !chat.closed);
+          if (link === connection && !creating)
+            notice(chat.closed ? "Reopened in Recent chats." : "Moved to Closed. Your chat history stays here.");
+        } catch {
+          if (link === connection && !creating)
+            notice("Couldn’t confirm the change. Check for running work and reconnect.");
+        } finally {
+          if (link === connection) {
+            busy = false;
+            if (!creating) rows();
+          }
+        }
+      };
+      container.append(row);
+    }
+  }
+
+  function compose() {
+    const link = connection;
+    const { machine, host, session } = link;
+    const { catalog } = host;
+    const draft = drafts.get(machine.id, null) ?? {
+      text: "", environment: session.environmentId,
+      destination: { projectId: null, scratchId: catalog.scratchId, scratchRoot: catalog.scratchRoot },
+    };
+    if (draft.environment !== session.environmentId || !draft.destination) {
+      list();
+      notice("This computer changed. Return to the original host to recover its new chat draft.");
+      return;
+    }
+    creating = true;
+    const body = frame("New chat · " + machine.label, list);
+    body.innerHTML = `<div class="padded">
+      <p>Ask first · Created when you send</p>
+      <label>Project<select id="new-project"></select></label>
+      <p id="new-path"></p>
+      <label>Model<select id="new-model"></select></label>
+      <button id="edit-new" hidden>Edit as a new attempt</button>
+    </div>`;
+    screen.insertAdjacentHTML("beforeend", `<footer><div class="new-compose">
+      <textarea rows="2" placeholder="Message ${escape(machine.label)}" aria-label="First message on ${escape(machine.label)}"></textarea>
+      <button class="primary" id="launch" aria-label="Send to ${escape(machine.label)}">${icon("arrow", 21)}</button>
+    </div></footer>`);
+    const project = find("#new-project"), model = find("#new-model"), field = find("textarea");
+    const send = find("#launch"), edit = find("#edit-new"), back = find(".return");
+    const target = draft.destination;
+    let sending = false;
+    const save = () => drafts.save(machine.id, null, draft);
+    const projects = [{ id: null, title: "No project", workspaceRoot: undefined }, ...catalog.projects];
+    for (const p of projects) project.add(new Option(p.title + (p.workspaceRoot ? " · " + p.workspaceRoot : "")));
+    project.selectedIndex = projects.findIndex((p) => p.id === target.projectId &&
+      (p.id !== null ? p.workspaceRoot === target.workspaceRoot :
+        target.scratchRoot === catalog.scratchRoot && (!target.scratchId || target.scratchId === catalog.scratchId)));
+    function controls() {
+      const locked = Boolean(draft.attempt);
+      field.readOnly = model.disabled = project.disabled = sending || locked;
+      edit.hidden = !locked || sending;
+      back.disabled = sending;
+      send.disabled = sending || !draft.text.trim() || project.selectedIndex < 0 ||
+        (target.projectId === null && !target.scratchRoot) || model.selectedIndex <= 0;
+      const action = locked ? "Retry on " : "Send to ";
+      send.setAttribute("aria-label", action + machine.label);
+      send.innerHTML = icon(locked ? "refresh" : "arrow", 21);
+    }
+    function models() {
+      const rows = catalog.models.filter((m) => !m.disabledProjects.includes(target.projectId ?? catalog.scratchId));
+      const placeholder = new Option("Choose a model");
+      placeholder.disabled = true;
+      model.replaceChildren(placeholder, ...rows.map((m) => new Option(m.label)));
+      model.selectedIndex = 1 + rows.findIndex((m) => m.instanceId === target.instanceId && m.model === target.model);
+      model.onchange = () => {
+        const { instanceId, model: slug } = rows[model.selectedIndex - 1];
+        Object.assign(target, { instanceId, model: slug });
+        notice("");
+        save();
+        controls();
+      };
+      find("#new-path").textContent = target.workspaceRoot ?? "A separate workspace on " + machine.label;
+      notice(draft.attempt ? "Delivery unconfirmed. Check Recent chats before retrying." :
+        project.selectedIndex < 0 ? "This project changed. Choose a project again." :
+        target.projectId === null && !catalog.scratchRoot ? "Choose a project on this computer." :
+        !rows.length ? "No available Codex or Claude Code models for this project." :
+        "");
+      controls();
+    }
+    project.onchange = () => {
+      const { id, workspaceRoot } = projects[project.selectedIndex];
+      Object.assign(target, { projectId: id, workspaceRoot, scratchId: catalog.scratchId, scratchRoot: catalog.scratchRoot });
+      models();
+      save();
+    };
+    field.value = draft.text;
+    field.oninput = () => { draft.text = field.value; save(); controls(); };
+    edit.onclick = () => {
+      draft.attempt = null;
+      save();
+      models();
+      notice("Sending again will start a separate chat.");
+    };
+    send.onclick = async () => {
+      if (link !== connection || send.disabled || sending) return;
+      if (new TextEncoder().encode(draft.text).length > 128 * 1024)
+        return notice("Shorten your message to 128 KiB or less.");
+      sending = true;
+      const retry = draft.attempt;
+      draft.attempt ??= { threadId: crypto.randomUUID(), commandId: crypto.randomUUID(), messageId: crypto.randomUUID() };
+      save();
+      notice("Starting on " + machine.label + "…");
+      controls();
+      try {
+        const id = await host.launch({ ...target, ...draft.attempt, text: draft.text });
+        if (link !== connection) return;
+        draft.text = "";
+        drafts.save(machine.id, null, draft);
+        filter = "recent";
+        list();
+        if (host.catalog.chats.some((c) => c.id === id)) open(id);
+        else notice("Sent. Reconnect to see the new chat.");
+      } catch (error) {
+        if (link !== connection) return;
+        sending = false;
+        if (error instanceof LaunchUnconfirmed) target.scratchId ??= error.scratchId;
+        else if (!retry) draft.attempt = null;
+        save();
+        controls();
+        notice(draft.attempt ? "Delivery unconfirmed. Check Recent chats before retrying." :
+          "Check this computer’s connection, project and model before sending.");
+      }
+    };
+    models();
+  }
+
+  window.addEventListener("pagehide", () => {
+    if (operation) choose(false, "Reconnect to check the latest chats.");
+  });
+  return {
+    connect, stop, disconnect: () => choose(false, "Disconnected."),
+    show(catalog, goal) {
+      machines = catalog.machines;
+      screen.hidden = false;
+      if (goal === "drafts") recovery();
+      else choose(goal === "new");
+    },
+    resume() {
+      screen.hidden = false;
+      if (connection) list();
+    },
+  };
+}

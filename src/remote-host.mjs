@@ -1,4 +1,4 @@
-import { isDeepStrictEqual } from "node:util";
+import { commandReview } from "./phone-approval.mjs";
 import { LiveAccessDenied } from "./phone-pairing.mjs";
 import { openStream } from "./live-stream.mjs";
 import {
@@ -21,13 +21,16 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
   signal.throwIfAborted();
   let latest = shell?.snapshotSequence;
   if (!sequence(latest)) throw changed();
-  let config, catalog;
+  let config, catalog, serialized;
   const revisions = new Map();
 
   function publish() {
     if (!config) return;
     const next = remoteCatalog(session, shell, config);
-    if (!isDeepStrictEqual(catalog, next)) {
+    // remoteCatalog produces JSON records in a fixed key order in both clients.
+    const value = JSON.stringify(next);
+    if (serialized !== value) {
+      serialized = value;
       catalog = next;
       onCatalog(next);
     }
@@ -121,6 +124,42 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     return false;
   }
 
+  async function reviewCommand(destination, reading) {
+    const current = route(destination.id);
+    if (!sameDestination(destination, current) || !current.pending ||
+        current.pending.id !== destination.pending?.id || current.pending.kind !== "command" ||
+        current.closed || current.readOnly) throw changed();
+    const snapshot = await session.snapshot(current.id, AbortSignal.any([signal, reading]));
+    reading.throwIfAborted();
+    const latest = route(current.id);
+    if (!sameDestination(current, latest) || latest.pending?.id !== current.pending.id) throw changed();
+    const review = commandReview(latest, snapshot?.projection);
+    if (!review) throw new Error("Review this request on its computer.");
+    return { machineId: session.machineId, environmentId: session.environmentId, ...review };
+  }
+
+  async function respond(destination, reviewed, decision, reading) {
+    reading.throwIfAborted();
+    const updated = await call("server.getConfig", {});
+    if (!updated) throw changed();
+    config = updated;
+    const fresh = remoteCatalog(session, await refresh(), config);
+    const verified = replyRoute(fresh, destination.id);
+    if (!sameDestination(destination, verified) || verified.closed || verified.readOnly ||
+        verified.pending?.kind !== "command" || verified.pending.id !== destination.pending?.id) throw changed();
+    const current = await reviewCommand(destination, reading);
+    reading.throwIfAborted();
+    if (JSON.stringify(reviewed) !== JSON.stringify(current) ||
+        !current.choices.some((option) => option.decision === decision)) throw changed();
+    const receipt = await call("orchestration.dispatchCommand", {
+      type: "runtime-request.respond", commandId: crypto.randomUUID(),
+      threadId: current.threadId, requestId: current.requestId, decision,
+    });
+    if (!sequence(receipt?.sequence)) throw changed();
+    if (chat(current.threadId).pending?.id === current.requestId) await refresh();
+    if (chat(current.threadId).pending?.id === current.requestId) throw changed();
+  }
+
   async function setClosed(id, closed) {
     if (typeof closed !== "boolean" || chat(id).closed === closed) throw changed();
     const receipt = await call("orchestration.dispatchCommand", {
@@ -182,5 +221,5 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     return payload.threadId;
   }
 
-  return { route, checkReply, launch, setClosed, get catalog() { return catalog; } };
+  return { route, checkReply, launch, setClosed, reviewCommand, respond, get catalog() { return catalog; } };
 }

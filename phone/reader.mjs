@@ -1,7 +1,8 @@
 import { reviewCopy } from "../prototype/handoff.mjs";
 import { encodeHandoff } from "../src/handoff.mjs";
 import { icon } from "../prototype/icons.mjs";
-import { phonePairing } from "../src/phone-pairing.mjs";
+import { replyRoute, sameDestination } from "../src/remote-catalog.mjs";
+import { reviewCommand } from "./approval.mjs";
 import { confirms, MessageDeclined, openChat } from "../src/live-chat.mjs";
 import { sampleConversation } from "./sample.mjs";
 
@@ -81,9 +82,7 @@ function render(article, { title, messages, partial }, { reset, saved = false })
   if (follow) article.scrollTop = article.scrollHeight;
 }
 
-export function phoneReader(reader, source, trackDialog) {
-  const pairing = __DEMO__ ? null : phonePairing(location.origin);
-  const drafts = new Map();
+export function phoneReader(reader, source, trackDialog, drafts, workspace) {
   const positions = new Map();
   const find = (selector) => reader.querySelector(selector);
   const article = find("article"),
@@ -95,10 +94,36 @@ export function phoneReader(reader, source, trackDialog) {
     download = find("#download"),
     note = find("#delivery");
 
-  function open(machine, chat, title, identity) {
+  const review = find("#review-command"), settle = find("#settle-chat"),
+    useUpdated = find("#update-chat"), edit = find("#edit-attempt");
+  const routeInfo = document.querySelector("#route-info");
+  const modes = { "approval-required": "Ask first", "auto-accept-edits": "Auto edits", auto: "Auto", "full-access": "Full access" };
+  const policy = find("#policy");
+
+  function open(machine, chat, title, identity, workspaceLink) {
     const ref = { machineId: machine.id, chatId: chat.id };
     const id = key(machine.id, chat.id);
-    const draft = drafts.get(id) ?? { text: "" };
+    const draft = drafts.get(machine.id, chat.id) ?? { text: "" };
+    const save = () => drafts.save(machine.id, chat.id, draft);
+    let link, route, changing = false;
+    const current = () => link && replyRoute(link.host.catalog, chat.id);
+    function blocked() {
+      if (!link) return "";
+      const active = current();
+      if (!active) return "Chat unavailable. Reconnect to check the list.";
+      if (active.closed) return "Closed. Reopen this chat to reply.";
+      if (active.readOnly) return "Read only. This agent or permission level isn’t supported here.";
+      if (!sameDestination(active, route) || !sameDestination(active, draft.destination)) {
+        return "Chat changed. " + details(active) +
+          (draft.attempt ? " Check delivery before editing." : "");
+      }
+      return "";
+    }
+    function details(destination) {
+      return [machine.label, destination.worktreePath ?? destination.workspaceRoot,
+        destination.instanceId, destination.model, destination.interactionMode,
+        destination.runtimeMode ?? "Read only"].join(" · ");
+    }
     let operation;
     let live;
     let loading = false,
@@ -156,7 +181,13 @@ export function phoneReader(reader, source, trackDialog) {
     function delivery(retry) {
       if (connecting) return "Connecting to " + machine.label + "…";
       if (sending) return "Sending…";
+      if (live && link && blocked() && !current()?.closed) return blocked();
       if (notice) return notice;
+      if (live && link) {
+        if (blocked()) return blocked();
+        if (current().pending) return current().pending.kind === "command"
+          ? "A command needs review." : "Check " + machine.label + " for this request.";
+      }
       if (retry)
         return live
           ? "Delivery unconfirmed. Check the chat before retrying."
@@ -173,14 +204,27 @@ export function phoneReader(reader, source, trackDialog) {
       connect.disabled = loading;
       connect.textContent = connecting ? "Cancel" : refreshed ? "Reconnect" : "Connect";
       send.hidden = !live;
-      send.disabled = sending || !draft.text.trim();
+      const active = current();
+      send.disabled = sending || changing || !draft.text.trim() || Boolean(blocked());
+      policy.hidden = !active || !live;
+      policy.textContent = active ?
+        (active.readOnly ? "Read only" : modes[active.runtimeMode]) + " · " + active.model : "";
+      routeInfo.hidden = !active;
+      routeInfo.textContent = active ? details(active) : "";
+      settle.hidden = !active || !live;
+      settle.textContent = active?.closed ? "Reopen" : "Close chat";
+      settle.disabled = review.disabled = changing || sending;
+      review.hidden = !live || active?.pending?.kind !== "command" || Boolean(blocked());
+      useUpdated.hidden = !live || !active || active.readOnly || active.closed || draft.attempt ||
+        (sameDestination(route, active) && sameDestination(draft.destination, active));
+      edit.hidden = !draft.attempt || sending;
       send.setAttribute("aria-label", (retry ? "Retry on " : "Send to ") + machine.label);
       const symbol = retry ? "refresh" : "arrow";
       if (send.dataset.icon !== symbol) {
         send.innerHTML = icon(symbol, 21);
         send.dataset.icon = symbol;
       }
-      field.readOnly = sending;
+      field.readOnly = sending || Boolean(draft.attempt);
       const info = delivery(retry);
       if (note.textContent !== info) note.textContent = info;
       note.hidden = !note.textContent;
@@ -198,8 +242,7 @@ export function phoneReader(reader, source, trackDialog) {
     field.setAttribute("aria-label", "Message " + machine.label);
     field.oninput = () => {
       draft.text = field.value;
-      if (draft.text) drafts.set(id, draft);
-      else drafts.delete(id);
+      save();
       notice = "";
       controls();
       size();
@@ -208,12 +251,19 @@ export function phoneReader(reader, source, trackDialog) {
       notice = "";
       draft.attempt = null;
       draft.text = field.value = "";
-      drafts.delete(id);
+      save();
       size();
     }
 
-    function stop(message = "") {
+    function detach() {
+      if (link) link.updateReader = link.lost = null;
+      link = route = null;
+      changing = false;
       operation?.abort();
+    }
+
+    function stop(message = "") {
+      detach();
       operation = null;
       live = null;
       sending = connecting = loading = false;
@@ -269,7 +319,7 @@ export function phoneReader(reader, source, trackDialog) {
           if (!onScreen(task)) return;
           if (draft.attempt && view.messages.some((m) => confirms(m, draft.attempt))) {
             if (draft.text === draft.attempt.text) delivered();
-            else draft.attempt = null;
+            else { draft.attempt = null; save(); }
           }
           refreshed = true;
           status = states[view.status] ?? "";
@@ -278,14 +328,28 @@ export function phoneReader(reader, source, trackDialog) {
         },
       };
       try {
-        const target = await source.target(ref.machineId, ref.chatId, signal);
-        if (!target.connected) throw new Error(machine.label + " is offline. Reconnect it to reply.");
-        const session = __DEMO__ ? null : await pairing.connect(target, signal);
-        if (draft.attempt && session && draft.attempt.environment !== session.environmentId)
-          throw new Error("The computer changed. Check the original chat before retrying.");
+        if (!__DEMO__) {
+          const available = workspaceLink && !workspaceLink.signal.aborted ? workspaceLink :
+            await workspace.connect(machine, workspaceLink ? undefined : chat.id, signal, events.onClose);
+          if (!onScreen(task)) return;
+          link = available;
+          link.lost = () => events.onClose(new Error("Disconnected. Reconnect to check the chat."));
+          link.updateReader = controls;
+          if (link !== workspaceLink) link.changed = controls;
+          route = link.host.route(chat.id);
+          const environment = link.session.environmentId;
+          if ((draft.environment && draft.environment !== environment) ||
+              (workspaceLink && workspaceLink.session.environmentId !== environment))
+            throw new Error("The computer changed. Check the original chat before retrying.");
+          if (!draft.destination || !draft.text) {
+            draft.environment = environment;
+            draft.destination = route;
+            if (draft.text) save();
+          }
+        }
         const channel = __DEMO__
           ? await sampleConversation(ref, events, title, machine.label)
-          : await openChat(session, ref, events);
+          : await openChat(link.session, { ...ref, route }, events);
         if (!onScreen(task)) return;
         live = channel;
         connecting = false;
@@ -301,7 +365,7 @@ export function phoneReader(reader, source, trackDialog) {
     }
 
     async function submit() {
-      if (!live || sending || !draft.text.trim() || closed) return;
+      if (!live || sending || changing || !draft.text.trim() || closed || blocked()) return;
       if (new TextEncoder().encode(draft.text).length > 128 * 1024) {
         notice = "Shorten your message to 128 KiB or less.";
         controls();
@@ -312,18 +376,26 @@ export function phoneReader(reader, source, trackDialog) {
         draft.attempt?.text === draft.text
           ? draft.attempt
           : { id: crypto.randomUUID(), text: draft.text, environment: live.environmentId };
-      draft.attempt = attempt;
       notice = "";
       sending = true;
       controls();
       article.scrollTop = article.scrollHeight;
       try {
+        if (link && (!await link.host.checkReply(route) || !onScreen(task) || blocked())) {
+          if (onScreen(task)) notice = "This chat changed. Check the destination before sending.";
+          return;
+        }
+        if (!onScreen(task) || draft.text !== attempt.text) return;
+        draft.attempt = attempt;
+        save();
         await live.send(attempt);
         if (onScreen(task) && draft.attempt === attempt) delivered();
       } catch (error) {
         if (onScreen(task) && draft.attempt === attempt) {
-          if (error instanceof MessageDeclined) draft.attempt = null;
+          if (error instanceof MessageDeclined) { draft.attempt = null; save(); }
           notice = error.message;
+        } else if (onScreen(task) && draft.text) {
+          notice = "Couldn’t verify the chat. Reconnect before sending.";
         }
       } finally {
         if (onScreen(task)) {
@@ -332,7 +404,48 @@ export function phoneReader(reader, source, trackDialog) {
         }
       }
     }
-    disconnect.onclick = () => stop("Disconnected. Showing the last live messages.");
+    disconnect.onclick = () => {
+      stop("Disconnected. Showing the last live messages.");
+      if (workspaceLink) workspace.disconnect();
+    };
+    edit.onclick = () => {
+      if (sending) return;
+      draft.attempt = null;
+      save();
+      notice = "Sending again will start a new message.";
+      controls();
+    };
+    useUpdated.onclick = () => {
+      if (draft.attempt || !current() || sending || changing) return;
+      draft.destination = current();
+      save();
+      stop();
+      join();
+    };
+    settle.onclick = async () => {
+      if (!live || !current() || sending || changing) return;
+      const task = operation;
+      changing = true;
+      notice = "";
+      controls();
+      try {
+        await link.host.setClosed(chat.id, !current().closed);
+      } catch {
+        if (onScreen(task)) notice = "Couldn’t confirm this change. Check for running work and reconnect.";
+      } finally {
+        if (onScreen(task)) {
+          changing = false;
+          controls();
+        }
+      }
+    };
+    review.onclick = () => {
+      if (!live || sending || changing || blocked() || !current()?.pending) return;
+      const task = operation;
+      reviewCommand(link, current(), task.signal, trackDialog, (message) => {
+        if (onScreen(task)) { notice = message; controls(); }
+      });
+    };
     connect.onclick = join;
     send.onclick = submit;
     field.onkeydown = (e) => {
@@ -345,13 +458,16 @@ export function phoneReader(reader, source, trackDialog) {
       if (live || connecting) stop();
     };
     window.addEventListener("pagehide", pause);
-    saved();
+    if (workspaceLink) {
+      article.innerHTML = '<div class="empty">Opening live chat…</div>';
+      join();
+    } else saved();
     size();
     return () => {
       window.removeEventListener("pagehide", pause);
       remember();
       closed = true;
-      operation?.abort();
+      detach();
       document.querySelector("dialog.handoff[open]")?.close();
       download.onclick = null;
       field.value = "";
@@ -359,5 +475,5 @@ export function phoneReader(reader, source, trackDialog) {
       article.replaceChildren();
     };
   }
-  return { open, hasDraft: (machine, chat) => drafts.has(key(machine, chat)) };
+  return { open, hasDraft: (machine, chat) => Boolean(drafts.get(machine, chat)) };
 }
