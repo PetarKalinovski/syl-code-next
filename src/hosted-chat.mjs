@@ -63,6 +63,8 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
     if (closed) return;
     closed = true;
     clearInterval(timer);
+    clearTimeout(pending?.deadline);
+    pending?.controller.abort();
     devices.clear();
     invitation = undefined;
     notify();
@@ -126,6 +128,7 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
 
   function finish(ticket, status) {
     if (closed || !pending || pending.ticket !== ticket) return;
+    clearTimeout(pending.deadline);
     const { device, length, text } = pending;
     const message = chat.history[length];
     const saved = status === "sent" && message?.role === "user" && message.text === text &&
@@ -152,6 +155,10 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
     const current = () => view(device, body.known);
     if (action === "leave") {
       devices.delete(key);
+      if (pending?.device === device) {
+        pending.controller.abort();
+        if (!pending.claimed) finish(pending.ticket, "stopped");
+      }
       notify();
       if (!expire()) changed();
       return {};
@@ -180,7 +187,10 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
     device.version = version;
     device.receipt = { id, status: "working" };
     const ticket = randomUUID();
-    pending = { ticket, device, text, length: chat.history.length };
+    // A stalled renderer must not reserve the chat indefinitely.
+    const deadline = setTimeout(() => finish(ticket, "failed"), 15000);
+    deadline.unref();
+    pending = { ticket, device, text, length: chat.history.length, deadline, controller: new AbortController() };
     notify();
     try {
       dispatch({ ticket, text, id: chat.id, length: pending.length });
@@ -193,9 +203,21 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
   return {
     invite, close, request, update, finish,
     get count() { return devices.size; },
-    authorized(ticket, id, text) {
-      return !expire() && pending && id === chat.id && pending.ticket === ticket && pending.text === text &&
-        chat.history.length === pending.length;
+    approval(waiting) {
+      if (closed || !pending?.claimed) return;
+      const { device } = pending;
+      const status = waiting ? "approval" : "working";
+      if (device.receipt.status === status) return;
+      device.receipt = { id: device.receipt.id, status };
+      notify();
+    },
+    claim(ticket, id, text) {
+      if (expire() || !pending || pending.claimed || pending.controller.signal.aborted ||
+          id !== chat.id || pending.ticket !== ticket || pending.text !== text ||
+          chat.history.length !== pending.length) return;
+      pending.claimed = true;
+      clearTimeout(pending.deadline);
+      return pending.controller.signal;
     },
   };
 }

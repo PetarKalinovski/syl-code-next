@@ -88,15 +88,18 @@ export function attachAgents({
       }
       scope = current;
       signal.throwIfAborted();
-      if (editable) {
+      if (editable || link?.confirmLogin) {
         onProgress({ action: "Waiting for approval" });
         signal.throwIfAborted();
         const allowed = await Promise.race([
           once(signal, "abort"),
-          approve({ provider, account: options.account, cwd, ...(link && { shared: true }) }, signal, text),
+          approve({
+            provider, account: options.account, cwd,
+            ...(link && { shared: true, editable, confirmLogin: link.confirmLogin }),
+          }, signal, text),
         ]);
         signal.throwIfAborted();
-        if (!allowed) return { error: "Edits declined.", declined: true };
+        if (!allowed) return { error: editable ? "Edits declined." : "Request declined.", declined: true };
       }
       const prior = options.remember ? await previous(id) : undefined;
       signal.throwIfAborted();
@@ -107,8 +110,8 @@ export function attachAgents({
         await verifyGrant(project.root, cwd);
         signal.throwIfAborted();
         capture = await reviews.begin(grant, signal);
-        if (account) await accounts.resolve(provider, options.account, account);
       }
+      if (account && (editable || link)) await accounts.resolve(provider, options.account, account);
       signal.throwIfAborted();
       // Stop targets the CLI once dispatched. If it finishes first, the
       // original signal must still allow file review. Navigation cancels both.
@@ -116,13 +119,14 @@ export function attachAgents({
       const { answer, sessionId } = await runAgent({
         provider, cwd, history, text, editable, accountHome: account?.path, onProgress,
         signal: AbortSignal.any([signal, turn.agent.signal]),
-        projectGrant: grant, accountGrant: account, onFileEdit: capture?.report,
+        projectGrant: grant, accountGrant: account, onFileEdit: capture?.report, beforeStart: link?.beforeStart,
         // Once the process exits, cleanup and file review still own the chat.
         // A late stop must not discard that result or dispatch a replacement.
         onExit() { turn.exited = true; },
         onStart() {
           link?.signal.removeEventListener("abort", revoke);
           started = true;
+          link?.started();
           onProgress({ action: "Working" });
         },
         model: options.model, effort: options.effort, persist: options.remember,

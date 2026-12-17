@@ -9,9 +9,54 @@ const errors = {
   limit: "Disconnect one of your linked chats before opening another.",
 };
 
+function confirmLinked(host) {
+  let active;
+  host.onApproval((request) => {
+    if (request.canceled) {
+      if (active?.id === request.id) active.dialog.close();
+      return;
+    }
+    const dialog = document.createElement("dialog");
+    active = { id: request.id, dialog };
+    dialog.id = "linked-approval";
+    dialog.setAttribute("aria-labelledby", "linked-request-title");
+    dialog.innerHTML = `
+      <small>Request from a linked device</small>
+      <h2 id="linked-request-title"></h2><strong></strong><p class="review-location"></p>
+      <p class="check-login"></p>
+      <pre tabindex="0" aria-label="Full message"></pre>
+      <p class="permissions"></p>
+      <footer><button data-end>Stop sharing</button><button data-decline autofocus>Decline</button>
+        <button data-allow>Allow once</button></footer>`;
+    const get = (selector) => dialog.querySelector(selector);
+    get("h2").textContent = request.editable ? "Allow this edit?" : "Allow a read-only reply?";
+    get("strong").textContent = request.title;
+    get(".review-location").textContent = [
+      request.provider, request.account || "Current CLI sign-in", request.cwd || "No project",
+    ].join(" · ");
+    if (request.confirmLogin) get(".check-login").textContent =
+      "Syl can’t verify the current sign-in. Check the account on this computer before allowing this request.";
+    get("pre").textContent = request.text;
+    get(".permissions").textContent = !request.editable ? "The agent will have read-only access." :
+      request.provider === "Codex" ? "Codex can change files and run commands in its workspace sandbox."
+        : "Claude Code can read and edit project files.";
+    get("[data-end]").onclick = () => host.stop();
+    get("[data-decline]").onclick = () => dialog.close();
+    get("[data-allow]").onclick = () => dialog.close("allow");
+    dialog.onclose = () => {
+      if (active?.dialog === dialog) active = null;
+      dialog.remove();
+      host.decide(request.id, dialog.returnValue === "allow");
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 export function chatLinks({ app, sidebar, shareable, enter, leave, back }) {
   const connections = new Map();
   const host = window.sylHost;
+  confirmLinked(host);
   const links = window.sylLinks;
   let sharing;
   let current;

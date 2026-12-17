@@ -147,9 +147,10 @@ test("a dropped response or two simultaneous senders cannot start the same turn 
   assert.deepEqual(first.view.receipt, { id: body.id, status: "working" });
   const { ticket } = inbox[0];
   assert.deepEqual(inbox, [{ id: "chat-1", length: 2, text: "Why?", ticket }]);
-  assert.ok(host.authorized(ticket, "chat-1", "Why?"));
-  assert.ok(!host.authorized(ticket, "chat-2", "Why?"));
-  assert.ok(!host.authorized(ticket, "chat-1", "Other text"));
+  assert.ok(!host.claim(ticket, "chat-2", "Why?"));
+  assert.ok(!host.claim(ticket, "chat-1", "Other text"));
+  assert.ok(host.claim(ticket, "chat-1", "Why?"));
+  assert.ok(!host.claim(ticket, "chat-1", "Why?"));
   assert.equal((await call("reply", a.token, { ...body, text: "Different" })).error, "invalid");
   host.finish(randomUUID(), "sent");
   snapshot.rows[0].chat.history.push({ role: "user", text: "Why?" }, { role: "assistant", text: "Clouds." });

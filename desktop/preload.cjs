@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld("sylHost", {
   invite: (id) => ipcRenderer.invoke("syl:hosting", "invite", id),
   stop: () => ipcRenderer.invoke("syl:hosting", "stop"),
   finish: (ticket, status) => ipcRenderer.invoke("syl:hosting", "finish", { ticket, status }),
+  decide: (id, allowed) => ipcRenderer.invoke("syl:hosting", "decide", { id, allowed }),
+  onApproval: (receive) => { ipcRenderer.on("syl:linked-approval", (_, request) => receive(request)); },
   onState: (receive) => { ipcRenderer.on("syl:sharing", (_, state) => receive(state)); },
   onMessage: (receive) => { ipcRenderer.on("syl:incoming", (_, message) => receive(message)); },
 });

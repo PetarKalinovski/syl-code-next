@@ -96,6 +96,7 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
       connection === "ended" ? "Sharing ended. Ask for a new link." :
       connection === "offline" ? "Connection lost. Check Tailscale or ask for a new link." :
       connection === "reconnecting" ? "Checking the chat…" :
+      accepted && view.receipt.status === "approval" ? "Waiting for approval on " + client.label + "…" :
       accepted ? "Waiting for a reply from " + client.label + "…" :
       sending ? "Sending…" :
       uncertain ? "Delivery unconfirmed. Retry checks the same message." :
@@ -119,7 +120,7 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
         m.text !== previous.messages[i].text || m.role !== previous.messages[i].role)) draw();
       if (pending && pending.id === view.receipt?.id) {
         const { status } = view.receipt;
-        if (status !== "working") {
+        if (status !== "working" && status !== "approval") {
           pending = null;
           note = feedback[status];
           if (status === "sent") input.value = "";

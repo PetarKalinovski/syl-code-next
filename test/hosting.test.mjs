@@ -2,12 +2,19 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import test from "node:test";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as pathJoin } from "node:path";
 import { attachHosting } from "../desktop/hosting.mjs";
 import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 import { parseNextLink } from "../src/next-link.mjs";
 
-function fixture(t) {
+function fixture(t, { provider = "Codex", named = true, path } = {}) {
+  if (!path) {
+    path = mkdtempSync(pathJoin(tmpdir(), "syl-named-fixture-"));
+    t.after(() => rmSync(path, { recursive: true, force: true }));
+  }
   const contents = new EventEmitter();
   const handlers = {};
   const states = [];
@@ -17,12 +24,12 @@ function fixture(t) {
   const clipboard = [];
   const grant = { path: "/workspace/notes", root: "/workspace", device: "1", inode: "23" };
   const chat = {
-    id: "chat-1", machineId: "local", title: "Notes", project: grant.path, model: "Codex",
-    agent: { ...agentDefaults, account: "Work" }, mode: "Ask to edit",
+    id: "chat-1", machineId: "local", title: "Notes", project: grant.path, model: provider,
+    agent: { ...agentDefaults, account: named ? "Work" : "" }, mode: "Ask to edit",
     history: [{ role: "user", text: "Check" }, { role: "assistant", text: "Okay" }],
   };
   const snapshot = { selected: chat.id, rows: [{ chat }], grants: [grant] };
-  const profile = { path: "/other", device: "2", inode: "45" };
+  const profile = named ? { path, device: "2", inode: "45" } : undefined;
   const bridge = {
     contents, trusted: (e) => e === contents,
     verifyGrant: async () => grant,
@@ -53,21 +60,25 @@ function fixture(t) {
   });
   t.after(hosting.stop);
   const invite = (sender = contents) => handlers["syl:hosting"](sender, "invite", chat.id);
-  async function remote() {
+  async function join() {
     assert.deepEqual(await invite(), {});
     const { host, signal } = events.at(-1);
     const link = parseNextLink(clipboard.at(-1));
     const { token, view } = await host.request("join", link.token, {}, signal);
+    return { token, view, host, signal };
+  }
+  async function remote(client) {
+    const { token, view, host, signal } = client ?? await join();
     const response = await host.request("reply", token, {
       id: randomUUID(), text: "Check the folder", version: view.revision,
     }, signal);
     assert.equal(response.view.receipt.status, "working");
-    const { id, ticket, text } = pending[0];
-    return { id, linkTicket: ticket, text, turnId: randomUUID(), machineId: "local", provider: "Codex",
+    const { id, ticket, text } = pending.at(-1);
+    return { id, linkTicket: ticket, text, turnId: randomUUID(), machineId: "local", provider,
       project: grant, options: chat.agent, editable: true, history: chat.history };
   }
   const run = (request) => handlers["syl:agent"](contents, request);
-  return { contents, states, profile, hosting, invite, remote, clipboard, events, run, approvals,
+  return { contents, states, profile, hosting, invite, join, remote, clipboard, events, run, approvals,
     approval: approval.promise, snapshot };
 }
 
@@ -113,6 +124,37 @@ test("stopping sharing while a linked edit awaits approval prevents startup", as
   assert.match((await run(request)).error, /expired/);
 });
 
+test("leaving before claim cancels only that device's ticket", async (t) => {
+  const { join, remote, states, hosting } = fixture(t);
+  const a = await join();
+  const b = await join();
+  const { linkTicket, id, text } = await remote(a);
+  await a.host.request("leave", a.token, {}, a.signal);
+  assert.equal(a.signal.aborted, false);
+  assert.equal(states.at(-1).devices, 1);
+  assert.equal(hosting.claim(linkTicket, id, text), undefined);
+  const { view } = await b.host.request("view", b.token, {}, b.signal);
+  assert.equal(view.busy, false);
+  const next = await remote({ ...b, view });
+  assert.ok(hosting.claim(next.linkTicket, next.id, next.text));
+});
+
+test("leaving during approval blocks that launch while a second device stays connected", async (t) => {
+  const { join, remote, run, approval } = fixture(t);
+  const a = await join();
+  const b = await join();
+  const pending = run(await remote(a));
+  const { signal, decide } = await approval;
+  await a.host.request("leave", a.token, {}, a.signal);
+  decide(false);
+  const result = await pending;
+  assert.equal(signal.aborted, true);
+  assert.equal(result.stopped, true);
+  assert.equal(result.interrupted, false);
+  assert.equal(b.signal.aborted, false);
+  assert.ok((await b.host.request("view", b.token, {}, b.signal)).view);
+});
+
 test("a different account folder or permissions revokes access before the agent starts", async (t) => {
   for (const change of ["profile", "permission"]) {
     const { remote, run, approvals, profile, events } = fixture(t);
@@ -124,6 +166,70 @@ test("a different account folder or permissions revokes access before the agent 
     assert.equal(events[0].signal.aborted, true);
   }
 });
+
+function isolatedLogin(t, provider) {
+  const dir = mkdtempSync(pathJoin(tmpdir(), "syl-linked-login-"));
+  const env = process.env;
+  process.env = { HOME: dir, PATH: dir, TMPDIR: dir };
+  t.after(() => {
+    process.env = env;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const codex = provider === "Codex";
+  const path = pathJoin(dir, codex ? ".codex" : ".claude");
+  const key = codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
+  const file = pathJoin(path, codex ? "auth.json" : ".credentials.json");
+  const config = pathJoin(path, codex ? "config.toml" : "settings.json");
+  mkdirSync(path);
+  return { path, key, file, config };
+}
+
+for (const provider of ["Codex", "Claude Code"]) {
+  for (const change of ["default directory", "default override", "default sign-in", "named sign-in", "named profile configuration"]) {
+    test(provider + " revokes sharing after a changed " + change, async (t) => {
+      const { path, key, file, config } = isolatedLogin(t, provider);
+      writeFileSync(file, "fixture");
+      const { remote, run, approvals, events, approval } = fixture(t, {
+        provider, named: change.startsWith("named"), path,
+      });
+      const request = await remote();
+      if (change === "default directory") {
+        renameSync(path, path + "-previous");
+        mkdirSync(path);
+      } else if (change === "default override") {
+        process.env[key] = path + "-new";
+        mkdirSync(process.env[key]);
+      } else if (change === "named profile configuration") writeFileSync(config, "new fixture");
+      else writeFileSync(file, "different fixture");
+      approval.then(({ decide }) => decide(false));
+      const result = await run(request);
+      assert.deepEqual(approvals, [], "changed login reached approval");
+      assert.equal(result.stopped, true);
+      assert.equal(events[0].signal.aborted, true);
+    });
+  }
+}
+
+for (const [provider, override] of [["Codex"], ["Codex", "OPENAI_API_KEY"], ["Claude Code", "ANTHROPIC_API_KEY"]]) {
+  const source = override ? "a " + provider + " environment override" : "an unverifiable default profile";
+  test(source + " requires renewed host permission even for reading", async (t) => {
+    const { path, file } = isolatedLogin(t, provider);
+    if (override) {
+      writeFileSync(file, "fixture");
+      process.env[override] = "fixture";
+    }
+    const { remote, run, approval, snapshot } = fixture(t, { provider, named: false, path });
+    snapshot.rows[0].chat.mode = "Read only";
+    const request = await remote();
+    const result = run({ ...request, editable: false });
+    const prompt = await Promise.race([approval, result.then(() => null)]);
+    assert.ok(prompt, "unverifiable profile bypassed host permission");
+    assert.equal(prompt.info.editable, false);
+    assert.equal(prompt.info.confirmLogin, true);
+    prompt.decide(false);
+    assert.equal((await result).declined, true);
+  });
+}
 
 test("host teardown and closing a chat invalidate an outstanding ticket", async (t) => {
   for (const event of ["destroyed", "render-process-gone", "close"]) {

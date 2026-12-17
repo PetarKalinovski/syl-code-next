@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { chatToHost, hostedChat } from "../src/hosted-chat.mjs";
 import { hostHttp } from "../src/host-http.mjs";
+import { linkedProfile } from "./agent-accounts.mjs";
 import { sessionScope } from "./agent-ipc.mjs";
 import { serveTailnet } from "./tailnet-serve.mjs";
 
@@ -8,6 +10,7 @@ export function attachHosting({
   contents, ipcMain, trusted, load, accounts, verifyGrant, copy, tunnel = serveTailnet, listen = hostHttp,
 }) {
   let owner;
+  let review;
   const unavailable = { error: "Open a saved, active chat on this computer first." };
   const state = () => owner ? {
     id: owner.id, title: owner.title, project: owner.project, editable: owner.editable,
@@ -29,15 +32,9 @@ export function attachHosting({
       controller: new AbortController(),
     };
     host.chat = hostedChat(initial, {
-      dispatch(message) {
-        host.ticket = message.ticket;
-        // Don't leave a reservation behind if the renderer is unresponsive.
-        host.deadline = setTimeout(() => finish(host, message.ticket, "failed"), 15000);
-        contents.send("syl:incoming", message);
-      },
+      dispatch: (message) => contents.send("syl:incoming", message),
       changed: notify,
       stop() {
-        clearTimeout(host.deadline);
         host.controller.abort();
         if (owner === host) {
           owner = null;
@@ -50,11 +47,14 @@ export function attachHosting({
     return host;
   }
 
-  function finish(host, ticket, status) {
-    if (!host || host.ticket !== ticket || !ticket) return;
-    clearTimeout(host.deadline);
-    host.ticket = null;
-    host.chat.finish(ticket, status);
+  function checkLogin(host, env) {
+    if (!host.profile) return;
+    try {
+      if (isDeepStrictEqual(host.profile, linkedProfile(host.provider, host.account, env))) return;
+    } catch {
+      // An unreadable or replaced profile cannot authorize the original link.
+    }
+    host.chat.close();
   }
 
   async function invite(id) {
@@ -74,7 +74,9 @@ export function attachHosting({
       const scope = sessionScope(project, provider, account, options, editable);
       if ((host.scope && host.scope !== scope) || (initial.session && initial.session.scope !== scope))
         throw new Error();
-      host.scope = scope;
+      const profile = linkedProfile(provider, account);
+      if (host.profile && !isDeepStrictEqual(profile, host.profile)) throw new Error();
+      Object.assign(host, { scope, provider, account, profile });
     } catch {
       host.chat.close();
       return { error: "Check this chat’s folder and agent account before sharing." };
@@ -83,6 +85,7 @@ export function attachHosting({
     try {
       signal.throwIfAborted();
       host.origin ??= await listen(host.chat, { signal, tunnel, onExit: () => host.chat.close() });
+      checkLogin(host);
       signal.throwIfAborted();
       copy(host.origin + "/#join=" + host.chat.invite());
       notify();
@@ -94,14 +97,43 @@ export function attachHosting({
     }
   }
 
+  function approve(info, signal, text) {
+    if (!owner || review || signal.aborted || contents.isDestroyed()) return false;
+    const id = randomUUID();
+    const { chat } = owner;
+    return new Promise((resolve) => {
+      function decide(allowed) {
+        signal.removeEventListener("abort", cancel);
+        review = null;
+        resolve(allowed);
+      }
+      function cancel() {
+        decide(false);
+        if (!contents.isDestroyed()) contents.send("syl:linked-approval", { id, canceled: true });
+      }
+      chat.approval(true);
+      review = { id, decide };
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        contents.send("syl:linked-approval", { id, ...info, text, title: owner.title });
+      } catch {
+        decide(false);
+      }
+    });
+  }
+
   ipcMain.handle("syl:hosting", async (event, action, value) => {
     if (!trusted(event)) return unavailable;
+    if (action === "decide") {
+      if (review && value?.id === review.id) review.decide(value.allowed === true);
+      return {};
+    }
     if (action === "stop") {
       stop();
       return {};
     }
     if (action === "finish") {
-      finish(owner, value?.ticket, value?.status);
+      owner?.chat.finish(value?.ticket, value?.status);
       return {};
     }
     if (action !== "invite") return unavailable;
@@ -119,20 +151,23 @@ export function attachHosting({
   contents.on("render-process-gone", stop);
   contents.once("destroyed", stop);
   return {
-    stop,
+    stop, approve,
     saved(snapshot) {
       if (owner) owner.chat.update(chatToHost(snapshot, owner.id));
     },
     checkScope(id, scope) {
-      if (owner?.id === id && (!scope || (owner.scope && owner.scope !== scope))) stop();
+      if (owner?.id !== id) return;
+      if (!scope || (owner.scope && owner.scope !== scope)) return stop();
+      checkLogin(owner);
     },
     claim(ticket, id, text) {
       const host = owner;
-      if (!host || !ticket || ticket !== host.ticket || ticket === host.claimed ||
-          !host.chat.authorized(ticket, id, text)) return;
-      host.claimed = ticket;
-      clearTimeout(host.deadline);
-      return { signal: host.controller.signal };
+      const signal = host?.chat.claim(ticket, id, text);
+      if (signal) return {
+        signal, confirmLogin: host.profile.confirmLogin,
+        beforeStart: (env) => checkLogin(host, env),
+        started: () => host.chat.approval(false),
+      };
     },
   };
 }

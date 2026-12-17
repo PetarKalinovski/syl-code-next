@@ -1,6 +1,38 @@
+import { lstatSync } from "node:fs";
+import { homedir } from "node:os";
 import { readFile, lstat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { agentDefaults, validOptions } from "../src/agent-options.mjs";
+
+// Bind linked work to the effective CLI directory and login cache without
+// reading credentials. A keychain or environment sign-in needs host consent.
+export function linkedProfile(provider, account, env = process.env) {
+  const codex = provider === "Codex";
+  const key = codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
+  const home = env.HOME || homedir();
+  const path = account?.path ?? (env[key] || join(home, codex ? ".codex" : ".claude"));
+  if (!isAbsolute(path)) throw new Error("Use an absolute profile path.");
+  const stat = (path) => lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  const dir = stat(path);
+  if (dir && !dir.isDirectory()) throw new Error("Check the agent profile folder.");
+  const metadata = (name) => {
+    const file = dir && stat(join(path, name));
+    if (file && !file.isFile()) throw new Error("Check the agent sign-in.");
+    if (!file) return;
+    const { dev, ino, size, ctimeNs, mtimeNs } = file;
+    return { dev, ino, size, ctimeNs, mtimeNs };
+  };
+  const login = metadata(codex ? "auth.json" : ".credentials.json");
+  const override = !account && Object.keys(env).some((name) => name !== key &&
+    (codex ? /^(CODEX_API_KEY|OPENAI_|AZURE_OPENAI_|CHATGPT_)/ : /^(ANTHROPIC_|CLAUDE_)/).test(name));
+  return {
+    path,
+    directory: dir && [dir.dev, dir.ino, dir.birthtimeNs],
+    config: metadata(codex ? "config.toml" : "settings.json"),
+    login,
+    confirmLogin: !login?.size || override || (!codex && process.platform === "darwin"),
+  };
+}
 
 // Only labels cross the renderer boundary. Syl never reads the profiles’ credentials.
 export function agentAccounts(directory) {

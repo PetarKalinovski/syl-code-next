@@ -118,11 +118,13 @@ else
         });
         return response === 1;
       },
-      async approve({ provider, account, cwd, shared }, signal, text) {
+      async approve(info, signal, text) {
+        if (info.shared) return hosting.approve(info, signal, text);
+        const { provider, account, cwd } = info;
         const { response } = await dialog.showMessageBox(win, {
           type: "question", signal,
           message: "Allow " + provider + " to edit this project for one message?",
-          detail: [shared ? "From a linked device\n" + cwd : cwd, account || "Current CLI sign-in",
+          detail: [cwd, account || "Current CLI sign-in",
             text.length > 240 ? text.slice(0, 240) + "…" : text,
             provider === "Codex"
             ? "Codex can change files and run commands in its workspace sandbox."

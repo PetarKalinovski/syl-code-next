@@ -104,6 +104,8 @@ function execute(options, cwd, input, env) {
       if (!path) return reject(unavailable);
       // Both paths can change while the user decides or the other path is
       // being resolved. Do not yield between the last identity checks and spawn.
+      options.beforeStart?.(env);
+      if (signal?.aborted) return reject(signal.reason);
       if (!stillGranted(options.accountHome, options.accountGrant)) {
         return reject(new Error("The account profile changed. Check your sign-in and try again."));
       }
@@ -193,7 +195,7 @@ function execute(options, cwd, input, env) {
 
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
-  accountHome, persist = false, sessionId, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant,
+  accountHome, persist = false, sessionId, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart,
 }) {
   if (provider !== "Codex" && provider !== "Claude Code") {
     throw new Error("Choose Codex or Claude Code.");
@@ -208,7 +210,7 @@ export async function runAgent({
     throw new Error("Choose a valid saved session or start a new one.");
   }
   const options = { provider, editable, model, effort, persist, sessionId, signal, onProgress,
-    accountHome, accountGrant, projectGrant, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
+    accountHome, accountGrant, projectGrant, beforeStart, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
   const env = environment(provider, accountHome);
   const input = prompt(sessionId ? [] : history, text, editable);
   if (cwd !== null) {

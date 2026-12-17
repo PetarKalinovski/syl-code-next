@@ -43,3 +43,26 @@
   .link-actions button { padding: 0 10px }
   .linked-row button { font-size: 15px }
 }
+
+#linked-approval {
+  width: min(530px, calc(100vw - 24px)); padding: 21px; max-height: calc(100dvh - 24px);
+  overflow: auto; overflow-wrap: anywhere;
+}
+#linked-approval > small { color: var(--lilac); font-weight: 540; font-size: 13px }
+#linked-approval h2 { font-size: 19px; margin: 4px 0 14px }
+#linked-approval strong { font-size: 15px; font-weight: 550 }
+#linked-approval p { color: #c5c2d0; font-size: 13px; margin-top: 3px }
+#linked-approval .check-login:not(:empty) { margin-top: 10px; color: #f1ceab }
+#linked-approval pre {
+  margin: 14px 0; max-height: max(110px, 34dvh); overflow: auto; background: #1c1c21;
+  border-radius: 10px; padding: 13px; white-space: pre-wrap; font: inherit; font-size: 15px;
+}
+#linked-approval footer { display: flex; flex-wrap: wrap; margin-top: 17px; gap: 6px; align-items: center }
+#linked-approval button { padding: 0 12px; min-height: 44px }
+#linked-approval [data-end] { margin-right: auto; color: #ffc3b2 }
+#linked-approval [data-allow] { background: var(--lilac); color: #292139; font-weight: 550 }
+@media (max-width: 460px) {
+  #linked-approval { padding: 15px }
+  #linked-approval button { padding: 0 8px }
+  #linked-approval [data-end] { font-size: 13px }
+}

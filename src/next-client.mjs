@@ -30,7 +30,7 @@ function valid(view) {
     Array.isArray(view.messages) && view.messages.length <= 60 &&
     view.messages.every((m) => ["user", "assistant"].includes(m?.role) && typeof m.text === "string") &&
     (view.receipt === null || (typeof view.receipt?.id === "string" &&
-      ["working", "sent", "stopped", "declined", "failed", "unknown"].includes(view.receipt.status)));
+      ["working", "approval", "sent", "stopped", "declined", "failed", "unknown"].includes(view.receipt.status)));
 }
 
 // The invite is single use. Only this connection keeps the returned capability.

@@ -730,7 +730,9 @@ function refreshTurn(chat, jump = false) {
 
 window.sylHost?.onMessage(({ id, length, ticket, text }) => {
   const chat = session.list().active.find((row) => row.id === id && row.machineId === "local");
-  if (!chat || chat.history.length !== length || workFor(chat).active || workFor(chat).items.length)
+  // An open picker can replace the chat or reset its session before an answer arrives.
+  const configuring = chat === current && $("#project-picker[open], #options[open], #agent-settings[open]");
+  if (!chat || configuring || chat.history.length !== length || workFor(chat).active || workFor(chat).items.length)
     return window.sylHost.finish(ticket, "declined");
   runTurn(chat, text, undefined, ticket);
 });

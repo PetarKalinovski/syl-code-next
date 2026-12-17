@@ -74,11 +74,17 @@ try {
   const calls = async () => (await readFile(join(bin, "calls"), "utf8")).trim().split("\n").map(JSON.parse);
   await writeFile(join(project, ".fixture"), bin);
   await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ Codex: { Studio: account } }));
-  Object.assign(process.env, { PATH: bin, HOME: dir, TMPDIR: dir });
+  const defaults = join(dir, ".codex");
+  await mkdir(defaults);
+  await writeFile(join(defaults, "auth.json"), "fixture");
+  await writeFile(join(account, "auth.json"), "fixture");
+  for (const key of Object.keys(process.env)) {
+    if (/^(CODEX_|OPENAI_|AZURE_OPENAI_|CHATGPT_|ANTHROPIC_|CLAUDE_)/.test(key)) delete process.env[key];
+  }
+  Object.assign(process.env, { PATH: bin, HOME: dir, TMPDIR: dir, CODEX_HOME: defaults });
   const net = hostFixture();
   const clipboard = [];
   const permissions = [];
-  let approval;
   let connected = true;
   let dropBeforeSend = false;
   const original = () => createWorkspaceStore(profile).load().rows.find(({ chat }) => chat.title === first);
@@ -94,9 +100,7 @@ try {
       ...bridge, accounts, hosting,
       approve(info, signal, text) {
         permissions.push({ info, signal, text });
-        if (!approval) return true;
-        approval.arrived.resolve(signal);
-        return approval.choice.promise;
+        return info.shared ? hosting.approve(info, signal, text) : true;
       },
     });
     attachLinkedChats({
@@ -200,6 +204,12 @@ try {
         await click(phone, "[data-submit]");
         await status(page, "busy");
         assert.ok(await select(page, "[data-submit]").isDisabled());
+        await select(owner, "#linked-approval").waitFor();
+        assert.equal(await select(owner, "#linked-approval pre").textContent(), second);
+        assert.equal(await select(owner, "#linked-approval strong").textContent(), first);
+        await status(phone, "Waiting for approval on fedora");
+        await capture("linked-approval");
+        await act("#linked-approval [data-allow]");
         await select(owner, ".partial").filter({ hasText: "Reading the sample" }).waitFor();
         assert.equal(await select(owner, composer).inputValue(), draft);
         assert.deepEqual(original().inFlight, { source: "link" });
@@ -243,7 +253,8 @@ try {
         await status(page, "Connection lost");
         connected = true;
         await guestAct("[data-reconnect]");
-        await status(page, "Waiting for a reply");
+        await status(page, "Waiting for approval");
+        await act("#linked-approval [data-allow]");
         await rm(hold);
         await select(phone, ".link-assistant").nth(2).waitFor();
         await page.waitForFunction(() => document.querySelector(".linked-chat textarea").value === "");
@@ -252,10 +263,11 @@ try {
         assert.equal(original().chat.history.length, 6);
         assert.doesNotMatch(JSON.stringify(saved()), /coastal|packing list|Field notes|#join|fedora/);
 
-        approval = { arrived: Promise.withResolvers(), choice: Promise.withResolvers() };
         dropBeforeSend = true;
         connected = false;
-        await input.fill("Decline this edit");
+        const long = "Review the packing list with these notes.\n" + "More detail from the route.\n".repeat(24) +
+          "Last instruction beyond the original preview <b>keep this</b>";
+        await input.fill(long);
         await guestAct("[data-submit]");
         await status(page, "Connection lost");
         connected = true;
@@ -263,34 +275,45 @@ try {
         await select(page, "[data-retry]").waitFor();
         assert.equal(permissions.length, 3);
         await guestAct("[data-retry]");
-        await approval.arrived.promise;
-        approval.choice.resolve(false);
+        const preview = select(owner, "#linked-approval pre");
+        await preview.waitFor();
+        assert.equal(await preview.textContent(), long);
+        assert.equal(await preview.locator("b").count(), 0);
+        assert.ok(await preview.evaluate((node) => node.scrollHeight > node.clientHeight));
+        await preview.focus();
+        await preview.press("End");
+        await owner.waitForFunction(() => document.querySelector("#linked-approval pre").scrollTop > 0);
+        await act("#linked-approval [data-decline]");
         await status(page, "Declined");
-        assert.equal(await input.inputValue(), "Decline this edit");
+        assert.equal(await input.inputValue(), long);
         assert.equal(permissions.length, 4);
         assert.equal((await calls()).length, 4);
         await guestAct("[data-disconnect]");
         await guestAct("[data-cancel]");
-        assert.equal(await input.inputValue(), "Decline this edit");
+        assert.equal(await input.inputValue(), long);
+        await input.fill("Withdraw this request before approval");
+        await guestAct("[data-submit]");
+        await select(owner, "#linked-approval").waitFor();
+        const unapproved = permissions.at(-1).signal;
         await guestAct("[data-disconnect]");
         await guestAct("[data-leave]");
         await select(page, composer).waitFor();
+        await select(owner, "#linked-approval").waitFor({ state: "detached" });
+        assert.equal(unapproved.aborted, true);
+        assert.equal((await calls()).length, 4);
         await select(owner, ".link-action small").filter({ hasText: "1 linked" }).waitFor();
         assert.equal(await select(page, composer).inputValue(), "Guest local draft");
         console.log("A lost receipt reconciled without resending. A missed request needed an explicit retry. Denied edits never ran.");
       });
 
-      approval = { arrived: Promise.withResolvers(), choice: Promise.withResolvers() };
       await select(phone, "textarea").fill("Never launch after revocation");
       await click(phone, "[data-submit]");
-      await status(phone, "Waiting for a reply");
-      const signal = await approval.arrived.promise;
-      await act(".brand [data-remote=links]");
-      await act("[data-stop]");
-      await select(owner, ".link-result").filter({ hasText: "stopped" }).waitFor();
+      await status(phone, "Waiting for approval");
+      await select(owner, "#linked-approval").waitFor();
+      const signal = permissions.at(-1).signal;
+      await act("#linked-approval [data-end]");
+      await select(owner, "#linked-approval").waitFor({ state: "detached" });
       assert.ok(signal.aborted);
-      approval.choice.resolve(true);
-      await act("#chat-links [data-close]");
       await status(phone, /Sharing ended|Connection lost/);
       assert.equal((await calls()).length, 4);
       assert.equal(net.routes[0].signal.aborted, true);
@@ -317,6 +340,47 @@ try {
     assert.equal(net.routes.length, 3);
     console.log("Stop during approval, close, reopen, link revocation and reload passed.");
 
+    await net.phone(owner.context().browser(), await invite(), async (page) => {
+      await writeFile(hold, "");
+      const before = (await calls()).length;
+      async function tryWhileOpen(selector) {
+        await act(selector);
+        const input = select(page, "textarea");
+        await input.fill("Do not run while changing this chat");
+        await click(page, "[data-submit]");
+        const declined = await Promise.race([
+          status(page, "Declined").then(() => true),
+          select(owner, ".partial").filter({ hasText: "Reading the sample" }).waitFor().then(() => false),
+        ]);
+        if (!declined) {
+          await rm(hold);
+          await select(owner, ".partial").waitFor({ state: "detached" });
+        }
+        assert.ok(declined, "a linked agent started under an open settings dialog");
+        assert.equal((await calls()).length, before);
+        assert.equal(await input.inputValue(), "Do not run while changing this chat");
+      }
+      await tryWhileOpen("[data-action=attach]");
+      await owner.keyboard.press("Escape");
+      await tryWhileOpen("[data-action=models]");
+      await tryWhileOpen("[data-action=agent-settings]");
+      await owner.keyboard.press("Escape");
+      await tryWhileOpen("[data-action=mode]");
+      await owner.keyboard.press("Escape");
+      await tryWhileOpen("[data-action=attach]");
+      await act('#project-picker [data-project=""]');
+      await status(page, /Sharing ended|Connection lost/);
+      await rm(hold);
+      assert.equal(original().chat.project, null);
+      assert.equal(original().chat.agent.remember, false);
+      assert.equal(original().chat.agentSession, undefined);
+      assert.equal(original().chat.history.length, 6);
+      assert.equal(original().draft, draft);
+      assert.equal(await select(owner, "#saving").textContent(), "");
+      assert.equal(await select(owner, ".response").count(), 3);
+    });
+    console.log("A delayed agent could not start under the project, provider, account or access picker. Changing to No project left history, drafts and saving intact.");
+
     await act("#new");
     await send(owner, "Read <strong>literally</strong> with no project");
     const projectless = await invite();
@@ -342,12 +406,37 @@ try {
       assert.equal(local.project, null);
       assert.equal(local.history[2].text, "Keep the chat here\n");
       assert.equal(local.history[3].text, "Read only");
+      await writeFile(hold, "");
+      await input.fill("Complete this after I leave");
+      await click(page, "[data-submit]");
+      await select(owner, ".partial").filter({ hasText: "Reading the sample" }).waitFor();
       await click(page, "[data-disconnect]");
+      await click(page, "[data-leave]");
       await select(page, "h1").filter({ hasText: "Disconnected" }).waitFor();
       await select(owner, "#app:not(.sharing)").waitFor();
       assert.ok(net.routes.at(-1).signal.aborted);
+      await rm(hold);
+      await select(owner, ".response").nth(2).waitFor();
+      const finished = createWorkspaceStore(profile).load().rows.find(({ chat }) => chat.id === selected);
+      assert.equal(finished.chat.history[4].text, "Complete this after I leave");
+      assert.equal(finished.chat.history[5].text, "Read only");
     });
-    console.log("Projectless replies stayed local and read only. Phone disconnect stopped the last link. No live accounts, devices or Tailscale routes.");
+    console.log("Projectless replies stayed local and read only. Disconnect revoked the link while an already running turn finished.");
+
+    await rm(join(defaults, "auth.json"));
+    await net.phone(owner.context().browser(), await invite(), async (page) => {
+      await select(page, "textarea").fill("Check the forecast for the coastal walk");
+      await click(page, "[data-submit]");
+      await select(owner, "#linked-approval .check-login").filter({ hasText: "sign-in" }).waitFor();
+      assert.equal(permissions.at(-1).info.editable, false);
+      await status(page, "Waiting for approval");
+      await writeFile(join(defaults, "auth.json"), "new fixture");
+      await act("#linked-approval [data-allow]");
+      await status(page, /Sharing ended|Connection lost/);
+      assert.equal((await calls()).length, 7);
+      assert.ok(net.routes.at(-1).signal.aborted);
+    });
+    console.log("Full linked prompt, device withdrawal during approval and a profile change before launch passed. No live accounts, devices or Tailscale routes.");
   });
 } finally {
   process.env = env;
