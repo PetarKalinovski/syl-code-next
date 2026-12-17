@@ -105,6 +105,12 @@ async function exercise(width) {
       const video = document.querySelector(".media-viewer video");
       return video?.readyState >= 2 && !video.paused && !video.seeking;
     });
+    // Let the retried clip finish buffering before revoking its URL on the next disconnect.
+    const retryPlaying = () => page.waitForFunction(() => {
+      const video = document.querySelector(".media-viewer video");
+      return video?.currentTime > 0 && !video.paused && !video.seeking &&
+        video.networkState === HTMLMediaElement.NETWORK_IDLE;
+    });
     const open = (name) => one("[data-media-message]").filter({ hasText: name }).click();
     const close = () => modal.getByLabel("Close preview").click();
     const retry = () => modal.getByRole("button", { name: "Retry" }).click();
@@ -280,15 +286,15 @@ async function exercise(width) {
 
     await failedVideo(video);
     await retry();
-    await playing();
+    await retryPlaying();
     await close();
 
     revision = "first";
     await failedVideo("draft.webm");
     await retry();
-    await playing();
+    await retryPlaying();
     await reconnect();
-    await playing();
+    await retryPlaying();
     revision = "replacement";
     await reconnect();
     await modal.getByText(/The file changed/).waitFor();
