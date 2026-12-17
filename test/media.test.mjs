@@ -144,6 +144,55 @@ test("a complete image is streamed in bounded reads and cancellation stops subse
   assert.equal(next.calls.length, 1);
 });
 
+test("the same preview never combines equal-length ranges with different or missing ETags", async () => {
+  const tagged = (response, value) => {
+    if (value !== null) response.headers.set("etag", value);
+    return response;
+  };
+  const first = '"revision-1"';
+  const media = { mimeType: "image/png", sizeBytes: mediaChunk + 2 };
+  for (const next of ['"revision-2"', null, 'W/"revision-1"', first]) {
+    const responses = [
+      tagged(chunk(0, mediaChunk - 1, media.sizeBytes, media.mimeType), first),
+      tagged(chunk(mediaChunk, mediaChunk + 1, media.sizeBytes, media.mimeType), next),
+    ];
+    const image = mock(() => responses.shift(), media);
+    const response = await image.read(request());
+    assert.equal(response.headers.has("etag"), false);
+    if (next === first) assert.equal((await response.arrayBuffer()).byteLength, media.sizeBytes);
+    else await assert.rejects(response.arrayBuffer(), /verify/);
+    const parts = [tagged(chunk(10, 12), first), tagged(chunk(200, 202), next)];
+    const video = mock(() => parts.shift());
+    assert.equal((await video.read(request("10-12"))).status, 206);
+    const seek = video.read(request("200-202"));
+    if (next === first) assert.equal((await seek).status, 206);
+    else await assert.rejects(seek, /verify/);
+  }
+});
+
+test("overlapping seeks pin the first response before its body finishes", async () => {
+  const started = Promise.withResolvers();
+  let finish;
+  const first = new Response(new ReadableStream({
+    pull(controller) {
+      finish = () => { controller.enqueue(new Uint8Array(3)); controller.close(); };
+      started.resolve();
+    },
+  }, { highWaterMark: 0 }), chunk(0, 2));
+  first.headers.set("etag", '"original"');
+  const other = chunk(30, 32);
+  other.headers.set("etag", '"replacement"');
+  const { read } = mock((range) => range === "bytes=0-2" ? first : other);
+  const pending = read(request("0-2"));
+  await started.promise;
+  try {
+    await assert.rejects(read(request("30-32")), /verify/);
+  } finally {
+    finish();
+  }
+  assert.equal((await pending).status, 206);
+});
+
 test("range errors retain the verified file length and a preview cannot exceed the image budget", async () => {
   const media = { mimeType: "image/png" };
   const missing = mock(() => new Response(null, {

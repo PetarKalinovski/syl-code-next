@@ -16,7 +16,7 @@ async function setup(t) {
   const last = history.messages.at(-1);
   last.text = "[Watch](" + file + ")";
   last.attachments = [attachment];
-  const approvals = [], scopes = [], reads = [];
+  const approvals = [], scopes = [], reads = [], events = [];
   let handle, serve;
   const contents = new EventEmitter();
   contents.session = { protocol: { handle(scheme, handler) {
@@ -24,7 +24,7 @@ async function setup(t) {
     serve = handler;
   } } };
   contents.isDestroyed = () => false;
-  contents.send = () => {};
+  contents.send = (_, update) => events.push(update);
   const local = {};
   const call = (...args) => handle(local, ...args);
   const state = { allow: false, grant: true };
@@ -53,11 +53,14 @@ async function setup(t) {
         });
       }
       const reply = await fixture.request(url, options);
+      if (path === "/api/auth/websocket-ticket/rpc" && state.denyTicket)
+        return new Response(null, { status: 403 });
       if (path === "/oauth/token") {
         const scope = options.body.get("scope");
         scopes.push(scope);
         if (scope.includes("filesystem")) {
           const data = await reply.json();
+          if (state.fileSeconds) data.expires_in = state.fileSeconds;
           return Response.json({ ...data, scope: state.grant ? "filesystem:read orchestration:read" : "orchestration:read" });
         }
       }
@@ -84,7 +87,7 @@ async function setup(t) {
     messageId: last.id, index, asset: index === 0 ? attachment.id : file, token: crypto.randomUUID(),
   });
   const read = (url) => serve(new Request(url, { headers: { range: "bytes=10-11" } }));
-  return { ...fixture, state, handle, connect, call, ref, item, approvals, scopes, reads, read };
+  return { ...fixture, state, handle, connect, call, ref, item, approvals, scopes, reads, read, events };
 }
 
 test("an authenticated attachment gives only the active chat a temporary local media URL", async (t) => {
@@ -147,6 +150,71 @@ test("project links need a separate grant, valid only for this chat on this host
   const next = await connect();
   assert.match((await call("media", next, item(1))).error, /canceled/);
   assert.equal(approvals.length, 5);
+});
+
+test("a denied project check expires the chat and allows a fresh connection", async (t) => {
+  const { fedora, ref, call, item, state, events, connect, scopes } = await setup(t);
+  state.allow = true;
+  fedora.denyProjects = true;
+  const result = await call("media", ref, item(1));
+  assert.deepEqual(events, [{
+    machineId: ref.machineId, connectionId: ref.connectionId, environmentId: ref.environmentId,
+    error: "Live access expired.",
+  }]);
+  assert.equal(result.error, events[0].error);
+  assert.equal(fedora.sockets.size, 0);
+  assert.equal(scopes.length, 1);
+  fedora.denyProjects = false;
+  assert.ok((await call("media", await connect(), item(1))).url);
+});
+
+test("a denied file ticket and an expired file grant leave the chat usable", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { fedora, ref, call, item, state, events, approvals } = await setup(t);
+  state.allow = true;
+  state.denyTicket = true;
+  assert.match((await call("media", ref, item(1))).error, /file read permission/);
+  assert.equal(fedora.sockets.size, 2);
+  assert.ok((await call("media", ref, item())).url);
+  state.denyTicket = false;
+  state.fileSeconds = 1;
+  assert.ok((await call("media", ref, item(1))).url);
+  now += 1000;
+  assert.match((await call("media", ref, item(1))).error, /file read permission/);
+  assert.equal(fedora.sockets.size, 2);
+  assert.ok((await call("media", ref, item(1))).url);
+  assert.equal(approvals.length, 3);
+  assert.deepEqual(events, []);
+});
+
+test("a late project denial cannot retire a replacement connection", async (t) => {
+  const { fedora, ref, call, item, state, events, connect } = await setup(t);
+  const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  fedora.delayProjects = () => { entered.resolve(); return resume.promise; };
+  state.allow = true;
+  const pending = call("media", ref, item(1));
+  await entered.promise;
+  await call("disconnect", ref);
+  const next = await connect();
+  fedora.denyProjects = true;
+  resume.resolve();
+  assert.ok((await pending).error);
+  assert.deepEqual(events, []);
+  assert.equal(fedora.sockets.size, 2);
+  assert.ok((await call("media", next, item())).url);
+});
+
+test("chat credentials expiring during a media read revoke the preview and both sockets", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { fedora, ref, call, item, state, events, read } = await setup(t);
+  const { url } = await call("media", ref, item());
+  state.hold = () => { now += 3_600_000; };
+  assert.equal((await read(url)).status, 502);
+  assert.equal((await read(url)).status, 404);
+  assert.equal(fedora.sockets.size, 0);
+  assert.deepEqual(events.map((event) => event.error), ["Live access expired."]);
 });
 
 test("a moved root or changed host blocks file pairing even after approval", async (t) => {

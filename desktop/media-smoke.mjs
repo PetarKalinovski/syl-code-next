@@ -17,18 +17,28 @@ const profile = await mkdtemp(join(tmpdir(), "syl-media-"));
 const ffmpeg = promisify(execFile);
 const fixture = remoteFixture();
 const { fedora } = fixture;
-const video = "coast.webm", image = "trail.png";
+const video = "coast.webm", replacement = "replacement.webm", image = "trail.png";
 const projectFiles = new Map([["draft.webm", video], ["draft.png", image]]);
-let approvals = 0, revision;
+let approvals, revision, previews = 0;
 const files = new Map();
 const requests = [];
-let serve, origin, corrupt = false;
+let serve, origin, corrupt;
 let gate;
 const server = createServer(async (req, res) => {
   const controller = new AbortController();
   res.on("close", () => controller.abort());
   try {
     if (req.url.startsWith("/preview/")) {
+      // Stall one preview before forwarding its read so Retry can cancel it
+      // without racing the protocol's response to a released URL.
+      if (gate) {
+        gate.url ??= req.url;
+        const start = Number(/^bytes=(\d+)-/.exec(req.headers.range)?.[1]);
+        if (gate.url === req.url && start >= 4 * mediaChunk && start < files.get(video).length * 0.65) {
+          await Promise.race([gate.promise, once(res, "close")]);
+          if (controller.signal.aborted) return;
+        }
+      }
       const client = new Request("syl-media:/" + req.url, { headers: req.headers, signal: controller.signal });
       const response = await serve(client);
       res.writeHead(response.status, Object.fromEntries(response.headers));
@@ -41,19 +51,13 @@ const server = createServer(async (req, res) => {
     const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range);
     const start = Number(from);
     const end = Math.min(bytes.length - 1, Number(to));
-    const row = { name, start, end, sent: 0 };
-    requests.push(row);
-    if (gate && name === video && start >= 4 * mediaChunk && start < bytes.length * 0.65) {
-      await Promise.race([gate.promise, once(res, "close")]);
-      if (controller.signal.aborted) return;
-    }
     const data = bytes.subarray(start, end + 1);
-    row.sent = data.length;
+    requests.push({ name, start, end, sent: data.length });
     res.writeHead(206, {
-      "Content-Type": name === video ? "video/webm" : "image/png",
+      "Content-Type": name === image ? "image/png" : "video/webm",
       "Content-Range": "bytes " + start + "-" + end + "/" + bytes.length,
       "Content-Length": data.length,
-    }).end(corrupt && name === image ? Buffer.alloc(data.length) : data);
+    }).end(corrupt === name ? Buffer.alloc(data.length) : data);
   } catch {
     res.destroy();
   }
@@ -80,6 +84,7 @@ function setup(bridge) {
     serve = handler;
   } } };
   const ipcMain = { handle: (name, handler) => bridge.ipcMain.handle(name, async (...args) => {
+    if (args[1] === "media") previews++;
     const result = await handler(...args);
     if (args[1] === "media" && result.url)
       result.url = result.url.replace("syl-media:/", origin);
@@ -89,6 +94,8 @@ function setup(bridge) {
 }
 
 async function exercise(width) {
+  approvals = 0;
+  revision = undefined;
   await headlessDesktop({ profile, width, setup, mediaOrigin: origin }, async ({ page, capture }) => {
     page.setDefaultTimeout(12_000);
     const one = (selector) => page.locator(selector);
@@ -100,11 +107,14 @@ async function exercise(width) {
     });
     const open = (name) => one("[data-media-message]").filter({ hasText: name }).click();
     const close = () => modal.getByLabel("Close preview").click();
-    const capturePixel = (element) => element.evaluate((source) => {
+    const retry = () => modal.getByRole("button", { name: "Retry" }).click();
+    const decoded = () => page.waitForFunction(() => {
+      const source = document.querySelector(".media-viewer .media-stage :is(video, img)");
       const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
       const ctx = canvas.getContext("2d");
       ctx.drawImage(source, 0, 0);
-      return ctx.getImageData(0, 0, 1, 1).data[3];
+      return ctx.getImageData(0, 0, 1, 1).data[3] === 255;
     });
     const check = async (name) => {
       assert.equal(await modal.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 &&
@@ -115,9 +125,13 @@ async function exercise(width) {
     await one('[data-machine="fedora-1"][data-remote="connect"]').click();
     await one('[data-machine="fedora-1"][data-chat="chat-1"][data-remote="open"]').click();
     await one("[data-media-message]").first().waitFor();
+    const draft = "Keep this unsent draft through preview and reconnect.";
+    const composer = one("#remote-chat textarea");
+    await composer.fill(draft);
     assert.equal(requests.length, 0);
     await page.evaluate(() => {
-      const metrics = window.mediaMetrics = { stalls: 0, thumbnail: false };
+      const metrics = window.mediaMetrics = { stalls: 0, thumbnail: false, plays: 0 };
+      document.addEventListener("play", () => metrics.plays++, true);
       document.addEventListener("click", (event) => {
         if (event.target.closest?.("[data-media-message]")) metrics.start = performance.now();
       }, true);
@@ -135,7 +149,7 @@ async function exercise(width) {
         }
       }).observe(document.body, { childList: true, subtree: true });
     });
-    if (width > 680) {
+    const exerciseAttachment = async () => {
       gate = Promise.withResolvers();
       await open(video);
       await page.waitForFunction(() => window.mediaMetrics.firstFrameMs > 0);
@@ -161,7 +175,7 @@ async function exercise(width) {
       const totalBytes = requests.reduce((sum, r) => sum + r.sent, 0);
       assert.ok(totalBytes < files.get(video).length);
       assert.ok(!requests.some((row) => row.start >= 8 * mediaChunk && row.start < files.get(video).length * 0.65));
-      assert.equal(await capturePixel(player), 255);
+      await decoded();
       await check("seek");
       const metrics = await page.evaluate(() => window.mediaMetrics);
       await player.evaluate((video) => video.play());
@@ -173,9 +187,9 @@ async function exercise(width) {
       await playing();
       const restored = await player.evaluate((video) => video.currentTime);
       assert.ok(Math.abs(restored - atDrop) < 0.75);
-      assert.ok(fixture.commands.every((c) => c.tag === "assets.createUrl"));
       console.log(JSON.stringify({
-        route: "Chromium over loopback, simulated pairing and disconnect, one forced stall before seek",
+        width, route: "Chromium over loopback, simulated pairing and disconnect, one forced stall before seek",
+        firstFrameBytesMeaning: "Bytes sent by the time Playwright observed the first frame",
         firstFrameMs: metrics.firstFrameMs, firstFrameBytes, stallsIncludingForcedWait: metrics.stalls,
         fixtureBytes: files.get(video).length, throughSeekBytes: totalBytes,
         seekRanges: seekReads.map(({ start, end }) => [start, end]),
@@ -189,93 +203,138 @@ async function exercise(width) {
         return video?.readyState >= 2 && video.paused && !video.seeking && Math.abs(video.currentTime - at) < 0.15;
       }, paused);
       await close();
-    }
+    };
+    await exerciseAttachment();
 
     const reconnect = async () => {
       [...fedora.sockets].find((s) => s.stream === "shell").drop();
       await modal.getByRole("button", { name: "Reconnect" }).click();
     };
-    const reopen = async (type) => {
-      const before = approvals;
-      await reconnect();
+    const reopen = async (type, action, scenario, position) => {
+      const before = previews;
+      const plays = await page.evaluate(() => window.mediaMetrics.plays);
+      await action();
       const button = modal.getByRole("button", { name: "Open current file" });
       await button.or(modal.locator(type)).waitFor();
-      assert.equal(approvals, before, "Unverified file requested access automatically");
+      assert.equal(previews, before, scenario + " requested a fresh URL before confirmation");
       assert.equal(await modal.locator(type).count(), 0);
       const warning = await modal.getByRole("status").innerText();
       assert.match(warning, /Can’t verify this file’s version/);
-      if (type === "video") assert.match(warning, /Last position 0:04/);
-      else assert.doesNotMatch(warning, /position/);
-      await check("unverified-" + type);
+      if (type === "video") {
+        const seconds = String(Math.floor(position)).padStart(2, "0");
+        assert.ok(warning.includes("Last position 0:" + seconds), warning);
+      } else assert.doesNotMatch(warning, /position/);
+      await check("unverified-" + (action === reconnect ? type : scenario.replaceAll(" ", "-")));
       await button.click();
+      await modal.locator(type).waitFor();
+      assert.equal(previews, before + 1);
+      if (type === "video") {
+        await page.waitForFunction(() => {
+          const v = document.querySelector(".media-viewer video");
+          return v?.readyState >= 2 && !v.seeking;
+        });
+        await decoded();
+        const restored = await player.evaluate((v) => ({ paused: v.paused, time: v.currentTime }));
+        assert.ok(restored.paused && Math.abs(restored.time - position) < 0.25);
+        assert.equal(await page.evaluate(() => window.mediaMetrics.plays), plays);
+        console.log(width + "px unverified video reopened paused after " + scenario, { position, restored });
+      }
     };
-    if (width > 680) {
-      await open("draft.webm");
-      await modal.getByText("Project preview canceled.").waitFor();
-      await modal.getByRole("button", { name: "Retry" }).click();
-      const atDrop = await player.evaluate(async (v) => {
-        await v.play();
-        v.currentTime = 4.25;
-        await new Promise((resolve) => v.addEventListener("seeked", resolve, { once: true }));
-        return v.currentTime;
-      });
-      await reopen("video");
-      await page.waitForFunction(() => {
-        const v = document.querySelector(".media-viewer video");
-        return v?.readyState >= 2 && !v.seeking;
-      });
-      const restored = await player.evaluate((v) => ({ paused: v.paused, time: v.currentTime }));
-      assert.ok(restored.paused && Math.abs(restored.time - atDrop) < 0.25);
-      console.log("Unverified project video reopened on request", { atDrop, restored });
-      await close();
+    await open("draft.webm");
+    await modal.getByText("Project preview canceled.").waitFor();
+    await retry();
+    const atDrop = await player.evaluate(async (v) => {
+      await v.play();
+      v.currentTime = 4.25;
+      await new Promise((resolve) => v.addEventListener("seeked", resolve, { once: true }));
+      return v.currentTime;
+    });
+    await reopen("video", reconnect, "reconnect", atDrop);
+    await close();
 
-      revision = "first";
-      await open("draft.webm");
-      await player.evaluate((v) => v.play());
-      await reconnect();
-      await playing();
-      revision = "replacement";
-      await reconnect();
-      await modal.getByText(/The file changed/).waitFor();
-      assert.equal(await player.count(), 0);
-      console.log("Matching project revision resumed. Changed revision blocked.");
-      await close();
-    }
+    const failedVideo = async (name) => {
+      corrupt = video;
+      await open(name);
+      await modal.getByText(/Playback interrupted/).waitFor();
+      corrupt = undefined;
+    };
+    await failedVideo("draft.webm");
+    await reopen("video", retry, "failed retry", 0);
+    await close();
+
+    gate = Promise.withResolvers();
+    await open("draft.webm");
+    await page.waitForFunction(() => {
+      const v = document.querySelector(".media-viewer video");
+      return v?.currentTime > 1 && !v.paused && v.readyState < 3;
+    });
+    await modal.getByText("Buffering…").waitFor();
+    const stalled = await player.evaluate((v) => v.currentTime);
+    projectFiles.set("draft.webm", replacement);
+    await reopen("video", retry, "stalled retry", stalled);
+    assert.ok(Math.abs(await player.evaluate((v) => v.duration) - 10) < 0.1);
+    gate.resolve();
+    gate = null;
+    projectFiles.set("draft.webm", video);
+    await close();
+
+    await failedVideo(video);
+    await retry();
+    await playing();
+    await close();
+
+    revision = "first";
+    await failedVideo("draft.webm");
+    await retry();
+    await playing();
+    await reconnect();
+    await playing();
+    revision = "replacement";
+    await reconnect();
+    await modal.getByText(/The file changed/).waitFor();
+    assert.equal(await player.count(), 0);
+    console.log(width + "px attachment and matching revision retried. Changed revision blocked.");
+    await close();
+
+    corrupt = image;
     await open("draft.png");
-    await modal.locator("img").waitFor();
-    await reopen("img");
-    await modal.locator("img").waitFor();
+    await modal.getByRole("button", { name: "Retry" }).waitFor();
+    corrupt = undefined;
+    await reopen("img", retry, "image retry");
+    await reopen("img", reconnect, "image reconnect");
     console.log(width + "px unversioned project image reopened only after confirmation.");
     await close();
 
-    corrupt = true;
+    corrupt = image;
     await open(image);
     await modal.getByRole("button", { name: "Retry" }).waitFor();
     await check("retry");
-    corrupt = false;
+    corrupt = undefined;
     const mark = requests.length;
-    await modal.getByRole("button", { name: "Retry" }).click();
+    await page.evaluate(() => { window.mediaMetrics.thumbnail = false; });
+    await retry();
     await modal.locator("img").waitFor();
     assert.equal(await modal.locator("img").evaluate((img) => img.naturalWidth), 1440);
-    assert.equal(await capturePixel(modal.locator("img")), 255);
+    await decoded();
     assert.equal(await page.evaluate(() => window.mediaMetrics.thumbnail), true);
     assert.equal(requests.slice(mark).reduce((sum, r) => sum + r.sent, 0), files.get(image).length);
     await check("image");
-    if (width > 680) {
-      const before = fixture.commands.length;
-      const original = fedora.environment.environmentId;
-      [...fedora.sockets].find((s) => s.stream === "shell").drop();
-      fedora.environment.environmentId = "other-computer";
-      await modal.getByRole("button", { name: "Reconnect" }).click();
-      await modal.getByText(/computer or project changed/).waitFor();
-      assert.equal(fixture.commands.length, before);
-      fedora.environment.environmentId = original;
-    }
+
+    const before = fixture.commands.length;
+    const original = fedora.environment.environmentId;
+    [...fedora.sockets].find((s) => s.stream === "shell").drop();
+    fedora.environment.environmentId = "other-computer";
+    await modal.getByRole("button", { name: "Reconnect" }).click();
+    await modal.getByText(/computer or project changed/).waitFor();
+    assert.equal(fixture.commands.length, before);
+    fedora.environment.environmentId = original;
     await page.keyboard.press("Escape");
     await modal.waitFor({ state: "detached" });
+    assert.equal(await composer.inputValue(), draft);
+    assert.ok(fixture.commands.every((c) => c.tag === "assets.createUrl"));
     assert.deepEqual(fixture.errors, []);
     requests.length = 0;
-    console.log(width + "px image preview, retry, full decode and dismissal passed.");
+    console.log(width + "px image preview, retry, full decode, dismissal and unsent draft passed.");
   });
 }
 
@@ -284,9 +343,11 @@ try {
   await ffmpeg("ffmpeg", [...input, "testsrc2=size=640x360:rate=12", "-t", "20",
     "-vf", "noise=alls=20:allf=t", "-c:v", "libvpx", "-threads", "2",
     "-deadline", "realtime", "-cpu-used", "8", "-g", "12", "-b:v", "3M", join(profile, video)]);
+  await ffmpeg("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", join(profile, video),
+    "-t", "10", "-c", "copy", join(profile, replacement)]);
   await ffmpeg("ffmpeg", [...input, "testsrc2=size=1440x810", "-vf", "noise=alls=18",
     "-frames:v", "1", "-update", "1", join(profile, image)]);
-  for (const name of [video, image]) files.set(name, await readFile(join(profile, name)));
+  for (const name of [video, replacement, image]) files.set(name, await readFile(join(profile, name)));
   const message = fedora.histories.get("chat-1").messages.at(-1);
   message.text += " [Clip](draft.webm) [Image](draft.png)";
   message.attachments = [

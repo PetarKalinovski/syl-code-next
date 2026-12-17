@@ -52,6 +52,7 @@ async function readChunk(response, length, check) {
 
 export function rangeReader({ request, url, media, signal, checkAccess }) {
   let total = media.sizeBytes;
+  let etag;
   const headers = {
     "Access-Control-Allow-Origin": "*", "Accept-Ranges": "bytes",
     "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
@@ -107,6 +108,10 @@ export function rangeReader({ request, url, media, signal, checkAccess }) {
             end !== (part.suffix ? size - 1 : Math.min(size - 1, part.end)) ||
             !positive(length) || length > mediaChunk ||
             (h.has("content-length") && Number(h.get("content-length")) !== length)) throw invalid();
+        const tag = h.get("etag");
+        if (etag !== undefined && etag !== tag) throw invalid();
+        // Pin before awaiting the body. A second seek can begin while it streams.
+        etag = tag;
         total = size;
         const bytes = await readChunk(response, length, check);
         return { content, bytes, end };

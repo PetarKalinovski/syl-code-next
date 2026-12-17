@@ -61,6 +61,7 @@ export function remoteMedia({ protocol, origin, request, Socket, approveMedia })
       if (watch.files === access) watch.files = null;
       controller.abort();
     }
+    session.revoked.addEventListener("abort", closed, { signal: controller.signal, once: true });
     signal.addEventListener("abort", closed, { once: true });
     try {
       access.call = await openStream(session, {
@@ -129,6 +130,7 @@ export function remoteMedia({ protocol, origin, request, Socket, approveMedia })
       const dimensions = imageDimensions && { width: imageDimensions.width, height: imageDimensions.height };
       return { url: active.url, fileRevision, dimensions };
     } catch {
+      host.session.revoked.throwIfAborted();
       return media.path ? { error: "Check the project and its file read permission, then try again." } : failed;
     } finally {
       if (!active.read && viewer === active) release(watch);

@@ -117,6 +117,12 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     return { error };
   }
 
+  function accessDenied(host, error) {
+    // Revocation cancels in-flight reads before they can throw LiveAccessDenied.
+    return error instanceof LiveAccessDenied ||
+      (error?.name === "AbortError" && host.session.revoked.aborted);
+  }
+
   // After sleep, network callbacks can run before the expiry timer.
   function checkDeadline(host) {
     if (host.expiresAt && Date.now() >= host.expiresAt) return expired(host, timedOut);
@@ -182,6 +188,7 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
         },
       }, Socket);
       signal.throwIfAborted();
+      host.session.revoked.addEventListener("abort", () => expired(host), { signal, once: true });
       if (minutes) {
         host.expiresAt = Date.now() + minutes * 60_000;
         host.timer = setTimeout(() => expired(host, timedOut), minutes * 60_000);
@@ -223,7 +230,7 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
       if (host.watch !== watch || checkDeadline(host)) return stale;
       return { view: watch.view, destination: route };
     } catch (error) {
-      if (error instanceof LiveAccessDenied) return expired(host);
+      if (accessDenied(host, error)) return expired(host);
       if (host.watch === watch) leave(host);
       return { error: "Couldn’t open this live chat. Reconnect to its computer and try again." };
     }
@@ -244,7 +251,7 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
       await watch.chat.send(input);
       return {};
     } catch (error) {
-      if (error instanceof LiveAccessDenied) return expired(host);
+      if (accessDenied(host, error)) return expired(host);
       if (!dispatched) return { error: "Couldn’t check this chat’s project. Select the chat again." };
       return error instanceof MessageDeclined ? { error: error.message, declined: true } : uncertain;
     } finally {
@@ -316,7 +323,7 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
         host.launching = false;
       }
     } catch (error) {
-      if (error instanceof LiveAccessDenied) return expired(host);
+      if (accessDenied(host, error)) return expired(host);
       if (error instanceof LaunchUnconfirmed)
         return { error: error.message, uncertain: true, scratchId: error.scratchId };
       if (action === "setClosed")

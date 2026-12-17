@@ -107,18 +107,20 @@ export function mediaViewer({ api, reconnect, annotate }) {
   const mark = find(".annotate");
   let target, available, current, loading;
 
-  function status(text, action) {
+  function status(text, action, onClick = load) {
     find('[role="status"]').textContent = text;
     retry.hidden = !action;
     retry.textContent = action ?? "";
+    retry.onclick = action ? onClick : null;
   }
 
   function stop() {
     if (!loading) return;
-    const { controller, ref, token, element } = loading;
+    const { controller, ref, token, element, ready } = loading;
     loading = null;
     controller.abort();
     if (element instanceof HTMLMediaElement) {
+      if (ready && !element.error) current.time = element.currentTime;
       element.pause();
       element.removeAttribute("src");
       element.load();
@@ -136,11 +138,6 @@ export function mediaViewer({ api, reconnect, annotate }) {
   }
   find(".square").onclick = close;
   dialog.oncancel = (event) => { event.preventDefault(); close(); };
-  retry.onclick = () => {
-    if (available) return load();
-    status("Reconnecting…");
-    reconnect(target);
-  };
   mark.onclick = () => {
     if (!loading?.element || mark.hidden) return;
     const { element, ref } = loading;
@@ -195,8 +192,19 @@ export function mediaViewer({ api, reconnect, annotate }) {
     stage.replaceChildren(player);
   }
 
-  async function load() {
+  function load() {
+    if (!available) {
+      status("Reconnecting…");
+      return reconnect(target);
+    }
     stop();
+    if (!current.unversioned) return requestMedia();
+    current.playing = false;
+    const position = kind(current.media) === "image" ? "" : " Last position " + elapsed(current.time) + ".";
+    status("Can’t verify this file’s version." + position, "Open current file", requestMedia);
+  }
+
+  async function requestMedia() {
     const { media, messageId, index } = current;
     const ref = Object.freeze({ ...target.ref });
     const token = crypto.randomUUID();
@@ -238,9 +246,6 @@ export function mediaViewer({ api, reconnect, annotate }) {
       return status("This computer or project changed. Choose the chat again.");
     }
     if (!available) {
-      const player = loading?.element;
-      if (player instanceof HTMLMediaElement && loading.ready && !player.error)
-        current.time = player.currentTime;
       stop();
       const message = kind(current.media) === "image" ? "Image unavailable." :
         "Playback paused at " + elapsed(current.time) + ".";
@@ -255,13 +260,7 @@ export function mediaViewer({ api, reconnect, annotate }) {
       stop();
       return status("This chat or file changed. Close the preview and open it again.");
     }
-    if (loading) return;
-    if (current.unversioned) {
-      current.playing = false;
-      const position = kind(media) === "image" ? "" : " Last position " + elapsed(current.time) + ".";
-      return status("Can’t verify this file’s version." + position, "Open current file");
-    }
-    load();
+    if (!loading) load();
   }
 
   function open(messageId, index) {
