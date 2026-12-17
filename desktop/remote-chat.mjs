@@ -38,7 +38,7 @@ export function route(target) {
   if (!current) {
     block = host.connecting ? "Connecting…" : host.live
       ? "The computer changed. Select a chat from the new list."
-      : "Disconnected. Your draft stays here. " + action("connect", "Reconnect");
+      : escape(host.error || "You disconnected.") + " Your draft stays here. " + action("connect", "Reconnect");
   } else if (fresh) {
     if (projectId !== null && (!project || project.workspaceRoot !== draft.workspaceRoot))
       block = "This project changed. Choose a project again.";

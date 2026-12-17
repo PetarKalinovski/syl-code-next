@@ -990,7 +990,7 @@ $("#app").addEventListener("click", (event) => {
       toggleTerminal();
       break;
     case "computers":
-      showComputers(() => current, continueHere, remote?.fromSaved, remote?.manage);
+      showComputers(() => current, continueHere, remote?.fromSaved, remote?.manage, remote?.connections);
       break;
     case "agent-settings":
       editAgentSettings({

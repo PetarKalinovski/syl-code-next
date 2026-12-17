@@ -1,12 +1,13 @@
 import { icon, escape } from "./icons.mjs";
 import { reviewCopy } from "./handoff.mjs";
+import { savedList } from "../src/connection-options.mjs";
 
 export function updateExportAvailability(chat) {
   const button = document.querySelector("#computers[open] [data-export]");
   if (button) button.disabled = !chat.history.length;
 }
 
-export function showComputers(currentChat, continueHere, openHere, manage) {
+export function showComputers(currentChat, continueHere, openHere, manage, connections) {
   const local = window.sylFolders.machine;
   const dialog = document.createElement("dialog");
   dialog.id = "computers";
@@ -14,6 +15,7 @@ export function showComputers(currentChat, continueHere, openHere, manage) {
   dialog.innerHTML = `
     <div class="heading">Computers<button class="square" data-cancel aria-label="Close computers">${icon("close", 18)}</button></div>
     <button class="option this-host" data-cancel>${icon("laptop", 19)}${local}<small>Current</small>${icon("check", 17)}</button>
+    ${connections ? `<button data-connections>${icon("desktop", 18)}Manage connections${icon("right", 15)}</button>` : ""}
     ${manage ? `<button data-manage>${icon("link", 18)}Link a chat<span>Share or join</span>${icon("right", 15)}</button>` : ""}
     <div class="chat-files">
       <button data-import>${icon("folderOpen", 17)}Open chat file</button>
@@ -52,6 +54,7 @@ export function showComputers(currentChat, continueHere, openHere, manage) {
     back.hidden = !selected;
     files.hidden = Boolean(selected);
     if (manage) find("[data-manage]").hidden = Boolean(selected);
+    if (connections) find("[data-connections]").hidden = Boolean(selected);
     copy.hidden = !selected;
     copy.disabled = loading || !selected?.history.length;
     open.disabled = loading || !machine?.live;
@@ -91,7 +94,7 @@ export function showComputers(currentChat, continueHere, openHere, manage) {
         : "You can read saved chats and make a copy here while Fedora is offline.";
     body.innerHTML = `<label class="find">${icon("search", 17)}<input type="search" placeholder="Search Fedora chats" aria-label="Search Fedora chats" value="${escape(query)}"></label>
       <div class="remote-list"></div>
-      <small class="source" role="status">${machine.ambiguous ? "Chats with duplicate IDs are hidden. Refresh Fedora to check again." : hint}</small>`;
+      <small class="source" role="status">${savedList(machine.snapshotAt)}<br>${machine.ambiguous ? "Chats with duplicate IDs are hidden. Refresh Fedora to check again." : hint}</small>`;
     const search = find("input");
     const list = find(".remote-list");
     function results() {
@@ -130,7 +133,8 @@ export function showComputers(currentChat, continueHere, openHere, manage) {
       return;
     }
     machine = value;
-    status.textContent = machine.live ? "Connected" : "Offline";
+    status.textContent = machine.live ? "Available" : machine.closed ? "Syl Code closed" :
+      machine.connected ? "Status unknown" : "Offline or asleep";
     status.classList.toggle("connected", machine.live);
     renderList();
   }
@@ -184,6 +188,10 @@ export function showComputers(currentChat, continueHere, openHere, manage) {
     if (e.target === dialog || button?.hasAttribute("data-cancel")) return dialog.close();
     if (!button) return;
     fileStatus.textContent = "";
+    if (button.hasAttribute("data-connections")) {
+      dialog.close();
+      return connections();
+    }
     if (button.hasAttribute("data-manage")) {
       dialog.close();
       return manage();
@@ -230,7 +238,7 @@ export function showComputers(currentChat, continueHere, openHere, manage) {
       if (!messages || !button.isConnected) return;
       listOffset = find(".remote-list").scrollTop;
       selected = { ...chat, history: messages };
-      body.innerHTML = `<h2 class="clip">${escape(chat.title)}</h2><small class="source">Saved copy · Read only</small>
+      body.innerHTML = `<h2 class="clip">${escape(chat.title)}</h2><small class="source">Saved copy · Read only<br>${savedList(machine.snapshotAt)}</small>
         <div class="remote-history" tabindex="0">${messages.map((m) => `<p class="${m.role === "user" ? "sent" : "answer"}">${m.author ? "Agent · " : ""}${escape(m.text)}</p>`).join("") || "<p>No saved messages yet.</p>"}</div>`;
       const feed = find(".remote-history");
       feed.scrollTop = feed.scrollHeight;

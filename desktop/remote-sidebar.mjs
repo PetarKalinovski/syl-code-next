@@ -1,4 +1,5 @@
 import { chatLinks } from "./links.mjs";
+import { manageConnections, nickname } from "./connections.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { computers as hosts } from "../src/connection-options.mjs";
 import { confirms } from "../src/live-chat.mjs";
@@ -12,14 +13,28 @@ const button = (host, name, label, image) => `<button class="square" data-machin
   data-remote="${name}" aria-label="${label}" title="${label}">${icon(image, 16)}</button>`;
 
 export function mountRemotes({ app, api, sidebar, enter, back, localName, showChats, shareable }) {
-  const computers = hosts.map(([machineId, label, image]) => ({ machineId, label, image }));
+  const computers = hosts.map(([machineId, label, image]) =>
+    ({ machineId, label, image, nickname: nickname(machineId) }));
   const drafts = new Map();
   const panel = remotePanel(app, { change, edit, send });
   let selected;
-  const links = chatLinks({ app, sidebar, enter, back, shareable, leave });
+  let refreshConnections;
+  const links = chatLinks({ app, sidebar: refreshSidebar, enter, back, shareable, leave });
+
+  function connections() {
+    refreshConnections = manageConnections({
+      computers, api, connect, disconnect, redraw, links,
+      closed: () => { refreshConnections = null; },
+    });
+  }
+
+  function refreshSidebar() {
+    sidebar();
+    refreshConnections?.();
+  }
 
   function redraw() {
-    sidebar();
+    refreshSidebar();
     if (selected) panel.render(selected);
   }
 
@@ -89,22 +104,28 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
 
   function disconnected(host, error) {
     host.error = error;
+    host.disconnected = !error;
     host.connecting = host.live = false;
-    host.connectionId = host.catalog = host.closing = null;
+    host.connectionId = host.catalog = host.closing = host.expiresAt = null;
     redraw();
   }
 
-  async function connect(host) {
+  function disconnect(host) {
+    api.disconnect(ref(host));
+    disconnected(host, "");
+  }
+
+  async function connect(host, minutes) {
     if (host.connecting || host.live) return;
     const connectionId = crypto.randomUUID();
-    Object.assign(host, { connectionId, connecting: true, error: "" });
+    Object.assign(host, { connectionId, minutes, connecting: true, disconnected: false, error: "" });
     redraw();
-    const result = await api.connect({ machineId: host.machineId, connectionId });
+    const result = await api.connect({ machineId: host.machineId, connectionId, minutes });
     if (host.connectionId !== connectionId) return;
     if (result.error) return disconnected(host, result.error);
     Object.assign(host, {
       live: true, connecting: false, folded: false,
-      environmentId: result.environmentId, catalog: result.catalog,
+      environmentId: result.environmentId, catalog: result.catalog, expiresAt: result.expiresAt,
     });
     if (selected?.host === host && selected.ref.environmentId === host.environmentId &&
         (!selected.original || result.catalog.chats.some((c) => c.id === selected.ref.chatId))) {
@@ -225,7 +246,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
   async function fromSaved(chatId, dialog) {
     const host = computers.find((h) => h.machineId === "fedora-1");
     if (host.connecting) throw new Error("Already connecting to Fedora. Try again in a moment.");
-    if (!host.live) await connect(host);
+    if (!host.live) await connect(host, host.minutes);
     if (!dialog.open) return;
     if (!host.live) throw new Error(host.error || "Connect to Fedora and try again.");
     if (chatId && !host.catalog.chats.some((row) => row.id === chatId))
@@ -242,14 +263,13 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     const host = machine ? computers.find((h) => h.machineId === machine) : selected?.host;
     const chatId = chat === undefined ? selected?.ref.chatId : chat || null;
     switch (remote) {
+      case "connections": return connections();
       case "links": return links.manage();
       case "linked": return links.select(el.dataset.entry);
       case "home": return back();
       case "machines": return reveal(host);
-      case "connect": return connect(host);
-      case "disconnect":
-        api.disconnect(ref(host));
-        return disconnected(host, "");
+      case "connect": return connect(host, host.minutes);
+      case "disconnect": return disconnect(host);
       case "new": return select(host, null);
       case "open":
       case "reload": return select(host, chatId);
@@ -286,16 +306,18 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       : count ? count + " live" : links.active ? "Offline" : "Local";
     let active = links.count, hidden = 0;
     let html = results ? "" : `<div class="projects-line computers-title">Computers
+      <button data-remote="connections" aria-label="Manage connections" aria-haspopup="dialog">Manage</button>
       ${selected || links.active ? `<button data-remote="home">${icon("back", 14)}${escape(localName)}</button>` : ""}
       </div>`;
     html += links.list(filter, closed);
     for (const host of computers) {
       const { label, machineId, catalog } = host;
+      const name = escape(label + (host.nickname ? " · " + host.nickname : ""));
       const problem = host.error ? `<small class="connection-error" role="alert">${escape(host.error)}</small>` : "";
       if (!host.live) {
         if (!results) html += `<div><button data-remote="${host.connecting ? "disconnect" : "connect"}"
           class="connect" data-machine="${machineId}" aria-label="${host.connecting ? "Cancel" : "Connect to"} ${label}">
-          ${icon(host.image, 17)}${label}<small>${host.connecting ? "Cancel" : "Connect"}</small>
+          ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><small>${host.connecting ? "Cancel" : host.disconnected ? "Reconnect" : "Connect"}</small>
           </button>${problem}</div>`;
         continue;
       }
@@ -308,7 +330,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
         else active++;
         const draft = drafts.get(key(ref(host, chat.id)));
         const project = projectName(catalog, chat.projectId);
-        if (filter ? ![label, chat.title, project, draft?.text].some((s) => s?.toLowerCase().includes(filter))
+        if (filter ? ![label, host.nickname, chat.title, project, draft?.text].some((s) => s?.toLowerCase().includes(filter))
           : Boolean(chat.closed) !== closed) continue;
         if (!results && (host.folded || (!host.expanded && rows.length >= 6))) continue;
         const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;
@@ -334,7 +356,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       html += `<section class="computer">
         <div class="group tone1">
           <button data-remote="fold" data-machine="${machineId}" aria-expanded="${!host.folded}">
-            ${icon(host.image, 17)}${label}<b class="dot"></b>${icon(host.folded ? "right" : "down", 13)}
+            ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><b class="dot"></b>${icon(host.folded ? "right" : "down", 13)}
           </button>
           ${button(host, "disconnect", "Disconnect " + label, "power")}
           ${button(host, "new", "New chat on " + label, "plus")}
@@ -348,5 +370,8 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     return { html, active, closed: hidden };
   }
 
-  return { list, act, start, leave, fromSaved, manage: links.manage, get active() { return Boolean(selected) || links.active; } };
+  return {
+    list, act, start, leave, fromSaved, manage: links.manage, connections,
+    get active() { return Boolean(selected) || links.active; },
+  };
 }
