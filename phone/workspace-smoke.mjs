@@ -93,6 +93,143 @@ async function keyboard(page, height, header, button) {
   await noOverflow(page);
 }
 
+async function denial() {
+  const page = await phone(390, 812);
+  try {
+    const { fedora, calls, commands } = await mount(page);
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    await button("Live chats").tap();
+    await button("Connect to Fedora").tap();
+    const row = page.locator("#live-rows .chat").filter({ hasText: "Map the shoreline" });
+    await row.waitFor();
+    fedora.denyRead = 401;
+    await row.tap();
+    await page.locator("#delivery").filter({ hasText: /denied/ }).waitFor();
+    await page.locator("#compose textarea").fill("Check my connection");
+    await page.locator("#connect").tap();
+    await page.waitForFunction(() => document.querySelector("#connect").textContent !== "Cancel");
+    assert.equal(calls.filter((c) => c.path.endsWith("/pair-machine")).length, 2,
+      "an explicit retry after 401 must pair again");
+    await page.locator("#send").waitFor();
+    assert.equal(await page.locator("#compose textarea").inputValue(), "Check my connection");
+    await page.locator("#back").tap();
+    await page.locator("#workspace").waitFor();
+    assert.equal(await page.locator("#workspace .toggle").count(), 0, "the revoked shell remained usable");
+    await button("Connect to Fedora").tap();
+    await row.waitFor();
+    fedora.denyRead = 403;
+    await row.tap();
+    await page.locator("#delivery").filter({ hasText: /denied/ }).waitFor();
+    await page.locator("#back").tap();
+    await button("Connect to Fedora").waitFor();
+    assert.equal(await page.locator("#workspace .toggle").count(), 0);
+    assert.deepEqual(commands, []);
+    console.log("401 and 403 retired the shell. Explicit reconnect paired again and kept the draft unsent.");
+  } finally {
+    await page.close();
+  }
+}
+
+async function unavailableStorage() {
+  const page = await phone(390, 812);
+  try {
+    const { commands } = await mount(page);
+    const tap = (name) => page.getByRole("button", { name, exact: true }).tap();
+    await tap("Drafts");
+    await page.locator("#enable-drafts").tap();
+    await page.goBack();
+    await page.evaluate(() => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (value.includes('"attempt"')) throw new Error("Test quota exceeded");
+        original.call(this, key, value);
+      };
+    });
+    await tap("New chat");
+    await tap("New chat on Fedora");
+    await page.locator("#new-project").selectOption({ index: 1 });
+    await page.locator("#new-model").selectOption({ label: "Codex · Mini" });
+    await page.locator("#workspace textarea").fill("Hold the new chat");
+    await page.locator("#launch").tap();
+    await page.locator(".work-status").filter({ hasText: /save retry details/ }).waitFor();
+    await page.goBack();
+    await tap("Live chats");
+    await tap("Connect to Fedora");
+    await page.locator("#live-rows .chat").filter({ hasText: "Map the shoreline" }).tap();
+    await page.locator("#send").waitFor();
+    await page.locator("#compose textarea").fill("Hold the reply");
+    await page.locator("#send").tap();
+    await page.waitForFunction(() => !document.querySelector("#compose textarea").readOnly);
+    assert.deepEqual(commands, [], "do not send with recovery enabled when retry details cannot be stored");
+    assert.match(await page.locator("#delivery").innerText(), /save retry details/);
+    await page.reload();
+    await tap("Drafts");
+    const text = await page.locator("#recovered").textContent();
+    assert.match(text, /Hold the new chat/);
+    assert.match(text, /Hold the reply/);
+    console.log("Both drafts remained unsent and recoverable when saving retry details failed.");
+  } finally {
+    await page.close();
+  }
+}
+
+async function lostLaunch() {
+  const page = await phone(390, 812);
+  try {
+    const { mac, commands } = await mount(page);
+    const scratch = mac.shell.projects.pop();
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const launch = async () => {
+      await button("New chat").tap();
+      await button("New chat on MacBook").tap();
+      await page.locator("#workspace textarea").waitFor();
+    };
+    await button("Drafts").tap();
+    await page.locator("#enable-drafts").tap();
+    await page.goBack();
+    await launch();
+    mac.intercept = ({ tag, socket }) => {
+      if (tag === "projects.ensureScratch") {
+        mac.shell.projects.push(scratch);
+        mac.shell.snapshotSequence++;
+      }
+      if (tag !== "orchestration.launchThread") return;
+      socket.drop();
+      return true;
+    };
+    const field = page.locator("#workspace textarea"), send = page.locator("#launch");
+    await page.locator("#new-model").selectOption({ label: "Codex · Mini" });
+    await field.fill("Check the Mac workspace");
+    await send.tap();
+    await page.getByText(/Lost connection to MacBook/).waitFor();
+    const original = commands.at(-1).payload;
+    assert.equal(original.projectId, scratch.id);
+    const [[machine, id, draft]] = await page.evaluate(() => JSON.parse(localStorage["syl-code-next.phone-drafts.v1"]));
+    assert.equal(machine, mac.id);
+    assert.equal(id, null);
+    assert.equal(draft.attempt.commandId, original.commandId);
+    assert.equal(draft.destination.scratchId, scratch.id, "the verified scratch ID must be saved before dispatch");
+    mac.intercept = null;
+    scratch.id = "replacement";
+    mac.shell.snapshotSequence++;
+    await page.reload();
+    await launch();
+    assert.equal(await field.inputValue(), "Check the Mac workspace");
+    assert.ok(await button("Retry on MacBook").isDisabled());
+    assert.match(await page.locator(".work-status").innerText(), /project changed/);
+    assert.equal(commands.length, 2);
+    await page.locator("#edit-new").tap();
+    await page.locator("#new-project").selectOption({ index: 0 });
+    await send.tap();
+    await page.locator("article .user").filter({ hasText: "Check the Mac workspace" }).waitFor();
+    assert.equal(commands.at(-1).payload.projectId, "replacement");
+    assert.notEqual(commands.at(-1).payload.commandId, original.commandId);
+    console.log("A dropped first launch retained its workspace. Changing it required a new attempt.");
+  } finally {
+    await page.close();
+  }
+}
+
 async function exercise(width, height) {
   const page = await phone(width, height);
   const { fedora, mac, pi, calls, commands, errors: hostErrors } = await mount(page);
@@ -258,6 +395,19 @@ async function exercise(width, height) {
     [machine, p.threadId, p.requestId, p.decision]), [
     [fedora.id, "chat-1", "first", "decline"], [fedora.id, "chat-1", "second", "accept"],
   ]);
+  for (const [id, driver, prompt] of [
+    ["claude-tool", "claudeAgent", "WebFetch: Check the page"],
+    ["metadata", "codex", "cwd /work/notes"],
+  ]) {
+    const ambiguous = approval(fedora, id);
+    ambiguous.providerSessions[0].driver = driver;
+    ambiguous.turnItems[0].prompt = prompt;
+    await tap("#review-command");
+    await page.getByText(/needs review on Fedora/).waitFor();
+    assert.equal(await page.locator("#question button").count(), 0);
+    await button("Cancel review").tap();
+    await page.waitForFunction(() => !history.state.action);
+  }
   const unsupported = approval(fedora, "unsupported");
   unsupported.providerSessions[0].capabilities.approvals.supportsCommandApproval = false;
   await tap("#review-command");
@@ -339,10 +489,13 @@ async function exercise(width, height) {
   assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), { "offline-home": "unchanged" });
   assert.deepEqual(hostErrors, []);
   await page.close();
-  console.log(width + " × " + height + " · Recovered a device draft, retried the same message, closed and reopened the original, checked three command reviews, and sent to the selected host only.");
+  console.log(width + " × " + height + " · Recovered a device draft, retried the same message, closed and reopened the original, checked command reviews and ambiguous tool requests, and sent to the selected host only.");
 }
 
 try {
+  const checks = await Promise.allSettled([denial(), lostLaunch(), unavailableStorage()]);
+  const failures = checks.filter((r) => r.status === "rejected").map((r) => r.reason);
+  if (failures.length) throw new AggregateError(failures, "Phone connection or retry failed");
   await exercise(390, 812);
   await exercise(640, 320);
   assert.deepEqual(errors, []);

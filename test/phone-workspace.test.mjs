@@ -75,7 +75,7 @@ test("failed storage does not lose the open draft or report successful deletion"
   drafts.enable();
   const fail = () => { throw new Error("private browser exception"); };
   storage.setItem = storage.removeItem = fail;
-  drafts.save("pi", "one", { text: "keep" });
+  assert.equal(drafts.save("pi", "one", { text: "keep" }), false);
   assert.equal(drafts.erase(), false);
   assert.equal(drafts.get("pi", "one").text, "keep");
   assert.match(warnings.at(-1), /previous draft/);
@@ -152,6 +152,20 @@ test("a command is scoped to the reviewed host, request and advertised one-time 
   await assert.rejects(live.respond(route, review, "accept", signal));
   assert.equal(commands.length, 1);
 });
+
+for (const [driver, prompt] of [
+  ["claudeAgent", "WebFetch: Check the latest version"],
+  ["codex", "cwd /work/notes\nnetwork https example.org"],
+  ["codex", " \nnetwork https example.org"],
+]) {
+  test("the phone defers " + driver + " requests without an identifiable command to the host: " + prompt.trim().split("\n")[0], async (t) => {
+    const { live, route, signal, projection, commands } = await setup(t);
+    projection.providerSessions[0].driver = driver;
+    projection.turnItems[0].prompt = prompt;
+    await assert.rejects(live.reviewCommand(route, signal), /on its computer/);
+    assert.deepEqual(commands, []);
+  });
+}
 
 test("a fresh review refuses withdrawn, ambiguous, unsupported or changed command requests", async (t) => {
   const { fedora, live, route, review, commands, signal } = await setup(t);

@@ -1,5 +1,5 @@
 import { escape, icon } from "../prototype/icons.mjs";
-import { phonePairing } from "../src/phone-pairing.mjs";
+import { LiveAccessDenied, phonePairing } from "../src/phone-pairing.mjs";
 import { LaunchUnconfirmed, remoteHost } from "../src/remote-host.mjs";
 
 export function phoneWorkspace(screen, source, drafts, read) {
@@ -16,6 +16,8 @@ export function phoneWorkspace(screen, source, drafts, read) {
     if (!target.connected) throw new Error(machine.label + " is offline. Reconnect it to reply.");
     const session = await pairing.connect(target, signal);
     signal.throwIfAborted();
+    session.checkAccess(signal);
+    session.revoked.addEventListener("abort", () => onClose(session.revoked.reason), { signal, once: true });
     const link = { session, machine, signal };
     link.host = await remoteHost(session, {
       signal, onClose, onCatalog: () => link.changed?.(),
@@ -24,13 +26,13 @@ export function phoneWorkspace(screen, source, drafts, read) {
     return link;
   }
 
-  function stop() {
+  function stop(reason) {
     const previous = connection;
     screen.replaceChildren();
     operation?.abort();
     connection = operation = null;
     busy = creating = false;
-    previous?.lost?.();
+    previous?.lost?.(reason);
   }
 
   function frame(title, back = () => history.back()) {
@@ -83,8 +85,8 @@ export function phoneWorkspace(screen, source, drafts, read) {
     };
   }
 
-  function choose(fresh, message = "") {
-    stop();
+  function choose(fresh, message = "", reason) {
+    stop(reason);
     const body = frame(fresh ? "New chat" : "Live chats");
     body.innerHTML = '<div class="padded"><h2>Choose a computer</h2><p>' +
       (fresh ? "Choose the computer where the new chat will run." :
@@ -108,8 +110,10 @@ export function phoneWorkspace(screen, source, drafts, read) {
     stop();
     const task = operation = new AbortController();
     const timer = setTimeout(() => task.abort(), 90000);
-    const lost = () => {
-      if (operation === task) choose(false, "Lost connection to " + machine.label + ". Reconnect to check your chat.");
+    const lost = (error) => {
+      if (operation !== task) return;
+      if (error instanceof LiveAccessDenied) choose(false, error.message, error);
+      else choose(false, "Lost connection to " + machine.label + ". Reconnect to check your chat.");
     };
     frame(machine.label, () => choose(fresh)).innerHTML =
       '<div class="empty" role="status">Connecting to ' + escape(machine.label) + '…</div>';
@@ -249,7 +253,8 @@ export function phoneWorkspace(screen, source, drafts, read) {
     for (const p of projects) project.add(new Option(p.title + (p.workspaceRoot ? " · " + p.workspaceRoot : "")));
     project.selectedIndex = projects.findIndex((p) => p.id === target.projectId &&
       (p.id !== null ? p.workspaceRoot === target.workspaceRoot :
-        target.scratchRoot === catalog.scratchRoot && (!target.scratchId || target.scratchId === catalog.scratchId)));
+        target.scratchRoot === catalog.scratchRoot &&
+        (target.scratchId ? target.scratchId === catalog.scratchId : !draft.attempt)));
     function controls() {
       const locked = Boolean(draft.attempt);
       field.readOnly = model.disabled = project.disabled = sending || locked;
@@ -275,8 +280,8 @@ export function phoneWorkspace(screen, source, drafts, read) {
         controls();
       };
       find("#new-path").textContent = target.workspaceRoot ?? "A separate workspace on " + machine.label;
-      notice(draft.attempt ? "Delivery unconfirmed. Check Recent chats before retrying." :
-        project.selectedIndex < 0 ? "This project changed. Choose a project again." :
+      notice(project.selectedIndex < 0 ? "This project changed. Choose a project again." :
+        draft.attempt ? "Delivery unconfirmed. Check Recent chats before retrying." :
         target.projectId === null && !catalog.scratchRoot ? "Choose a project on this computer." :
         !rows.length ? "No available Codex or Claude Code models for this project." :
         "");
@@ -302,12 +307,23 @@ export function phoneWorkspace(screen, source, drafts, read) {
         return notice("Shorten your message to 128 KiB or less.");
       sending = true;
       const retry = draft.attempt;
-      draft.attempt ??= { threadId: crypto.randomUUID(), commandId: crypto.randomUUID(), messageId: crypto.randomUUID() };
-      save();
+      const attempt = retry ?? { threadId: crypto.randomUUID(), commandId: crypto.randomUUID(), messageId: crypto.randomUUID() };
+      let storageFailed = false;
       notice("Starting on " + machine.label + "…");
       controls();
       try {
-        const id = await host.launch({ ...target, ...draft.attempt, text: draft.text });
+        const id = await host.launch({ ...target, ...attempt, text: draft.text }, {
+          beforeDispatch(projectId) {
+            if (link !== connection || !send.isConnected || drafts.get(machine.id, null) !== draft) throw new Error();
+            // A dropped socket can retire this screen before the launch promise settles.
+            if (target.projectId === null) target.scratchId = projectId;
+            draft.attempt = attempt;
+            if (!save()) {
+              storageFailed = true;
+              throw new Error();
+            }
+          },
+        });
         if (link !== connection) return;
         draft.text = "";
         drafts.save(machine.id, null, draft);
@@ -322,7 +338,8 @@ export function phoneWorkspace(screen, source, drafts, read) {
         else if (!retry) draft.attempt = null;
         save();
         controls();
-        notice(draft.attempt ? "Delivery unconfirmed. Check Recent chats before retrying." :
+        notice(storageFailed ? "Couldn’t save retry details. Check Drafts before sending." :
+          draft.attempt ? "Delivery unconfirmed. Check Recent chats before retrying." :
           "Check this computer’s connection, project and model before sending.");
       }
     };

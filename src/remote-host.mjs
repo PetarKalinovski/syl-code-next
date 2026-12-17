@@ -172,7 +172,7 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     if (chat(id).closed !== closed) throw changed();
   }
 
-  async function launch(input) {
+  async function launch(input, controls = {}) {
     const found = catalog.chats.find((row) => row.id === input.threadId);
     if (found) {
       const snapshot = await session.snapshot(found.id, signal);
@@ -206,6 +206,8 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
         !catalog.projects.some((p) => p.id === current && p.workspaceRoot === input.workspaceRoot)))
       throw changed();
     const payload = launchPayload(catalog, input, ensured);
+    signal.throwIfAborted();
+    controls.beforeDispatch?.(payload.projectId);
     try {
       const receipt = await call("orchestration.launchThread", payload);
       if (!confirmsLaunch(payload, receipt)) throw changed();

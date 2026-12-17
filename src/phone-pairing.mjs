@@ -64,6 +64,12 @@ export function phonePairing(gatewayOrigin, request = fetch, label, checkAccess)
   const sessions = new Map();
   const connecting = new Map();
 
+  function retire(origin, session) {
+    if (!session || sessions.get(origin) !== session) return;
+    sessions.delete(origin);
+    session.controller.abort(new LiveAccessDenied(denied));
+  }
+
   async function json(url, signal, options = {}, sessionOrigin) {
     checkSignal(signal);
     const current = sessions.get(sessionOrigin);
@@ -84,7 +90,7 @@ export function phonePairing(gatewayOrigin, request = fetch, label, checkAccess)
       throw new Error("Couldn’t reach Syl Connect. Check Tailscale and try again.");
     }
     if (response?.status === 401 || response?.status === 403) {
-      if (current && sessions.get(sessionOrigin) === current) sessions.delete(sessionOrigin);
+      retire(sessionOrigin, current);
       checkSignal(signal);
       throw new LiveAccessDenied(denied);
     }
@@ -154,10 +160,16 @@ export function phonePairing(gatewayOrigin, request = fetch, label, checkAccess)
   }
 
   function connection({ id, origin }, environmentId, { sign, access, expires }) {
+    const controller = new AbortController();
     function check(signal) {
       checkAccess?.();
       checkSignal(signal);
-      if (sessions.get(origin)?.client !== client || expires <= Date.now()) throw new LiveAccessDenied(denied);
+      const current = sessions.get(origin);
+      if (current?.client !== client) throw new LiveAccessDenied(denied);
+      if (expires <= Date.now()) {
+        retire(origin, current);
+        throw new LiveAccessDenied(denied);
+      }
     }
     async function authorized(method, path, signal, headers) {
       check(signal);
@@ -207,8 +219,11 @@ export function phonePairing(gatewayOrigin, request = fetch, label, checkAccess)
       });
       return origin.replace("https:", "wss:") + "/ws?" + query;
     }
-    const client = Object.freeze({ machineId: id, environmentId, snapshot, shell, projects, socketUrl });
-    sessions.set(origin, { client, expires });
+    const client = Object.freeze({
+      machineId: id, environmentId, snapshot, shell, projects, socketUrl,
+      checkAccess: check, revoked: controller.signal,
+    });
+    sessions.set(origin, { client, expires, controller });
     return client;
   }
 
@@ -233,12 +248,12 @@ export function phonePairing(gatewayOrigin, request = fetch, label, checkAccess)
         typeof environmentId !== "string" ||
         !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,199}$/.test(environmentId)
       ) {
-        sessions.delete(origin);
+        retire(origin, saved);
         throw new Error("Couldn’t verify this Syl Code host. Check the machine and its version.");
       }
       if (saved?.client.environmentId === environmentId && saved.expires > Date.now())
         return saved.client;
-      sessions.delete(origin);
+      retire(origin, saved);
       const session = await pair(target, signal);
       checkSignal(signal);
       return connection(target, environmentId, session);

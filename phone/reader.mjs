@@ -333,7 +333,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
             await workspace.connect(machine, workspaceLink ? undefined : chat.id, signal, events.onClose);
           if (!onScreen(task)) return;
           link = available;
-          link.lost = () => events.onClose(new Error("Disconnected. Reconnect to check the chat."));
+          link.lost = (error) => events.onClose(error ?? new Error("Disconnected. Reconnect to check the chat."));
           link.updateReader = controls;
           if (link !== workspaceLink) link.changed = controls;
           route = link.host.route(chat.id);
@@ -386,8 +386,13 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
           return;
         }
         if (!onScreen(task) || draft.text !== attempt.text) return;
+        const previous = draft.attempt;
         draft.attempt = attempt;
-        save();
+        if (!save()) {
+          draft.attempt = previous;
+          notice = "Couldn’t save retry details. Check Drafts before sending.";
+          return;
+        }
         await live.send(attempt);
         if (onScreen(task) && draft.attempt === attempt) delivered();
       } catch (error) {

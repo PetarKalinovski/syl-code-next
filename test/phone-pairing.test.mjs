@@ -93,6 +93,8 @@ for (const machine of [fedora, mac, pi]) {
           shell: client.shell,
           projects: client.projects,
           socketUrl: client.socketUrl,
+          checkAccess: client.checkAccess,
+          revoked: client.revoked,
         },
       );
       assert.deepEqual(await client.snapshot(snapshot.thread.id, signal), snapshot);
@@ -269,13 +271,27 @@ test("401 and 403 invalidate the session without retrying until explicit reconne
     const old = await connect(fedora);
     await assert.rejects(status === 401 ? old.snapshot("chat") : old.socketUrl(), /denied/);
     assert.equal(rejected.bodyUsed, false);
+    assert.ok(old.revoked.aborted);
+    assert.throws(() => old.checkAccess(), /denied/);
     await assert.rejects(old.socketUrl(), /denied/);
     await assert.rejects(old.snapshot("chat"), /denied/);
     assert.equal(calls.length, 4);
     const fresh = await connect(fedora);
     assert.notEqual(fresh, old);
+    assert.equal(fresh.revoked.aborted, false);
+    fresh.checkAccess();
     assert.equal(calls.length, 7);
   }
+});
+
+test("expiry invalidates active sockets before the next write even after sleep", async (t) => {
+  const { connect, calls } = scripted(descriptor, link, { ...grant, expires_in: 30 });
+  const client = await connect(fedora);
+  const later = Date.now() + 30_001;
+  t.mock.method(Date, "now", () => later);
+  assert.throws(() => client.checkAccess(), /denied/);
+  assert.equal(client.revoked.aborted, true);
+  assert.equal(calls.length, 3);
 });
 
 test("a new environment cannot reuse the old client even on the same host", async () => {

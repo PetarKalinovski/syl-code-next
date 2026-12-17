@@ -58,16 +58,18 @@ async function check(browser, worker, pageHTML) {
     });
     await page.reload();
     const cached = () => page.evaluate(async () => (await caches.match("/")).text());
+    const offlineManifest = () => page.evaluate(async (path) => (await (await fetch(path)).json()).name, manifest);
     assert.equal(await cached(), home);
     offline = true;
     await page.reload();
     assert.equal(await page.title(), "Original home");
+    assert.equal(await offlineManifest(), "Original");
     offline = false;
     const result = await page.goto(origin + "/syl-phone/phone-workspace.html");
     assert.equal((await result.body()).toString(), pageHTML);
     offline = true;
     await page.goto(origin);
-    assert.equal(await page.evaluate(async (path) => (await (await fetch(path)).json()).name, manifest), "Original");
+    assert.equal(await offlineManifest(), "Original");
     return { text: await cached(), title: await page.title() };
   } finally {
     await context.close();

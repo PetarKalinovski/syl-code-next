@@ -28,7 +28,8 @@ export function commandReview(destination, projection) {
   ) return;
   const provider = one(projection.providerSessions, request.responseCapability.providerSessionId);
   if (
-    !["codex", "claudeAgent"].includes(provider?.driver) || instanceId === "syl" ||
+    // Other adapters can label a summary of a non-shell tool as a command.
+    provider?.driver !== "codex" || instanceId === "syl" ||
     provider.providerInstanceId !== instanceId || !["running", "waiting", "ready"].includes(provider.status) ||
     provider.capabilities?.approvals?.supportsCommandApproval !== true ||
     provider.cwd !== (worktreePath ?? workspaceRoot)
@@ -42,6 +43,8 @@ export function commandReview(destination, projection) {
     card.requestKind !== "command" || !validChatId(card.id) || card.nodeId !== request.nodeId ||
     !validChatId(request.nodeId) || card.providerTurnId !== request.providerTurnId ||
     card.pushHooks || card.appName || card.fullAccessOverride || !readable(card.prompt) ||
+    // Without a command, Codex can still supply directory or network metadata.
+    /^(?:cwd|network)(?:\s|$)/iu.test(card.prompt.trimStart()) ||
     (card.reason != null && !readable(card.reason))
   ) return;
   const options = card.options ?? [

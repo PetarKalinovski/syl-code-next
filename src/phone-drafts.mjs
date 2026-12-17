@@ -88,7 +88,7 @@ export function phoneDrafts(storage, warn) {
       const id = key(machine, chat);
       if (draft.text) drafts.set(id, draft);
       else drafts.delete(id);
-      if (previous !== null && !conflict && !damaged) write(true);
+      return previous === null || (!conflict && !damaged && write(true));
     },
     remove(machine, chat) {
       const id = key(machine, chat);
