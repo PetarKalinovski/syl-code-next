@@ -119,14 +119,17 @@ const workspace = __DEMO__ ? null : phoneWorkspace(work, source, drafts, (m, cha
 });
 const conversation = phoneReader(reader, source, trackDialog, drafts, workspace);
 let dialogSerial = 0;
+let dismissDialog;
 
 // Browser Back should leave the underlying stream and draft alone.
-function trackDialog(action, closed) {
+function trackDialog(action, closed, dismiss) {
+  dismissDialog = dismiss;
   const serial = ++dialogSerial;
   const state = { reading: true, action, serial };
   if (history.state?.action) history.replaceState(state, "");
   else history.pushState(state, "");
   closed.then(() => {
+    if (serial === dialogSerial) dismissDialog = null;
     if (history.state?.serial === serial) history.back();
   });
 }
@@ -378,7 +381,8 @@ window.addEventListener("popstate", (e) => {
   if (reader.hidden && currentRead.link && !workspace.canResume(currentRead.link)) return history.back();
   if (reader.hidden) read();
   const dialog = find("dialog[open]");
-  if (!e.state.action) dialog?.close();
+  if (!e.state.action && dismissDialog) dismissDialog();
+  else if (!e.state.action) dialog?.close();
   else if (!dialog && e.state.action === "approval") history.back();
   else if (!dialog && e.state.action === "details") showDetails();
   else if (!dialog && e.state.action === "download") {

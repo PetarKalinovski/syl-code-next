@@ -165,6 +165,7 @@ for (const [driver, prompt] of [
   ["claudeAgent", "WebFetch: Check the latest version"],
   ["codex", "cwd /work/notes\nnetwork https example.org"],
   ["codex", " \nnetwork https example.org"],
+  ["codex", "deny /work/notes/private\nnetwork"],
 ]) {
   test("the phone defers " + driver + " requests without an identifiable command to the host: " + prompt.trim().split("\n")[0], async (t) => {
     const { live, route, signal, projection, commands } = await setup(t);

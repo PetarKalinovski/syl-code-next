@@ -2,6 +2,7 @@ import { escape, icon } from "../prototype/icons.mjs";
 
 export async function reviewCommand(link, destination, signal, trackDialog, report) {
   const dialog = document.querySelector("#approval");
+  if (signal.aborted || dialog.open || dialog.onclose) return;
   const controller = new AbortController();
   const reading = AbortSignal.any([signal, controller.signal]);
   const { host, machine } = link;
@@ -11,15 +12,24 @@ export async function reviewCommand(link, destination, signal, trackDialog, repo
     <h2 id="approval-title">Review command</h2>
     <p dir="auto">${escape(destination.title)}</p>
     <div id="question"></div><p role="status">Checking the request on ${label}…</p>`;
-  dialog.querySelector("button").onclick = () => dialog.close();
+  // The browser queues the close event. Revoke a pending decision before dismissing.
+  const close = () => {
+    controller.abort();
+    dialog.close();
+  };
+  dialog.querySelector("button").onclick = close;
+  dialog.oncancel = close;
   const status = dialog.querySelector('[role="status"]');
   const question = dialog.querySelector("#question");
   const closed = new Promise((resolve) => {
-    dialog.onclose = () => { controller.abort(); resolve(); };
+    dialog.onclose = () => {
+      dialog.onclose = dialog.oncancel = null;
+      controller.abort();
+      resolve();
+    };
   });
   dialog.showModal();
-  trackDialog("approval", closed);
-  const close = () => dialog.close();
+  trackDialog("approval", closed, close);
   signal.addEventListener("abort", close, { once: true });
   closed.then(() => signal.removeEventListener("abort", close));
   try {
@@ -45,7 +55,7 @@ export async function reviewCommand(link, destination, signal, trackDialog, repo
           await host.respond(destination, review, decision, reading);
           if (reading.aborted) return;
           report("Response confirmed by " + machine.label + ".");
-          dialog.close();
+          close();
         } catch {
           if (!reading.aborted) status.textContent =
             "Response unconfirmed. The request may have changed. Check the chat on " + machine.label + ".";

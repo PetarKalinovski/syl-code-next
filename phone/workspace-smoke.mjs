@@ -342,6 +342,51 @@ async function movedProject(saved) {
   }
 }
 
+async function dismissReview(how) {
+  const page = await phone(390, 812);
+  try {
+    const { fedora, commands } = await mount(page);
+    const tap = (name) => page.getByRole("button", { name, exact: true }).tap();
+    await tap("Live chats");
+    await tap("Connect to Fedora");
+    await page.locator("#live-rows .chat").filter({ hasText: "Map the shoreline" }).tap();
+    await page.locator("#send").waitFor();
+    approval(fedora, "dismiss");
+    await tap("Review command");
+    await page.getByRole("button", { name: "Allow once on Fedora" }).waitFor();
+    // Release a completed response during dismissal, before the queued close event.
+    await page.evaluate((how) => {
+      const read = Response.prototype.json;
+      const dialog = document.querySelector("#approval");
+      const held = Promise.withResolvers();
+      Response.prototype.json = async function () {
+        const body = await read.call(this);
+        if (this.url.includes("/bounded?") && !window.waiting) {
+          window.waiting = true;
+          await held.promise;
+        }
+        return body;
+      };
+      const target = how === "popstate" ? window : how === "click" ? dialog.querySelector("button") : dialog;
+      target.addEventListener(how, () => held.resolve(), { once: true });
+      dialog.addEventListener("close", () => { window.dismissed = true; }, { once: true });
+    }, how);
+    await tap("Allow once on Fedora");
+    await page.waitForFunction(() => window.waiting);
+    if (how === "popstate") await page.goBack();
+    else if (how === "click") await tap("Cancel review");
+    else await page.keyboard.press("Escape");
+    await page.waitForFunction(() => window.dismissed && !history.state.action);
+    assert.equal(commands.length, 0, how + " must revoke the pending decision");
+    await tap("Review command");
+    await page.getByRole("button", { name: "Allow once on Fedora" }).waitFor();
+    assert.equal(commands.length, 0);
+    console.log(how, "dismissed a pending decision without sending it. The original request remained available.");
+  } finally {
+    await page.close();
+  }
+}
+
 async function detailsAfterReview() {
   const page = await phone(390, 812);
   try {
@@ -567,6 +612,7 @@ async function exercise(width, height) {
   for (const [id, driver, prompt] of [
     ["claude-tool", "claudeAgent", "WebFetch: Check the page"],
     ["metadata", "codex", "cwd /work/notes"],
+    ["permissions", "codex", "deny /work/notes/private\nnetwork"],
   ]) {
     const ambiguous = approval(fedora, id);
     ambiguous.providerSessions[0].driver = driver;
@@ -665,6 +711,7 @@ try {
   const checks = await Promise.allSettled([
     denial(), lostLaunch(), unavailableStorage(), forwardDuringLaunch(),
     movedProject(false), movedProject(true), detailsAfterReview(),
+    dismissReview("popstate"), dismissReview("click"), dismissReview("cancel"),
   ]);
   const failures = checks.filter((r) => r.status === "rejected").map((r) => r.reason);
   if (failures.length) throw new AggregateError(failures, "Phone connection or retry failed");

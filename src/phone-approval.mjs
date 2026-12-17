@@ -42,8 +42,8 @@ export function commandReview(destination, projection) {
     card.requestKind !== "command" || !validChatId(card.id) || card.nodeId !== request.nodeId ||
     !validChatId(request.nodeId) || card.providerTurnId !== request.providerTurnId ||
     card.pushHooks || card.appName || card.fullAccessOverride || !readable(card.prompt) ||
-    // Without a command, Codex can still supply directory or network metadata.
-    /^(?:cwd|network)(?:\s|$)/iu.test(card.prompt.trimStart()) ||
+    // Codex also uses "command" for permissions-only requests. Those grant access for a turn.
+    /^(?:cwd|network|deny|read|write)(?:\s|$)/iu.test(card.prompt.trimStart()) ||
     (card.reason != null && !readable(card.reason))
   ) return;
   // Codex can share a session across projects. Its cwd describes the first chat.
