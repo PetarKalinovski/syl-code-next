@@ -107,6 +107,14 @@ Choose **Manage sharing** on the host to check expiry times, rename a device, ca
 
 Some sign-ins, such as those kept in an operating system keychain, can change independently of the profile. When Next can’t verify the sign-in, you approve each linked request on the host. Sending a message on the host or starting a queued follow-up ends sharing automatically. Your local work continues. Copy a fresh link after the reply finishes if you want to share the updated chat.
 
+### Preview media in a live chat
+
+Select an image, audio clip or video in a connected desktop conversation. The first time you open a file from its project, check the computer and folder before granting read access. Leaving that chat or disconnecting ends that access. Ordinary chat attachments use the existing connection.
+
+Choose **Retry** to request a fresh preview link or **Reconnect** to resume at the last playback position. If the computer can’t verify a project file’s version, choose **Open current file** to check it before playing. If the file, folder or computer changed, check the destination and open the preview again. A small image preview and its full view use the same download. Some image formats need the whole file before a preview appears.
+
+To check playback locally, run `node desktop/media-smoke.mjs` with Playwright Chromium and an ffmpeg build that includes libvpx. The check measures time to first frame, bytes and stalls against a simulated host on loopback.
+
 ### Use Syl Connect
 
 Choose **Manage** beside **Computers** in the sidebar, or click the computer name above a local chat and choose **Manage connections**. Opening this panel checks the gateway without pairing. **Refresh** checks again. The pencil sets a nickname in this desktop’s `computer-names.json` profile file. It survives a restart. Clear the nickname to return to the original name.

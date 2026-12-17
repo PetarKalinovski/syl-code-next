@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, protocol } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createWorkspaceStore } from "../src/workspace.mjs";
@@ -15,6 +15,10 @@ import { projectAccess } from "./projects.mjs";
 import { attachHosting } from "./hosting.mjs";
 import { attachLinkedChats } from "./linked-ipc.mjs";
 
+protocol.registerSchemesAsPrivileged([{
+  scheme: "syl-media",
+  privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true, stream: true },
+}]);
 app.setName("Syl Code Next");
 if (!app.commandLine.hasSwitch("user-data-dir"))
   app.setPath("userData", join(app.getPath("appData"), "Syl Code Next"));
@@ -107,7 +111,20 @@ else
 
     attachFedora(win, trusted, profile);
     attachLinkedChats({ contents, trusted, ipcMain });
-    attachRemotes({ contents, trusted, ipcMain, profile, hostname: gatewayHost(profile) });
+    attachRemotes({
+      contents, trusted, ipcMain, profile, hostname: gatewayHost(profile),
+      async approveMedia({ label, title, root, path }, signal) {
+        const { response } = await dialog.showMessageBox(win, {
+          type: "question", signal,
+          message: "Allow project previews on " + label + "?",
+          detail: [title, root, path,
+            "Syl will request file read access to preview media you open from this chat. Leaving this chat or disconnecting ends access.",
+          ].join("\n\n"),
+          buttons: ["Cancel", "Allow previews"], defaultId: 0, cancelId: 0,
+        });
+        return response === 1;
+      },
+    });
     attachChatFiles({ win, trusted, dialog, ipcMain });
     attachAgents({
       contents, trusted, ipcMain,

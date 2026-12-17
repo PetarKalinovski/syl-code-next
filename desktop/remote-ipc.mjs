@@ -1,3 +1,4 @@
+import { remoteMedia } from "./media-ipc.mjs";
 import { gatewayOrigin } from "../src/fedora.mjs";
 import { computers, connectionName, durations, snapshotTime } from "../src/connection-options.mjs";
 import { createComputerNamesStore } from "../src/workspace.mjs";
@@ -14,7 +15,7 @@ const disconnected = "Connection lost.";
 const timedOut = "Connection time expired.";
 const uncertain = { error: "Delivery unconfirmed. Check the chat before retrying.", uncertain: true };
 
-export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, request = fetch, Socket }) {
+export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, request = fetch, Socket, approveMedia }) {
   const hosts = new Map();
   const nicknames = profile && createComputerNamesStore(profile);
   let origin;
@@ -30,9 +31,12 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     signal: AbortSignal.any([options.signal, AbortSignal.timeout(25000)]),
   });
 
+  const media = remoteMedia({ protocol: contents.session?.protocol, origin, request: fetchHost, Socket, approveMedia });
+
   function leave(host) {
     const watch = host.watch;
     host.watch = null;
+    if (watch) media.leave(watch);
     if (watch && !watch.sending) watch.controller.abort();
   }
 
@@ -162,7 +166,8 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
         disconnect(host);
         return { error: "Open Syl Code and connect Syl Connect on this computer, then try again." };
       }
-      host.session = { ...await pairing.connect(machine, signal), checkAccess };
+      host.machine = machine;
+      host.session = await pairing.connect(machine, signal);
       signal.throwIfAborted();
       host.live = await remoteHost(host.session, {
         signal,
@@ -200,7 +205,9 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     host.watch = watch;
     const signal = AbortSignal.any([watch.controller.signal, host.controller.signal]);
     try {
-      watch.chat = await openChat(host.session, { machineId: host.machineId, chatId, route }, {
+      const mediaRoot = route.projectId === host.live.catalog.scratchId ? undefined :
+        route.worktreePath ?? route.workspaceRoot;
+      watch.chat = await openChat(host.session, { machineId: host.machineId, chatId, route, mediaRoot }, {
         signal,
         onChange(view) {
           if (checkDeadline(host)) return;
@@ -281,6 +288,12 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     if (ended) return ended;
     try {
       if (action === "open") return await open(host, ref);
+      if (action === "media") return await media.open(host, ref, input);
+      if (action === "releaseMedia" && typeof input === "string") {
+        if (host.watch?.watchId === ref.watchId && host.watch?.route.id === ref.chatId)
+          media.release(host.watch, input);
+        return {};
+      }
       if (action === "leave") {
         if (host.watch?.watchId === ref.watchId && host.watch?.route.id === ref.chatId) leave(host);
         return {};

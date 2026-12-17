@@ -57,6 +57,8 @@ contextBridge.exposeInMainWorld("sylRemote", {
   connect: (ref) => ipcRenderer.invoke("syl:remote", "connect", ref),
   disconnect: (ref) => ipcRenderer.invoke("syl:remote", "disconnect", ref),
   open: (ref) => ipcRenderer.invoke("syl:remote", "open", ref),
+  media: (ref, input) => ipcRenderer.invoke("syl:remote", "media", ref, input),
+  releaseMedia: (ref, token) => ipcRenderer.invoke("syl:remote", "releaseMedia", ref, token),
   leave: (ref) => ipcRenderer.invoke("syl:remote", "leave", ref),
   reply: (ref, input) => ipcRenderer.invoke("syl:remote", "reply", ref, input),
   launch: (ref, input) => ipcRenderer.invoke("syl:remote", "launch", ref, input),

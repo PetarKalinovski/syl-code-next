@@ -1,3 +1,4 @@
+import { mediaButtons, mediaViewer } from "./media-viewer.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { replyRoute, sameDestination } from "../src/remote-catalog.mjs";
 
@@ -89,10 +90,12 @@ function newChat({ list, projectId }, draft, locked, label) {
 
 function transcript(view, label, unavailable) {
   if (!view) return `<div class="empty"><small>${unavailable ? "Chat unavailable" : "Opening on " + label + "…"}</small></div>`;
-  const rows = view.messages.map(({ role, text, author }) => {
-    if (role === "user" && author !== "Agent") return `<p class="sent">${escape(text)}</p>`;
+  const rows = view.messages.map((message) => {
+    const { role, text, author } = message;
+    const previews = mediaButtons(message);
+    if (role === "user" && author !== "Agent") return `<p class="sent">${escape(text)}${previews}</p>`;
     return `<div class="response"><div class="byline"><i>${author === "Agent" ? "Agent" : "Syl"}</i>
-      <small>${label}</small></div><p>${escape(text)}</p></div>`;
+      <small>${label}</small></div><p>${escape(text)}</p>${previews}</div>`;
   });
   const status = unavailable ? "Showing the last messages received from " + label : {
     preparing: "Preparing…", starting: "Starting…", queued: "Queued",
@@ -103,7 +106,8 @@ function transcript(view, label, unavailable) {
     ${status ? `<small role="status">${escape(status)}</small>` : ""}</article>`;
 }
 
-export function remotePanel(app, { change, edit, send }) {
+export function remotePanel(app, { change, edit, send, api, reconnect, annotate }) {
+  const viewer = mediaViewer({ api, reconnect, annotate });
   const main = document.createElement("main");
   main.id = "remote-chat";
   main.innerHTML = `<header></header>
@@ -120,6 +124,10 @@ export function remotePanel(app, { change, edit, send }) {
   const find = (selector) => main.querySelector(selector);
   const input = find("textarea");
   const feed = find("#remote-feed");
+  feed.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-media-message]");
+    if (button) viewer.open(button.dataset.mediaMessage, Number(button.dataset.mediaIndex));
+  });
   let previous, lastView, wasUnavailable;
   let enabled = false;
 
@@ -171,6 +179,7 @@ export function remotePanel(app, { change, edit, send }) {
       <button class="square" data-action="new" aria-label="New chat on ${label}" ${!current ? "disabled" : ""}>
         ${icon("write", 19)}</button>`);
     const unavailable = !current || Boolean(target.error);
+    viewer.update(target, !unavailable && !fresh && sameDestination(target.reader, state.destination));
     if (fresh || previous !== target || lastView !== view || wasUnavailable !== unavailable)
       update(feed, fresh ? newChat(state, draft, locked || !current, label) : transcript(view, label, unavailable));
     const agent = chat ?? original;
@@ -207,5 +216,5 @@ export function remotePanel(app, { change, edit, send }) {
     previous = target;
   }
 
-  return { render, remove() { main.remove(); previous = null; } };
+  return { render, remove() { viewer.remove(); main.remove(); previous = null; } };
 }

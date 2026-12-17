@@ -1,0 +1,199 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import test from "node:test";
+import { remoteFixture } from "../desktop/remote-fixture.mjs";
+import { attachRemotes } from "../desktop/remote-ipc.mjs";
+
+const attachment = {
+  type: "file", id: "movie", mimeType: "video/mp4", name: "clip.mp4", sizeBytes: 1024,
+};
+const file = "public/notes.mp4";
+
+async function setup(t) {
+  const fixture = remoteFixture();
+  const { fedora } = fixture;
+  const history = fedora.histories.get("chat-1");
+  const last = history.messages.at(-1);
+  last.text = "[Watch](" + file + ")";
+  last.attachments = [attachment];
+  const approvals = [], scopes = [], reads = [];
+  let handle, serve;
+  const contents = new EventEmitter();
+  contents.session = { protocol: { handle(scheme, handler) {
+    assert.equal(scheme, "syl-media");
+    serve = handler;
+  } } };
+  contents.isDestroyed = () => false;
+  contents.send = () => {};
+  const local = {};
+  const call = (...args) => handle(local, ...args);
+  const state = { allow: false, grant: true };
+  fedora.intercept = ({ tag, exit }) => {
+    assert.equal(tag, "assets.createUrl");
+    exit({
+      relativeUrl: "/api/assets/private.sig/clip.mp4", expiresAt: Date.now() + 60000,
+      fileRevision: "version", sourcePath: "/private/media",
+    });
+    return true;
+  };
+  attachRemotes({
+    ...fixture, contents, trusted: (event) => event === local,
+    ipcMain: { handle: (_, fn) => { handle = fn; } },
+    approveMedia(info) {
+      approvals.push(info);
+      return state.allow;
+    },
+    async request(url, options) {
+      const path = new URL(url).pathname;
+      if (path.startsWith("/api/assets/")) {
+        reads.push({ url, options });
+        await state.hold?.(options.signal);
+        return new Response("ab", {
+          status: 206, headers: { "content-type": "video/mp4", "content-range": "bytes 10-11/1024" },
+        });
+      }
+      const reply = await fixture.request(url, options);
+      if (path === "/oauth/token") {
+        const scope = options.body.get("scope");
+        scopes.push(scope);
+        if (scope.includes("filesystem")) {
+          const data = await reply.json();
+          return Response.json({ ...data, scope: state.grant ? "filesystem:read orchestration:read" : "orchestration:read" });
+        }
+      }
+      return reply;
+    },
+  });
+  t.after(() => {
+    contents.emit("destroyed");
+    assert.equal(fedora.sockets.size, 0);
+    assert.deepEqual(fixture.errors, []);
+  });
+  async function connect() {
+    const address = { machineId: fedora.id, connectionId: crypto.randomUUID() };
+    const joined = await call("connect", address);
+    assert.equal(joined.error, undefined);
+    const ref = { ...address, environmentId: joined.environmentId, chatId: "chat-1", watchId: crypto.randomUUID() };
+    const opened = await call("open", ref);
+    assert.equal(opened.error, undefined);
+    assert.doesNotMatch(JSON.stringify(opened), /secret|private/);
+    return ref;
+  }
+  const ref = await connect();
+  const item = (index = 0) => ({
+    messageId: last.id, index, asset: index === 0 ? attachment.id : file, token: crypto.randomUUID(),
+  });
+  const read = (url) => serve(new Request(url, { headers: { range: "bytes=10-11" } }));
+  return { ...fixture, state, handle, connect, call, ref, item, approvals, scopes, reads, read };
+}
+
+test("an authenticated attachment gives only the active chat a temporary local media URL", async (t) => {
+  const { fedora, ref, call, handle, item, approvals, scopes, commands, read, reads } = await setup(t);
+  const input = item();
+  assert.ok((await handle({}, "media", ref, input)).error);
+  for (const wrong of ["machineId", "chatId", "watchId", "connectionId", "environmentId"])
+    assert.ok((await call("media", { ...ref, [wrong]: "other" }, input)).error);
+  assert.ok((await call("media", ref, { ...input, asset: "another" })).error);
+  assert.ok((await call("media", ref, { ...input, messageId: "another" })).error);
+  assert.equal(commands.length, 0);
+  const result = await call("media", ref, { ...input, url: "https://untrusted.invalid", path: "/etc/other" });
+  assert.match(result.url, /^syl-media:\/\/preview\/[\w-]+$/);
+  assert.doesNotMatch(JSON.stringify(result), /private|secret|ts\.net/);
+  assert.equal((await read(result.url + "?redirect=1")).status, 404);
+  assert.equal(reads.length, 0);
+  assert.equal(await (await read(result.url)).text(), "ab");
+  assert.deepEqual(approvals, []);
+  assert.deepEqual(scopes, ["orchestration:read orchestration:operate"]);
+  assert.deepEqual(commands, [{
+    machine: fedora.id, tag: "assets.createUrl",
+    payload: { resource: {
+      _tag: "attachment", attachmentId: "movie", fileName: "clip.mp4", mimeType: "video/mp4", disposition: "inline",
+    } },
+  }]);
+  assert.equal(reads[0].url, fedora.machine.origin + "/api/assets/private.sig/clip.mp4");
+  assert.equal(reads[0].options.headers.Range, "bytes=10-11");
+  await call("releaseMedia", ref, input.token);
+  assert.equal((await read(result.url)).status, 404);
+});
+
+test("project links need a separate grant, valid only for this chat on this host", async (t) => {
+  const { ref, call, item, approvals, scopes, commands, state, connect, read } = await setup(t);
+  assert.ok((await call("media", ref, { ...item(1), asset: "other.mp4" })).error);
+  assert.equal(approvals.length, 0);
+  assert.match((await call("media", ref, item(1))).error, /canceled/);
+  assert.deepEqual(approvals, [{ label: "Fedora", title: "Map the shoreline", root: "/work/notes", path: file }]);
+  assert.equal(scopes.length, 1);
+  state.allow = true;
+  state.grant = false;
+  assert.ok((await call("media", ref, item(1))).error);
+  assert.equal(commands.length, 0);
+  state.grant = true;
+  const opened = await call("media", ref, item(1));
+  assert.ok(opened.url, opened.error);
+  assert.equal(scopes.at(-1), "orchestration:read filesystem:read");
+  assert.deepEqual(commands.at(-1).payload.resource, { _tag: "draft-workspace-file", cwd: "/work/notes", path: file });
+  const again = await call("media", ref, item(1));
+  assert.ok(again.url, again.error);
+  assert.equal(approvals.length, 3);
+  assert.equal((await read(opened.url)).status, 404);
+  await call("leave", ref);
+  assert.equal((await read(again.url)).status, 404);
+  const fresh = { ...ref, watchId: crypto.randomUUID() };
+  await call("open", fresh);
+  assert.ok((await call("media", fresh, item(1))).url);
+  assert.equal(approvals.length, 4);
+  await call("disconnect", fresh);
+  state.allow = false;
+  const next = await connect();
+  assert.match((await call("media", next, item(1))).error, /canceled/);
+  assert.equal(approvals.length, 5);
+});
+
+test("a moved root or changed host blocks file pairing even after approval", async (t) => {
+  const { fedora, ref, call, item, state, scopes, commands } = await setup(t);
+  state.allow = true;
+  fedora.environment.environmentId = "replacement";
+  assert.ok((await call("media", ref, item(1))).error);
+  fedora.environment.environmentId = ref.environmentId;
+  fedora.shell.projects[0].workspaceRoot = "/other";
+  assert.ok((await call("media", ref, item(1))).error);
+  assert.equal(scopes.length, 1);
+  assert.deepEqual(commands, []);
+});
+
+test("disconnect revokes a URL immediately and drops late bytes", async (t) => {
+  const { ref, call, item, state, read } = await setup(t);
+  const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  state.hold = (signal) => { entered.resolve(signal); return resume.promise; };
+  const { url } = await call("media", ref, item());
+  const pending = read(url);
+  const signal = await entered.promise;
+  await call("disconnect", ref);
+  assert.equal(signal.aborted, true);
+  resume.resolve();
+  assert.equal((await pending).status, 502);
+  assert.equal((await read(url)).status, 404);
+});
+
+test("No project cannot preview arbitrary files in the shared scratch directory", async (t) => {
+  const { fedora, ref, call } = await setup(t);
+  const msg = fedora.histories.get("other").messages[0];
+  msg.text = "[Movie](neighbor/clip.mp4)";
+  msg.attachments = [attachment];
+  const result = await call("open", { ...ref, chatId: "other", watchId: crypto.randomUUID() });
+  assert.deepEqual(result.view.messages[0].media.map((item) => item.id), ["movie"]);
+});
+
+test("closing during file approval cannot pair or mint a late preview", async (t) => {
+  const { ref, state, call, item, approvals, commands, scopes } = await setup(t);
+  const answer = Promise.withResolvers();
+  state.allow = answer.promise;
+  const input = item(1);
+  const pending = call("media", ref, input);
+  assert.equal(approvals.length, 1);
+  await call("releaseMedia", ref, input.token);
+  answer.resolve(true);
+  assert.ok((await pending).error);
+  assert.deepEqual(commands, []);
+  assert.equal(scopes.length, 1);
+});

@@ -103,7 +103,7 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     return destination;
   }
 
-  async function checkReply(destination) {
+  async function checkRoute(destination, preview) {
     // Both streams can lag a move. Fetch current metadata without reloading
     // message history. Older hosts only offer the full sidebar snapshot.
     const families = config.shellThreadFamilies === true;
@@ -119,7 +119,7 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     }
     signal.throwIfAborted();
     const current = replyRoute(remoteCatalog(session, snapshot, config), destination.id);
-    if (sameDestination(destination, current) && !current.closed && !current.readOnly) return true;
+    if (sameDestination(destination, current) && !current.closed && (preview || !current.readOnly)) return true;
     if (families) await refresh();
     return false;
   }
@@ -223,5 +223,9 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     return payload.threadId;
   }
 
-  return { route, checkReply, launch, setClosed, reviewCommand, respond, get catalog() { return catalog; } };
+  return {
+    route, launch, setClosed, reviewCommand, respond, get catalog() { return catalog; },
+    checkReply: (destination) => checkRoute(destination, false),
+    checkPreview: (destination) => checkRoute(destination, true),
+  };
 }

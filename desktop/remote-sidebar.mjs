@@ -14,11 +14,17 @@ const ref = ({ machineId, connectionId, environmentId }, chatId) =>
 const button = (host, name, label, image) => `<button class="square" data-machine="${host.machineId}"
   data-remote="${name}" aria-label="${label}" title="${label}">${icon(image, 16)}</button>`;
 
-export function mountRemotes({ app, api, sidebar, enter, back, localName, showChats, shareable, names, copyHere }) {
+export function mountRemotes({ app, api, sidebar, enter, back, localName, showChats, shareable, names, copyHere, annotate }) {
   const computers = hosts.map(([machineId, label, image]) =>
     ({ machineId, label, image, nickname: names[machineId] ?? "" }));
   const drafts = new Map();
-  const panel = remotePanel(app, { change, edit, send });
+  const panel = remotePanel(app, {
+    change, edit, send, api, annotate,
+    reconnect(target) {
+      if (target !== selected) return;
+      return target.host.live ? select(target.host, target.ref.chatId) : connect(target.host, target.host.minutes);
+    },
+  });
   let selected;
   let refreshConnections;
   const links = chatLinks({ app, sidebar: refreshSidebar, enter, back, shareable, leave, copyHere });
@@ -40,12 +46,12 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     if (selected) panel.render(selected);
   }
 
-  function leave() {
+  function leave(keepPanel = false) {
     links.hide();
     if (!selected) return;
     if (selected.ref.watchId) api.leave(selected.ref);
     selected = null;
-    panel.remove();
+    if (!keepPanel) panel.remove();
   }
 
   function receive(target, view) {
@@ -70,8 +76,8 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     const { catalog } = host;
     const original = catalog.chats.find((row) => row.id === chatId);
     if (chatId !== null && !original) return;
-    leave();
     const address = ref(host, chatId);
+    leave(selected && key(selected.ref) === key(address));
     const id = key(address);
     if (!drafts.has(id)) {
       const draft = { text: "", projectId: null, scratchId: catalog.scratchId, scratchRoot: catalog.scratchRoot };
