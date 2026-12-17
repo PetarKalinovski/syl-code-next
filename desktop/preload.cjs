@@ -32,7 +32,7 @@ contextBridge.exposeInMainWorld("sylAgents", {
     return () => ipcRenderer.removeListener("syl:progress", listener);
   },
   run: (request) => ipcRenderer.invoke("syl:agent", request),
-  stop: (id) => ipcRenderer.invoke("syl:stop", id),
+  stop: (id, turnId) => ipcRenderer.invoke("syl:stop", id, turnId),
 });
 
 contextBridge.exposeInMainWorld("sylTerminal", {
