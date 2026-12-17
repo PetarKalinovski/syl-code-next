@@ -167,10 +167,12 @@ function execute(options, cwd, input, env) {
         stop(incomplete);
       }
     });
+    // A worker can hold stdout open after the CLI exits. Stop accepting
+    // replacements at exit, but keep collecting output and own the chat until close.
+    child.once("exit", () => options.onExit?.());
     child.once("close", (code) => {
       clearTimeout(timeout);
       signal?.removeEventListener("abort", abort);
-      options.onExit?.();
       if (failure || code !== 0) return reject(failure ?? failed);
       try {
         const reply = output.finish();

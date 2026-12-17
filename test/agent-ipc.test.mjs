@@ -6,6 +6,7 @@ import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { agentAccounts } from "../desktop/agent-accounts.mjs";
 import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { installEditFixture } from "../desktop/edit-fixture.mjs";
@@ -203,6 +204,70 @@ for (const provider of ["Codex", "Claude Code"]) {
       });
       const response = await send({ turnId: turn.turnId, text: turn.text, provider, project: null, editable: false });
       assert.equal(accepted, false);
+      assert.equal(response.stopped, undefined);
+      if (failure) assert.match(response.error, /couldn’t reply/);
+      else assert.equal(response.answer, "Read only");
+      assert.deepEqual(work.finish(turn, response, ""), { draft: "Replacement" });
+      assert.deepEqual(work.snapshot(), failure ? { queue: [turn.text] } : {});
+    });
+  }
+}
+
+// CLI launchers can exit before a worker closes its inherited stdout.
+async function holdOutput(bin, provider, failure) {
+  const file = join(bin, provider === "Codex" ? "codex" : "claude");
+  const release = join(bin, "release");
+  const worker = `
+    const fs = require("node:fs");
+    const gate = process.argv[1];
+    const watcher = fs.watch(require("node:path").dirname(gate), check);
+    function check() { if (fs.existsSync(gate)) watcher.close(); }
+    check();
+    setTimeout(() => process.exit(1), 5000).unref();
+  `;
+  const cli = await readFile(file, "utf8");
+  await writeFile(file, cli + `
+    require("node:child_process").spawn(process.execPath,
+      ["-e", ${JSON.stringify(worker)}, ${JSON.stringify(release)}],
+      { stdio: ["ignore", "inherit", "ignore"] }).unref();
+    process.exitCode = ${failure ? 1 : 0};
+  `);
+  return () => writeFile(release, "");
+}
+
+for (const provider of ["Codex", "Claude Code"]) {
+  for (const failure of [false, true]) {
+    test(provider + " keeps the chat busy after exit " + Number(failure) + " while stdout is held", async (t) => {
+      const { root, send, stop } = await fixture(t);
+      const bin = await installEditFixture(root);
+      process.env.PATH = bin;
+      const release = await holdOutput(bin, provider, failure);
+      const work = new TurnQueue();
+      const turn = work.begin("Check the page");
+      const exited = Promise.withResolvers();
+      let closed = false;
+      const spawn = ChildProcess.prototype.spawn;
+      t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+        const result = spawn.call(this, options);
+        this.once("exit", exited.resolve);
+        this.once("close", () => { closed = true; });
+        return result;
+      });
+      const request = { provider, project: null, editable: false };
+      const run = send({ ...request, turnId: turn.turnId, text: turn.text });
+      try {
+        assert.equal(await Promise.race([exited.promise, run]), Number(failure));
+        await setImmediate();
+        assert.equal(closed, false);
+        assert.match((await send(request)).error, /Wait/);
+        work.stop(turn, "Replacement");
+        assert.equal(stop(turn.turnId), false);
+      } finally {
+        await release();
+        await run;
+      }
+      const response = await run;
+      assert.equal(closed, true);
       assert.equal(response.stopped, undefined);
       if (failure) assert.match(response.error, /couldn’t reply/);
       else assert.equal(response.answer, "Read only");

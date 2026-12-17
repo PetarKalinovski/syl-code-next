@@ -260,13 +260,14 @@ function sidebar() {
   const all = [...drafts, ...active];
   const filter = query.trim().toLowerCase();
   if (filter || showClosed) {
+    const matches = (value) => value?.toLowerCase().includes(filter);
+    const matchesMessage = ({ text }) => matches(text);
     const items = filter
-      ? [...all, ...settled].filter((c) =>
-          [c.title, c.project, machine(c).name, session.draft(c), workByChat.get(c)?.active?.text,
-            ...(workByChat.get(c)?.items ?? []), ...c.history.map((m) => m.text)].some(
-            (value) => value?.toLowerCase().includes(filter),
-          ),
-        )
+      ? [...all, ...settled].filter((chat) => {
+          const work = workByChat.get(chat);
+          return [chat.title, chat.project, machine(chat).name, session.draft(chat), work?.active?.text].some(matches)
+            || work?.items.some(matchesMessage) || chat.history.some(matchesMessage);
+        })
       : settled;
     const closed = new Set(settled);
     $("nav").innerHTML = `<div class="results">

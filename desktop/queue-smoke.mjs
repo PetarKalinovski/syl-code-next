@@ -115,8 +115,18 @@ async function exercise(width) {
       await input.fill("An unrelated draft");
       await sidebar();
       assert.equal(await find(".row .turn-status[data-state=Working]").count(), 2);
+      const search = find("#search");
+      await search.fill("BLANK QUERIES");
+      assert.deepEqual(await find(".row .clip").allTextContents(), [first]);
+      await search.fill("unmatched search");
+      assert.equal(await find("nav .results p").innerText(), "No chats found");
       await release();
+      await page.waitForFunction((title) => JSON.parse(sessionStorage.getItem("syl:workspace")).rows
+        .some(({ chat }) => chat.title === title && chat.history.length === 6), first);
+      assert.equal(await search.inputValue(), "unmatched search");
+      await search.fill("emoji 🌱");
       await row(first).locator(".turn-status[data-state=Finished]").waitFor();
+      await search.fill("");
       await status("Finished");
       if (width < 680) await click('button[data-action=hide]');
       assert.equal(await input.inputValue(), "An unrelated draft");
@@ -343,13 +353,18 @@ async function exercise(width) {
       await streaming();
       await submit("A queued question");
       await input.fill("Keep typing");
+      await sidebar();
+      await search.fill("queued QUESTION");
+      await status("Working");
+      if (width < 680) await click('button[data-action=hide]');
       await click('[data-action=stop]');
       await status("Stopped");
       await release();
+      assert.equal(await search.inputValue(), "queued QUESTION");
       assert.deepEqual(await pending(), ["A request to stop", "A queued question"]);
       assert.equal(await input.inputValue(), "Keep typing");
       assert.equal((await calls()).length, count + 4);
-      console.log(width, "Concurrent projectless chats, draft promotion, ordered follow-ups with edit, remove, pause and resume, completion during edit, confirmed replacement, stale progress, failed retry, close/reopen, refusal during an edit of identical follow-ups, saved order, per-turn Claude approval and session resume, paused reload, save refusal and stop races passed. Verified actual fixture CLI prompts and histories.");
+      console.log(width, "Concurrent projectless chats, draft promotion, search while advancing and stopping, ordered follow-ups with edit, remove, pause and resume, completion during edit, confirmed replacement, stale progress, failed retry, close/reopen, refusal during an edit of identical follow-ups, saved order, per-turn Claude approval and session resume, paused reload, save refusal and stop races passed. Verified actual fixture CLI prompts and histories.");
     });
   } finally {
     for (const key of ["PATH", "HOME", "TMPDIR"]) {
