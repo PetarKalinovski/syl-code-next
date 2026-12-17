@@ -18,11 +18,16 @@ export function savedCatalog(chats) {
     ambiguous,
     chats: [...byId.values()]
       .filter((c) => typeof c?.title === "string")
-      .map((c) => ({
-        id: c.id,
-        title: c.title,
-        project: typeof c.project === "string" ? c.project : "",
-      })),
+      .map((c) => {
+        const parent = c.work === true && c.id !== c.parent && byId.get(c.parent);
+        return {
+          id: c.id,
+          title: c.title,
+          project: typeof c.project === "string" ? c.project : "",
+          ...(parent && !parent.work && typeof parent.title === "string" && parent.title.trim() &&
+            { parentTitle: parent.title.trim() }),
+        };
+      }),
   };
 }
 

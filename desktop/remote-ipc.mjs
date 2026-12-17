@@ -44,7 +44,48 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     leave(host);
   }
 
+  let saved;
+  function clearSaved() {
+    saved?.controller.abort();
+    saved = null;
+  }
+
+  async function savedChats(action, ref) {
+    if (!uuid(ref?.searchId)) return stale;
+    if (action === "savedList") {
+      clearSaved();
+      const source = phoneSource((path, options) => fetchHost(origin + path, options));
+      const session = saved = { id: ref.searchId, source, controller: new AbortController(), reads: new Map() };
+      try {
+        const list = await source.list(session.controller.signal);
+        return session === saved ? list : stale;
+      } catch (error) {
+        if (session === saved) clearSaved();
+        return { error: error.message };
+      }
+    }
+    if (saved?.id !== ref.searchId) return stale;
+    const { source, controller, reads } = saved;
+    if (action === "stopSaved") {
+      if (!ref.requestId) clearSaved();
+      else reads.get(ref.requestId)?.abort();
+      return {};
+    }
+    if (!uuid(ref.requestId) || reads.has(ref.requestId) || reads.size >= 3) return stale;
+    const request = new AbortController();
+    reads.set(ref.requestId, request);
+    try {
+      const signal = AbortSignal.any([controller.signal, request.signal]);
+      return { messages: await source.read(ref.machineId, ref.chatId, signal) };
+    } catch (error) {
+      return { error: error.message };
+    } finally {
+      reads.delete(ref.requestId);
+    }
+  }
+
   function dispose() {
+    clearSaved();
     for (const host of hosts.values()) disconnect(host);
   }
   contents.on("did-start-navigation", (event) => {
@@ -221,6 +262,7 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     }
     if (!origin) return { error: "Configure syl-connect-host in this desktop profile first." };
     if (action === "status") return status();
+    if (["savedList", "savedRead", "stopSaved"].includes(action)) return savedChats(action, ref);
     if (!uuid(ref?.connectionId)) return stale;
     if (action === "connect") return connect(ref);
     const host = hosts.get(ref.machineId);

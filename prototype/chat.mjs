@@ -1,3 +1,5 @@
+import { matchesChat, terms } from "../src/saved-search.mjs";
+import { searchSaved } from "./saved-search.mjs";
 import { TurnQueue } from "../src/turn-queue.mjs";
 import { messageDialog, queueMarkup, runningControls, statusBadge } from "./follow-ups.mjs";
 import { rememberReview, reviewAction, openReview } from "./review.mjs";
@@ -287,18 +289,18 @@ function sidebar() {
   const filter = query.trim().toLowerCase();
   const extra = remote?.list(filter, showClosed);
   if (filter || showClosed) {
-    const matches = (value) => value?.toLowerCase().includes(filter);
-    const matchesMessage = ({ text }) => matches(text);
+    const words = terms(filter);
     const items = filter
       ? [...all, ...settled].filter((chat) => {
           const work = workByChat.get(chat);
-          return [chat.title, chat.project, machine(chat).name, session.draft(chat), work?.active?.text].some(matches)
-            || work?.items.some(matchesMessage) || chat.history.some(matchesMessage);
+          return matchesChat(words, [chat.title, chat.project || "No project", machine(chat).name,
+            session.draft(chat), work?.active?.text], work?.items.length ? [...work.items, ...chat.history] : chat.history);
         })
       : settled;
     const closed = new Set(settled);
     $("nav").innerHTML = `<div class="results">
       <div class="group"><strong>${filter ? "All results" : "Closed chats"}</strong>${button("back", "Show active chats", "close", 15)}</div>
+      ${filter && window.sylRemote?.savedList ? `<button class="search-saved" data-action="search-saved" aria-haspopup="dialog">${icon("search", 16)}Search saved chats on Pi</button>` : ""}
       ${(items.map((chat) => row(chat, closed.has(chat))).join("") + (extra?.html ?? "")) || "<p>No chats found</p>"}</div>`;
   } else {
     $("nav").innerHTML = `<div class="projects-line">Projects${remote?.active ? " · " + escape(local.machine) : ""}
@@ -994,6 +996,9 @@ $("#app").addEventListener("click", (event) => {
     }
     case "terminal":
       toggleTerminal();
+      break;
+    case "search-saved":
+      searchSaved({ query, projects, commit: continueHere });
       break;
     case "computers":
       showComputers(() => current, continueHere, remote?.fromSaved, remote?.manage, remote?.connections, projects);

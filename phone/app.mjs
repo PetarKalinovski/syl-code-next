@@ -1,4 +1,5 @@
 import { icon, escape } from "../prototype/icons.mjs";
+import { displayTitles, listSync, savedFinder } from "../src/saved-search.mjs";
 import { describeMachines } from "../src/phone-labels.mjs";
 import { phoneSource } from "../src/phone.mjs";
 import { sampleRequest } from "./sample.mjs";
@@ -8,7 +9,7 @@ import { phoneWorkspace } from "./workspace.mjs";
 
 const source = phoneSource(__DEMO__ ? sampleRequest : undefined);
 const find = (selector) => document.querySelector(selector);
-const name = (chat) => chat.title.trim() || "Untitled chat";
+const name = (chat) => chat.label || chat.title.trim() || "Untitled chat";
 const projectName = (chat) => chat.project || "No project";
 const label = (m) => escape(m.label);
 const badge = (m) =>
@@ -31,6 +32,7 @@ find("main").innerHTML = `
       </label>
     </div>
   </header>
+  <div id="text-search"><button hidden></button><small hidden role="status"></small></div>
   <div id="results" tabindex="-1"></div>
   <footer id="dock" hidden>
     <button data-view="live">${icon("desktop")}Live chats</button>
@@ -75,6 +77,7 @@ find("main").innerHTML = `
   <dl>
     <dt>Computer</dt><dd><bdi id="info-machine"></bdi><small id="info-id"></small></dd>
     <dt>Project</dt><dd id="info-project" dir="auto"></dd>
+    <dt id="info-sync-label">On Pi</dt><dd id="info-sync"></dd>
   </dl>
   <p id="route-info" hidden></p>
   <button id="more-chats"></button>
@@ -145,23 +148,13 @@ function state(text, action = "", retry) {
   if (action) list.querySelector("button").onclick = retry;
 }
 
-function matches() {
-  const machines = catalog.machines.filter((m) => machineId === null || m.id === machineId);
-  const words = search.value.trim().toLowerCase().split(/\s+/);
-  const rows = [];
-  for (const m of machines) {
-    for (const [index, chat] of m.chats.entries()) {
-      if (projectFilter !== undefined && projectFilter !== chat.project) continue;
-      const text = [name(chat), projectName(chat), m.label, m.fullLabel, m.id].join(" ").toLowerCase();
-      if (words.every((word) => text.includes(word))) rows.push({ m, chat, index });
-    }
-  }
-  // The gateway supplies ordering per machine, with no shared timestamps.
-  return rows.sort((a, b) => a.index - b.index);
-}
-
+const finder = savedFinder(find("#text-search button"), find("#text-search small"),
+  (id, chat, signal) => source.read(id, chat, AbortSignal.any([signal, AbortSignal.timeout(20000)])), renderResults);
 function results() {
-  const rows = matches();
+  const machines = catalog.machines.filter((m) => machineId === null || m.id === machineId);
+  finder.filter(machines, search.value, projectFilter);
+}
+function renderResults(rows) {
   const machine = catalog.machines.find((m) => m.id === machineId);
   find("#clear").hidden = !search.value;
   find("#count").textContent =
@@ -185,11 +178,11 @@ function results() {
       "afterbegin",
       '<p class="notice">Conflicting entries are hidden. Refresh to check again.</p>',
     );
-  for (const { m, chat } of rows) {
+  for (const { m, chat, listed } of rows) {
     const row = document.createElement("button");
     row.className = conversation.hasDraft(m.id, chat.id) ? "chat draft" : "chat";
     row.innerHTML = `${badge(m)}<span class="text"><strong dir="auto">${escape(name(chat))}</strong>
-      <small><bdi>${label(m)}</bdi>${m.connected ? "" : "<span>·</span>Offline"}<span>·</span><bdi>${escape(projectName(chat))}</bdi></small></span>${icon("right", 16)}`;
+      <small><bdi>${label(m)}</bdi>${m.connected ? "" : "<span>·</span>Offline"}<span>·</span><bdi>${escape(projectName(chat))}</bdi></small>${listed ? "" : '<small class="text-hit">Text match</small>'}</span>${icon("right", 16)}`;
     row.onclick = () => {
       currentRead = { m, chat, row, top: list.scrollTop };
       history.pushState({ reading: true }, "");
@@ -227,6 +220,7 @@ function filters() {
 
 async function refresh() {
   currentRead = null;
+  finder.filter([], "");
   find("#refresh").disabled = search.disabled = true;
   find("#dock").hidden = true;
   find("#project").hidden = find("#clear").hidden = true;
@@ -236,6 +230,7 @@ async function refresh() {
   try {
     catalog = await source.list(AbortSignal.timeout(20000));
     catalog.machines = describeMachines(catalog.machines);
+    for (const m of catalog.machines) m.chats = displayTitles(m.chats);
     for (const m of [null, ...catalog.machines]) {
       const button = document.createElement("button");
       if (m) {
@@ -275,6 +270,7 @@ function leaveReader() {
 }
 
 function read() {
+  finder.cancel();
   leaveReader();
   const entry = currentRead;
   const { m, chat, link } = entry;
@@ -306,6 +302,9 @@ function showDetails() {
   find("#info-machine").textContent = m.fullLabel;
   find("#info-id").textContent = m.id;
   details.querySelector("#info-project").textContent = currentRead.project;
+  find("#info-sync-label").hidden = find("#info-sync").hidden = Boolean(currentRead.link);
+  find("#info-sync").textContent = currentRead.link ? "" :
+    listSync(m) + ". Saved text may omit earlier messages. Attachments unavailable here.";
   find("#more-chats").textContent = currentRead.link ? "Back to live chats" : "Show " + m.label + " chats";
   details.showModal();
   const closed = new Promise((resolve) => {
@@ -328,6 +327,7 @@ find("#more-chats").onclick = () => {
 
 function showWorkspace(goal) {
   if (!work.hidden) return;
+  finder.cancel();
   inbox.hidden = true;
   if (!reader.hidden) {
     leaveReader();

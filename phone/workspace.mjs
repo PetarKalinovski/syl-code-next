@@ -1,3 +1,4 @@
+import { forgetRemoved, matchesChat, terms } from "../src/saved-search.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { LiveAccessDenied, phonePairing } from "../src/phone-pairing.mjs";
 import { LaunchUnconfirmed, remoteHost } from "../src/remote-host.mjs";
@@ -32,6 +33,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
     operation?.abort();
     connection = operation = null;
     busy = creating = false;
+    previous?.recentText.clear();
     previous?.lost?.(reason);
   }
 
@@ -120,10 +122,13 @@ export function phoneWorkspace(screen, source, drafts, read) {
     try {
       const link = await connect(machine, undefined, task.signal, lost);
       if (operation !== task) return;
+      link.recentText = new Map();
+      link.query = "";
       connection = link;
       filter = "recent";
       link.changed = () => {
         if (link !== connection) return;
+        forgetRemoved(link.recentText, link.host.catalog);
         if (link.updateReader) link.updateReader();
         else if (!creating) rows();
       };
@@ -154,9 +159,25 @@ export function phoneWorkspace(screen, source, drafts, read) {
     const body = frame(machine.label + " · Live", () => choose(false));
     find(".top").insertAdjacentHTML("beforeend", '<button class="end" aria-label="Disconnect from computer">' + icon("power") + '</button>');
     find(".end").onclick = () => choose(false, "Disconnected from " + machine.label + ".");
-    body.innerHTML = `<div class="tabs" aria-label="Live chats">
+    body.innerHTML = `<div class="search">${icon("search", 19)}
+      <input type="search" aria-label="Search live chats" placeholder="Title, project or recent text"
+        enterkeyhint="search" autocomplete="off" spellcheck="false">
+      <button aria-label="Clear live search" hidden>${icon("close", 17)}</button>
+      </div><small id="live-coverage" role="status" hidden></small>
+      <div class="tabs" aria-label="Live chats">
       <button data-tab="recent">Recent chats</button><button data-tab="needs">Needs you</button>
       <button data-tab="closed">Closed</button></div><div id="live-rows"></div>`;
+    const input = find(".search input");
+    input.value = connection.query;
+    input.oninput = () => {
+      connection.query = input.value;
+      rows();
+    };
+    find(".search button").onclick = () => {
+      input.value = "";
+      input.oninput();
+      input.focus();
+    };
     for (const button of find(".tabs").children) button.onclick = () => {
       filter = button.dataset.tab;
       rows();
@@ -169,8 +190,18 @@ export function phoneWorkspace(screen, source, drafts, read) {
   }
 
   function rows() {
-    const { machine, host } = connection;
-    const { chats } = host.catalog;
+    const { machine, host, query, recentText } = connection;
+    const words = terms(query);
+    const chats = words.length ? host.catalog.chats.filter((chat) =>
+      matchesChat(words, [machine.id, machine.label, chat.title, project(chat)], recentText.get(chat.id)))
+      : host.catalog.chats;
+    find(".search button").hidden = !query;
+    const coverage = find("#live-coverage");
+    coverage.hidden = !words.length;
+    coverage.textContent = recentText.size
+      ? "Titles and projects, plus recent text from " + recentText.size +
+        (recentText.size === 1 ? " chat" : " chats") + " opened here."
+      : "Titles and projects only. Open a chat to include recent text.";
     const pending = chats.filter((chat) => chat.pending);
     find('[data-tab="needs"]').textContent = "Needs you" + (pending.length ? " · " + pending.length : "");
     for (const button of find(".tabs").children)
@@ -180,7 +211,8 @@ export function phoneWorkspace(screen, source, drafts, read) {
     container.replaceChildren();
     if (!visible.length) {
       const empty = { needs: "No requests waiting.", closed: "No closed chats.", recent: "No active chats yet." };
-      container.innerHTML = '<div class="empty">' + empty[filter] + '</div>';
+      container.innerHTML = '<div class="empty">' +
+        (words.length ? "No matching chats in this tab." : empty[filter]) + '</div>';
     }
     for (const chat of visible) {
       const action = chat.closed ? "Reopen" : "Close";
@@ -331,6 +363,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
         draft.text = "";
         drafts.save(machine.id, null, draft);
         filter = "recent";
+        link.query = "";
         list();
         if (host.catalog.chats.some((c) => c.id === id)) open(id);
         else notice("Sent. Reconnect to see the new chat.");

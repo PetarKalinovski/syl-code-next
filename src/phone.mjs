@@ -1,3 +1,4 @@
+import { snapshotTime } from "./connection-options.mjs";
 import { savedCatalog, savedMessages } from "./catalog.mjs";
 
 const validMachineId = (id) => typeof id === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,199}$/.test(id);
@@ -65,7 +66,8 @@ export function phoneSource(request = fetch) {
       const catalog = savedCatalog(entry.chats);
       ambiguous ||= catalog.ambiguous;
       ids.set(id, new Set(catalog.chats.map((chat) => chat.id)));
-      machines.push({ id, label, connected: connected === true, chats: catalog.chats });
+      const snapshotAt = snapshotTime(entry.snapshotAt);
+      machines.push({ id, label, connected: connected === true, chats: catalog.chats, ...(snapshotAt && { snapshotAt }) });
     }
     return { machines, ambiguous };
   }

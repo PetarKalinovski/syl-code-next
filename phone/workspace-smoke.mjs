@@ -4,11 +4,12 @@ import { remoteFixture } from "../desktop/remote-fixture.mjs";
 import { browser, errors, noOverflow, phone, snap } from "./touch.mjs";
 
 const html = await readFile("dist/phone-workspace.html", "utf8");
-const approval = (host, id) => {
-  const projection = host.histories.get("chat-1");
+const approval = (host, id, threadId = "chat-1") => {
+  const projection = host.histories.get(threadId);
+  const providerThreadId = "provider-" + threadId, providerTurnId = "turn-" + id;
   projection.thread.pendingRuntimeRequest = { id, kind: "command" };
   projection.runtimeRequests = [{
-    id, kind: "command", status: "pending", nodeId: "node", providerTurnId: "turn", resolvedAt: null,
+    id, kind: "command", status: "pending", nodeId: "node", providerTurnId, resolvedAt: null,
     responseCapability: { type: "live", providerSessionId: "session" },
   }];
   projection.providerSessions = [{
@@ -16,16 +17,16 @@ const approval = (host, id) => {
     capabilities: { approvals: { supportsCommandApproval: true } },
   }];
   projection.providerThreads = [{
-    id: "notes-thread", appThreadId: "chat-1", driver: "codex", providerInstanceId: "codex",
+    id: providerThreadId, appThreadId: threadId, driver: "codex", providerInstanceId: "codex",
     providerSessionId: "session", status: "active",
   }];
   projection.providerTurns = [{
-    id: "turn", providerThreadId: "notes-thread", nodeId: "root", status: "running", completedAt: null,
+    id: providerTurnId, providerThreadId, nodeId: "root-" + id, status: "running", completedAt: null,
   }];
   projection.turnItems = [{
-    providerThreadId: "notes-thread",
+    providerThreadId,
     id: "card", type: "approval_request", requestKind: "command", requestId: id, status: "waiting",
-    nodeId: "node", providerTurnId: "turn", threadId: "chat-1", prompt: "node --test <notes>",
+    nodeId: "node", providerTurnId, threadId, prompt: "node --test <notes>",
     reason: "Check the latest route before saving.",
   }];
   host.emit(projection.thread);
@@ -337,6 +338,60 @@ async function movedProject(saved) {
     assert.equal(commands[0].machine, fedora.id);
     assert.equal(commands[0].payload.threadId, "chat-1");
     console.log((saved ? "Saved reader" : "Live reader") + " showed Garden before sending in the moved chat.");
+  } finally {
+    await page.close();
+  }
+}
+
+async function searchLive() {
+  const page = await phone(390, 812);
+  try {
+    const { fedora, commands, calls } = await mount(page);
+    fedora.add("garden", "Plan the garden", "side");
+    fedora.append("garden", "assistant", "Compost in autumn.");
+    approval(fedora, "notes");
+    approval(fedora, "plant", "garden").turnItems[0].prompt = "pwd\ncwd /work/garden";
+    const tap = (name) => page.getByRole("button", { name, exact: true }).tap();
+    await tap("Live chats");
+    await tap("Connect to Fedora");
+    const search = page.getByRole("searchbox", { name: "Search live chats" });
+    const rows = page.locator("#live-rows .chat");
+    await search.fill("compost");
+    assert.equal(await rows.count(), 0);
+    assert.ok(!calls.some(({ path }) => path.endsWith("/bounded")));
+    await page.locator('[data-tab="needs"]').tap();
+    for (const [query, folder, choice] of [
+      ["Fedora garden", "/work/garden", "Decline"],
+      ["Field shoreline", "/work/notes", "Allow once"],
+    ]) {
+      await search.fill(query);
+      assert.equal(await rows.count(), 1);
+      await rows.tap();
+      await tap("Review command");
+      await page.locator("#question small").first().waitFor();
+      assert.ok((await page.locator("#question small").first().innerText()).endsWith(folder));
+      await tap(choice + " on Fedora");
+      await page.getByText("Response confirmed by Fedora.").waitFor();
+      await page.waitForFunction(() => !history.state.action);
+      await page.locator("#back").tap();
+      await search.waitFor();
+      assert.equal(await search.inputValue(), query);
+    }
+    assert.deepEqual(commands.map(({ payload }) => [payload.threadId, payload.requestId, payload.decision]),
+      [["garden", "plant", "decline"], ["chat-1", "notes", "accept"]]);
+    await tap("Recent chats");
+    await search.fill("autumn Fedora");
+    assert.equal(await rows.count(), 1);
+    assert.match(await rows.innerText(), /Plan the garden/);
+    await noOverflow(page);
+    await snap(page, "live-search");
+    await tap("Clear live search");
+    assert.equal(await rows.count(), 3);
+    await tap("Disconnect from computer");
+    await tap("Connect to Fedora");
+    await search.fill("compost");
+    assert.equal(await rows.count(), 0);
+    console.log("Live search, two project approvals on one Codex session and clearing text on disconnect passed.");
   } finally {
     await page.close();
   }
@@ -710,7 +765,7 @@ async function exercise(width, height) {
 try {
   const checks = await Promise.allSettled([
     denial(), lostLaunch(), unavailableStorage(), forwardDuringLaunch(),
-    movedProject(false), movedProject(true), detailsAfterReview(),
+    movedProject(false), movedProject(true), detailsAfterReview(), searchLive(),
     dismissReview("popstate"), dismissReview("click"), dismissReview("cancel"),
   ]);
   const failures = checks.filter((r) => r.status === "rejected").map((r) => r.reason);

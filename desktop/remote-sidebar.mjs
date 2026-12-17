@@ -1,3 +1,4 @@
+import { forgetRemoved, matchesChat, rememberLiveText, terms } from "../src/saved-search.mjs";
 import { chatLinks } from "./links.mjs";
 import { manageConnections } from "./connections.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
@@ -55,6 +56,10 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       sidebar();
     }
     target.view = view;
+    const index = target.host.recentText;
+    if (index && target.ref.connectionId === target.host.connectionId) {
+      rememberLiveText(index, target.ref.chatId, view.messages);
+    }
     panel.render(target);
   }
 
@@ -103,6 +108,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
   }
 
   function disconnected(host, error) {
+    host.recentText = null;
     host.error = error;
     host.disconnected = !error;
     host.connecting = host.live = false;
@@ -124,7 +130,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     if (host.connectionId !== connectionId) return;
     if (result.error) return disconnected(host, result.error);
     Object.assign(host, {
-      live: true, connecting: false, folded: false,
+      live: true, connecting: false, folded: false, recentText: new Map(),
       environmentId: result.environmentId, catalog: result.catalog, expiresAt: result.expiresAt,
     });
     if (selected?.host === host && selected.ref.environmentId === host.environmentId &&
@@ -141,6 +147,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     if (!host.live || host.environmentId !== event.environmentId) return;
     if (event.catalog) {
       host.catalog = event.catalog;
+      forgetRemoved(host.recentText, host.catalog);
       redraw();
     } else if (selected?.host === host && selected.ref.watchId === event.watchId &&
         selected.ref.chatId === event.chatId && selected.ref.connectionId === event.connectionId) {
@@ -303,6 +310,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
 
   function list(filter, closed) {
     const results = filter || closed;
+    const words = terms(filter);
     const newButton = app.querySelector("#new");
     newButton.innerHTML = links.active ? `${icon("link", 17)}Open a link` : `${icon("write", 17)}<span class="clip">New chat${selected ? " · " + selected.host.label : ""}</span>
       ${selected ? "" : "<kbd>⇧ ⌘ O</kbd>"}`;
@@ -337,7 +345,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
         else active++;
         const draft = drafts.get(key(ref(host, chat.id)));
         const project = projectName(catalog, chat.projectId);
-        if (filter ? ![label, host.nickname, chat.title, project, draft?.text].some((s) => s?.toLowerCase().includes(filter))
+        if (filter ? !matchesChat(words, [machineId, label, host.nickname, chat.title, project, draft?.text], host.recentText.get(chat.id))
           : Boolean(chat.closed) !== closed) continue;
         if (!results && (host.folded || (!host.expanded && rows.length >= 6))) continue;
         const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;

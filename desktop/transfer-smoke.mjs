@@ -9,6 +9,7 @@ import { remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 import { attachTransfers } from "./transfer-ipc.mjs";
 
+const sourceName = "studio-" + "a".repeat(48) + "-mac";
 const click = (page, selector) => page.locator(selector).click();
 const field = "#compose textarea";
 async function send(page, text) {
@@ -18,7 +19,7 @@ async function send(page, text) {
 }
 async function fit(page) {
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(
-    "dialog[open], .copy-history, .copy-actions, #transfer section, .copy-route, .copy-project, header",
+    "dialog[open], .copy-history, .copy-actions, #transfer section, .copy-route, .copy-route span, .copy-project, header",
   )].filter((el) => el.getClientRects().length && el.scrollWidth > el.clientWidth + 1)
     .map((el) => el.id || el.className || el.nodeName)), []);
 }
@@ -48,12 +49,12 @@ async function exercise(width) {
           showSaveDialog: () => ({ filePath: path }), showOpenDialog: () => ({ filePaths: [path] }),
         } });
         attachTransfers({
-          ...bridge, sender: name === "sender" ? "studio-mac" : "lab-fedora", tunnel: link.tunnel, copyLink: (value) => { receivingLink = value; },
+          ...bridge, sender: name === "sender" ? sourceName : "lab-fedora", tunnel: link.tunnel, copyLink: (value) => { receivingLink = value; },
           async request(url, options) {
             if (url.endsWith("/api/transfer")) {
               const payload = JSON.parse(options.body);
               assert.deepEqual(Object.keys(payload), ["sender", "copy"]);
-              assert.equal(payload.sender, "studio-mac");
+              assert.equal(payload.sender, sourceName);
               requests.push(payload.copy);
             }
             const response = await link.forward(url, options);
@@ -110,7 +111,7 @@ async function exercise(width) {
           await click(page, "#transfer [data-check]");
           await page.locator(".handoff").waitFor();
           assert.match(await page.locator(".copy-route").innerText(), /fedora.studio-tail.ts.net/);
-          assert.equal(await page.locator(".copy-route span").innerText(), "studio-mac");
+          assert.equal(await page.locator(".copy-route span").innerText(), sourceName);
           assert.match(await page.locator(".copy-note").innerText(), /^Folder · No project\./);
           await click(page, '.copy-options [value="2"]');
           assert.equal(await page.locator('.copy-options [aria-pressed="true"]').innerText(), "Last 2");
@@ -134,7 +135,7 @@ async function exercise(width) {
         assert.deepEqual(requests, [requests[0], requests[0]]);
         await act("#transfer [data-accept]");
         await fit(other);
-        assert.equal(await other.locator(".copy-route span").innerText(), "studio-mac");
+        assert.equal(await other.locator(".copy-route span").innerText(), sourceName);
         assert.match(await other.locator(".copy-note").innerText(), /sender supplied/);
         assert.ok((await other.locator(".copy-note").innerText()).includes(project));
         await incomingShot("transfer-incoming");

@@ -1,3 +1,4 @@
+import { rememberLiveText, savedCoverage } from "../src/saved-search.mjs";
 import { reviewCopy } from "../prototype/handoff.mjs";
 import { encodeHandoff } from "../src/handoff.mjs";
 import { icon } from "../prototype/icons.mjs";
@@ -59,7 +60,8 @@ function render(article, { title, messages, partial }, { reset, saved = false })
   const follow = reset || nearEnd(article);
   if (reset) article.innerHTML = '<h1 dir="auto"></h1><small hidden>Recent messages</small>';
   if (article.firstChild.textContent !== title) article.firstChild.textContent = title;
-  article.children[1].hidden = !partial;
+  article.children[1].hidden = !partial && !saved;
+  if (saved) article.children[1].textContent = savedCoverage(messages);
   const rows = article.children;
   let index = 2;
   for (const m of messages) {
@@ -334,6 +336,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
           }
           refreshed = true;
           status = states[view.status] ?? "";
+          if (link?.recentText) rememberLiveText(link.recentText, chat.id, view.messages);
           display(view, "live");
           controls();
         },

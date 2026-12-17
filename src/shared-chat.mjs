@@ -10,7 +10,7 @@ const stale = "The chat changed. Check the latest messages before sending.";
 const offline = () => ({ error: "offline" });
 
 // The phone and the second desktop share delivery, recovery and rendering.
-export function sharedChat(root, client, { desktop, disconnect, changed, copyHere }) {
+export function sharedChat(root, client, { desktop, disconnect, changed, copyHere, onView }) {
   let view = client.view;
   const expires = Number.isSafeInteger(view.expiresAt) ? view.expiresAt : null;
   const until = expires ? "Linked until " + new Date(expires).toLocaleTimeString([], {
@@ -140,7 +140,10 @@ export function sharedChat(root, client, { desktop, disconnect, changed, copyHer
       const previous = view;
       view = result.view;
       if (view.messages.length !== previous.messages.length || view.messages.some((m, i) =>
-        m.text !== previous.messages[i].text || m.role !== previous.messages[i].role)) draw();
+        m.text !== previous.messages[i].text || m.role !== previous.messages[i].role)) {
+        draw();
+        onView?.(view);
+      }
       if (pending && pending.id === view.receipt?.id) {
         const { status } = view.receipt;
         if (status !== "working" && status !== "approval") {

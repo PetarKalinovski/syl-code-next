@@ -395,6 +395,26 @@ dialog::backdrop { background: #09090f91 }
 }
 
 
+.search-saved { gap: 10px; min-height: 40px; flex: none; padding: 7px 10px; font-size: 13px; color: var(--lilac) }
+.search-saved svg:last-child:not(:first-child) { margin-left: auto }
+#saved-search { width: min(535px, 95vw); padding: 16px; max-height: 94dvh; overflow: auto }
+#saved-search .heading { color: var(--ink); font-size: 16px; margin: 0 0 12px }
+#saved-search [data-refresh] { margin-left: auto }
+#saved-search .find { background: #1c1c21; margin: 0 0 8px }
+#saved-search .saved-tools { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap }
+#saved-search select { font: inherit; font-size: 13px; max-width: 100%; background: var(--hover); color: var(--ink); border: 0; border-radius: 8px; padding: 9px }
+#saved-search option { background: #222227 }
+#saved-search button:not(.square, .remote-list button) { color: var(--lilac); min-height: 40px; padding-inline: 8px; font-size: 13px }
+#saved-search .remote-list { margin-top: 8px; min-height: min(120px, 25dvh) }
+#saved-search .remote-list button > span { flex: 1; min-width: 0 }
+#saved-search .remote-list svg:first-child { color: var(--lilac) }
+#saved-search small { font-size: 12px; color: var(--dim); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere }
+#saved-search section > small:not([hidden]) { display: block; padding: 6px 4px }
+#saved-search [role=alert] { color: #f1ceab }
+#saved-search h2 { font-size: 16px; margin: 0 4px; font-weight: 550; overflow-wrap: anywhere }
+#saved-search [data-copy] { margin-left: auto }
+#saved-search button:disabled { opacity: .5 }
+#saved-search [hidden] { display: none }
 #computers { width: min(480px, 95vw); padding: 15px; max-height: 92dvh }
 #computers[open] { display: flex; flex-direction: column }
 #computers .heading { margin: 0 0 9px; font-size: 15px; color: var(--ink) }

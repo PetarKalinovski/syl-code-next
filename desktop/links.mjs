@@ -1,3 +1,4 @@
+import { matchesChat, terms } from "../src/saved-search.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { folderLabel } from "../src/projects.mjs";
 import { sharedChat } from "../src/shared-chat.mjs";
@@ -144,6 +145,10 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back, copyHer
       }, {
         desktop: true,
         copyHere,
+        onView(view) {
+          target.view = view;
+          sidebar();
+        },
         changed(badge, online) {
           target.badge = badge;
           target.online = online;
@@ -321,7 +326,7 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back, copyHer
         <small>${sharing ? sharing.devices + " linked" : "Share or join"}</small></button>`;
     }
     for (const { id, label, view, badge } of connections.values()) {
-      if (filter ? ![label, view.title, view.project].some((v) => v.toLowerCase().includes(filter)) : closed) continue;
+      if (filter ? !matchesChat(terms(filter), [label, view.title, view.project], view.messages) : closed) continue;
       html += `<div class="row remote-row linked-row">
         <button data-remote="linked" data-entry="${id}" aria-current="${current?.id === id}">
           <span><span class="clip">${escape(view.title)}</span>

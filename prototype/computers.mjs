@@ -1,7 +1,8 @@
 import { icon, escape } from "./icons.mjs";
 import { reviewCopy } from "./handoff.mjs";
 import { transferDialog } from "./transfer.mjs";
-import { savedList } from "../src/connection-options.mjs";
+import { displayTitles, listSync, matchesChat, savedCoverage, terms } from "../src/saved-search.mjs";
+import { searchSaved } from "./saved-search.mjs";
 
 export function updateExportAvailability(chat) {
   const button = document.querySelector("#computers[open] [data-export]");
@@ -18,6 +19,7 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
     <button class="option this-host" data-cancel>${icon("laptop", 19)}${local}<small>Current</small>${icon("check", 17)}</button>
     ${connections ? `<button data-connections>${icon("desktop", 18)}Manage connections${icon("right", 15)}</button>` : ""}
     ${manage ? `<button data-manage>${icon("link", 18)}Link a chat<span>Share or join</span>${icon("right", 15)}</button>` : ""}
+    ${window.sylRemote?.savedList ? `<button class="search-saved" data-search-saved>${icon("search", 17)}Search saved chats on Pi${icon("right", 15)}</button>` : ""}
     <button data-transfer>${icon("copy", 18)}Transfer a copy${icon("right", 15)}</button>
     <div class="chat-files">
       <button data-import>${icon("folderOpen", 17)}Open chat file</button>
@@ -56,6 +58,7 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
     back.hidden = !selected;
     files.hidden = Boolean(selected);
     find("[data-transfer]").hidden = Boolean(selected);
+    if (find("[data-search-saved]")) find("[data-search-saved]").hidden = Boolean(selected);
     if (manage) find("[data-manage]").hidden = Boolean(selected);
     if (connections) find("[data-connections]").hidden = Boolean(selected);
     copy.hidden = !selected;
@@ -95,18 +98,18 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
       : "You can still read or copy saved chats. Open Syl Code on Fedora for live access.";
     body.innerHTML = `<label class="find">${icon("search", 17)}<input type="search" placeholder="Search Fedora chats" aria-label="Search Fedora chats" value="${escape(query)}"></label>
       <div class="remote-list"></div>
-      <small class="source" role="status">${savedList(machine.snapshotAt)}<br>${machine.ambiguous ? "Chats with duplicate IDs are hidden. Refresh Fedora to check again." : hint}</small>`;
+      <small class="source" role="status">${listSync(machine)}<br>${machine.ambiguous ? "Chats with duplicate IDs are hidden. Refresh Fedora to check again." : hint}</small>`;
     const search = find("input");
     const list = find(".remote-list");
     function results() {
       query = search.value;
-      const q = query.trim().toLowerCase();
+      const q = terms(query);
       list.innerHTML =
         machine.chats
-          .filter((c) => (c.title + " " + c.project).toLowerCase().includes(q))
+          .filter((c) => matchesChat(q, [c.label, c.project || "No project", "Fedora"]))
           .map(
             (c) =>
-              `<button data-chat="${escape(c.id)}"><span><span class="clip">${escape(c.title || "Chat")}</span>
+              `<button data-chat="${escape(c.id)}"><span><span class="clip">${escape(c.label)}</span>
         <small class="clip">${escape(c.project || "No project")}</small></span>${icon("right", 15)}</button>`,
           )
           .join("") ||
@@ -133,7 +136,7 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
       status.textContent = "Unavailable";
       return;
     }
-    machine = value;
+    machine = { ...value, chats: displayTitles(value.chats) };
     status.textContent = machine.live ? "Available" : machine.closed ? "Syl Code closed" :
       machine.connected === false ? "Offline or asleep" : "Status unknown";
     status.classList.toggle("connected", machine.live);
@@ -190,6 +193,10 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
     if (e.target === dialog || button?.hasAttribute("data-cancel")) return dialog.close();
     if (!button) return;
     fileStatus.textContent = "";
+    if (button.hasAttribute("data-search-saved")) {
+      dialog.close();
+      return searchSaved({ query, projects, commit: continueHere });
+    }
     if (button.hasAttribute("data-transfer")) {
       dialog.close();
       return transferDialog({ current: currentChat(), projects, local, continueHere });
@@ -244,7 +251,7 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
       if (!messages || !button.isConnected) return;
       listOffset = find(".remote-list").scrollTop;
       selected = { ...chat, history: messages };
-      body.innerHTML = `<h2 class="clip">${escape(chat.title)}</h2><small class="source">Saved copy · Read only<br>${savedList(machine.snapshotAt)}</small>
+      body.innerHTML = `<h2 class="clip">${escape(chat.label)}</h2><small class="source">Saved copy · Read only<br>${listSync(machine)}<br>${savedCoverage(messages)}</small>
         <div class="remote-history" tabindex="0">${messages.map((m) => `<p class="${m.role === "user" ? "sent" : "answer"}">${m.author ? "Agent · " : ""}${escape(m.text)}</p>`).join("") || "<p>No saved messages yet.</p>"}</div>`;
       const feed = find(".remote-history");
       feed.scrollTop = feed.scrollHeight;

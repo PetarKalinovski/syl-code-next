@@ -118,7 +118,7 @@ Choose **Manage** beside **Computers** in the sidebar, or click the computer nam
 Under **Computers** in the desktop sidebar, choose **Connect** beside Fedora, MacBook or Pi. Connecting loads the live chat list for that computer. Open a chat to read recent messages and reply here. The conversation and the work stay on its host. Check the computer name above the chat and the existing agent’s permissions beside the composer before sending. If the agent needs approval, respond on the host.
 
 - Use **+** beside the computer to start a draft there. Choose a project from that computer or leave **No project** selected. Choose a model and send the first message to create the chat. New chats use **Ask first**. While viewing a remote chat, **New chat** also names and keeps that computer.
-- Use **Search chats** to find a connected chat by title, project or machine. Use **×** beside the chat to close it on the host. **Closed** includes chats from connected computers. Reopen a chat to reply. A host can refuse to close a chat while work is running.
+- Use **Search chats** to combine words from a title, project, machine or recent text. The desktop searches local history and the most recent 65,536 characters in up to 12 conversations you’ve opened per live connection. Disconnecting clears that search data. Use **×** beside the chat to close it on the host. **Closed** includes chats from connected computers. Reopen a chat to reply. A host can refuse to close a chat while work is running.
 - Use the power icon to disconnect. This ends the connection in this window. Running work can continue on its host. Remote drafts stay in memory on this desktop until reload or quit. Reconnecting never sends a draft. If delivery is uncertain, check the conversation first. **Retry same message** keeps the original message ID. **Edit draft** starts a new attempt on your next send.
 - If the chat’s folder, agent, model or permissions change, check the new details and select **Use updated chat** before sending. An uncertain message can only be retried at its original destination. If it didn’t arrive and you want to send it to the updated chat, choose **Edit draft** first.
 - Select a local chat or the local computer name beside **Computers** to return. The project terminal, local queue and file review belong to local chats.
@@ -148,6 +148,14 @@ Check the source, destination, title and text in the preview. For longer chats t
 **Create local chat** makes a separate read-only conversation on this computer. The default is **No project**. Choose an existing local project explicitly or attach one later. Check the full path, especially if several folders have the same name. The original and its drafts stay in place. Future messages stay separate. The selected agent gets recent history only when you send a message.
 
 A `.sylchat` file stores the title, text and speaker roles as unencrypted JSON. Treat it as private and only open files you trust. Drafts, project settings, credentials, attachments and permissions aren’t added to a copy. Anything written in a message or the title, including sensitive text, travels with it. The limits are 2 MiB, 4,096 messages and 512 UTF-16 code units for the title. Choose fewer messages if your selection is too large. Use a new filename when saving.
+
+## Search saved chats across computers
+
+On your desktop choose **Computers → Search saved chats on Pi**, or start a sidebar search and choose **Search saved chats on Pi**. On the phone, start in **Saved chats**. You can also choose **Live chats** and a computer to search its current titles and projects. Both clients include recent text from up to 12 live chats opened on that connection. Disconnect to clear it. Search combines words from the computer, title and project. A redacted work chat can show its listed parent title or an ID suffix to distinguish similar results. These labels leave the original title unchanged.
+
+Select **Search message text** to check up to 12 additional saved conversations at a time. The count shows which chats remain unchecked or unavailable. You can stop, narrow the search or retry unavailable conversations. Search checks text in one saved message at a time. Changing the filters discards the text matches.
+
+Choose a computer or open a chat to check when its list last synced. On a phone, tap the computer above the open conversation. A list timestamp does not guarantee that the text is current. Earlier messages may be missing and saved results do not include attachments. **Continue here** reviews a separate copy. Projects with identical names can be different repositories, so the destination starts at **No project**.
 
 ## Continue a chat on your phone
 

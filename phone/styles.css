@@ -68,6 +68,10 @@ select { position:absolute; inset:0; width:100%; opacity:0 }
 .offline { background:#aaa8b9 }
 .empty { display:grid; justify-items:center; text-align:center; gap:10px; padding:48px 22px; color:var(--muted); font-size:15px }
 .empty button { padding:0 18px; border-radius:12px; background:#bc9fff1a; color:var(--lavender) }
+.chat .text-hit { color:var(--lavender); font-size:12px }
+#text-search { display:flex; flex:none; align-items:center; gap:8px; padding-inline:var(--pad) }
+#text-search button { min-height:44px; flex:none; color:var(--lavender); font-size:13px }
+#text-search small { font-size:12px; line-height:1.25; overflow-wrap:anywhere }
 .notice { padding:12px var(--pad); font-size:13px; color:#edc9ad; background:#e4995910 }
 #back { margin-left:-12px; color:var(--lavender) }
 #reader .top { gap:8px }
@@ -185,6 +189,9 @@ section { min-height:0; flex:1 }
 #workspace label { align-items:stretch; flex-direction:column; gap:6px; color:var(--muted); font-size:14px; margin-top:14px }
 #workspace select { position:static; opacity:1; padding:0 10px; border-radius:12px; background:var(--panel); color:var(--text); height:46px; font-size:16px }
 #workspace .host { justify-content:flex-start }
+#workspace .search { margin:12px var(--pad) 2px }
+#workspace .search button { width:44px; background:none; padding:0 }
+#live-coverage { display:block; padding:6px var(--pad) 0 }
 .tabs { padding:8px var(--pad); position:sticky; top:0; background:var(--bg); z-index:1 }
 .tabs button { flex:auto }
 #workspace .tabs button[aria-pressed=true] { background:#b398ff20; color:#e4dcff }
