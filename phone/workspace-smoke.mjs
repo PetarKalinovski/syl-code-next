@@ -34,9 +34,10 @@ const approval = (host, id, threadId = "chat-1") => {
 };
 
 // Adapt the existing offline host to real browser fetch and WebSocket frames.
-async function mount(page) {
+async function mount(page, fedoraLabel) {
   const fixture = remoteFixture();
   const { fedora, mac, pi, hostname, Socket } = fixture;
+  if (fedoraLabel) fedora.machine.label = fedoraLabel;
   const gateway = "https://" + hostname + ":8894";
   const address = gateway + "/syl-phone/phone-workspace.html";
   for (const host of [fedora, mac, pi]) {
@@ -100,6 +101,53 @@ async function keyboard(page, height, header, button) {
   assert.ok(bounds[0] >= 18 && bounds[1] <= height + 18, "keyboard covers controls " + bounds);
   assert.match(await page.locator(header).innerText(), /Fedora/);
   await noOverflow(page);
+}
+
+async function gatewayDenial(saved, endpoint, status) {
+  const page = await phone(390, 812);
+  try {
+    const { commands } = await mount(page);
+    const open = page.locator("#results .chat").filter({ hasText: "Fedora" });
+    const field = page.locator("#compose textarea");
+    await open.tap();
+    await page.getByText("A saved record").waitFor();
+    await field.fill("Keep this private draft");
+    if (!saved) {
+      await page.locator("#back").tap();
+      await page.getByRole("button", { name: "Live chats" }).tap();
+    }
+    let reads = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/syl-phone/api/chat") reads++;
+    });
+    await page.route("**/syl-phone/api/" + endpoint, (route) => route.fulfill({ status }), { times: 1 });
+    if (saved) await page.locator("#connect").tap();
+    else await page.getByRole("button", { name: "Connect to Fedora" }).tap();
+    await page.getByText(/isn’t authorized|denied/).first().waitFor();
+    if (await page.locator("#reader").isVisible()) await page.locator("#back").tap();
+    if (await page.locator("#workspace").isVisible()) await page.locator("#workspace .return").tap();
+    await page.locator("#inbox").waitFor();
+    const input = page.locator("#inbox input");
+    if (await input.isEnabled()) {
+      await input.fill("record");
+      await page.getByRole("button", { name: /Search message text/ }).tap();
+      await page.locator("#text-search small").filter({ hasText: /\d+ checked/ }).waitFor();
+    }
+    assert.equal(reads, 0, "denied gateway must prevent further text reads until refresh");
+    assert.ok(await input.isDisabled());
+    assert.equal(await open.count(), 0);
+    assert.equal(await page.locator("#text-search button:visible").count(), 0);
+    await page.locator("#results").getByText(/isn’t authorized/).waitFor();
+    await page.locator("#refresh").tap();
+    await open.tap();
+    await page.getByText("A saved record").waitFor();
+    assert.equal(await field.inputValue(), "Keep this private draft");
+    assert.equal(reads, 1);
+    assert.deepEqual(commands, []);
+    console.log(status, endpoint, saved ? "saved reader" : "live picker", "cleared saved search until refresh and kept the draft.");
+  } finally {
+    await page.close();
+  }
 }
 
 async function denial() {
@@ -346,7 +394,10 @@ async function movedProject(saved) {
 async function searchLive() {
   const page = await phone(390, 812);
   try {
-    const { fedora, commands, calls } = await mount(page);
+    const label = "Big Sur Production Host";
+    const { fedora, commands, calls } = await mount(page, label);
+    await page.locator("#inbox input").fill("production");
+    assert.equal(await page.locator("#results .chat").count(), 1);
     fedora.add("garden", "Plan the garden", "side");
     fedora.append("garden", "assistant", "Compost in autumn.");
     approval(fedora, "notes");
@@ -356,6 +407,10 @@ async function searchLive() {
     await tap("Connect to Fedora");
     const search = page.getByRole("searchbox", { name: "Search live chats" });
     const rows = page.locator("#live-rows .chat");
+    await search.fill("production");
+    assert.equal(await rows.count(), 3);
+    await search.fill("Fedora production garden");
+    assert.equal(await rows.count(), 1);
     await search.fill("compost");
     assert.equal(await rows.count(), 0);
     assert.ok(!calls.some(({ path }) => path.endsWith("/bounded")));
@@ -385,6 +440,13 @@ async function searchLive() {
     assert.match(await rows.innerText(), /Plan the garden/);
     await noOverflow(page);
     await snap(page, "live-search");
+    await rows.tap();
+    await page.locator("#download").tap();
+    const from = await page.locator(".copy-route span").innerText();
+    assert.ok(from.includes("Fedora") && from.includes(label), from);
+    await page.goBack();
+    await page.locator("dialog.handoff").waitFor({ state: "detached" });
+    await page.locator("#back").tap();
     await tap("Clear live search");
     assert.equal(await rows.count(), 3);
     await tap("Disconnect from computer");
@@ -765,6 +827,8 @@ async function exercise(width, height) {
 try {
   const checks = await Promise.allSettled([
     denial(), lostLaunch(), unavailableStorage(), forwardDuringLaunch(),
+    gatewayDenial(true, "machines", 403), gatewayDenial(false, "machines", 401),
+    gatewayDenial(true, "pair-machine", 403),
     movedProject(false), movedProject(true), detailsAfterReview(), searchLive(),
     dismissReview("popstate"), dismissReview("click"), dismissReview("cancel"),
   ]);

@@ -193,6 +193,17 @@ test("ambiguous chat IDs are excluded until refresh restores uniqueness", async 
   console.log("✔ " + t.name);
 });
 
+test("the fixed Fedora picker keeps the supplied name and revokes reads on device denial", async () => {
+  const label = "Big Sur Production Host";
+  const gateway = scripted({ machines: [{ ...fedora, label }] }, new Response("", { status: 403 }), live);
+  const client = fedoraConnection(host, gateway.request);
+  assert.equal((await client.list()).fullLabel, label);
+  await assert.rejects(client.read(chat.id), /authorized/i);
+  await assert.rejects(client.read(chat.id), /refresh/i);
+  assert.equal(gateway.calls.length, 2);
+  assert.equal((await client.list()).chats[0].id, chat.id);
+});
+
 test("a late catalog cannot restore an ID excluded by a newer refresh", async () => {
   const older = Promise.withResolvers();
   const gateway = scripted(older.promise, duplicates);

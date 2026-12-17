@@ -8,30 +8,36 @@ export class SavedAccessDenied extends Error {}
 export function phoneSource(request = fetch, onDenied) {
   let known = new Map();
 
-  async function get(path, field, signal) {
+  async function gateway(path, options) {
     const ids = known;
+    const { signal } = options;
     if (signal?.aborted) throw new Error("Request canceled. Try again.");
     let response;
     try {
-      response = await request("/syl-phone/api/" + path, {
-        method: "GET",
-        mode: "same-origin",
-        redirect: "error",
-        cache: "no-store",
-        signal,
-      });
+      response = await request(path, options);
     } catch {
       throw new Error("Couldn’t reach Syl Connect. Check your connection and try again.");
     }
     if (response?.status === 401 || response?.status === 403) {
       if (signal?.aborted) throw new Error("Request canceled. Try again.");
       const error = new SavedAccessDenied("This device isn’t authorized for Syl Connect. Refresh chats to check access.");
-      if (field === "messages" && ids === known) {
+      if (ids === known && ids.size) {
         known = new Map();
         onDenied?.(error.message);
       }
       throw error;
     }
+    return response;
+  }
+
+  async function get(path, field, signal) {
+    const response = await gateway("/syl-phone/api/" + path, {
+      method: "GET",
+      mode: "same-origin",
+      redirect: "error",
+      cache: "no-store",
+      signal,
+    });
     if (!response?.ok || response.redirected) {
       throw new Error("Syl Connect is unavailable. Try again.");
     }
@@ -114,13 +120,15 @@ export function phoneSource(request = fetch, onDenied) {
   // Live desktop lists come from the paired computer, including new chats that
   // have not reached the gateway’s saved index yet.
   async function machine(machineId, signal) {
+    const ids = known;
     const { byId } = await entriesById(signal);
-    checkCurrent(known, signal);
+    checkCurrent(ids, signal);
     const entry = byId.get(machineId);
     if (!entry) throw new Error("Choose a connected computer in Syl Connect.");
-    const { id, connected, hostOpen, origin, live } = entry;
-    return { id, connected, hostOpen, origin, live };
+    const { id, connected, hostOpen, origin, live, label } = entry;
+    const fullLabel = typeof label === "string" ? label.trim() : "";
+    return { id, connected, hostOpen, origin, live, fullLabel };
   }
 
-  return { list, read, target, machine, entriesById };
+  return { list, read, target, machine, entriesById, gateway };
 }

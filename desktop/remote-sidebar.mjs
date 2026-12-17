@@ -1,4 +1,5 @@
 import { forgetRemoved, matchesChat, rememberLiveText, terms } from "../src/saved-search.mjs";
+import { machineSource } from "../src/phone-labels.mjs";
 import { chatLinks } from "./links.mjs";
 import { manageConnections } from "./connections.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
@@ -110,6 +111,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
 
   function disconnected(host, error) {
     host.recentText = null;
+    host.fullLabel = "";
     host.error = error;
     host.disconnected = !error;
     host.connecting = host.live = false;
@@ -131,7 +133,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     if (host.connectionId !== connectionId) return;
     if (result.error) return disconnected(host, result.error);
     Object.assign(host, {
-      live: true, connecting: false, folded: false, recentText: new Map(),
+      live: true, connecting: false, folded: false, recentText: new Map(), fullLabel: result.fullLabel,
       environmentId: result.environmentId, catalog: result.catalog, expiresAt: result.expiresAt,
     });
     if (selected?.host === host && selected.ref.environmentId === host.environmentId &&
@@ -277,7 +279,10 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       case "copy": {
         if (!selected?.view || !route(selected).current || selected.error) return;
         const chat = host.catalog.chats.find((row) => row.id === chatId);
-        if (chat) return copyHere({ from: host.label, title: chat.title, history: selected.view.messages });
+        if (chat) return copyHere({
+          from: machineSource({ id: host.machineId, label: host.label, fullLabel: host.fullLabel }),
+          title: chat.title, history: selected.view.messages,
+        });
         return;
       }
       case "home": return back();
@@ -358,7 +363,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
         const current = selected?.host === host && selected.ref.connectionId === host.connectionId &&
           selected.ref.chatId === chat.id;
         if (filter) {
-          const matches = () => matchesChat(words, [machineId, label, host.nickname, chat.title, project, draft?.text],
+          const matches = () => matchesChat(words, [machineId, label, host.nickname, host.fullLabel, chat.title, project, draft?.text],
             host.recentText.get(chat.id));
           const matched = matches();
           if (current) {

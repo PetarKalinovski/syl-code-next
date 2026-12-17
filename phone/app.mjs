@@ -238,8 +238,10 @@ function updateDock() {
 }
 
 function denied(message) {
-  if (!reader.hidden) {
+  if (!reader.hidden || !work.hidden) {
     leaveReader();
+    workspace?.stop();
+    work.hidden = true;
     inbox.hidden = false;
     history.replaceState(null, "");
   }

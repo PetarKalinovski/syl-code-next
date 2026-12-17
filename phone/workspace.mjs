@@ -4,7 +4,10 @@ import { LiveAccessDenied, phonePairing } from "../src/phone-pairing.mjs";
 import { LaunchUnconfirmed, remoteHost } from "../src/remote-host.mjs";
 
 export function phoneWorkspace(screen, source, drafts, read) {
-  const pairing = phonePairing(location.origin, fetch, "Syl Code Next");
+  // A denied gateway pairing revokes the saved list. A host denial ends only its own live session.
+  const request = (url, options) => url.startsWith(location.origin + "/syl-phone/api/")
+    ? source.gateway(url.slice(location.origin.length), options) : fetch(url, options);
+  const pairing = phonePairing(location.origin, request, "Syl Code Next");
   const find = (selector) => screen.querySelector(selector);
   let machines, operation, connection, filter, creating, busy;
 
@@ -193,7 +196,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
     const { machine, host, query, recentText } = connection;
     const words = terms(query);
     const chats = words.length ? host.catalog.chats.filter((chat) =>
-      matchesChat(words, [machine.id, machine.label, chat.title, project(chat)], recentText.get(chat.id)))
+      matchesChat(words, [machine.id, machine.label, machine.fullLabel, chat.title, project(chat)], recentText.get(chat.id)))
       : host.catalog.chats;
     find(".search button").hidden = !query;
     const coverage = find("#live-coverage");

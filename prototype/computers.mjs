@@ -1,3 +1,4 @@
+import { machineSource } from "../src/phone-labels.mjs";
 import { icon, escape } from "./icons.mjs";
 import { reviewCopy } from "./handoff.mjs";
 import { transferDialog } from "./transfer.mjs";
@@ -80,6 +81,12 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
     try {
       const result = await window.sylFedora[action](id);
       if (!dialog.open) return;
+      if (result.denied) {
+        selected = machine = null;
+        body.replaceChildren();
+        status.classList.remove("connected");
+        status.textContent = "Refresh to retry";
+      }
       if (result.error) throw new Error(result.error);
       return result.value;
     } catch (e) {
@@ -106,7 +113,7 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
       const q = terms(query);
       list.innerHTML =
         machine.chats
-          .filter((c) => matchesChat(q, [c.label, c.project || "No project", "Fedora"]))
+          .filter((c) => matchesChat(q, [c.label, c.project || "No project", "Fedora", "fedora-1", machine.fullLabel]))
           .map(
             (c) =>
               `<button data-chat="${escape(c.id)}"><span><span class="clip">${escape(c.label)}</span>
@@ -147,11 +154,11 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
     if (!machine) return refresh();
     renderList();
   }
-  async function createCopy({ title, history }, saved) {
+  async function createCopy({ title, history, from }, saved) {
     const confirmed = await reviewCopy({
       title,
       history,
-      from: saved ? "Fedora" : "Chat file",
+      from: saved ? from : "Chat file",
       to: local,
       saved,
       projects,
@@ -232,6 +239,7 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
     if (button === open) {
       status.textContent = "Opening…";
       if (await run("open", selected?.id)) return dialog.close();
+      if (!machine) return;
       status.classList.remove("connected");
       status.textContent = "Refresh to retry";
       if (!dialog.open) return;
@@ -250,7 +258,8 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
       const messages = await run("read", chat.id);
       if (!messages || !button.isConnected) return;
       listOffset = find(".remote-list").scrollTop;
-      selected = { ...chat, history: messages };
+      const from = machineSource({ id: "fedora-1", label: "Fedora", fullLabel: machine.fullLabel });
+      selected = { ...chat, from, history: messages };
       body.innerHTML = `<h2 class="clip">${escape(chat.label)}</h2><small class="source">Saved copy · Read only<br>${listSync(machine)}<br>${savedCoverage(messages)}</small>
         <div class="remote-history" tabindex="0">${messages.map((m) => `<p class="${m.role === "user" ? "sent" : "answer"}">${m.author ? "Agent · " : ""}${escape(m.text)}</p>`).join("") || "<p>No saved messages yet.</p>"}</div>`;
       const feed = find(".remote-history");

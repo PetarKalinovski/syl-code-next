@@ -38,11 +38,10 @@ export function forgetRemoved(index, catalog) {
 // An older gateway can redact every work title. Distinguish those rows without using private text as a title.
 export function displayTitles(chats) {
   const groups = new Map();
-  const labelOf = ({ title, parentTitle }) =>
-    (title.trim() || "Untitled chat") + (parentTitle ? " · " + parentTitle : "");
-  const keyOf = (chat) => JSON.stringify([fold(labelOf(chat)), fold(chat.project)]);
+  const titleOf = (chat) => chat.title.trim() || "Untitled chat";
   for (const chat of chats) {
-    const key = keyOf(chat);
+    // Parent and project text can both be clipped on compact screens.
+    const key = fold(titleOf(chat));
     const suffix = chat.id.slice(-6);
     if (!groups.has(key)) groups.set(key, { count: 0, tails: new Map() });
     const group = groups.get(key);
@@ -60,7 +59,8 @@ export function displayTitles(chats) {
   }
   return chats.map((chat) => {
     const prefix = markers.get(chat.id);
-    return { ...chat, label: (prefix ? prefix + " · " : "") + labelOf(chat) };
+    const label = [prefix, titleOf(chat), chat.parentTitle].filter(Boolean).join(" · ");
+    return { ...chat, label };
   });
 }
 

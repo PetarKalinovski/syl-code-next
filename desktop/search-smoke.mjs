@@ -132,6 +132,8 @@ async function desktop(width) {
   const profile = await mkdtemp(join(tmpdir(), "syl-search-"));
   const { request, reads, access } = fixtures();
   const live = remoteFixture();
+  const fullLabel = "Big Sur Production Host";
+  live.fedora.machine.label = fullLabel;
   let saved = false;
   try {
     await headlessDesktop({
@@ -152,6 +154,8 @@ async function desktop(width) {
       await first.waitFor();
       const search = get("#search");
       const coverage = get("nav [role=status]");
+      await search.fill("production");
+      assert.equal(await first.count(), 1, "the gateway name should find the live computer");
       await search.fill("fedora latest route");
       assert.equal(await first.count(), 0);
       assert.match(await coverage.innerText(), /Open a chat to include recent text/);
@@ -160,6 +164,9 @@ async function desktop(width) {
       await first.click();
       const feed = get("#remote-feed");
       await feed.getByText(/Fedora has the latest route/).waitFor();
+      await get("#remote-chat [data-remote=copy]").click();
+      assert.match(await get(".copy-route span").innerText(), /Fedora.*Big Sur Production Host/);
+      await get(".handoff [data-cancel]").click();
       await sidebar();
       await search.fill("fedora latest route");
       await first.waitFor();

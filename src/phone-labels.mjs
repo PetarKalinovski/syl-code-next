@@ -50,3 +50,7 @@ export function describeMachines(machines) {
   }
   return described;
 }
+
+export function machineSource({ label, id, fullLabel }) {
+  return [...new Set([label, id, fullLabel].filter(Boolean))].join(" · ").replace(/[\p{Cc}\p{Bidi_Control}]/gu, "�");
+}

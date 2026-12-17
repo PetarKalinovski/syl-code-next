@@ -1,3 +1,4 @@
+import { machineSource } from "../src/phone-labels.mjs";
 import { rememberLiveText, savedCoverage } from "../src/saved-search.mjs";
 import { reviewCopy } from "../prototype/handoff.mjs";
 import { encodeHandoff } from "../src/handoff.mjs";
@@ -165,7 +166,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
       const closedDialog = reviewCopy({
         title: displayed.title,
         history: displayed.messages,
-        from: machine.label,
+        from: machineSource(machine),
         to: "Chat file",
         saved: showing === "saved",
         save: "Download",

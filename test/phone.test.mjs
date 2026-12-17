@@ -119,6 +119,27 @@ test("device denial invalidates only its own saved list, including outstanding r
   }
 });
 
+test("a machine recheck can revoke its saved list but a superseded recheck cannot", async () => {
+  for (const recheck of [(s) => s.target(mac.id, chat.id), (s) => s.machine(mac.id)]) {
+    const late = Promise.withResolvers();
+    const first = Promise.withResolvers();
+    const gateway = scripted(list, first.promise, new Response("", { status: 403 }), list, late.promise, list, history);
+    await gateway.list();
+    const reading = gateway.read(mac.id, chat.id);
+    await assert.rejects(recheck(gateway), /authorized/i);
+    first.resolve(history);
+    await assert.rejects(reading, /refresh/i);
+    await assert.rejects(gateway.read(mac.id, chat.id), /refresh/i);
+    assert.equal(gateway.calls.length, 3);
+    await gateway.list();
+    const older = recheck(gateway);
+    await gateway.list();
+    late.resolve(new Response("", { status: 401 }));
+    await assert.rejects(older);
+    assert.deepEqual(await gateway.read(mac.id, chat.id), history.messages);
+  }
+});
+
 test("even a transport that ignores abort cannot return stale messages or grant access", async () => {
   const gateway = scripted(list, history, list);
   await gateway.list();

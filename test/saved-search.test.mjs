@@ -40,6 +40,24 @@ test("work labels use a listed parent or an unambiguous ID without revealing mes
   assert.match(savedCoverage([]), /No saved text.*may be missing.*Attachments unavailable/);
 });
 
+test("work chats stay distinct when the visible parent or project prefix is the same", () => {
+  const shared = "Campaign planning ".repeat(12);
+  const work = { title: "Work chat", project: "Gallery" };
+  const rows = [
+    { ...work, id: "work-a12345", parentTitle: shared + "one" },
+    { ...work, id: "work-b67890", parentTitle: shared + "two" },
+    { ...work, id: "work-c33333", project: shared + "one" },
+    { ...work, id: "work-d44444", project: shared + "two" },
+    { ...work, id: "solo", project: "Studio", parentTitle: "Distinct" },
+  ];
+  const labeled = displayTitles(rows);
+  assert.deepEqual(labeled.map((chat) => chat.label), [
+    "a12345 · Work chat · " + shared + "one", "b67890 · Work chat · " + shared + "two",
+    "c33333 · Work chat", "d44444 · Work chat", "solo · Work chat · Distinct",
+  ]);
+  assert.deepEqual(labeled.map(({ label, ...chat }) => chat), rows);
+});
+
 test("machine, project, title and a single readable message can be combined", () => {
   const [m, pi] = machines;
   const words = terms("  FEDORA  gallery   Ｐacing   pacing ");

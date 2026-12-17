@@ -183,7 +183,7 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
         host.timer.unref();
       }
       return {
-        environmentId: host.session.environmentId, catalog: host.live.catalog,
+        environmentId: host.session.environmentId, catalog: host.live.catalog, fullLabel: machine.fullLabel,
         ...(minutes && { expiresAt: host.expiresAt }),
       };
     } catch {

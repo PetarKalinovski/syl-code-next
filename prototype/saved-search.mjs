@@ -1,4 +1,4 @@
-import { describeMachines } from "../src/phone-labels.mjs";
+import { describeMachines, machineSource } from "../src/phone-labels.mjs";
 import { displayTitles, listSync, savedCoverage, savedFinder } from "../src/saved-search.mjs";
 import { icon, escape } from "./icons.mjs";
 import { reviewCopy } from "./handoff.mjs";
@@ -86,6 +86,7 @@ export function searchSaved({ query = "", projects, commit }) {
     task?.abort();
     reader.hidden = true;
     index.hidden = false;
+    get("h2").textContent = get("[data-place]").textContent = "";
     get(".remote-history").replaceChildren();
     copy.onclick = null;
     previous?.focus({ preventScroll: true });
@@ -99,7 +100,8 @@ export function searchSaved({ query = "", projects, commit }) {
     reader.hidden = false;
     const feed = get(".remote-history");
     get("h2").textContent = chat.label;
-    const place = [m.label, m.id, chat.project || "No project", listSync(m)].join(" · ");
+    const from = machineSource(m);
+    const place = [from, chat.project || "No project", listSync(m)].join(" · ");
     get("[data-place]").textContent = place;
     copy.disabled = true;
     feed.textContent = "Loading saved messages…";
@@ -115,7 +117,7 @@ export function searchSaved({ query = "", projects, commit }) {
       copy.disabled = !history.length;
       copy.onclick = async () => {
         const created = await reviewCopy({
-          title: chat.title.trim() || "Untitled chat", history, from: m.label, to: window.sylFolders.machine,
+          title: chat.title.trim() || "Untitled chat", history, from, to: window.sylFolders.machine,
           saved: true, projects, commit,
         });
         if (created) dialog.close();
@@ -138,7 +140,6 @@ export function searchSaved({ query = "", projects, commit }) {
     input.disabled = machine.disabled = true;
     machine.replaceChildren(new Option("All computers", ""));
     list.replaceChildren();
-    get("h2").textContent = get("[data-place]").textContent = "";
     warning.textContent = get("[data-summary]").textContent = "";
   }
 

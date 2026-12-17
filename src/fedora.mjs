@@ -8,6 +8,7 @@ const validId = (value) =>
 const machine = "fedora-1";
 
 export class FedoraGatewayError extends Error {}
+export class FedoraAccessDenied extends FedoraGatewayError {}
 
 export function gatewayHost(profile) {
   try {
@@ -31,6 +32,7 @@ export function fedoraConnection(hostname, request = fetch) {
   let known = new Set();
 
   async function get(url, options) {
+    const ids = known;
     let response;
     try {
       response = await request(url, {
@@ -42,8 +44,10 @@ export function fedoraConnection(hostname, request = fetch) {
     } catch {
       throw new Error("Couldn’t reach Syl Connect. Check Tailscale and try again.");
     }
-    if (response.status === 403)
-      throw new FedoraGatewayError("This device isn’t authorized for Syl Connect.");
+    if (response.status === 401 || response.status === 403) {
+      if (ids === known) known = new Set();
+      throw new FedoraAccessDenied("This device isn’t authorized for Syl Connect. Refresh to check access.");
+    }
     if (response.status === 429)
       throw new FedoraGatewayError("Too many connection attempts. Try again in ten minutes.");
     throw new Error("Syl Connect couldn’t open Fedora. Check the connection and try again.");
@@ -65,6 +69,7 @@ export function fedoraConnection(hostname, request = fetch) {
     for (const chat of chats) ids.add(chat.id);
     return {
       chats,
+      ...(typeof entry.label === "string" && entry.label.trim() && { fullLabel: entry.label.trim() }),
       ...(ambiguous && { ambiguous }),
       ...(snapshotAt && { snapshotAt }),
       ...(entry.connected === true && entry.hostOpen === false && { closed: true }),

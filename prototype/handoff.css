@@ -17,8 +17,8 @@ dialog.handoff {
 .handoff button { font:inherit; font-size:14px; border-radius:10px; justify-content:center; padding:0 14px; min-height:44px }
 .copy-route,.copy-options,.copy-actions,.copy-options div { display:flex; align-items:center; gap:8px; flex:none }
 .copy-route { color:var(--subtle); font-size:13px; font-weight:500 }
-.copy-route span { min-width:0; overflow-wrap:anywhere }
-.copy-route strong { color:var(--accent); font-weight:560; min-width:0; overflow-wrap:anywhere; max-width:65%; text-align:right }
+.copy-route span { min-width:0; overflow-wrap:anywhere; text-wrap:balance }
+.copy-route strong { color:var(--accent); font-weight:560; flex:none; overflow-wrap:anywhere; max-width:65%; text-align:right }
 .handoff h2 { margin:9px 0 14px; font-size:21px; line-height:1.3; letter-spacing:-.4px; font-weight:560; overflow-wrap:anywhere }
 .copy-options { margin-bottom:10px; justify-content:space-between; font-size:13px; color:var(--subtle); flex-wrap:wrap }
 .copy-options div:not(:empty) { gap:2px; background:#18181e; border-radius:10px; padding:3px }
