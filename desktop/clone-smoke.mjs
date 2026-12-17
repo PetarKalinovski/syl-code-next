@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -109,6 +109,12 @@ exec /usr/bin/git "$@"
         await click('.picker-title [data-view=checkout]');
         assert.equal(await picker.locator(".clone-path").innerText(), target);
         assert.match(await picker.locator(".fixed-host").innerText(), /This (Mac|computer)/);
+        await rename(parent, join(root, "Moved"));
+        await click(".parent");
+        await picker.locator('[data-folder="Moved"]').waitFor();
+        await click('.picker-title [data-view=checkout]');
+        assert.equal(await name.inputValue(), "My canvas");
+        await rename(join(root, "Moved"), parent);
         await capture("github-destination");
         await writeFile(join(dir, "pause"), "");
         await click(".confirm");

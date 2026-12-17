@@ -345,11 +345,24 @@ export function pickProject({
 
   function browseLocal(nextView, target) {
     return withLocalAccess(async () => {
-      const location = target ? root : await local.choose();
-      if (!location) return;
-      const next = target ?? location;
-      const children = target && inNewFolder(next) ? [] : await local.list(location, next);
-      if (!target) pending.length = 0;
+      let location = root;
+      let next = target;
+      let children;
+      if (next) {
+        try {
+          children = inNewFolder(next) ? [] : await local.list(location, next);
+        } catch (error) {
+          if (view !== "checkout" || nextView !== "destination") throw error;
+          next = undefined;
+        }
+      }
+      if (!next) {
+        location = await local.choose();
+        if (!location) return;
+        next = location;
+        children = await local.list(location, next);
+        pending.length = 0;
+      }
       root = location;
       view = nextView;
       path = next;

@@ -61,7 +61,7 @@ function remote(repository) {
   if (!suggestCloneName(repository)) return;
   const source = repository.trim().replace(/\/$/, "");
   if (githubName.test(source)) {
-    return "https://github.com/" + source.replace(/\.git$/i, "") + ".git";
+    return source.replace(/\.git$/i, "") + ".git";
   }
   if (/^https:\/\//i.test(source)) return "https://" + source.slice(8);
   if (/^git@[^:]+:[^-]/i.test(source)) return "git@" + source.slice(4);
@@ -72,14 +72,14 @@ export async function cloneRepository({ repository, parent, name, signal }, scop
   if (signal != null && !(signal instanceof AbortSignal)) {
     throw new Error("Could not start the clone request.");
   }
-  const url = remote(repository);
-  if (!url) throw new Error("Enter owner/repo or an HTTPS or git@ repository address.");
+  const source = remote(repository);
+  if (!source) throw new Error("Enter owner/repo or an HTTPS or git@ repository address.");
   const folders = scope ?? (await createLocalFolders(parent));
   const destination = name === undefined ? suggestCloneName(repository) : name;
 
   async function cloneAt(parts) {
     if (signal?.aborted) throw cancelled();
-    const args = ["-I", "-S", "-B", "-X", "utf8", helper, url, ...parts];
+    const args = ["-I", "-S", "-B", "-X", "utf8", helper, source, ...parts];
     const job = run("/usr/bin/python3", args, { env: environment() });
     // Wait for the helper to reap Git and remove its private staging directory before returning.
     const stop = () => job.child.kill();

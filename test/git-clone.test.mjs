@@ -164,6 +164,27 @@ test("Git runs noninteractively and the GitHub credential helper stays scoped to
   }
 });
 
+test("a discovered repository uses the GitHub CLI account even when Git saved a different login", async (t) => {
+  const { clone, home, install } = fixture(t);
+  // A real Git resolver, but two synthetic sign-ins and no network or system configuration.
+  fs.writeFileSync(join(home, "config"), "[credential]\n  helper = !other-login\n");
+  install("other-login", 'console.log("username=ordinary\\npassword=fixture");');
+  install("gh", 'console.log("username=discovery\\npassword=fixture");');
+  install("git", `
+    const result = require("node:child_process").execFileSync("/usr/bin/git",
+      [...args.slice(0, args.indexOf("clone")), "credential", "fill"],
+      { input: "protocol=https\\nhost=github.com\\n\\n", encoding: "utf8" });
+    fs.mkdirSync("work");
+    fs.writeFileSync("work/account", result.match(/username=(.+)/)[1]);
+  `);
+  for (const [repository, expected] of [
+    ["org/shared", "discovery"], ["https://github.com/org/shared.git", "ordinary"],
+  ]) {
+    const path = await clone({ repository, name: expected });
+    assert.equal(fs.readFileSync(join(path, "account"), "utf8"), expected);
+  }
+});
+
 test("never adopts or replaces a file, link or empty directory, even one created during clone", async (t) => {
   const { root, home, clone, install } = fixture(t);
   fs.mkdirSync(join(root, "empty"));

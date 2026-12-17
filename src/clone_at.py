@@ -27,7 +27,14 @@ def cancel(*_):
 def checkout(remote):
     global worker
     args = ["git", "-c", "core.hooksPath=/dev/null"]
+    github_name = not remote.startswith(("https://", "git@"))
+    if github_name:
+        remote = "https://github.com/" + remote
     if remote.startswith("https://github.com/") and shutil.which("gh"):
+        # A saved Git login can take precedence over the gh account that listed
+        # the repository. Explicit URLs keep the user's normal Git helpers.
+        if github_name:
+            args.extend(["-c", "credential.https://github.com.helper="])
         args.extend(["-c", "credential.https://github.com.helper=!gh auth git-credential"])
     args.extend(["clone", "--", remote, "work"])
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never",
