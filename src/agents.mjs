@@ -104,14 +104,14 @@ function execute(options, cwd, input, env) {
       if (!path) return reject(unavailable);
       // Both paths can change while the user decides or the other path is
       // being resolved. Do not yield between the last identity checks and spawn.
-      options.beforeStart?.(env);
-      if (signal?.aborted) return reject(signal.reason);
       if (!stillGranted(options.accountHome, options.accountGrant)) {
         return reject(new Error("The account profile changed. Check your sign-in and try again."));
       }
       if (!stillGranted(cwd, options.projectGrant)) {
         return reject(new Error("The project folder changed. Use Open folder to choose it again."));
       }
+      options.beforeStart?.(env);
+      if (signal?.aborted) return reject(signal.reason);
       child = spawn(path, args, {
         cwd,
         env: { ...env, PATH: directories.join(delimiter), PWD: cwd },

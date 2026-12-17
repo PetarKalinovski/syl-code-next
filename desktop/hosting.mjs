@@ -34,6 +34,13 @@ export function attachHosting({
     host.chat = hostedChat(initial, {
       dispatch: (message) => contents.send("syl:incoming", message),
       changed: notify,
+      async validate() {
+        try {
+          await checkIdentity(host, initial.route);
+        } catch {
+          host.chat.close();
+        }
+      },
       stop() {
         host.controller.abort();
         if (owner === host) {
@@ -57,6 +64,17 @@ export function attachHosting({
     host.chat.close();
   }
 
+  async function checkIdentity(host, route) {
+    const { project, provider, options, editable } = route;
+    if (project && !isDeepStrictEqual(await verifyGrant(project.root, project.path), project))
+      throw new Error();
+    const account = await accounts.resolve(provider, options.account);
+    const scope = sessionScope(project, provider, account, options, editable);
+    const profile = linkedProfile(provider, account);
+    if (host.scope && (host.scope !== scope || !isDeepStrictEqual(profile, host.profile))) throw new Error();
+    return { scope, provider, account, profile };
+  }
+
   async function invite(id) {
     if (owner && (owner.id !== id || !owner.origin))
       return { error: "Stop the current share before starting another one." };
@@ -64,19 +82,14 @@ export function attachHosting({
     if (!owner && snapshot?.selected !== id) return unavailable;
     const initial = chatToHost(snapshot, id);
     if (!initial) return unavailable;
+    // A new link cannot verify which sign-in launched an existing turn.
+    if (!owner && initial.turnSource) return { error: "Wait for the reply to finish before sharing this chat." };
     const host = owner ?? begin(initial);
     const { signal } = host.controller;
     try {
-      const { project, provider, options, editable } = initial.route;
-      if (project && !isDeepStrictEqual(await verifyGrant(project.root, project.path), project))
-        throw new Error();
-      const account = await accounts.resolve(provider, options.account);
-      const scope = sessionScope(project, provider, account, options, editable);
-      if ((host.scope && host.scope !== scope) || (initial.session && initial.session.scope !== scope))
-        throw new Error();
-      const profile = linkedProfile(provider, account);
-      if (host.profile && !isDeepStrictEqual(profile, host.profile)) throw new Error();
-      Object.assign(host, { scope, provider, account, profile });
+      const identity = await checkIdentity(host, initial.route);
+      if (initial.session && initial.session.scope !== identity.scope) throw new Error();
+      Object.assign(host, identity);
     } catch {
       host.chat.close();
       return { error: "Check this chat’s folder and agent account before sharing." };
@@ -153,13 +166,18 @@ export function attachHosting({
   return {
     stop, approve,
     saved(snapshot) {
-      if (owner) checkLogin(owner);
-      if (owner) owner.chat.update(chatToHost(snapshot, owner.id));
+      if (!owner) return;
+      const next = chatToHost(snapshot, owner.id);
+      if (next?.turnSource === "local" && (!owner.profile || owner.profile.confirmLogin)) return stop();
+      checkLogin(owner);
+      owner?.chat.update(next);
     },
-    checkScope(id, scope, env) {
+    checkScope(id, scope, link, env) {
       if (owner?.id !== id) return;
-      if (!scope || (owner.scope && owner.scope !== scope)) return stop();
+      if (!scope || owner.scope !== scope || (!link && owner.profile.confirmLogin)) return stop();
       checkLogin(owner, env);
+      // Approval can outlast the share even when the cleanup timer hasn't fired.
+      owner?.chat.expire();
     },
     claim(ticket, id, text) {
       const host = owner;

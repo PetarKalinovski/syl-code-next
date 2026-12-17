@@ -340,6 +340,16 @@ try {
     assert.equal(net.routes.length, 3);
     console.log("Stop during approval, close, reopen, link revocation and reload passed.");
 
+    const idle = await joinChat(await invite(), net.forward);
+    assert.equal((await idle.read()).view.messages.length, 6);
+    const accountsFile = join(profile, "agent-accounts.json");
+    await writeFile(accountsFile, JSON.stringify({ Codex: { Studio: defaults } }));
+    assert.equal((await idle.read()).error, "ended");
+    assert.ok(net.routes.at(-1).signal.aborted);
+    await select(owner, "#app:not(.sharing)").waitFor();
+    await writeFile(accountsFile, JSON.stringify({ Codex: { Studio: account } }));
+    console.log("Pointing the named account at a different profile ended an idle connection on reconnect without a chat save.");
+
     await net.phone(owner.context().browser(), await invite(), async (page) => {
       await writeFile(hold, "");
       const before = (await calls()).length;
@@ -438,6 +448,33 @@ try {
     });
     console.log("Full linked prompt, device withdrawal during approval and a profile change before launch passed. No live accounts, devices or Tailscale routes.");
 
+    await rm(join(defaults, "auth.json"));
+    await net.phone(owner.context().browser(), await invite(), async (page) => {
+      const before = (await calls()).length;
+      await writeFile(hold, "");
+      await select(page, "textarea").fill("Make a packing checklist");
+      await click(page, "[data-submit]");
+      await act("#linked-approval [data-allow]");
+      await select(owner, ".partial").filter({ hasText: "Reading the sample" }).waitFor();
+      const input = select(owner, composer);
+      await input.fill("Private follow-up on the host");
+      await input.press("Enter");
+      await input.fill(draft);
+      await status(page, "Waiting for a reply");
+      assert.equal(net.routes.at(-1).signal.aborted, false);
+      await rm(hold);
+      await status(page, /Sharing ended|Connection lost/);
+      await select(owner, ".response").nth(4).waitFor();
+      assert.ok(net.routes.at(-1).signal.aborted);
+      assert.equal((await calls()).length, before + 2);
+      assert.doesNotMatch(await select(page, "body").innerText(), /Private follow-up|Private draft/);
+      assert.equal(await input.inputValue(), draft);
+      const { rows, selected } = createWorkspaceStore(profile).load();
+      assert.equal(rows.find(({ chat }) => chat.id === selected).chat.history.at(-2).text, "Private follow-up on the host");
+    });
+    await writeFile(join(defaults, "auth.json"), "fixture");
+    console.log("With no verifiable sign-in, an approved phone turn ran, then sharing ended and the queued local turn finished privately.");
+
     for (const failure of ["follow-up", "replacement", "completion"]) {
       const replace = failure === "replacement";
       await act("#new");
@@ -452,17 +489,25 @@ try {
         const input = select(owner, composer);
         await input.fill(local);
         if (replace) await act("[data-action=replace]");
-        else await input.press("Enter");
+        else {
+          await input.press("Enter");
+          await input.fill(draft);
+          await owner.waitForFunction((draft) => {
+            const saved = JSON.parse(sessionStorage.getItem("syl:workspace"));
+            return saved.rows.find(({ chat }) => chat.id === saved.selected).draft === draft;
+          }, draft);
+        }
         // Refuse the completion once, or all writes after a successful completion.
         await owner.evaluate((failure) => {
           const save = window.sylWorkspace.save;
           let completed = false;
           window.sylWorkspace.save = (state) => {
             const row = state.rows.find(({ chat }) => chat.id === state.selected);
-            if (completed) return { error: "Storage full after linked reply" };
-            if (!row.inFlight && failure === "completion") {
-              window.sylWorkspace.save = save;
-              return { error: "Storage full saving completion" };
+            if (completed || (!row.inFlight && failure === "completion")) {
+              // The desktop revokes access when a workspace write fails.
+              void window.sylHost.stop();
+              if (!completed) window.sylWorkspace.save = save;
+              return { error: "Storage full" };
             }
             completed = !row.inFlight;
             return save(state);
@@ -471,18 +516,18 @@ try {
         if (replace) await act("#message-dialog [data-confirm]");
         else await rm(hold);
         await select(owner, "#saving").filter({ hasText: "Storage full" }).waitFor();
-        if (failure === "completion") {
-          await status(page, "Couldn’t confirm delivery");
-          assert.equal(await select(owner, "[data-action=queue-toggle]").textContent(), "Resume");
-        } else if (replace) {
-          await rm(hold);
-          await status(page, "Stopped");
-        } else await select(page, ".link-user").filter({ hasText: "Check this from my phone" }).waitFor();
+        if (replace) await rm(hold);
+        await status(page, /Sharing ended|Connection lost/);
+        assert.ok(net.routes.at(-1).signal.aborted);
+        if (replace) assert.equal(await input.inputValue(), local);
+        else assert.equal(await select(owner, "[data-action=queue-toggle]").textContent(), "Resume");
+        assert.doesNotMatch(await select(page, "body").innerText(), /Private draft|Stop and take|Add a stop/);
       });
       await restart();
       assert.equal((await calls()).length, before + 1);
       const answers = failure === "follow-up" ? 2 : 1;
       assert.equal(await select(owner, ".response").count(), answers);
+      assert.equal(await select(owner, composer).inputValue(), replace ? "" : draft);
       assert.deepEqual(await select(owner, ".queue-edit .clip").allTextContents(), [local],
         "a failed handoff lost the local " + failure);
       await act('[aria-label="Resume queue"]');
@@ -492,7 +537,7 @@ try {
       assert.equal(JSON.parse(requests.at(-1).input.split("\n")[1]).at(-1).text, local);
       assert.equal(await select(owner, ".queue-edit").count(), 0);
     }
-    console.log("Storage refusal at completion or the next launch preserved the queue and confirmed replacement. Each resumed exactly once.");
+    console.log("Storage refusal at completion or the next launch revoked sharing and preserved the draft, queue and confirmed replacement. Each resumed exactly once.");
   });
 } finally {
   process.env = env;

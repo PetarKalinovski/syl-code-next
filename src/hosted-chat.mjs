@@ -18,6 +18,7 @@ export function chatToHost(snapshot, id) {
   return {
     id, title: chat.title, history: chat.history, session: chat.agentSession,
     busy: Boolean(row.inFlight || row.queue?.length),
+    turnSource: row.inFlight && (row.inFlight.source ?? "local"),
     route: {
       project, provider, options: chat.agent ?? agentDefaults,
       editable: Boolean(project && chat.mode === "Ask to edit"),
@@ -40,7 +41,7 @@ function recent(history) {
   return { messages: messages.reverse(), earlier: messages.length < history.length || remaining < 0 };
 }
 
-export function hostedChat(initial, { dispatch, changed, stop, now = Date.now }) {
+export function hostedChat(initial, { dispatch, changed, stop, validate, now = Date.now }) {
   let chat = initial;
   let history = recent(chat.history);
   let revision = 1;
@@ -139,10 +140,18 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
     notify();
   }
 
+  function recognized(action, key) {
+    return action === "join" ? Boolean(invitation && invitation.token === key) : devices.has(key);
+  }
+
   async function request(action, key, body, signal) {
-    if (expire()) return ended;
+    if (expire() || !recognized(action, key)) return ended;
+    if (validate && action !== "leave") {
+      await validate();
+      // Another request may have redeemed, replaced or revoked this key while we checked.
+      if (expire() || !recognized(action, key)) return ended;
+    }
     if (action === "join") {
-      if (!invitation || invitation.token !== key) return ended;
       invitation = undefined;
       const token = secret();
       const device = { seen: new Set() };
@@ -151,7 +160,6 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
       return { token, view: view(device) };
     }
     const device = devices.get(key);
-    if (!device) return ended;
     const current = () => view(device, body.known);
     if (action === "leave") {
       devices.delete(key);
@@ -167,6 +175,7 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
       if (body.after === revision) {
         if (readers.size >= 16) return { error: "busy" };
         await wait(signal);
+        if (validate && !closed && devices.has(key)) await validate();
       }
       // A previously authorized long poll can end normally when the owner stops.
       if (expire() || !devices.has(key)) return { closed: true };
@@ -201,7 +210,7 @@ export function hostedChat(initial, { dispatch, changed, stop, now = Date.now })
   }
 
   return {
-    invite, close, request, update, finish,
+    invite, close, request, update, finish, expire,
     get count() { return devices.size; },
     approval(waiting) {
       if (closed || !pending?.claimed) return;

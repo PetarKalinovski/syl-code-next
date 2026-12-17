@@ -69,6 +69,7 @@ export function attachAgents({
     link?.signal.addEventListener("abort", revoke, { once: true });
     const { signal } = turn.controller;
     turns.set(id, turn);
+    let runSignal = signal;
     let scope;
     let started = false;
     let capture;
@@ -82,7 +83,7 @@ export function attachAgents({
       const cwd = grant?.path ?? null;
       const account = await accounts.resolve(provider, options.account);
       const current = sessionScope(grant, provider, account, options, editable);
-      hosting?.checkScope(id, current);
+      hosting?.checkScope(id, current, link);
       if (expectedScope !== undefined && expectedScope !== current) {
         throw new Error("The project, sign-in or agent settings changed. Check them before sending.");
       }
@@ -116,12 +117,13 @@ export function attachAgents({
       // Stop targets the CLI once dispatched. If it finishes first, the
       // original signal must still allow file review. Navigation cancels both.
       turn.agent = new AbortController();
+      runSignal = AbortSignal.any([signal, turn.agent.signal]);
       const { answer, sessionId } = await runAgent({
         provider, cwd, history, text, editable, accountHome: account?.path, onProgress,
-        signal: AbortSignal.any([signal, turn.agent.signal]),
+        signal: runSignal,
         projectGrant: grant, accountGrant: account, onFileEdit: capture?.report,
         // Local and queued replies also become visible to linked devices.
-        beforeStart: (env) => hosting?.checkScope(id, current, env),
+        beforeStart: (env) => hosting?.checkScope(id, current, link, env),
         // Once the process exits, cleanup and file review still own the chat.
         // A late stop must not discard that result or dispatch a replacement.
         onExit() { turn.exited = true; },
@@ -141,8 +143,7 @@ export function attachAgents({
       return { answer, scope, session: validSession(session) ? session : undefined, review };
     } catch (error) {
       if (!scope) hosting?.checkScope(id, null);
-      const target = turn.agent ?? turn.controller;
-      const stopped = target.signal.aborted && error === target.signal.reason;
+      const stopped = runSignal.aborted && error === runSignal.reason;
       const message = stopped || turn.abandoned ? "Stopped." : error.message;
       return {
         error: message + (editable && started ? " Check the project for edits before retrying." : ""),

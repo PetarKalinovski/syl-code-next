@@ -41,9 +41,16 @@ export function hostFixture() {
     });
     page.setDefaultTimeout(6000);
     const errors = [];
+    const routeSignal = routes.at(-1).signal;
     const close = new AbortController();
     page.on("pageerror", (e) => errors.push(e.message));
-    page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+    page.on("console", (m) => {
+      if (m.type() !== "error") return;
+      // A final poll can race the host closing its loopback listener.
+      if (routeSignal.aborted && m.location().url === origin + "/api/view" &&
+          m.text() === "Failed to load resource: net::ERR_FAILED") return;
+      errors.push(m.text());
+    });
     await page.route("**/*", async (route) => {
       const req = route.request();
       try {
@@ -59,7 +66,8 @@ export function hostFixture() {
         await route.fulfill({ status: response.status, body: Buffer.from(await response.arrayBuffer()), headers });
       } catch (error) {
         if (!close.signal.aborted) {
-          errors.push(error.message);
+          if (!routeSignal.aborted || req.url() !== origin + "/api/view" ||
+              (error.message !== "Disconnected" && error.code !== "ECONNREFUSED")) errors.push(error.message);
           await route.abort();
         }
       }

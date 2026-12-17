@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { attachHosting } from "../desktop/hosting.mjs";
@@ -10,6 +10,8 @@ import { attachAgents, sessionScope } from "../desktop/agent-ipc.mjs";
 import { installEditFixture } from "../desktop/edit-fixture.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
+import { TurnQueue } from "../src/turn-queue.mjs";
+import { joinChat } from "../src/next-client.mjs";
 import { parseNextLink } from "../src/next-link.mjs";
 
 function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
@@ -279,6 +281,161 @@ test("a profile change before saving a completed reply keeps it off the link", a
   hosting.saved(snapshot);
   const result = await host.request("view", token, {}, signal);
   assert.equal(result.error, "ended", "post-launch profile change exposed a new answer");
+});
+
+for (const operation of ["join", "reconnect", "reply", "named account change"]) {
+  test(operation + " rechecks identity on an idle share without a save", async (t) => {
+    const { path, file } = isolatedLogin(t, "Codex");
+    writeFileSync(file, "original");
+    const { invite, events, profile, clipboard } = fixture(t, { named: operation === "named account change", path });
+    assert.deepEqual(await invite(), {});
+    const { host, signal } = events[0];
+    const open = () => joinChat(clipboard.at(-1), async (url, { headers, signal, body }) => {
+      const action = new URL(url).pathname.split("/").at(-1);
+      const response = await host.request(action, headers.Authorization.slice(7), JSON.parse(body), signal);
+      return Response.json(response, { status: response.error === "ended" ? 401 : 200 });
+    });
+    const connected = await open();
+    assert.equal((await connected.read()).view.messages.length, 2);
+    assert.deepEqual(await invite(), {});
+    if (profile) profile.path = path + "-changed";
+    else writeFileSync(file, "a different sign-in");
+    const result = operation === "join" ? await open() : operation === "reply"
+      ? await connected.reply({ id: randomUUID(), text: "Check", version: connected.view.revision })
+      : await connected.read();
+    assert.equal(result.error, "ended", "idle access survived the account change");
+    assert.ok(signal.aborted);
+    assert.equal((await connected.read()).error, "ended");
+    assert.equal((await open()).error, "ended");
+  });
+}
+
+test("a key is checked again if it was used, replaced or withdrawn during validation", async (t) => {
+  const { invite, events, clipboard } = fixture(t);
+  assert.deepEqual(await invite(), {});
+  const { host, signal } = events[0];
+  const open = (key) => host.request("join", key, {}, signal);
+  const pending = open(parseNextLink(clipboard[0]).token);
+  const key = host.invite();
+  assert.deepEqual(await pending, { error: "ended" });
+  const results = await Promise.all([open(key), open(key)]);
+  assert.equal(results.filter((r) => r.error === "ended").length, 1);
+  const { token, view } = results.find((r) => r.token);
+  const other = await open(host.invite());
+  const reply = host.request("reply", token, { id: randomUUID(), text: "Check", version: view.revision }, signal);
+  await host.request("leave", token, {}, signal);
+  assert.deepEqual(await reply, { error: "ended" });
+  assert.equal((await host.request("view", other.token, {}, signal)).view.busy, false);
+});
+
+test("a pending read rechecks the sign-in before returning to a device", async (t) => {
+  const { file } = isolatedLogin(t, "Codex");
+  writeFileSync(file, "original");
+  const { join } = fixture(t, { named: false });
+  const a = await join();
+  const b = await join();
+  const waiting = Promise.withResolvers();
+  const { signal } = new AbortController();
+  const listen = signal.addEventListener.bind(signal);
+  t.mock.method(signal, "addEventListener", (...args) => {
+    listen(...args);
+    waiting.resolve();
+  });
+  const read = a.host.request("view", a.token, { after: a.view.revision }, signal);
+  await waiting.promise;
+  writeFileSync(file, "replacement sign-in");
+  await b.host.request("leave", b.token, {}, b.signal);
+  assert.deepEqual(await read, { closed: true }, "waiting reader received a view after an account change");
+  assert.ok(a.signal.aborted);
+});
+
+async function readOnly(t, provider) {
+  isolatedLogin(t, provider);
+  process.env.PATH = await installEditFixture(process.env.HOME);
+  const f = fixture(t, { named: false, provider });
+  const { chat } = f.snapshot.rows[0];
+  chat.mode = "Read only";
+  chat.project = null;
+  return f;
+}
+
+test("a new share cannot adopt work started under a previous sign-in", async (t) => {
+  const { file } = isolatedLogin(t, "Codex");
+  writeFileSync(file, "original");
+  const { snapshot, join, invite, hosting, events } = fixture(t, { named: false });
+  const row = snapshot.rows[0];
+  await join();
+  row.inFlight = { source: "link" };
+  hosting.saved(snapshot);
+  writeFileSync(file, "a different sign-in");
+  hosting.saved(snapshot);
+  assert.ok(events[0].signal.aborted);
+  assert.match((await invite()).error ?? "", /finish/, "shared an earlier linked turn under the new login");
+  row.inFlight = "Local work";
+  assert.match((await invite()).error ?? "", /finish/, "shared an earlier local turn under the new login");
+  assert.equal(events.length, 1);
+  delete row.inFlight;
+  assert.ok((await join()).token);
+});
+
+test("a local turn ends an unverifiable share before the next save can publish it", async (t) => {
+  const { snapshot, join, hosting } = await readOnly(t, "Codex");
+  const { signal } = await join();
+  snapshot.rows[0].queue = ["Later"];
+  hosting.saved(snapshot);
+  assert.equal(signal.aborted, false);
+  snapshot.rows[0].inFlight = "Local";
+  hosting.saved(snapshot);
+  assert.ok(signal.aborted);
+});
+
+test("an automatic follow-up with an unverifiable sign-in stays local", async (t) => {
+  const { run, join, remote, approval, approvals, hosting, snapshot } = await readOnly(t, "Claude Code");
+  const client = await join();
+  const request = { ...await remote(client), editable: false, project: null };
+  const queue = new TurnQueue();
+  const first = queue.begin(request.text, true);
+  const started = run(request);
+  const consent = await approval;
+  assert.ok(consent.info.confirmLogin);
+  assert.ok(queue.enqueue("Private follow-up"));
+  consent.decide(true);
+  const response = await started;
+  assert.equal(response.answer, "Read only");
+  const next = queue.finish(first, response, "");
+  assert.equal(next.advance, true);
+  const { history } = snapshot.rows[0].chat;
+  history.push({ role: "user", text: request.text }, { role: "assistant", text: response.answer });
+  hosting.saved(snapshot);
+  client.host.finish(request.linkTicket, "sent");
+  assert.equal((await client.host.request("view", client.token, {}, client.signal)).view.receipt.status, "sent");
+  const local = queue.begin(queue.items.shift().text);
+  const result = await run({
+    ...request, linkTicket: undefined, turnId: local.turnId, text: local.text, history, expectedScope: next.scope,
+  });
+  assert.equal(result.answer, "Read only");
+  assert.equal(approvals.length, 1);
+  assert.ok(client.signal.aborted, "guest retained access to the unverifiable follow-up");
+  history.push({ role: "user", text: local.text }, { role: "assistant", text: result.answer });
+  hosting.saved(snapshot);
+  assert.deepEqual(await client.host.request("view", client.token, {}, client.signal), { error: "ended" });
+});
+
+test("expiry during approval cancels startup without waiting for a timer", async (t) => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  const { run, join, remote, approval } = await readOnly(t, "Codex");
+  const client = await join();
+  now = 8 * 3600_000 - 200;
+  const result = run({ ...await remote(client), editable: false, project: null });
+  const { decide } = await approval;
+  now += 400;
+  decide(true);
+  const response = await result;
+  assert.ok(!existsSync(pathJoin(process.env.PATH, "calls")), "late approval launched the provider");
+  assert.equal(response.stopped, true);
+  assert.equal(response.interrupted, false);
+  assert.ok(client.signal.aborted);
 });
 
 test("host teardown and closing a chat invalidate an outstanding ticket", async (t) => {
