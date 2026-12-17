@@ -48,6 +48,7 @@ export async function joinChat(link, request = fetch, signal) {
     try {
       const response = await request(url, {
         method: "POST", redirect: "error", credentials: "omit", cache: "no-store",
+        keepalive: action === "leave",
         referrerPolicy: "no-referrer",
         signal: AbortSignal.any([connection.signal, timeout, ...(signal ? [signal] : [])]),
         headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },

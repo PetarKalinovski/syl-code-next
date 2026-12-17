@@ -94,7 +94,7 @@ export function attachHosting({
       host.chat.close();
       return { error: "Check this chat’s folder and agent account before sharing." };
     }
-    if (host.chat.count >= 8) return { error: "Disconnect a device before inviting another." };
+    if (host.chat.count >= 8) return { error: "Disconnect a device or choose Stop sharing to remove all eight." };
     try {
       signal.throwIfAborted();
       host.origin ??= await listen(host.chat, { signal, tunnel, onExit: () => host.chat.close() });

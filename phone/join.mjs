@@ -34,7 +34,14 @@ if (client.error) {
       ? "Check Tailscale and keep Syl open on the other computer. Copy a new link if needed."
       : "Each link opens once. In Syl on the other computer, open the chat and copy a new private link.");
 } else {
+  const onPageHide = (event) => {
+    if (!event.persisted) void client.leave();
+  };
+  window.addEventListener("pagehide", onPageHide);
   sharedChat(root, client, {
-    disconnect: () => notice("Disconnected", "The chat stays on " + client.label + ". Use a new link to open it again."),
+    disconnect() {
+      window.removeEventListener("pagehide", onPageHide);
+      notice("Disconnected", "The chat stays on " + client.label + ". Use a new link to open it again.");
+    },
   });
 }

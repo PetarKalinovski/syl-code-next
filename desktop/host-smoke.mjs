@@ -350,6 +350,32 @@ try {
     await writeFile(accountsFile, JSON.stringify({ Codex: { Studio: account } }));
     console.log("Pointing the named account at a different profile ended an idle connection on reconnect without a chat save.");
 
+    const retained = [];
+    for (let i = 0; i < 7; i++) retained.push(await joinChat(await invite(), net.forward));
+    await net.phone(owner.context().browser(), await invite(), async (page) => {
+      await select(owner, ".link-action small").filter({ hasText: "8 linked" }).waitFor();
+      await page.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+        window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      });
+      await act("nav [data-remote=links]");
+      await act("[data-invite]");
+      await select(owner, ".link-result").filter({ hasText: "Disconnect a device" }).waitFor();
+      await capture("all-devices");
+      await act("#chat-links [data-close]");
+      // Keep Playwright's intercepted connection alive while the page sends its final request.
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false })));
+      await select(owner, ".link-action small").filter({ hasText: "7 linked" }).waitFor();
+    });
+    retained.push(await joinChat(await invite(), net.forward));
+    for (const client of retained) assert.equal((await client.read()).view.messages.length, 6);
+    await act("nav [data-remote=links]");
+    await act("#chat-links [data-stop]");
+    await select(owner, "#app:not(.sharing)").waitFor();
+    assert.ok(net.routes.at(-1).signal.aborted);
+    await act("#chat-links [data-close]");
+    console.log("A cached phone stayed linked. Page exit freed one of eight slots, a fresh device joined and the other seven kept working.");
+
     await net.phone(owner.context().browser(), await invite(), async (page) => {
       await writeFile(hold, "");
       const before = (await calls()).length;

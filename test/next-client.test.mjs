@@ -37,6 +37,7 @@ test("exchange the fragment once and use only the replacement capability for thi
     assert.equal(call.redirect, "error");
     assert.equal(call.cache, "no-store");
     assert.equal(call.referrerPolicy, "no-referrer");
+    assert.equal(Boolean(call.keepalive), call.url.endsWith("/leave"));
   }
 });
 
