@@ -46,6 +46,7 @@ test("invalid, expired and redirected links never yield a client", async () => {
   for (const result of [
     { token, view: { ...view, messages: [{ role: "system", text: "hello" }] } },
     { token: invite, view }, { view }, {}, { token, view: { ...view, revision: -1 } },
+    { token, view, extra: "x".repeat(1400000) },
   ]) {
     assert.deepEqual(await joinChat(link, async () => Response.json(result)), { error: "offline" });
   }

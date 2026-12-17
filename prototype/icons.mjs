@@ -6,6 +6,7 @@ export const escape = (value) =>
     .replaceAll('"', "&quot;")
     .replaceAll("\r", "&#13;");
 const paths = {
+  link: '<path d="m9 15 6-6M7 10l-2 2a5 5 0 0 0 7 7l2-2m3-3 2-2a5 5 0 0 0-7-7l-2 2"/>',
   home: '<path d="m3 10 9-7 9 7v10h-6v-7H9v7H3z"/>',
   repository: '<path d="M5 18V6q0-3 3-3h11v14H8a2 2 0 0 0 0 4h11v-4M9 3v14"/>',
   folderOpen:

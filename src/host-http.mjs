@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { isNextOrigin } from "./next-link.mjs";
 
 const assets = new Map([
+  ["/prototype/icons.mjs", "/prototype/icons.mjs"],
   ["/", "/phone/join.html"], ["/phone/join.css", "/phone/join.css"],
   ["/phone/join.mjs", "/phone/join.mjs"], ["/src/shared-chat.mjs", "/src/shared-chat.mjs"],
   ["/src/next-client.mjs", "/src/next-client.mjs"], ["/src/next-link.mjs", "/src/next-link.mjs"],

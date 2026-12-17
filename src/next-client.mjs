@@ -3,6 +3,26 @@ import { parseNextLink } from "./next-link.mjs";
 const offline = { error: "offline" };
 const ended = { error: "ended" };
 
+async function readResponse(response) {
+  // A pasted link can point at a different service. Bound decoded bytes even
+  // when there is no Content-Length or the body arrived compressed.
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let size = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return JSON.parse(text + decoder.decode());
+      size += value.byteLength;
+      if (size > 1280 * 1024) throw new Error("Oversized response");
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
 function valid(view) {
   return Number.isSafeInteger(view?.revision) && view.revision > 0 &&
     ["title", "project", "agent"].every((key) => typeof view[key] === "string") &&
@@ -37,7 +57,7 @@ export async function joinChat(link, request = fetch, signal) {
       if (response.status === 401) return ended;
       if (response.status === 400 || response.status === 413) return { error: "invalid" };
       if (!response.ok && response.status !== 409) return offline;
-      const result = await response.json();
+      const result = await readResponse(response);
       if (action === "leave") return {};
       if (action === "view" && result.closed === true) return ended;
       if (action === "view" && result.unchanged === true) return { unchanged: true };

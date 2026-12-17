@@ -1,0 +1,97 @@
+.join-page {
+  color: #eeedf3; background: #1c1c21; color-scheme: dark;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.join-page * { box-sizing: border-box }
+.join-page body { margin: 0; overflow: hidden }
+.join-page main { position: absolute; inset-inline: 0; height: 100dvh; padding-top: env(safe-area-inset-top) }
+.join-page :focus-visible { outline: 2px solid #c4b5fa; outline-offset: -2px }
+.join-note { max-width: 400px; margin: auto; padding: 24dvh 30px 0; text-align: center; overflow-wrap: anywhere }
+.join-note i { font: italic 40px Georgia, serif; color: #c4b5fa; letter-spacing: -.05em }
+.join-note h1 { font-size: 19px; margin: 20px 0 6px }
+.join-note p { color: #b8b6c6; font-size: 16px; margin: 0 }
+.linked-chat {
+  display: flex; flex-direction: column; min-width: 0; --edge: clamp(16px, 4vw, 50px);
+  --pad-left: max(var(--edge), env(safe-area-inset-left));
+  --pad-right: max(var(--edge), env(safe-area-inset-right));
+}
+.linked-chat [hidden] { display: none }
+.linked-chat button {
+  color: #c4b5fa; font: 500 14px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  border: 0; border-radius: 10px; padding: 0 10px; background: transparent; min-height: 44px; cursor: pointer;
+}
+.linked-chat button:enabled:hover { background: #ffffff0e }
+.linked-chat button:disabled { cursor: default }
+.linked-chat header {
+  display: flex; gap: 8px; align-items: center; flex: none; height: 74px; border-bottom: 1px solid #ffffff13;
+  padding: 0 max(6px, env(safe-area-inset-right)) 0 max(20px, env(safe-area-inset-left));
+}
+.linked-chat .square { padding: 0; margin-left: -10px; min-width: 36px; color: #b8b6c6 }
+.linked-chat [data-disconnect] { color: #c3c1ce; font-size: 13px; flex: none; margin-right: 10px }
+.link-identity { min-width: 0; flex: 1 }
+.link-identity > div { display: flex; gap: 7px; font-size: 13px; align-items: center; color: #b6b4c1 }
+.link-identity svg { flex: none }
+.link-identity strong { color: #a1dcc6; font-weight: 550; flex-shrink: .5 }
+.linked-chat:not([data-connection=online]) strong { color: #f1ceab }
+.link-identity h1, .link-identity strong, .link-project, .link-tools > span {
+  text-overflow: ellipsis; white-space: nowrap; overflow: hidden; min-width: 0;
+}
+.link-identity h1 { font-size: 16px; font-weight: 550; margin: 2px 0 0; letter-spacing: -.015em }
+.link-scroll {
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  padding: 0 var(--pad-right) 0 var(--pad-left);
+}
+.link-history, .link-box, .link-info { max-width: 736px; margin: 0 auto }
+.link-history { padding: clamp(20px,5dvh,62px) 0 25px; font-size: 16px; line-height: 1.58 }
+.link-history p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #e4e3ec }
+.link-earlier { display: block; font-size: 13px; color: #b6b4c1; text-align: center; margin-bottom: 20px; overflow-wrap: anywhere }
+.link-history .link-user {
+  width: fit-content; margin-left: auto; max-width: 82%; color: #f1eff6;
+  background: #33313f; border-radius: 20px 20px 5px; padding: 13px 19px;
+}
+.link-user + .link-user { margin-top: 10px }
+.link-author { display: block; font: italic 23px/1.35 Georgia, serif; letter-spacing: -.045em; color: #c4b5fa; margin: 23px 0 6px }
+.link-assistant + .link-user { margin-top: 24px }
+.link-bottom {
+  flex: none; max-height: 65%; overflow: auto;
+  padding: 0 var(--pad-right) max(32px,env(safe-area-inset-bottom)) var(--pad-left);
+}
+.link-info { display: flex; align-items: center; flex-wrap: wrap; gap: 0 4px; color: #ddcff9; font-size: 14px }
+.link-info span { padding: 10px 5px 14px; flex: 1 0 min(174px,100%); overflow-wrap: anywhere }
+.link-info span:empty { display: none }
+.link-info button { font-weight: 600 }
+.link-info [data-leave] { color: #ffc8b7 }
+.link-box { background: #28282f; border: 1px solid #ffffff24; border-radius: 20px; padding: 15px 13px 11px }
+.link-box:focus-within { border-color: #a191ceaa }
+.link-box textarea {
+  display: block; width: 100%; border: 0; outline: none !important; resize: none; font: inherit;
+  color: #eeedf3; background: none; padding: 0 5px; font-size: 16px; max-height: 18dvh;
+}
+.link-box textarea::placeholder { opacity: 1; color: #aaa9b8 }
+.link-tools { display: flex; align-items: center; gap: 16px; padding-left: 5px; margin-top: 10px; font-size: 13px; color: #ceced8 }
+.link-tools small { display: flex; align-items: center; gap: 5px; font-size: inherit; color: #b9b7c5; flex: none }
+.link-tools [data-submit] {
+  display: grid; place-items: center; flex: none; margin-left: auto; border-radius: 50%;
+  width: 40px; min-height: 40px; color: #292139; background: #c4b5fa;
+}
+.link-tools [data-submit]:enabled:hover { background: #d9ceff }
+.link-tools [data-submit]:disabled { color: #b6b2c0; background: #494650 }
+@media (max-width: 680px) {
+  .linked-chat [data-disconnect] { margin-right: 0 }
+  .linked-chat header { height: 70px; gap: 5px; padding-left: var(--pad-left) }
+  .link-identity h1 { font-size: 15px }
+  .link-history { padding: 22px 0 }
+  .link-history .link-user { max-width: 91%; padding: 11px 15px }
+  .link-bottom { padding-bottom: max(14px, env(safe-area-inset-bottom)) }
+  .link-box { padding: 12px 10px 9px }
+  .link-tools { gap: 10px; font-size: 12px; margin-top: 3px }
+  .link-tools [data-submit] { width: 44px; min-height: 44px }
+}
+@media (max-height: 520px) {
+  .linked-chat header { height: 56px }
+  .link-bottom { padding-bottom: max(6px, env(safe-area-inset-bottom)) }
+  .link-box { padding-block: 7px }
+  .link-box textarea { height: 25px }
+  .link-info span { padding-block: 6px }
+}
