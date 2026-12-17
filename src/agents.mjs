@@ -149,6 +149,7 @@ function execute(options, cwd, input, env) {
       5 * 60_000,
     );
     signal?.addEventListener("abort", abort, { once: true });
+    child.once("spawn", () => options.onStart?.());
     child.on("error", () => stop(unavailable));
     child.stdin.on("error", () => stop(failed));
     child.stdout.on("error", () => stop(failed));
@@ -184,7 +185,7 @@ function execute(options, cwd, input, env) {
 
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
-  accountHome, persist = false, sessionId, onProgress, projectGrant, accountGrant,
+  accountHome, persist = false, sessionId, onProgress, onStart, projectGrant, accountGrant,
 }) {
   if (provider !== "Codex" && provider !== "Claude Code") {
     throw new Error("Choose Codex or Claude Code.");
@@ -199,7 +200,7 @@ export async function runAgent({
     throw new Error("Choose a valid saved session or start a new one.");
   }
   const options = { provider, editable, model, effort, persist, sessionId, signal, onProgress,
-    accountHome, accountGrant, projectGrant };
+    accountHome, accountGrant, projectGrant, onStart };
   const env = environment(provider, accountHome);
   const input = prompt(sessionId ? [] : history, text, editable);
   if (cwd !== null) {

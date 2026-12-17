@@ -73,11 +73,13 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
         if (account) await accounts.resolve(provider, options.account, account);
       }
       signal.throwIfAborted();
-      started = true;
-      onProgress({ action: "Working" });
       const { answer, sessionId } = await runAgent({
         provider, cwd, history, text, signal, editable, accountHome: account?.path, onProgress,
         projectGrant: grant, accountGrant: account,
+        onStart() {
+          started = true;
+          onProgress({ action: "Working" });
+        },
         model: options.model, effort: options.effort, persist: options.remember,
         sessionId: prior?.id,
       });

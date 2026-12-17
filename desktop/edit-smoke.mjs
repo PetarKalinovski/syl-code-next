@@ -117,9 +117,19 @@ async function exercise(width) {
       assert.equal(first.account, profile);
       assert.equal(first.cwd, project);
       await restart();
+      const executable = join(bin, "codex");
+      await rename(executable, executable + "-missing");
       await send("Follow up");
+      await alert(/Cannot start Codex/);
+      assert.equal(await draft.inputValue(), "Follow up");
+      assert.doesNotMatch(await page.locator(".notice").innerText(), /edits before retrying/);
+      await restart();
+      const selected = await snapshot();
+      assert.ok(selected.rows.find(({ chat }) => chat.id === selected.selected).chat.agentSession);
+      await rename(executable + "-missing", executable);
+      await send();
       await waitReply(2);
-      assert.equal(prompts.length, 3);
+      assert.equal(prompts.length, 4);
       assert.ok((await calls()).at(-1).args.includes("1657dc53-2040-489a-9d79-e66dcd6bc002"));
       await settings();
       await click("#agent-settings .fresh");
@@ -137,7 +147,7 @@ async function exercise(width) {
       await send("Try the other agent");
       await page.getByText("Reading the sample", { exact: true }).waitFor();
       await click('[aria-label="Stop"]');
-      await alert(/Stopped/);
+      await alert(/Stopped.*edits before retrying/);
       assert.equal(await readFile(sample, "utf8"), "Codex edit");
       assert.equal(await draft.inputValue(), "Try the other agent");
       await rm(hold);
@@ -181,7 +191,7 @@ async function exercise(width) {
       assert.equal(chat.machineId, "local");
       assert.equal(await draft.inputValue(), "Keep this message");
       assert.ok(await page.locator(".controls").evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
-      console.log(width, "Default local read, declined and approved project writes, streamed progress, account/model/effort, both resumptions, explicit reset, Stop, retry, missing profile, replaced project and detached draft passed.");
+      console.log(width, "Default local read, declined and approved project writes, streamed progress, account/model/effort, both resumptions, preserved retry on missing CLI, explicit reset, Stop, retry, missing profile, replaced project and detached draft passed.");
     });
   } finally {
     Object.assign(process.env, env);
