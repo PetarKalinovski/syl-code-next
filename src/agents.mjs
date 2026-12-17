@@ -3,16 +3,51 @@ import { accessSync, constants, statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
+import { agentDefaults, validOptions, validSessionId } from "./agent-options.mjs";
+import { agentOutput } from "./agent-output.mjs";
 
-const codex = [
-  "codex", "-a", "never", "exec", "--ephemeral", "--ignore-user-config",
-  "--sandbox", "read-only", "--skip-git-repo-check", "--json", "-",
-];
-const claude = [
-  "claude", "--restricted", "--strict-mcp-config", "--tools", "Read,Glob,Grep",
-  "--permission-mode", "dontAsk", "--print", "--no-session-persistence",
-  "--output-format", "json", "--disable-slash-commands",
-];
+function commandLine({ provider, editable, model, effort, persist, sessionId }) {
+  const selection = model ? ["--model", model] : [];
+  if (provider === "Codex") {
+    // --sandbox belongs to exec, including when the subcommand is resume.
+    return [
+      "codex", "-a", "never", "exec", ...(!persist ? ["--ephemeral"] : []),
+      "--ignore-user-config", "--ignore-rules", "--sandbox", editable ? "workspace-write" : "read-only",
+      "--skip-git-repo-check", "--json", ...selection,
+      ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
+      ...(sessionId ? ["resume", sessionId] : []), "-",
+    ];
+  }
+  return [
+    "claude", "--restricted", "--strict-mcp-config",
+    "--tools", editable ? "Read,Glob,Grep,Edit,Write" : "Read,Glob,Grep",
+    "--permission-mode", editable ? "acceptEdits" : "dontAsk", "--permission-prompts", "none",
+    "--print", ...(!persist ? ["--no-session-persistence"] : []),
+    "--verbose", "--output-format", "stream-json", "--include-partial-messages",
+    "--disable-slash-commands", ...selection, ...(effort ? ["--effort", effort] : []),
+    ...(sessionId ? ["--resume", sessionId] : []),
+  ];
+}
+
+function environment(provider, accountHome) {
+  const env = { ...process.env };
+  if (accountHome !== undefined) {
+    try {
+      if (!isAbsolute(accountHome) || !statSync(accountHome).isDirectory()) throw new Error();
+      accessSync(accountHome, constants.R_OK | constants.X_OK);
+    } catch {
+      throw new Error("The selected account folder is unavailable. Check its location and permissions.");
+    }
+    // Environment credentials and provider overrides can supersede the selected profile.
+    for (const key of Object.keys(env)) {
+      if (/^(CODEX_|OPENAI_|AZURE_OPENAI_|CHATGPT_|ANTHROPIC_|CLAUDE_|CLAUDECODE$)/i.test(key)) {
+        delete env[key];
+      }
+    }
+    env[provider === "Codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"] = accountHome;
+  }
+  return env;
+}
 
 function executable(command, directories) {
   // On macOS spawn can search the host's original PATH even with a custom child environment.
@@ -27,7 +62,7 @@ function executable(command, directories) {
   }
 }
 
-function prompt(history, text) {
+function prompt(history, text, editable) {
   if (typeof text !== "string" || !text.trim()) throw new Error("Write a message before sending.");
   if (Buffer.byteLength(text) > 128 * 1024) throw new Error("Shorten your message to 128 KiB or less.");
   const messages = [{ role: "user", text }];
@@ -38,36 +73,17 @@ function prompt(history, text) {
     messages.unshift({ role: message.role, text: content });
     remaining -= content.length;
   }
-  return "Answer the last user message in this conversation. You have read-only access.\n" +
-    JSON.stringify(messages);
-}
-
-function codexReply(output) {
-  let reply;
-  for (const line of output.trim().split("\n")) {
-    if (!line.trim()) continue;
-    const { type, item } = JSON.parse(line);
-    if (type === "turn.failed") return;
-    if (type === "turn.completed") return reply;
-    if (type === "item.completed" && item?.type === "agent_message" && item.phase !== "commentary") {
-      reply = item.text;
-    }
-  }
-}
-
-function claudeReply(output) {
-  const event = JSON.parse(output);
-  if (event.type === "result" && event.subtype === "success" && event.is_error === false) {
-    return event.result;
-  }
+  const access = editable ? "You may edit files in this project for this request." : "You have read-only access.";
+  return `Answer the last user message in this conversation. ${access}\n` + JSON.stringify(messages);
 }
 
 function cancelled() {
   return new DOMException("Reply cancelled.", "AbortError");
 }
 
-function execute(provider, cwd, input, signal) {
-  const [command, ...args] = provider === "Codex" ? codex : claude;
+function execute(options, cwd, input, env) {
+  const { provider, signal } = options;
+  const [command, ...args] = commandLine(options);
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(cancelled());
     const unavailable = new Error(
@@ -76,12 +92,12 @@ function execute(provider, cwd, input, signal) {
     let child;
     const group = process.platform !== "win32";
     try {
-      const directories = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute);
+      const directories = (env.PATH ?? "").split(delimiter).filter(isAbsolute);
       const path = executable(command, directories);
       if (!path) return reject(unavailable);
       child = spawn(path, args, {
         cwd,
-        env: { ...process.env, PATH: directories.join(delimiter), PWD: cwd },
+        env: { ...env, PATH: directories.join(delimiter), PWD: cwd },
         detached: group,
         stdio: ["pipe", "pipe", "ignore"],
       });
@@ -92,7 +108,8 @@ function execute(provider, cwd, input, signal) {
     const failed = new Error(
       `${provider} couldn’t reply. Check your CLI sign-in and connection, then try again.`,
     );
-    const chunks = [];
+    const incomplete = new Error(`${provider} returned no complete answer. Check the CLI version and try again.`);
+    const output = agentOutput(options);
     let bytes = 0;
     let failure;
     function stop(error) {
@@ -121,40 +138,60 @@ function execute(provider, cwd, input, signal) {
       bytes += chunk.length;
       if (bytes > 4 * 1024 * 1024) {
         stop(new Error(`${provider} returned too much output. Ask for a shorter reply.`));
-      } else chunks.push(chunk);
+        return;
+      }
+      try {
+        output.write(chunk);
+      } catch {
+        // Decoder and JSON errors can include private text from the CLI.
+        stop(incomplete);
+      }
     });
     child.once("close", (code) => {
       clearTimeout(timeout);
       signal?.removeEventListener("abort", abort);
       if (failure || code !== 0) return reject(failure ?? failed);
       try {
-        const output = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
-        const reply = provider === "Codex" ? codexReply(output) : claudeReply(output);
-        if (typeof reply === "string" && reply.trim()) return resolve(reply);
+        const reply = output.finish();
+        if (reply) return resolve(reply);
       } catch {
-        // JSON errors can include private text from the CLI.
+        // A truncated last line or UTF-8 sequence also invalidates the turn.
       }
-      reject(new Error(`${provider} returned no complete answer. Check the CLI version and try again.`));
+      reject(incomplete);
     });
     child.stdin.end(input);
   });
 }
 
-export async function runAgent({ provider, cwd, history, text, signal }) {
+export async function runAgent({
+  provider, cwd, history, text, signal, editable = false, model = "", effort = "",
+  accountHome, persist = false, sessionId, onProgress,
+}) {
   if (provider !== "Codex" && provider !== "Claude Code") {
     throw new Error("Choose Codex or Claude Code.");
   }
-  const input = prompt(history, text);
+  if (typeof editable !== "boolean" || !validOptions({ ...agentDefaults, model, effort, remember: persist })) {
+    throw new Error("Check your model, effort and permission settings.");
+  }
+  if (cwd === null && (editable || persist || sessionId !== undefined)) {
+    throw new Error("Choose a project folder to edit files or use a saved session.");
+  }
+  if (sessionId !== undefined && (!persist || !validSessionId(sessionId))) {
+    throw new Error("Choose a valid saved session or start a new one.");
+  }
+  const options = { provider, editable, model, effort, persist, sessionId, signal, onProgress };
+  const env = environment(provider, accountHome);
+  const input = prompt(sessionId ? [] : history, text, editable);
   if (cwd !== null) {
     if (typeof cwd !== "string" || !isAbsolute(cwd)) throw new Error("Choose the project folder again.");
-    return execute(provider, cwd, input, signal);
+    return execute(options, cwd, input, env);
   }
 
   const scratch = await mkdtemp(join(tmpdir(), "syl-chat-")).catch(() => {
     throw new Error("Cannot create a temporary chat folder. Check free space and permissions.");
   });
   try {
-    return await execute(provider, scratch, input, signal);
+    return await execute(options, scratch, input, env);
   } finally {
     await rm(scratch, { recursive: true, force: true }).catch(() => {
       throw new Error("Cannot remove the temporary chat folder. Check folder permissions.");

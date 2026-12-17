@@ -1,0 +1,91 @@
+import { validSessionId } from "./agent-options.mjs";
+
+// CLI output also contains tool arguments, stderr, thinking and other private fields.
+// Only forward top-level visible text and labels chosen here.
+export function agentOutput({ provider, persist, sessionId, onProgress, signal }) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let pending = "";
+  let id;
+  let answer;
+  let complete = false;
+  let reset = true;
+
+  function identify(value) {
+    if (!persist) return;
+    if (!validSessionId(value) || (id && id !== value) || (sessionId && sessionId !== value)) {
+      throw new Error("Unverified session.");
+    }
+    id = value;
+  }
+
+  function progress(update) {
+    if (!signal?.aborted && (!sessionId || id)) onProgress?.(update);
+  }
+
+  function text(delta) {
+    if (typeof delta !== "string" || !delta) return;
+    progress(reset ? { reset: true, delta } : { delta });
+    reset = false;
+  }
+
+  function codex(event) {
+    const { type, item } = event;
+    if (event.thread_id !== undefined) identify(event.thread_id);
+    if (type === "turn.failed") throw new Error("Failed turn.");
+    if (type === "turn.completed") complete = true;
+    if (type === "item.started") {
+      if (item?.type === "command_execution") progress({ action: "Running a command" });
+      if (item?.type === "file_change") progress({ action: "Editing files" });
+      if (item?.type === "web_search") progress({ action: "Searching the web" });
+    }
+    if (type !== "item.completed" || item?.type !== "agent_message") return;
+    if (item.phase === "final_answer" || item.phase == null) answer = item.text;
+    else if (item.phase !== "commentary") return;
+    reset = true;
+    text(item.text);
+  }
+
+  function claude(event) {
+    if (event.parent_tool_use_id != null) return;
+    if (event.session_id !== undefined) identify(event.session_id);
+    if (event.type === "result") {
+      complete = true;
+      if (event.subtype === "success" && event.is_error === false) answer = event.result;
+      return;
+    }
+    if (event.type !== "stream_event") return;
+    const { type, content_block: block, delta } = event.event;
+    if (type === "message_start") reset = true;
+    if (type === "content_block_delta" && delta?.type === "text_delta") text(delta.text);
+    if (type === "content_block_start") {
+      if (block?.type === "text") text(block.text);
+      if (block?.type === "tool_use") {
+        const edit = block.name === "Edit" || block.name === "Write";
+        progress({ action: edit ? "Editing files" : "Reading files" });
+      }
+    }
+  }
+
+  function line(value) {
+    if (!value.trim()) return;
+    const event = JSON.parse(value);
+    if (complete) return;
+    if (provider === "Codex") codex(event);
+    else claude(event);
+  }
+
+  return {
+    write(chunk) {
+      const lines = decoder.decode(chunk, { stream: true }).split("\n");
+      lines[0] = pending + lines[0];
+      pending = lines.pop();
+      for (const value of lines) line(value);
+    },
+    finish() {
+      line(pending + decoder.decode());
+      if (complete && typeof answer === "string" && answer.trim() && (!persist || id)) {
+        return persist ? { answer, sessionId: id } : { answer };
+      }
+    },
+  };
+}
