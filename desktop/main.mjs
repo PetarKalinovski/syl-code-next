@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 import { attachFedora } from "./fedora.mjs";
 import { attachChatFiles } from "./chat-files.mjs";
+import { attachTerminals } from "./terminal-ipc.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
@@ -107,6 +108,7 @@ else
       },
     });
     attachFolders({ win, trusted, dialog, ipcMain, access: () => access });
+    attachTerminals({ contents, trusted, ipcMain, verifyGrant: (root, path) => access.verifyGrant(root, path) });
     app.on("window-all-closed", () => app.quit());
     win.once("ready-to-show", () => win.show());
     await win.loadFile(page);

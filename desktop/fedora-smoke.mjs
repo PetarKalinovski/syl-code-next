@@ -230,6 +230,7 @@ try {
     await live.evaluate(
       () =>
         !!(
+          window.sylTerminal ||
           window.sylAgents ||
           window.sylFolders ||
           window.sylWorkspace ||

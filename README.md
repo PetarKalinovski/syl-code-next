@@ -4,7 +4,7 @@ A fresh start for Syl Code. Chat across your machines with explicit control of w
 
 ## Start the desktop app
 
-Use Node.js 22.12 or newer and pnpm 12. Folder creation and its tests also use the standard library in `/usr/bin/python3` (available with the command line developer tools on macOS). From the repository root run the following commands.
+Use Node.js 22.12 or newer and pnpm 12. Folder creation, cloning and the local terminal use the standard library in `/usr/bin/python3` (available with the command line developer tools on macOS). From the repository root run the following commands.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -22,7 +22,17 @@ On a Mac, you can also double-click [Syl Code Next.command](desktop/Syl%20Code%2
 - Choose a parent folder, adjust the new folder name and check the full path before you press **Clone repository**. You can cancel a running clone. Git needs noninteractive access to the remote. If prompted to check access, set up `gh auth login` for GitHub or your usual Git or SSH credentials for that host outside Syl, then try again.
 - If the app encounters a conflict, it stops without overwriting existing files. A failure partway through can leave already-created folders on disk. The picker skips symbolic links. Avoid directories other processes are actively replacing.
 
-Desktop projects are local to this computer. Chats, drafts, closed chats, recent projects and the last selection return on the next launch. The terminal is still a simulation. Created directories remain on disk.
+Desktop projects are local to this computer. Chats, drafts, closed chats, recent projects and the last selection return on the next launch. Created directories remain on disk.
+
+### Use the project terminal
+
+Select a local project and open **Toggle terminal** in the chat header. The drawer runs an interactive shell on the computer shown beside the project name. Shell commands use your normal account permissions, independently of the agent’s access setting. The shell can change files outside your project.
+
+- Toggle the drawer with **Ctrl + backtick** or hide it with its × button. Open it again to return to the same shell and scrollback. Chats in the same project share a shell. Selecting another project keeps the previous one running.
+- Drag the top edge to resize, or focus it and use the arrow keys. Use Control+C to interrupt a foreground command.
+- To finish, type `exit` or use **End shell** and confirm. **Restart** starts a fresh shell. Reloading or closing the app ends its terminal sessions. Terminal output stays out of the saved chat. Your shell may keep its own command history.
+
+Opening the terminal requires a verified project on this computer. A live Fedora window uses its own host. The offline demo only simulates shell commands.
 
 ### Ask a coding agent
 
@@ -93,6 +103,8 @@ After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exerc
 ## Check the prototype
 
 After `pnpm run build:phone`, use `pnpm run smoke:handoff` to download a phone copy, continue from a simulated Fedora gateway, and transfer files between two isolated desktop profiles. The checks use a simulated share sheet and native dialog stand-ins.
+
+Run `node desktop/terminal-smoke.mjs` for a headless coding session. It checks out a local Git fixture, approves an edit by a CLI stand-in, and uses an interactive `/bin/sh` to inspect the diff and check the file. It also exercises resize, project switching, interruption, exit and restart.
 
 Run `node desktop/edit-smoke.mjs` to check editing, refusal, cancellation, session resumption and retry in temporary projects. It substitutes the CLI programs and the approval dialog.
 

@@ -91,8 +91,14 @@ let computer = local ? "local" : chats[0].machineId;
 let period = "Evening";
 let showClosed = false;
 let terminalOpen = false;
+let drawer;
+let loadDrawer;
 let query = "";
 let rows = [];
+
+export function registerTerminal(loader) {
+  loadDrawer = loader;
+}
 
 $("#app").innerHTML = `
   <div id="scrim" data-action="hide"></div>
@@ -107,7 +113,7 @@ $("#app").innerHTML = `
     <header></header>
     <section id="feed" aria-label="Messages" tabindex="0"></section>
     <div id="bottom">${workspace ? '<div id="saving" role="alert" class="column"></div>' : ""}<div id="compose" class="column"></div></div>
-    <section id="terminal" aria-label="Demo terminal" hidden></section>
+    <section id="terminal" class="${local ? "project-terminal" : "demo-terminal"}" aria-label="${local ? "Project terminal" : "Demo terminal"}" hidden></section>
   </main>
   <dialog id="options"></dialog>
   <dialog id="zoom" aria-label="Welcome screen preview"></dialog>`;
@@ -258,6 +264,7 @@ function header() {
     </div>
     ${button("terminal", "Toggle terminal", "terminal", 19)}
     ${button("new", "New chat", "write", 19)}`;
+  if (local) updateTerminalTrigger();
 }
 
 function preview(enlarged = false) {
@@ -307,7 +314,7 @@ function feed() {
 }
 
 function resizeComposer() {
-  const input = $("textarea");
+  const input = $("#compose textarea");
   input.style.height = "auto";
   if (input.scrollHeight) input.style.height = input.scrollHeight + "px";
   $(".send").disabled = !waiting.has(current) && !input.value.trim();
@@ -340,15 +347,29 @@ function composer() {
       </div>
     </div>`;
   notice();
-  $("textarea").disabled = running;
-  $("textarea").value = running ? "" : session.draft(current);
-  if (running) $("textarea").placeholder = "Waiting for a reply…";
+  $("#compose textarea").disabled = running;
+  $("#compose textarea").value = running ? "" : session.draft(current);
+  if (running) $("#compose textarea").placeholder = "Waiting for a reply…";
   resizeComposer();
+}
+
+function updateTerminalTrigger() {
+  const trigger = $('header [data-action="terminal"]');
+  trigger.setAttribute("aria-controls", "terminal");
+  trigger.setAttribute("aria-expanded", String(terminalOpen));
+  trigger.setAttribute("aria-keyshortcuts", "Control+`");
+  trigger.title = "Toggle terminal (Ctrl+`)";
 }
 
 function terminal() {
   const el = $("#terminal");
   el.hidden = !terminalOpen;
+  if (local) {
+    updateTerminalTrigger();
+    if (terminalOpen) drawer.show(machine(current), projectOf(current));
+    else drawer?.hide();
+    return;
+  }
   if (!terminalOpen) {
     el.replaceChildren();
     return;
@@ -442,11 +463,11 @@ function continueHere(copy) {
   return true;
 }
 
-function openChat(chat, persist = true) {
+function openChat(chat, persist = true, keepTerminal = false) {
   current = chat;
   updateExportAvailability(chat);
   if (machine(chat).kind !== "pi") computer = chat.machineId;
-  terminalOpen = false;
+  if (!keepTerminal) terminalOpen = false;
   if ($("#app").classList.contains("drawer")) toggleNav(false);
   folded.delete(projectOf(chat));
   resetSearch();
@@ -456,7 +477,7 @@ function openChat(chat, persist = true) {
   terminal();
   composer();
   $("#feed").scrollTop = $("#feed").scrollHeight;
-  if (chat.unsent && !compact.matches) $("textarea").focus();
+  if (chat.unsent && !compact.matches) $("#compose textarea").focus();
   if (persist) saveWorkspace();
 }
 
@@ -569,7 +590,7 @@ function select({ kind, index, value }) {
   }
   saveWorkspace();
   composer();
-  $("textarea").focus();
+  $("#compose textarea").focus();
 }
 
 async function send() {
@@ -625,7 +646,7 @@ async function send() {
         header();
         feed();
         composer();
-        $("textarea").focus();
+        if (!terminalOpen) $("#compose textarea").focus();
       }
       sidebar();
       return;
@@ -652,8 +673,8 @@ async function send() {
     log.delete(chat);
   }
   if (current === chat) {
-    openChat(result.chat);
-    $("textarea").focus();
+    openChat(result.chat, true, Boolean(local && terminalOpen));
+    if (!terminalOpen) $("#compose textarea").focus();
   } else {
     folded.delete(projectOf(result.chat));
     sidebar();
@@ -661,7 +682,24 @@ async function send() {
   }
 }
 
-function toggleTerminal() {
+async function toggleTerminal() {
+  if (!terminalOpen && local) {
+    const project = projectOf(current);
+    if (!project) return notice("Choose a project to open a terminal on this computer.");
+    if (!machine(current)?.online || current.machineId !== "local") {
+      return notice("This computer is unavailable. Reconnect before opening a terminal.");
+    }
+    const chat = current;
+    if (!drawer) {
+      try {
+        const create = await loadDrawer();
+        if (chat !== current || projectOf(current) !== project || terminalOpen || $("dialog[open]")) return;
+        drawer ??= create($("#terminal"), window.sylTerminal);
+      } catch {
+        return notice("Couldn’t load the terminal. Check the desktop installation.");
+      }
+    }
+  }
   terminalOpen = !terminalOpen;
   terminal();
   if (!terminalOpen) {
@@ -751,7 +789,7 @@ $("#app").addEventListener("click", (event) => {
         save() {
           saveWorkspace();
           composer();
-          $("textarea").focus();
+          $("#compose textarea").focus();
         },
       });
       break;
@@ -768,7 +806,7 @@ $("#app").addEventListener("click", (event) => {
       sidebar();
       header();
       composer();
-      $("textarea").focus();
+      $("#compose textarea").focus();
       break;
     case "send":
       send();
@@ -795,7 +833,7 @@ $("#app").addEventListener("input", (event) => {
     showClosed = false;
     sidebar();
   }
-  if (input.matches("textarea")) {
+  if (input.matches("#compose textarea")) {
     if (failures.delete(current)) notice();
     const prior = session.draft(current);
     session.setDraft(current, input.value);
@@ -817,8 +855,18 @@ $("#app").addEventListener("input", (event) => {
   }
 });
 
+if (local) {
+  document.addEventListener("keydown", (event) => {
+    if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        event.code !== "Backquote" || event.isComposing || $("dialog[open]")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) toggleTerminal();
+  }, true);
+}
+
 document.addEventListener("keydown", (event) => {
-  if (event.isComposing || $("dialog[open]")) return;
+  if (event.isComposing || $("dialog[open]") || event.target.closest?.(".project-terminal")) return;
   const key = event.key.toLowerCase();
   if ((event.metaKey || event.ctrlKey) && key === "k") {
     event.preventDefault();
@@ -837,7 +885,7 @@ document.addEventListener("keydown", (event) => {
     else if (terminalOpen) toggleTerminal();
   } else if (key === "enter" && event.target.matches("#terminal input")) {
     runCommand(event.target.value);
-  } else if (key === "enter" && !event.shiftKey && event.target.matches("textarea")) {
+  } else if (key === "enter" && !event.shiftKey && event.target.matches("#compose textarea")) {
     event.preventDefault();
     if (!$(".send").disabled) send();
   }

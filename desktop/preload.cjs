@@ -33,6 +33,20 @@ contextBridge.exposeInMainWorld("sylAgents", {
   stop: (id) => ipcRenderer.invoke("syl:stop", id),
 });
 
+contextBridge.exposeInMainWorld("sylTerminal", {
+  start: (request) => ipcRenderer.invoke("syl:terminal", "start", request),
+  attach: (id, project) => ipcRenderer.invoke("syl:terminal", "attach", { id, project }),
+  write: (id, text) => ipcRenderer.invoke("syl:terminal", "write", { id, text }),
+  resize: (id, cols, rows) => ipcRenderer.invoke("syl:terminal", "resize", { id, cols, rows }),
+  read: (id) => ipcRenderer.invoke("syl:terminal", "read", { id }),
+  end: (id) => ipcRenderer.invoke("syl:terminal", "end", { id }),
+  onEvent: (receive) => {
+    const listener = (_event, update) => receive(update);
+    ipcRenderer.on("syl:terminal-event", listener);
+    return () => ipcRenderer.removeListener("syl:terminal-event", listener);
+  },
+});
+
 contextBridge.exposeInMainWorld("sylFolders", {
   machine: process.platform === "darwin" ? "This Mac" : "This computer",
   choose: () => invoke("choose"),
