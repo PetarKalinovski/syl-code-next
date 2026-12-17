@@ -170,6 +170,7 @@ function execute(options, cwd, input, env) {
     child.once("close", (code) => {
       clearTimeout(timeout);
       signal?.removeEventListener("abort", abort);
+      options.onExit?.();
       if (failure || code !== 0) return reject(failure ?? failed);
       try {
         const reply = output.finish();
@@ -185,7 +186,7 @@ function execute(options, cwd, input, env) {
 
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
-  accountHome, persist = false, sessionId, onProgress, onStart, onFileEdit, projectGrant, accountGrant,
+  accountHome, persist = false, sessionId, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant,
 }) {
   if (provider !== "Codex" && provider !== "Claude Code") {
     throw new Error("Choose Codex or Claude Code.");
@@ -200,7 +201,7 @@ export async function runAgent({
     throw new Error("Choose a valid saved session or start a new one.");
   }
   const options = { provider, editable, model, effort, persist, sessionId, signal, onProgress,
-    accountHome, accountGrant, projectGrant, onStart, onFileEdit: editable ? onFileEdit : undefined };
+    accountHome, accountGrant, projectGrant, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
   const env = environment(provider, accountHome);
   const input = prompt(sessionId ? [] : history, text, editable);
   if (cwd !== null) {

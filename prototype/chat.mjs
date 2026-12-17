@@ -207,7 +207,7 @@ function row(chat, closed = false) {
   const host = machine(chat);
   const reference = host.name + (host.online ? "" : " · Offline");
   const work = workByChat.get(chat);
-  const prompt = work?.active?.text || session.draft(chat) || work?.items[0] || "";
+  const prompt = work?.active?.text || session.draft(chat) || work?.items[0]?.text || "";
   const title = chat.unsent ? prompt.trim().slice(0, 72) || "New chat" : chat.title;
   const badge = statusBadge(work, session.draft(chat));
   const subtitle = [reference, (query || showClosed) && chat.project, closed && !showClosed && "Closed"]
@@ -779,7 +779,7 @@ function stopTurn(chat, turn, replacement) {
   agents.stop(chat.id, turn.turnId).catch(() => {
     if (work.active !== turn) return;
     turn.stopping = false;
-    if (turn.replacement) work.items.unshift(turn.replacement);
+    if (turn.replacement) work.items.unshift({ text: turn.replacement });
     delete turn.replacement;
     work.pause();
     work.error = "Couldn’t confirm Stop. Check the current reply before trying again.";
@@ -803,12 +803,13 @@ function queueAction(action, index) {
     if (turn?.stopping) return;
     if (work.paused) {
       work.paused = false;
-      if (!turn) return runTurn(chat, work.items.shift());
+      if (!turn) return runTurn(chat, work.items.shift().text);
     } else work.pause();
     updateQueue();
   } else if (action === "queue-edit") {
-    messageDialog(work, work.items[index], false, (value) => {
-      work.items[index] = value;
+    const item = work.items[index];
+    messageDialog(work, item.text, false, (value) => {
+      item.text = value;
       updateQueue();
     });
   } else if (action === "queue-remove") {

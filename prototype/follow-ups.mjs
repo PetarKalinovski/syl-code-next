@@ -26,7 +26,7 @@ export function queueMarkup(work) {
       <strong>${work.items.length} queued${work.paused ? " · Paused" : ""}</strong>
       <button data-action="queue-toggle" aria-label="${action} queue" ${work.active?.stopping ? "disabled" : ""}>${action}</button>
     </div>
-    <ol>${work.items.map((text, index) => `
+    <ol>${work.items.map(({ text }, index) => `
       <li><span>${index + 1}</span>
         <button class="queue-edit" data-action="queue-edit" data-index="${index}" title="${escape(text)}"
                 aria-label="Edit follow-up ${index + 1}, ${escape(text.slice(0, 100))}">

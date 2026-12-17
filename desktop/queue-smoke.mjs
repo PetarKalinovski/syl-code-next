@@ -244,21 +244,32 @@ async function exercise(width) {
       await status("Approval");
       assert.deepEqual(approvals.map((item) => item.text), [approved, refused]);
       assert.ok(approvals.every(({ info }) => info.provider === "Claude Code" && info.cwd === project));
+      const revised = "Check the spacing on the new title";
+      const repeated = "Check the spacing";
+      await submit(repeated);
+      await submit(repeated);
+      await input.fill("Keep my unsent question");
+      await click('.queue-edit[data-index="1"]');
+      await find("#message-dialog textarea").fill(revised);
       decision.resolve(false);
       await status("Failed");
+      await confirm();
+      const retry = [refused, repeated, revised];
+      assert.deepEqual(await pending(), retry);
+      const held = await snapshot();
+      assert.deepEqual(held.rows.find((row) => row.chat.id === held.selected).queue, retry);
       assert.equal(await input.inputValue(), "Keep my unsent question");
-      assert.deepEqual(await pending(), [refused]);
       assert.equal((await calls()).length, 14);
       assert.equal(await readFile(join(project, "sample.txt"), "utf8"), "Claude edit");
       decision = null;
       await toggle();
       await status("Finished");
-      assert.deepEqual(approvals.map((item) => item.text), [approved, refused, refused]);
-      assert.equal((await calls()).length, 15);
-      const resumed = (await calls()).at(-1);
-      assert.ok(resumed.args.includes("--resume"));
-      assert.deepEqual(resumed.messages, [{ role: "user", text: refused }]);
-      assert.deepEqual(await sent(), [approved, refused]);
+      assert.deepEqual(approvals.map((item) => item.text), [approved, refused, ...retry]);
+      const resumed = (await calls()).slice(14);
+      assert.ok(resumed.every((call) => call.args.includes("--resume")));
+      assert.deepEqual(resumed.map((call) => call.messages), retry.map((text) => [{ role: "user", text }]));
+      assert.deepEqual(await sent(), [approved, ...retry]);
+      assert.equal(await input.inputValue(), "Keep my unsent question");
 
       await hold();
       await submit("Verify the new placeholder");
@@ -272,7 +283,7 @@ async function exercise(width) {
       await status("Stopped");
       assert.deepEqual(await pending(), ["Verify the new placeholder", "Draft a commit message"]);
       assert.equal(await input.inputValue(), "Keep this through restart");
-      assert.deepEqual(await sent(), [approved, refused]);
+      assert.deepEqual(await sent(), [approved, ...retry]);
       assert.equal((await calls()).length, count);
       await release();
       await choose("Another conversation");
@@ -281,7 +292,7 @@ async function exercise(width) {
       await choose(approved);
       assert.equal(await input.inputValue(), "Keep this through restart");
       assert.equal((await calls()).length, count);
-      assert.equal(approvals.length, 4);
+      assert.equal(approvals.length, 6);
       const recovered = await snapshot();
       const active = recovered.rows.find((row) => row.chat.id === recovered.selected);
       assert.equal(active.chat.agentSession, undefined);
@@ -338,7 +349,7 @@ async function exercise(width) {
       assert.deepEqual(await pending(), ["A request to stop", "A queued question"]);
       assert.equal(await input.inputValue(), "Keep typing");
       assert.equal((await calls()).length, count + 4);
-      console.log(width, "Concurrent projectless chats, draft promotion, ordered follow-ups with edit, remove, pause and resume, completion during edit, confirmed replacement, stale progress, failed retry, close/reopen, per-turn Claude approval and session resume, paused reload, save refusal and stop races passed. Verified actual fixture CLI prompts and histories.");
+      console.log(width, "Concurrent projectless chats, draft promotion, ordered follow-ups with edit, remove, pause and resume, completion during edit, confirmed replacement, stale progress, failed retry, close/reopen, refusal during an edit of identical follow-ups, saved order, per-turn Claude approval and session resume, paused reload, save refusal and stop races passed. Verified actual fixture CLI prompts and histories.");
     });
   } finally {
     for (const key of ["PATH", "HOME", "TMPDIR"]) {

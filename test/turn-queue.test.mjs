@@ -34,7 +34,7 @@ test("failed and stopped messages stay separate from a new draft and cannot adva
       const first = work.begin("First");
       work.enqueue("After");
       assert.deepEqual(work.finish(first, response, draft), { draft });
-      assert.deepEqual(work.items, ["First", "After"]);
+      assert.deepEqual(work.snapshot().queue, ["First", "After"]);
       assert.match(work.error, /first queued message/);
       assert.equal(work.paused, true);
       assert.equal(work.label, response.stopped ? "Stopped" : "Failed");
@@ -58,7 +58,7 @@ test("a replacement requires cancellation from the original turn and leaves foll
   assert.deepEqual(work.finish(first, stopped, "draft"), { draft: "draft", next: "Replace", scope: "verified" });
   assert.equal(work.finish(first, stopped, ""), undefined);
   assert.deepEqual(work.finish(work.begin("Replace"), success, "draft"), { draft: "draft" });
-  assert.deepEqual(work.items, ["Later"]);
+  assert.deepEqual(work.snapshot().queue, ["Later"]);
   assert.equal(work.paused, true);
 });
 
@@ -71,7 +71,7 @@ test("an answer winning the stop race keeps the replacement unsent", () => {
   const second = work.begin("Original again");
   work.stop(second, "Replacement");
   assert.deepEqual(work.finish(second, { ...stopped, scope: undefined }, "typing"), { draft: "typing" });
-  assert.deepEqual(work.items, ["Original again", "Replacement"]);
+  assert.deepEqual(work.snapshot().queue, ["Original again", "Replacement"]);
   assert.ok(work.paused);
 });
 
@@ -84,7 +84,7 @@ test("pause and an unfinished edit prevent dispatch when the current reply compl
     else work.pause();
     assert.deepEqual(work.finish(first, success, ""), { draft: "" });
     assert.equal(work.label, "Paused");
-    assert.deepEqual(work.items, ["Two"]);
+    assert.deepEqual(work.snapshot().queue, ["Two"]);
   }
 });
 
@@ -107,4 +107,19 @@ test("reloading keeps each unsent text once, with no active send, approval or ac
   assert.equal(copy.paused, true);
   assert.deepEqual(copy.snapshot(), { queue: ["Never completed", "Requested replacement", "Queued"] });
   assert.equal(JSON.stringify(copy.snapshot()).includes("Private progress"), false);
+});
+
+
+test("an open edit follows its own message when failure prepends an identical prompt", () => {
+  const work = new TurnQueue();
+  const turn = work.begin("Check spacing");
+  work.enqueue("Check spacing");
+  work.enqueue("Check spacing");
+  const item = work.items[1];
+  work.editing = true;
+  work.finish(turn, { error: "Declined" }, "pending draft");
+  item.text = "Check the title";
+  work.editing = false;
+  assert.deepEqual(work.snapshot().queue, ["Check spacing", "Check spacing", "Check the title"]);
+  assert.equal(work.paused, true);
 });

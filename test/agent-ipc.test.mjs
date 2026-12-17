@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
@@ -7,6 +8,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { agentAccounts } from "../desktop/agent-accounts.mjs";
 import { attachAgents } from "../desktop/agent-ipc.mjs";
+import { installEditFixture } from "../desktop/edit-fixture.mjs";
+import { TurnQueue } from "../src/turn-queue.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 
@@ -177,6 +180,63 @@ test("a valid turn ID is required and every progress update identifies the turn"
   assert.equal(second.answer, "Ready");
   assert.equal(second.scope, first.scope);
   assert.equal((await calls()).length, 2);
+});
+
+for (const provider of ["Codex", "Claude Code"]) {
+  for (const failure of [false, true]) {
+    test(provider + " preserves a projectless " + (failure ? "failure" : "reply") + " when stopped during cleanup", async (t) => {
+      const { root, send, stop } = await fixture(t);
+      const bin = await installEditFixture(root);
+      process.env.PATH = bin;
+      if (failure) await writeFile(join(bin, "fail"), "");
+      const work = new TurnQueue();
+      const turn = work.begin("Check the page");
+      const spawn = ChildProcess.prototype.spawn;
+      let accepted;
+      t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+        const result = spawn.call(this, options);
+        this.once("spawn", () => this.once("close", () => {
+          work.stop(turn, "Replacement");
+          accepted = stop(turn.turnId);
+        }));
+        return result;
+      });
+      const response = await send({ turnId: turn.turnId, text: turn.text, provider, project: null, editable: false });
+      assert.equal(accepted, false);
+      assert.equal(response.stopped, undefined);
+      if (failure) assert.match(response.error, /couldn’t reply/);
+      else assert.equal(response.answer, "Read only");
+      assert.deepEqual(work.finish(turn, response, ""), { draft: "Replacement" });
+      assert.deepEqual(work.snapshot(), failure ? { queue: [turn.text] } : {});
+    });
+  }
+}
+
+test("a stop during file comparison keeps the completed edit and its review", async (t) => {
+  const { send, stop, waiting, root } = await fixture(t);
+  await writeFile(join(root, "codex"), `#!/bin/sh
+while IFS= read -r line; do :; done
+echo "done" > note.txt
+echo '{"type":"item.completed","item":{"type":"file_change","status":"completed","changes":[{"path":"note.txt","kind":"add"}]}}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Changed"}}'
+echo '{"type":"turn.completed"}'
+`, { mode: 0o700 });
+  const turnId = randomUUID();
+  let accepted;
+  const spawn = ChildProcess.prototype.spawn;
+  t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+    const result = spawn.call(this, options);
+    if (this.spawnargs.at(-1) === "changes") this.once("spawn", () => { accepted = stop(turnId); });
+    return result;
+  });
+  const run = send({ turnId });
+  const [{ decide }] = await waiting;
+  decide(true);
+  const response = await run;
+  assert.equal(accepted, false);
+  assert.equal(response.answer, "Changed");
+  assert.equal(response.stopped, undefined);
+  assert.deepEqual(response.review.files, [{ path: "note.txt", kind: "Added" }]);
 });
 
 test("only the trusted, matching turn stops consent, and stale consent cannot authorize its successor", async (t) => {

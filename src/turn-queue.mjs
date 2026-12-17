@@ -2,6 +2,7 @@
 // Only text is recoverable across reload. Sending always needs a new user action.
 export class TurnQueue {
   active = null;
+  // An editor keeps a reference to its item while a failed turn can move to the front.
   items = [];
   paused = false;
   editing = false;
@@ -9,11 +10,11 @@ export class TurnQueue {
   error = "";
 
   restore({ inFlight, queue, draft }) {
-    this.items = queue?.slice() ?? [];
+    this.items = queue?.map((text) => ({ text })) ?? [];
     if (inFlight) {
       this.status = "Stopped";
       this.error = "The previous reply was interrupted. Check for any edits before retrying.";
-      if (draft || this.items.length) this.items.unshift(inFlight);
+      if (draft || this.items.length) this.items.unshift({ text: inFlight });
       else draft = inFlight;
     }
     this.paused = this.items.length > 0;
@@ -21,7 +22,7 @@ export class TurnQueue {
   }
 
   snapshot() {
-    const queue = this.items.slice();
+    const queue = this.items.map((item) => item.text);
     if (this.active?.replacement) queue.unshift(this.active.replacement);
     return {
       ...(this.active && { inFlight: this.active.text }),
@@ -47,7 +48,7 @@ export class TurnQueue {
 
   enqueue(text) {
     if (!this.active || this.active.stopping || !text.trim()) return false;
-    this.items.push(text);
+    this.items.push({ text });
     return true;
   }
 
@@ -84,7 +85,7 @@ export class TurnQueue {
       return { draft, next: turn.replacement, scope };
     }
     if (turn.replacement) {
-      if (draft || this.items.length) this.items.unshift(turn.replacement);
+      if (draft || this.items.length) this.items.unshift({ text: turn.replacement });
       else draft = turn.replacement;
       this.pause();
     }
@@ -93,14 +94,14 @@ export class TurnQueue {
       this.error = error || "No complete answer. Check the project before retrying.";
       if (!draft && !this.items.length) draft = turn.text;
       else {
-        this.items.unshift(turn.text);
+        this.items.unshift({ text: turn.text });
         this.pause();
         this.error += " Check the first queued message before resuming.";
       }
     } else {
       this.status = "Finished";
       if (turn.replacement) this.error = "The reply finished first. Your replacement hasn’t been sent.";
-      if (this.items.length && !this.paused) return { draft, next: this.items.shift(), scope };
+      if (this.items.length && !this.paused) return { draft, next: this.items.shift().text, scope };
     }
     return { draft };
   }
