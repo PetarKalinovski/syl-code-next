@@ -1,0 +1,107 @@
+// Each queue belongs to a conversation, independent of the visible composer.
+// Only text is recoverable across reload. Sending always needs a new user action.
+export class TurnQueue {
+  active = null;
+  items = [];
+  paused = false;
+  editing = false;
+  status = "";
+  error = "";
+
+  restore({ inFlight, queue, draft }) {
+    this.items = queue?.slice() ?? [];
+    if (inFlight) {
+      this.status = "Stopped";
+      this.error = "The previous reply was interrupted. Check for any edits before retrying.";
+      if (draft || this.items.length) this.items.unshift(inFlight);
+      else draft = inFlight;
+    }
+    this.paused = this.items.length > 0;
+    return draft;
+  }
+
+  snapshot() {
+    const queue = this.items.slice();
+    if (this.active?.replacement) queue.unshift(this.active.replacement);
+    return {
+      ...(this.active && { inFlight: this.active.text }),
+      ...(queue.length && { queue }),
+    };
+  }
+
+  get label() {
+    if (this.active?.stopping) return "Stopping";
+    if (this.active?.action === "Waiting for approval") return "Approval";
+    if (this.active) return "Working";
+    if (this.status === "Failed" || this.status === "Stopped") return this.status;
+    return this.paused ? "Paused" : this.status;
+  }
+
+  begin(text) {
+    if (this.active || !text.trim()) return;
+    this.error = "";
+    this.status = "";
+    this.active = { turnId: crypto.randomUUID(), text, action: "Starting", partial: "" };
+    return this.active;
+  }
+
+  enqueue(text) {
+    if (!this.active || this.active.stopping || !text.trim()) return false;
+    this.items.push(text);
+    return true;
+  }
+
+  remove(index) {
+    this.items.splice(index, 1);
+    if (index === 0 && !this.active && this.error) {
+      this.status = "";
+      this.error = "";
+    }
+    if (!this.items.length) this.paused = false;
+  }
+
+  pause() {
+    this.paused = this.items.length > 0;
+  }
+
+  stop(turn, replacement) {
+    if (this.active !== turn || !turn || turn.stopping) return false;
+    if (replacement !== undefined && !replacement.trim()) return false;
+    turn.stopping = true;
+    turn.replacement = replacement;
+    this.pause();
+    return true;
+  }
+
+  // A stop request can race a successful reply. Only the original run can
+  // confirm cancellation. An IPC acknowledgement alone must never send text.
+  finish(turn, response, draft) {
+    if (!turn || this.active !== turn) return;
+    this.active = null;
+    const { answer, stopped, error, scope } = response;
+    if (turn.stopping || this.editing || !scope || !answer) this.pause();
+    if (turn.replacement && stopped && !answer && scope) {
+      return { draft, next: turn.replacement, scope };
+    }
+    if (turn.replacement) {
+      if (draft || this.items.length) this.items.unshift(turn.replacement);
+      else draft = turn.replacement;
+      this.pause();
+    }
+    if (!answer) {
+      this.status = stopped ? "Stopped" : "Failed";
+      this.error = error || "No complete answer. Check the project before retrying.";
+      if (!draft && !this.items.length) draft = turn.text;
+      else {
+        this.items.unshift(turn.text);
+        this.pause();
+        this.error = this.error.replace("Your draft is here.", "Message saved in the paused queue.");
+      }
+    } else {
+      this.status = "Finished";
+      if (turn.replacement) this.error = "The reply finished first. Your replacement hasn’t been sent.";
+      if (this.items.length && !this.paused) return { draft, next: this.items.shift(), scope };
+    }
+    return { draft };
+  }
+}

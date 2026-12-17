@@ -104,6 +104,29 @@ test("refuses inconsistent draft rows without dropping them from the saved file"
   }
 });
 
+test("recovers running prompts, follow-ups and composer text independently without saving authorization", (t) => {
+  const { store, profile } = fixture(t);
+  const data = workspace();
+  data.selected = data.rows[0].chat.id;
+  data.rows[0].queue = ["one\ntwo", "three"];
+  data.rows[1].inFlight = "Waiting for the first answer";
+  store.save(data);
+  assert.deepEqual(createWorkspaceStore(profile).load(), data);
+  delete data.rows[1].inFlight;
+  data.rows[1].queue = ["Still here"];
+  store.save(data);
+  for (const patch of [
+    { queue: [] }, { queue: "text" }, { queue: [null] }, { queue: ["  "] },
+    { queue: [{ text: "one", approved: true }] }, { inFlight: false }, { inFlight: "" },
+    { turnId: "untrusted" }, { autoSend: true },
+  ]) {
+    const invalid = structuredClone(data);
+    Object.assign(invalid.rows[1], patch);
+    assert.throws(() => store.save(invalid), /invalid/);
+    assert.deepEqual(store.load(), data);
+  }
+});
+
 test("never overwrites damaged or unsupported data, even when saving without loading", (t) => {
   const { profile, file, store } = fixture(t);
   store.save(workspace());

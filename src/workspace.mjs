@@ -51,6 +51,10 @@ function validChat(chat, projects) {
   );
 }
 
+function validPrompt(text) {
+  return typeof text === "string" && text.trim().length > 0;
+}
+
 function validWorkspace(value) {
   if (
     !fields(value, ["version", "projects", "rows", "selected", "grants"]) ||
@@ -87,11 +91,13 @@ function validWorkspace(value) {
   const ids = new Set();
   for (const row of value.rows) {
     if (
-      !fields(row, ["chat", "settled", "draft"]) ||
+      !fields(row, ["chat", "settled", "draft", "inFlight", "queue"]) ||
+      (row.inFlight !== undefined && !validPrompt(row.inFlight)) ||
+      (row.queue !== undefined && (!Array.isArray(row.queue) || !row.queue.length || !row.queue.every(validPrompt))) ||
       typeof row.settled !== "boolean" ||
       typeof row.draft !== "string" ||
       !validChat(row.chat, projects) ||
-      (row.chat.unsent && (row.settled || (!row.draft && row.chat.id !== value.selected))) ||
+      (row.chat.unsent && (row.settled || (!row.draft && !row.inFlight && !row.queue && row.chat.id !== value.selected))) ||
       ids.has(row.chat.id)
     )
       return false;
