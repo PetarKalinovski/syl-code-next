@@ -24,6 +24,7 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
   let disposed = false;
   let lastBadge;
   let reader = 0;
+  let expiryTimer;
   root.className = "linked-chat";
   root.innerHTML = `
     <header>
@@ -85,6 +86,7 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
   }
 
   function render() {
+    if (connection === "ended") clearTimeout(expiryTimer);
     const online = connection === "online";
     const accepted = pending && pending.id === view.receipt?.id;
     const uncertain = pending && !accepted && !sending;
@@ -114,10 +116,23 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
     }
   }
 
+  function ended() {
+    if (disposed || connection === "ended") return true;
+    if (!expires || Date.now() < expires) return false;
+    connection = "ended";
+    render();
+    return true;
+  }
+
+  function scheduleExpiry() {
+    if (!expires || ended()) return;
+    expiryTimer = setTimeout(scheduleExpiry, Math.min(expires - Date.now(), 8 * 3600_000));
+  }
+
   function receive(result) {
-    if (disposed || connection === "ended") return;
+    if (ended()) return;
     if (result.error === "offline" || result.error === "ended") {
-      connection = expires && Date.now() >= expires ? "ended" : result.error;
+      connection = result.error;
     } else if (result.view && result.view.revision >= view.revision) {
       const previous = view;
       view = result.view;
@@ -140,7 +155,7 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
 
   async function listen() {
     const current = ++reader;
-    while (current === reader && !disposed && connection === "online") {
+    while (current === reader && connection === "online" && !ended()) {
       const after = view.revision;
       const result = await client.read(after).catch(offline);
       if (current !== reader || disposed || connection !== "online") return;
@@ -151,7 +166,7 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
   }
 
   async function submit(repeat) {
-    if (disposed || (repeat ? retry.hidden : send.disabled)) return;
+    if (ended() || (repeat ? retry.hidden : send.disabled)) return;
     const attempt = pending ??= { id: crypto.randomUUID(), version: view.revision, text: input.value };
     note = "";
     sending = true;
@@ -172,7 +187,7 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
   }
 
   reconnect.onclick = async () => {
-    if (connection !== "offline" || disposed) return;
+    if (connection !== "offline" || ended()) return;
     connection = "reconnecting";
     render();
     const result = await client.read().catch(offline);
@@ -183,6 +198,7 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
   };
   function leave() {
     disposed = true;
+    clearTimeout(expiryTimer);
     resize.disconnect();
     void client.leave().catch(offline);
     disconnect();
@@ -205,5 +221,6 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
   retry.onclick = () => submit(true);
   draw();
   render();
+  scheduleExpiry();
   listen();
 }

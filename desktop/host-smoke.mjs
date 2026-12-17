@@ -120,7 +120,7 @@ try {
     profile, width: 1170, choose: () => project, setup: (bridge) => setup(bridge, true),
   }, async ({ page: owner, capture, restart }) => {
     const act = (selector) => click(owner, selector);
-    const invite = async (initial = false) => {
+    const invite = async (initial = false, minutes) => {
       const previous = clipboard.length;
       if (initial) {
         await act("header .host");
@@ -128,6 +128,7 @@ try {
         await select(owner, "#chat-links [data-name]").fill("Travel phone");
         await select(owner, "#chat-links [data-duration]").selectOption("60");
       } else await act("nav [data-remote=links]");
+      if (minutes) await select(owner, "#chat-links [data-duration]").selectOption(String(minutes));
       await act("[data-invite]");
       await select(owner, ".link-result").filter({ hasText: "Copied" }).waitFor();
       assert.equal(clipboard.length, previous + 1);
@@ -357,6 +358,39 @@ try {
     console.log("Pointing the named account at a different profile ended an idle connection on reconnect without a chat save.");
 
     const kept = await joinChat(await invite(), net.forward);
+    for (const delayed of [false, true]) {
+      const link = await invite(false, 15);
+      await net.phone(owner.context().browser(), link, async (page) => {
+        await status(page, "Connection lost");
+        await select(page, "textarea").fill("Hold my draft");
+        const reconnect = select(page, "[data-reconnect]");
+        if (delayed) {
+          await page.clock.setFixedTime(new Date(Date.now() + 16 * 60_000));
+          await reconnect.click();
+        } else await page.clock.fastForward(16 * 60_000);
+        assert.match(await select(page, ".link-info").innerText(), /Access expired/);
+        assert.equal(await reconnect.isVisible(), false);
+        assert.equal(await select(page, "textarea").inputValue(), "Hold my draft");
+        assert.equal(await select(page, "[data-submit]").isDisabled(), true);
+        assert.equal(await page.evaluate(() => window.reads), 1, "tried to read again after access expired");
+        if (!delayed) await capturePage(page, "390-phone-expired");
+        await click(page, "[data-disconnect]");
+        await click(page, "[data-leave]");
+        await select(owner, ".link-action small").filter({ hasText: "1 linked" }).waitFor();
+      }, async (page) => {
+        await page.clock.install();
+        await page.addInitScript(() => {
+          const send = window.fetch;
+          window.reads = 0;
+          window.fetch = (url, options) => {
+            if (!url.endsWith("/api/view")) return send(url, options);
+            window.reads++;
+            return Promise.reject(new TypeError("Offline"));
+          };
+        });
+      });
+    }
+    console.log("An offline phone retired the expired link with its draft intact, even with a delayed timer. No further reads.");
     await act("nav [data-remote=connections]");
     await act("#connections [data-links]");
     const devices = select(owner, "#chat-links .linked-device");

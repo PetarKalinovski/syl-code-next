@@ -4,8 +4,7 @@ import test from "node:test";
 import { attachRemotes } from "../desktop/remote-ipc.mjs";
 import { remoteFixture } from "../desktop/remote-fixture.mjs";
 
-function setup(t, overrides = {}) {
-  const fixture = remoteFixture();
+function setup(t, overrides = {}, fixture = remoteFixture()) {
   const contents = new EventEmitter();
   const deliveries = [];
   const event = {};
@@ -123,6 +122,60 @@ test("a timed session rejects the first socket event after sleep even before tim
   assert.equal(commands.length, 0);
   assert.match(deliveries.at(-1).error, /expired/);
 });
+
+test("a late HTTP body cannot publish new catalog data after expiry", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const fixture = remoteFixture();
+  const { call, fedora, deliveries, commands, open } = setup(t, {
+    async request(url, options) {
+      const response = await fixture.request(url, options);
+      if (url.endsWith("/api/orchestration/shell")) {
+        const decode = response.json.bind(response);
+        response.json = async () => {
+          const data = await decode();
+          if (data.threads.some((thread) => thread.id === "late")) now += 900_001;
+          return data;
+        };
+      }
+      return response;
+    },
+  }, fixture);
+  fedora.config.shellThreadFamilies = false;
+  const ref = { machineId: fedora.id, connectionId: crypto.randomUUID(), minutes: 15 };
+  const { environmentId } = await call("connect", ref);
+  const { selection } = await open({ ...ref, environmentId });
+  fedora.add("late", "New title after expiry", "work");
+  fedora.shell.snapshotSequence++;
+  assert.ok((await call("reply", selection, reply())).error);
+  assert.doesNotMatch(JSON.stringify(deliveries), /New title after expiry/);
+  assert.match(deliveries.at(-1).error, /expired/);
+  assert.equal(fedora.sockets.size, 0);
+  assert.equal(commands.length, 0);
+});
+
+for (const stream of ["shell", "thread"]) {
+  test(stream + " socket closure distinguishes a network loss from an elapsed deadline", async (t) => {
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const { call, fedora, deliveries, open } = setup(t);
+    for (const delta of [-1, 0, 1]) {
+      const ref = { machineId: fedora.id, connectionId: crypto.randomUUID(), minutes: 15 };
+      const { environmentId, expiresAt } = await call("connect", ref);
+      await open({ ...ref, environmentId });
+      now = expiresAt + delta;
+      [...fedora.sockets].find((socket) => socket.stream === stream).drop();
+      const event = deliveries.at(-1);
+      assert.equal(event.connectionId, ref.connectionId);
+      assert.equal(event.error, delta < 0 ? "Connection lost." : "Connection time expired.");
+      if (delta >= 0) {
+        assert.equal(event.watchId, undefined);
+        assert.equal(fedora.sockets.size, 0);
+      }
+      await call("disconnect", ref);
+    }
+  });
+}
 
 test("only trusted explicit choices can pair and disconnected or ambiguous hosts never fall back", async (t) => {
   const { calls, machines, fedora, call, invoke } = setup(t);

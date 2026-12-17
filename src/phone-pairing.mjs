@@ -60,7 +60,7 @@ function checkSignal(signal) {
   if (signal?.aborted) throw new DOMException("Request canceled.", "AbortError");
 }
 
-export function phonePairing(gatewayOrigin, request = fetch, label) {
+export function phonePairing(gatewayOrigin, request = fetch, label, checkAccess) {
   const sessions = new Map();
   const connecting = new Map();
 
@@ -155,6 +155,7 @@ export function phonePairing(gatewayOrigin, request = fetch, label) {
 
   function connection({ id, origin }, environmentId, { sign, access, expires }) {
     function check(signal) {
+      checkAccess?.();
       checkSignal(signal);
       if (sessions.get(origin)?.client !== client || expires <= Date.now()) throw new LiveAccessDenied(denied);
     }

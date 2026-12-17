@@ -10,6 +10,7 @@ const uuid = (v) => typeof v === "string" &&
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
 const stale = { error: "Select this chat again on its computer." };
 const disconnected = "Connection lost.";
+const timedOut = "Connection time expired.";
 const uncertain = { error: "Delivery unconfirmed. Check the chat before retrying.", uncertain: true };
 
 export function attachRemotes({ contents, trusted, ipcMain, hostname, request = fetch, Socket }) {
@@ -64,10 +65,15 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
     return { error };
   }
 
-  function gateway(send = fetchHost) {
+  // After sleep, network callbacks can run before the expiry timer.
+  function checkDeadline(host) {
+    if (host.expiresAt && Date.now() >= host.expiresAt) return expired(host, timedOut);
+  }
+
+  function gateway(checkAccess) {
     return {
-      source: phoneSource((path, options) => send(origin + path, options)),
-      pairing: phonePairing(origin, send, "Syl Code Next"),
+      source: phoneSource((path, options) => fetchHost(origin + path, options)),
+      pairing: phonePairing(origin, fetchHost, "Syl Code Next", checkAccess),
     };
   }
 
@@ -95,20 +101,13 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
     const host = { machineId, connectionId, controller: new AbortController() };
     hosts.set(machineId, host);
     const { signal } = host.controller;
-    const end = () => expired(host, "Connection time expired.");
     function checkAccess() {
-      // After sleep, a network callback can run before the expiry timer.
-      if (host.expiresAt && Date.now() >= host.expiresAt) end();
+      checkDeadline(host);
       signal.throwIfAborted();
     }
     try {
       // Keep the pairing and its credentials inside this connection's lifetime.
-      const { source, pairing } = gateway(async (url, options) => {
-        checkAccess();
-        const response = await fetchHost(url, options);
-        checkAccess();
-        return response;
-      });
+      const { source, pairing } = gateway(checkAccess);
       const machine = await source.machine(machineId, signal);
       signal.throwIfAborted();
       if (!pairing.available(machine)) {
@@ -120,9 +119,10 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
       host.live = await remoteHost(host.session, {
         signal,
         onCatalog(catalog) {
-          if (host.live) notify(host, { catalog });
+          if (host.live && !checkDeadline(host)) notify(host, { catalog });
         },
         onClose(error) {
+          if (checkDeadline(host)) return;
           if (error instanceof LiveAccessDenied) return expired(host);
           notify(host, { error: disconnected });
           disconnect(host);
@@ -131,7 +131,7 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
       signal.throwIfAborted();
       if (minutes) {
         host.expiresAt = Date.now() + minutes * 60_000;
-        host.timer = setTimeout(end, minutes * 60_000);
+        host.timer = setTimeout(() => expired(host, timedOut), minutes * 60_000);
         host.timer.unref();
       }
       return {
@@ -155,16 +155,17 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
       watch.chat = await openChat(host.session, { machineId: host.machineId, chatId, route }, {
         signal,
         onChange(view) {
+          if (checkDeadline(host)) return;
           watch.view = view;
           if (host.watch === watch && watch.chat) notify(host, { watchId, chatId, view });
         },
         onClose() {
-          if (host.watch !== watch) return;
+          if (host.watch !== watch || checkDeadline(host)) return;
           notify(host, { watchId, chatId, error: disconnected });
           leave(host);
         },
       }, Socket);
-      if (host.watch !== watch) return stale;
+      if (host.watch !== watch || checkDeadline(host)) return stale;
       return { view: watch.view, destination: route };
     } catch (error) {
       if (error instanceof LiveAccessDenied) return expired(host);
@@ -210,7 +211,8 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
       return {};
     }
     if (!host.live || host.session.environmentId !== ref.environmentId) return stale;
-    if (host.expiresAt && Date.now() >= host.expiresAt) return expired(host);
+    const ended = checkDeadline(host);
+    if (ended) return ended;
     try {
       if (action === "open") return await open(host, ref);
       if (action === "leave") {
@@ -228,6 +230,8 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
       host.launching = true;
       try {
         const chatId = await host.live.launch(input);
+        // A confirmed launch keeps its receipt, even if access ended during refresh.
+        if (checkDeadline(host) || host.controller.signal.aborted) return { chatId };
         return { chatId, catalog: host.live.catalog };
       } finally {
         host.launching = false;

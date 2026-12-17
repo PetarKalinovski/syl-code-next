@@ -35,7 +35,7 @@ export function hostFixture() {
     });
     return result;
   }
-  async function phone(browser, link, exercise) {
+  async function phone(browser, link, exercise, prepare) {
     const page = await browser.newPage({
       viewport: { width: 390, height: 844 }, serviceWorkers: "block", hasTouch: true, isMobile: true,
     });
@@ -73,6 +73,7 @@ export function hostFixture() {
       }
     });
     try {
+      await prepare?.(page);
       await page.goto(link);
       await page.locator(".linked-chat textarea").waitFor();
       assert.equal(page.url(), origin + "/");
