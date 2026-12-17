@@ -11,6 +11,11 @@ contextBridge.exposeInMainWorld("sylWorkspace", {
   save: (snapshot) => ipcRenderer.sendSync("syl:workspace", "save", snapshot),
 });
 
+contextBridge.exposeInMainWorld("sylChatFiles", {
+  open: () => ipcRenderer.invoke("syl:chat-file", "open"),
+  save: (copy) => ipcRenderer.invoke("syl:chat-file", "save", copy),
+});
+
 contextBridge.exposeInMainWorld("sylFedora", {
   list: () => ipcRenderer.invoke("syl:fedora", "list"),
   read: (id) => ipcRenderer.invoke("syl:fedora", "read", id),

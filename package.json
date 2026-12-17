@@ -5,12 +5,16 @@
   "scripts": {
     "build": "node prototype/build.mjs",
     "build:github": "node prototype/build.mjs --github",
+    "build:phone": "node phone/build.mjs",
+    "smoke:phone": "node phone/smoke.mjs",
+    "smoke:live": "node phone/live-smoke.mjs",
     "test": "node --test",
     "smoke": "node prototype/smoke.mjs",
     "desktop": "env -u ELECTRON_RUN_AS_NODE electron desktop/main.mjs",
     "smoke:desktop": "node desktop/smoke.mjs",
     "smoke:restart": "node desktop/restart.mjs",
     "smoke:agents": "node desktop/agent-smoke.mjs",
+    "smoke:handoff": "node desktop/handoff-smoke.mjs",
     "smoke:fedora": "node desktop/fedora-smoke.mjs"
   },
   "devDependencies": {

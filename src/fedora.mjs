@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { savedCatalog, savedMessages } from "./catalog.mjs";
 
 const validId = (value) =>
   typeof value === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,199}$/.test(value);
-const validChatId = (value) =>
-  typeof value === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._:%-]{0,511}$/.test(value);
 const machine = "fedora-1";
 
 export class FedoraGatewayError extends Error {}
@@ -46,26 +45,28 @@ export function fedoraConnection(hostname, request = fetch) {
   }
 
   async function list() {
+    // Only the newest refresh can grant access, even when replies arrive out of order.
+    const ids = new Set();
+    known = ids;
     const data = await get(api + "machines");
+    checkCatalog(ids);
     const matches = Array.isArray(data?.machines) ? data.machines.filter((m) => m?.id === machine) : [];
     const [entry] = matches;
     if (matches.length !== 1 || entry.origin !== origin || !Array.isArray(entry.chats)) {
-      known.clear();
       throw new Error("The configured Fedora machine isn’t available through Syl Connect.");
     }
-    const chats = entry.chats
-      .filter((c) => validChatId(c?.id) && typeof c.title === "string")
-      .map((c) => ({
-        id: c.id,
-        title: c.title,
-        project: typeof c.project === "string" ? c.project : "",
-      }));
-    known = new Set(chats.map((c) => c.id));
+    const { chats, ambiguous } = savedCatalog(entry.chats);
+    for (const chat of chats) ids.add(chat.id);
     return {
       chats,
+      ...(ambiguous && { ambiguous }),
       live: entry.connected === true && entry.hostOpen === true,
       connected: entry.connected === true,
     };
+  }
+
+  function checkCatalog(ids) {
+    if (ids !== known) throw new Error("Fedora refreshed. Try again with the latest list.");
   }
 
   function checkChat(id) {
@@ -73,23 +74,28 @@ export function fedoraConnection(hostname, request = fetch) {
   }
 
   async function read(id) {
+    const ids = known;
     checkChat(id);
     const data = await get(api + "chat?" + new URLSearchParams({ machine, chat: id }));
+    checkCatalog(ids);
     if (!Array.isArray(data?.messages)) throw new Error("No saved messages are available.");
-    return data.messages
-      .filter((m) => ["user", "assistant"].includes(m?.role) && typeof m.text === "string")
-      .map(({ role, text }) => ({ role, text }));
+    return savedMessages(data.messages);
   }
 
-  async function destination(id) {
+  async function prepareDestination(id) {
     if (id !== null) checkChat(id);
     if (!(await list()).live)
       throw new Error("Connect with Syl Connect and open Syl Code on Fedora first.");
     if (id !== null) checkChat(id);
+    const ids = known;
     const info = await get(origin + "/.well-known/t3/environment");
+    checkCatalog(ids);
     if (info?.platform?.os !== "linux" || !validId(info.environmentId))
       throw new Error("Couldn’t verify the Fedora host.");
-    return origin + (id === null ? "/" : "/" + info.environmentId + "/" + encodeURIComponent(id));
+    return () => {
+      checkCatalog(ids);
+      return origin + (id === null ? "/" : "/" + info.environmentId + "/" + encodeURIComponent(id));
+    };
   }
 
   async function pair() {
@@ -134,5 +140,5 @@ export function fedoraConnection(hostname, request = fetch) {
     });
     if (!exchange.ok || !(await signedIn())) throw new Error("Couldn’t sign in to Fedora.");
   }
-  return { origin, list, read, destination, signIn };
+  return { origin, list, read, prepareDestination, signIn };
 }

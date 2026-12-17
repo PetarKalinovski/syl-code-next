@@ -1,0 +1,343 @@
+import { icon, escape } from "../prototype/icons.mjs";
+import { describeMachines } from "../src/phone-labels.mjs";
+import { phoneSource } from "../src/phone.mjs";
+import { sampleRequest } from "./sample.mjs";
+import { phoneReader } from "./reader.mjs";
+
+const source = phoneSource(__DEMO__ ? sampleRequest : undefined);
+const find = (selector) => document.querySelector(selector);
+const name = (chat) => chat.title.trim() || "Untitled chat";
+const projectName = (chat) => chat.project || "No project";
+const label = (m) => escape(m.label);
+const badge = (m) =>
+  `<span class="device ${m.icon}">${icon(m.icon, 20)}<i class="${m.connected ? "online" : "offline"}" role="img" aria-label="${m.connected ? "Connected" : "Offline"}"></i></span>`;
+
+find("main").innerHTML = `
+<section id="inbox" aria-label="Saved chats">
+  <header>
+    <div class="top"><i class="wordmark">Syl</i><h1>Saved chats</h1>${__DEMO__ ? '<small class="preview">Preview</small>' : ""}
+    <button id="refresh" aria-label="Refresh chats">${icon("refresh", 19)}</button></div>
+    <div class="search">${icon("search", 19)}
+      <input type="search" aria-label="Search chats" placeholder="Search chats and projects" enterkeyhint="search" spellcheck="false" autocomplete="off">
+      <button id="clear" aria-label="Clear search" hidden>${icon("close", 17)}</button>
+    </div>
+    <nav aria-label="Filter by machine"></nav>
+    <div class="filters"><span id="count" role="status"></span>
+      <label id="project">${icon("folder", 16)}<span></span>${icon("down", 14)}
+        <select aria-label="Filter by project"></select>
+      </label>
+    </div>
+  </header>
+  <div id="results" tabindex="-1"></div>
+</section>
+<section id="reader" aria-label="Conversation" hidden>
+  <header><div class="top">
+    <button id="back" aria-label="Back to chats">${icon("back", 22)}</button>
+    <button id="identity" aria-haspopup="dialog" aria-controls="chat-info"></button>
+    <small id="mode"></small>
+    <button id="disconnect" aria-label="Disconnect from live chat" hidden><i></i>Live ${icon("close", 15)}</button>
+    <button id="download" aria-label="Save chat file" aria-haspopup="dialog" hidden>${icon("save", 20)}</button>
+  </div></header>
+  <article tabindex="0" aria-label="Messages"></article>
+  <footer>
+    <div id="delivery" role="status" hidden></div>
+    <div id="compose">
+      <textarea rows="1" autocomplete="off" dir="auto"></textarea>
+      <button id="connect">Connect</button>
+      <button id="send" hidden>${icon("arrow", 21)}</button>
+    </div>
+  </footer>
+</section>
+<dialog id="chat-info" aria-labelledby="info-title">
+  <div class="info-header">
+    <strong></strong>
+    <button aria-label="Close chat details">${icon("close", 19)}</button>
+  </div>
+  <h2 id="info-title" dir="auto"></h2>
+  <dl>
+    <dt>Computer</dt><dd><bdi id="info-machine"></bdi><small id="info-id"></small></dd>
+    <dt>Project</dt><dd id="info-project" dir="auto"></dd>
+  </dl>
+  <button id="more-chats"></button>
+</dialog>`;
+
+// Some phone keyboards shrink only the visible viewport, leaving the layout full height.
+const viewport = window.visualViewport;
+if (viewport) {
+  const main = find("main");
+  const resize = () => {
+    if (viewport.scale !== 1) return;
+    const article = find("article");
+    const atEnd = article.scrollHeight - article.clientHeight - article.scrollTop < 48;
+    main.style.height = viewport.height + "px";
+    main.style.top = viewport.offsetTop + "px";
+    if (atEnd) article.scrollTop = article.scrollHeight;
+  };
+  viewport.addEventListener("resize", resize);
+  viewport.addEventListener("scroll", resize);
+  resize();
+}
+const inbox = find("#inbox");
+const reader = find("#reader");
+const details = find("#chat-info");
+const list = find("#results");
+const search = find("input");
+const project = find("select");
+const nav = find("nav");
+const conversation = phoneReader(reader, source, trackDialog);
+let dialogSerial = 0;
+
+// Browser Back should leave the underlying stream and draft alone.
+function trackDialog(action, closed) {
+  const serial = ++dialogSerial;
+  const state = { reading: true, action, serial };
+  if (history.state?.action) history.replaceState(state, "");
+  else history.pushState(state, "");
+  closed.then(() => {
+    if (history.state?.serial === serial) history.back();
+  });
+}
+
+let catalog = { machines: [], ambiguous: false };
+let machineId = null;
+let currentRead;
+let stopReading;
+let projectFilter;
+
+function state(text, action = "", retry) {
+  list.innerHTML = `<div class="empty"><p role="status">${escape(text)}</p>${action ? "<button>" + escape(action) + "</button>" : ""}</div>`;
+  if (action) list.querySelector("button").onclick = retry;
+}
+
+function matches() {
+  const machines = catalog.machines.filter((m) => machineId === null || m.id === machineId);
+  const words = search.value.trim().toLowerCase().split(/\s+/);
+  const rows = [];
+  for (const m of machines) {
+    for (const [index, chat] of m.chats.entries()) {
+      if (projectFilter !== undefined && projectFilter !== chat.project) continue;
+      const text = [name(chat), projectName(chat), m.label, m.fullLabel, m.id].join(" ").toLowerCase();
+      if (words.every((word) => text.includes(word))) rows.push({ m, chat, index });
+    }
+  }
+  // The gateway supplies ordering per machine, with no shared timestamps.
+  return rows.sort((a, b) => a.index - b.index);
+}
+
+function results() {
+  const rows = matches();
+  const machine = catalog.machines.find((m) => m.id === machineId);
+  find("#clear").hidden = !search.value;
+  find("#count").textContent =
+    rows.length +
+    (rows.length === 1 ? " chat" : " chats") +
+    (machine ? (machine.connected ? " · Connected" : " · Offline") : "");
+  list.innerHTML = "";
+  list.scrollTop = 0;
+  if (!rows.length) {
+    if (machineId && !machine) state("This machine is unavailable. Choose another machine.");
+    else if (search.value || projectFilter !== undefined)
+      state("No matching chats", "Clear filters", () => {
+        search.value = "";
+        projectFilter = undefined;
+        filters();
+      });
+    else state("No saved chats yet.");
+  }
+  if (catalog.ambiguous)
+    list.insertAdjacentHTML(
+      "afterbegin",
+      '<p class="notice">Conflicting entries are hidden. Refresh to check again.</p>',
+    );
+  for (const { m, chat } of rows) {
+    const row = document.createElement("button");
+    row.className = conversation.hasDraft(m.id, chat.id) ? "chat draft" : "chat";
+    row.innerHTML = `${badge(m)}<span class="text"><strong dir="auto">${escape(name(chat))}</strong>
+      <small><bdi>${label(m)}</bdi>${m.connected ? "" : "<span>·</span>Offline"}<span>·</span><bdi>${escape(projectName(chat))}</bdi></small></span>${icon("right", 16)}`;
+    row.onclick = () => {
+      currentRead = { m, chat, row, top: list.scrollTop };
+      history.pushState({ reading: true }, "");
+      read();
+    };
+    list.append(row);
+  }
+}
+
+function filters() {
+  currentRead = null;
+  const groups = catalog.machines.filter((m) => machineId === null || m.id === machineId);
+  const projects = [...new Set(groups.flatMap((m) => m.chats.map((c) => c.project)))].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  if (!projects.includes(projectFilter)) projectFilter = undefined;
+  project.replaceChildren(new Option("All projects"));
+  for (const value of projects) project.add(new Option(value || "No project"));
+  project.selectedIndex = projects.indexOf(projectFilter) + 1;
+  project.onchange = () => {
+    projectFilter = projects[project.selectedIndex - 1];
+    find("#project span").textContent = project.selectedOptions[0].text;
+    currentRead = null;
+    results();
+  };
+  find("#project").hidden = !projects.length;
+  find("#project span").textContent = project.selectedOptions[0].text;
+  for (const button of nav.children) {
+    const selected = (button.dataset.machine ?? null) === machineId;
+    button.setAttribute("aria-pressed", String(selected));
+    if (selected) button.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  results();
+}
+
+async function refresh() {
+  currentRead = null;
+  find("#refresh").disabled = search.disabled = true;
+  find("#project").hidden = find("#clear").hidden = true;
+  nav.replaceChildren();
+  find("#count").textContent = "";
+  state("Loading saved chats…");
+  try {
+    catalog = await source.list(AbortSignal.timeout(20000));
+    catalog.machines = describeMachines(catalog.machines);
+    for (const m of [null, ...catalog.machines]) {
+      const button = document.createElement("button");
+      if (m) {
+        button.dataset.machine = m.id;
+        button.title = m.fullLabel;
+      }
+      button.textContent = m?.label ?? "All";
+      if (m) button.insertAdjacentHTML("afterbegin", icon(m.icon, 16));
+      button.onclick = () => {
+        if ((m?.id ?? null) === machineId) return;
+        machineId = m?.id ?? null;
+        projectFilter = undefined;
+        filters();
+      };
+      nav.append(button);
+    }
+    search.disabled = false;
+    filters();
+  } catch (error) {
+    state(error.message, "Try again", refresh);
+  } finally {
+    find("#refresh").disabled = false;
+  }
+}
+
+function read() {
+  const { m, chat } = currentRead;
+  inbox.hidden = true;
+  reader.hidden = false;
+  const identity = (machine) => {
+    const button = find("#identity");
+    button.setAttribute("aria-label", "Chat details on " + machine.label);
+    button.setAttribute(
+      "aria-description",
+      (machine.connected ? "Connected" : "Offline") + " · " + projectName(chat),
+    );
+    button.innerHTML = `${badge(machine)}<span><strong>${label(machine)}${machine.connected ? "" : " · Offline"}</strong><small>${escape(projectName(chat))}</small></span>${icon("down", 14)}`;
+  };
+  identity(m);
+  find("#back").focus({ preventScroll: true });
+  stopReading = conversation.open(m, chat, name(chat), identity);
+}
+
+function showDetails() {
+  if (reader.hidden || !currentRead || details.open) return;
+  const { m, chat } = currentRead;
+  find(".info-header strong").innerHTML = icon(m.icon, 20) + label(m);
+  find("#info-title").textContent = find("article h1")?.textContent || name(chat);
+  find("#info-machine").textContent = m.fullLabel;
+  find("#info-id").textContent = m.id;
+  find("#info-project").textContent = projectName(chat);
+  find("#more-chats").textContent = "Show " + m.label + " chats";
+  details.showModal();
+  const closed = new Promise((resolve) => {
+    details.onclose = () => {
+      // Forward can reopen the panel before the previous close event arrives.
+      if (!details.open) resolve();
+    };
+  });
+  trackDialog("details", closed);
+}
+
+find("#identity").onclick = showDetails;
+find(".info-header button").onclick = () => details.close();
+find("#more-chats").onclick = () => {
+  if (!currentRead || currentRead.browse) return;
+  currentRead.browse = true;
+  history.go(-2);
+};
+
+function showInbox() {
+  // A reload or filter change can leave a Forward entry without a chat.
+  if (history.state?.reading) history.replaceState(null, "");
+  if (reader.hidden) return;
+  if (details.open) details.close();
+  stopReading();
+  stopReading = null;
+  reader.hidden = true;
+  currentRead.row.classList.toggle(
+    "draft",
+    conversation.hasDraft(currentRead.m.id, currentRead.chat.id),
+  );
+  inbox.hidden = false;
+  if (currentRead.browse) {
+    machineId = currentRead.m.id;
+    projectFilter = undefined;
+    search.value = "";
+    filters();
+    nav.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    return;
+  }
+  list.scrollTop = currentRead.top;
+  currentRead.row.focus({ preventScroll: true });
+  const row = currentRead.row.getBoundingClientRect();
+  const viewport = list.getBoundingClientRect();
+  if (row.bottom <= viewport.top || row.top >= viewport.bottom)
+    currentRead.row.scrollIntoView({ block: "nearest" });
+}
+
+history.scrollRestoration = "manual";
+showInbox();
+window.addEventListener("popstate", (e) => {
+  if (!e.state?.reading || !currentRead) return showInbox();
+  if (reader.hidden) read();
+  const dialog = find("dialog[open]");
+  if (!e.state.action) dialog?.close();
+  else if (!dialog && e.state.action === "details") showDetails();
+  else if (!dialog && e.state.action === "download") {
+    const download = find("#download");
+    if (download.hidden) history.back();
+    else download.click();
+  }
+});
+find("#back").onclick = () => history.back();
+find("#refresh").onclick = refresh;
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !reader.hidden && !find("dialog[open]")) history.back();
+});
+search.oninput = () => {
+  currentRead = null;
+  results();
+};
+search.onkeydown = (e) => {
+  if (e.key === "Enter" && !e.isComposing) {
+    e.preventDefault();
+    search.blur();
+    list.querySelector(".chat")?.focus();
+  }
+};
+find("#clear").onclick = () => {
+  search.value = "";
+  currentRead = null;
+  results();
+  search.focus();
+};
+
+if (__DEMO__ || (location.protocol === "https:" && location.pathname.startsWith("/syl-phone/")))
+  refresh();
+else {
+  find("header").hidden = true;
+  state("Open this page through Syl Connect. For sample chats, open phone-demo.html.");
+}

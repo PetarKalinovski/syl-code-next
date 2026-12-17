@@ -1,18 +1,31 @@
 import { icon, escape } from "./icons.mjs";
+import { reviewCopy } from "./handoff.mjs";
 
-export function showComputers() {
+export function updateExportAvailability(chat) {
+  const button = document.querySelector("#computers[open] [data-export]");
+  if (button) button.disabled = !chat.history.length;
+}
+
+export function showComputers(currentChat, continueHere) {
+  const local = window.sylFolders.machine;
   const dialog = document.createElement("dialog");
   dialog.id = "computers";
   dialog.setAttribute("aria-label", "Computers");
   dialog.innerHTML = `
     <div class="heading">Computers<button class="square" data-cancel aria-label="Close computers">${icon("close", 18)}</button></div>
-    <button class="option this-host" data-cancel>${icon("laptop", 19)}${window.sylFolders.machine}<small>Current</small>${icon("check", 17)}</button>
+    <button class="option this-host" data-cancel>${icon("laptop", 19)}${local}<small>Current</small>${icon("check", 17)}</button>
+    <div class="chat-files">
+      <button data-import>${icon("folderOpen", 17)}Open chat file</button>
+      <button data-export>${icon("save", 17)}Save this chat</button>
+    </div>
+    <div class="file-status" role="status"></div>
     <div class="remote-host">${icon("desktop", 20)}<strong>Fedora</strong><span id="remote-status" role="status"></span>
       <button class="square" data-refresh aria-label="Refresh Fedora" title="Refresh Fedora">${icon("refresh", 16)}</button>
     </div>
     <div id="remote-body"></div>
     <div class="remote-footer">
-      <button data-home>All Fedora chats</button>
+      <button data-home aria-label="All Fedora chats">${icon("back", 17)}Chats</button>
+      <button data-copy hidden>${icon("copy", 16)}Continue here</button>
       <button data-live>Open live on Fedora ${icon("expand", 15)}</button>
     </div>
     <div id="remote-error" role="alert"></div>`;
@@ -23,12 +36,19 @@ export function showComputers() {
   const error = find("#remote-error");
   const open = find("[data-live]");
   const back = find("[data-home]");
+  const copy = find("[data-copy]");
+  const files = find(".chat-files");
+  const fileStatus = find(".file-status");
   let selected = null;
   let query = "";
+  let listOffset = 0;
   let machine;
   let loading = false;
   function buttons() {
     back.hidden = !selected;
+    files.hidden = Boolean(selected);
+    copy.hidden = !selected;
+    copy.disabled = loading || !selected?.history.length;
     open.disabled = loading || !machine?.live;
     find("[data-refresh]").disabled = loading;
     back.disabled = loading;
@@ -51,11 +71,17 @@ export function showComputers() {
     }
   }
   function renderList() {
+    const previous = selected;
     selected = null;
     buttons();
+    const hint = machine.live
+      ? "Select a chat to read, copy or open on Fedora."
+      : machine.connected
+        ? "Read a saved chat or make a copy here. Open Syl Code on Fedora for live access."
+        : "You can read saved chats and make a copy here while Fedora is offline.";
     body.innerHTML = `<label class="find">${icon("search", 17)}<input type="search" placeholder="Search Fedora chats" aria-label="Search Fedora chats" value="${escape(query)}"></label>
       <div class="remote-list"></div>
-      <small class="source">${machine.live ? "Select a chat to read its saved copy." : "Saved copies only. " + (machine.connected ? "Open Syl Code on Fedora to continue." : "Connect Fedora with Syl Connect to continue.")}</small>`;
+      <small class="source" role="status">${machine.ambiguous ? "Chats with duplicate IDs are hidden. Refresh Fedora to check again." : hint}</small>`;
     const search = find("input");
     const list = find(".remote-list");
     function results() {
@@ -69,12 +95,18 @@ export function showComputers() {
               `<button data-chat="${escape(c.id)}"><span><span class="clip">${escape(c.title || "Chat")}</span>
         <small class="clip">${escape(c.project || "No project")}</small></span>${icon("right", 15)}</button>`,
           )
-          .join("") || "<p>No matching chats</p>";
+          .join("") ||
+        (machine.chats.length ? "<p>No matching chats</p>" : "<p>No saved chats available</p>");
       list.scrollTop = 0;
     }
     search.addEventListener("input", results);
     results();
-    if (!matchMedia("(max-width: 680px)").matches) search.focus();
+    if (previous) {
+      const row = [...list.children].find((item) => item.dataset.chat === previous.id);
+      list.scrollTop = listOffset;
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "nearest" });
+    } else if (!matchMedia("(max-width: 680px)").matches) search.focus();
   }
   async function refresh() {
     selected = null;
@@ -92,31 +124,86 @@ export function showComputers() {
     status.classList.toggle("connected", machine.live);
     renderList();
   }
+  function returnToList() {
+    error.textContent = "";
+    if (!machine) return refresh();
+    renderList();
+  }
+  async function createCopy({ title, history }, saved) {
+    const confirmed = await reviewCopy({
+      title,
+      history,
+      from: saved ? "Fedora" : "Chat file",
+      to: local,
+      saved,
+      commit: continueHere,
+    });
+    if (confirmed) {
+      dialog.close();
+      document.querySelector("#compose textarea").focus();
+    }
+  }
+  async function openFile() {
+    const result = await window.sylChatFiles.open();
+    if (!dialog.open) return;
+    if (result.error) {
+      fileStatus.textContent = result.error;
+      return;
+    }
+    if (result.value)
+      await createCopy({ title: result.value.title, history: result.value.messages }, false);
+  }
+  async function saveFile() {
+    const current = currentChat();
+    const saved = await reviewCopy({
+      title: current.title,
+      history: current.history,
+      from: local,
+      to: "Chat file",
+      save: "Save copy…",
+      commit: async (copy) => {
+        const result = await window.sylChatFiles.save(copy);
+        if (result.error) throw new Error(result.error);
+        return result.value;
+      },
+    });
+    if (saved) fileStatus.textContent = "Saved. Open the file in Syl Code Next on another computer.";
+  }
   dialog.addEventListener("click", async (e) => {
     const button = e.target.closest("button");
     if (e.target === dialog || button?.hasAttribute("data-cancel")) return dialog.close();
-    if (!button || loading) return;
+    if (!button) return;
+    fileStatus.textContent = "";
+    if (button.hasAttribute("data-import")) return openFile();
+    if (button.hasAttribute("data-export")) return saveFile();
+    if (loading) return;
+    if (button === copy) return createCopy(selected, true);
     if (button.hasAttribute("data-refresh")) return refresh();
-    if (button === back) {
-      error.textContent = "";
-      return renderList();
-    }
+    if (button === back) return returnToList();
     if (button === open) {
       status.textContent = "Opening…";
       if (await run("open", selected?.id)) return dialog.close();
       status.classList.remove("connected");
       status.textContent = "Refresh to retry";
-      machine.live = false;
+      if (!dialog.open) return;
+      // Live access rechecks the gateway. The previous rows can now be stale.
+      machine = null;
       buttons();
+      if (!selected) {
+        const message = error.textContent;
+        await refresh();
+        if (machine) error.textContent = message;
+      }
       return;
     }
     if (button.dataset.chat) {
       const chat = machine.chats.find((c) => c.id === button.dataset.chat);
       const messages = await run("read", chat.id);
-      if (!messages) return;
-      selected = chat;
+      if (!messages || !button.isConnected) return;
+      listOffset = find(".remote-list").scrollTop;
+      selected = { ...chat, history: messages };
       body.innerHTML = `<h2 class="clip">${escape(chat.title)}</h2><small class="source">Saved copy · Read only</small>
-        <div class="remote-history" tabindex="0">${messages.map((m) => `<p class="${m.role === "user" ? "sent" : "answer"}">${escape(m.text)}</p>`).join("") || "<p>No saved messages yet.</p>"}</div>`;
+        <div class="remote-history" tabindex="0">${messages.map((m) => `<p class="${m.role === "user" ? "sent" : "answer"}">${m.author ? "Agent · " : ""}${escape(m.text)}</p>`).join("") || "<p>No saved messages yet.</p>"}</div>`;
       const feed = find(".remote-history");
       feed.scrollTop = feed.scrollHeight;
       buttons();
@@ -127,10 +214,10 @@ export function showComputers() {
   dialog.addEventListener("cancel", (e) => {
     if (selected && !loading) {
       e.preventDefault();
-      error.textContent = "";
-      renderList();
+      returnToList();
     }
   });
   dialog.showModal();
+  updateExportAvailability(currentChat());
   refresh();
 }

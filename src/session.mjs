@@ -1,5 +1,6 @@
 import { createSidebar, listChats, reopenChat, settleChat } from "./chats.mjs";
 import { resolveChatDestination } from "./destination.mjs";
+import { encodeHandoff } from "./handoff.mjs";
 
 function draftKey(ref) {
   return ref == null ? null : JSON.stringify([ref.machineId, ref.id]);
@@ -15,13 +16,14 @@ function chatIndex(sidebar, ref) {
 export function createSession({ machines, chats, localMachineId }) {
   let sidebar = createSidebar(chats);
   const drafts = new Map();
-  let serial = 0;
 
-  function newId() {
+  function newId(machineId) {
+    const ids = new Set(sidebar.map(({ chat }) => chat.id));
+    let serial = 0;
     let id;
     do {
       id = `chat-${++serial}`;
-    } while (sidebar.some(({ chat }) => chat.id === id));
+    } while (ids.has(id) || drafts.has(draftKey({ machineId, id })));
     return id;
   }
 
@@ -74,6 +76,37 @@ export function createSession({ machines, chats, localMachineId }) {
       sidebar[index].chat = chat;
       return { ok: true, chat };
     },
+    continueHere(copy, beforeAdd) {
+      const destination = resolveChatDestination({
+        machines,
+        selection: { machineId: localMachineId, source: "local" },
+      });
+      if (!destination.ok) return destination;
+
+      let validated;
+      try {
+        validated = JSON.parse(encodeHandoff(copy));
+      } catch (error) {
+        return { ok: false, error: error.message };
+      }
+      const chat = {
+        id: newId(destination.machineId),
+        machineId: destination.machineId,
+        project: null,
+        title: validated.title,
+        history: validated.messages,
+      };
+      try {
+        beforeAdd?.(chat);
+      } catch {
+        return {
+          ok: false,
+          error: "Couldn’t save the new chat. Check free space and permissions, then try again.",
+        };
+      }
+      sidebar.unshift(...createSidebar([chat]));
+      return { ok: true, chat };
+    },
     send({ ref = null, selection, project, text, model }) {
       if (typeof text !== "string" || !text.trim()) {
         return { ok: false, error: "Write a message before sending." };
@@ -106,7 +139,7 @@ export function createSession({ machines, chats, localMachineId }) {
       const chat = previous
         ? { ...previous, history: [...previous.history, message] }
         : {
-            id: newId(),
+            id: newId(destination.machineId),
             machineId: destination.machineId,
             project: project?.path ?? project?.name ?? null,
             title: text.trim().match(/^.{1,72}/u)[0],
