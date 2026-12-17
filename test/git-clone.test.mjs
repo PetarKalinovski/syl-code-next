@@ -47,7 +47,7 @@ function fixture(t) {
     git("-C", source, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "seed");
     const base = pathToFileURL(join(home, "sources")).href + "/";
     for (const address of ["https://github.com/", "https://example.org/team/", "git@example.org:"]) {
-      git("config", "--global", "--add", "url." + base + ".insteadOf", address);
+      git("config", "--file", join(home, "config"), "--add", "url." + base + ".insteadOf", address);
     }
     return git;
   }

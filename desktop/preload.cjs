@@ -30,6 +30,10 @@ contextBridge.exposeInMainWorld("sylAgents", {
 contextBridge.exposeInMainWorld("sylFolders", {
   machine: process.platform === "darwin" ? "This Mac" : "This computer",
   choose: () => invoke("choose"),
+  repositories: () => invoke("repositories"),
+  cancelListing: () => invoke("cancelListing"),
+  clone: (root, parent, repository, name) => invoke("clone", root, parent, { repository, name }),
+  cancelClone: () => invoke("cancelClone"),
   list: (root, path) => invoke("list", root, path),
   verify: (root, path) => invoke("verify", root, path),
   open: (root, path) => invoke("open", root, path),

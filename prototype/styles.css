@@ -304,7 +304,10 @@ dialog::backdrop { background: #09090f91 }
 #project-picker input::placeholder { color: var(--faint) }
 #project-picker input:focus { border-color: var(--lilac); outline: none }
 .fixed-host { color: var(--dim); gap: 8px; padding: 0 4px; font-size: 13px }
-.local-picker .project-actions { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.local-picker .result-count { display: flex; align-items: center; justify-content: space-between }
+.repo-status { display: grid; gap: 12px; padding: 24px 16px; margin-top: 12px; background: #1d1d22; border-radius: 12px; justify-items: center; text-align: center; font-size: 14px; color: var(--dim) }
+.local-picker [data-refresh] { color: var(--lilac); padding: 6px 10px; background: var(--hover) }
+.clone-path:not(:empty) { display: block; margin: 10px 2px; direction: ltr; unicode-bidi: isolate; color: #a1decb; font-size: 13px; overflow-wrap: anywhere }
 .local-picker .fixed-host { color: #dcd9e7 }
 .local-picker .fixed-host button { margin-left: auto; min-height: 40px; padding: 0 12px; color: var(--lilac); background: var(--hover) }
 .local-picker .project-name { min-width: 0 }
