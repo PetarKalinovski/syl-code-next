@@ -164,6 +164,9 @@ def competing_move(source, name, destination, target):
     if phase == "publish" and name == "restore":
         with open(os.path.join(grant["path"], target), "x") as writer:
             writer.write("later")
+    if phase == "parent" and name == "restore":
+        os.rename(os.path.join(grant["path"], "src"), os.path.join(grant["root"], "outside"))
+        os.mkdir(os.path.join(grant["path"], "src"))
     move(source, name, destination, target)
 undo.__globals__["move"] = competing_move
 try:
@@ -189,5 +192,29 @@ test("a competing writer wins during undo and a displaced file remains recoverab
       const [recovery] = error.match(/\.syl-undo-[a-f0-9]+\/current/);
       assert.equal(await fs.readFile(at(recovery), "utf8"), "edited");
     }
+  }
+});
+
+test("moving the parent outside the project during publication rolls back the restore", async (t) => {
+  const { grant, at } = await project(t);
+  const helper = fileURLToPath(new URL("../src/change_files.py", import.meta.url));
+  await fs.mkdir(at("src"));
+  await fs.writeFile(at("src/title"), "old");
+  await fs.writeFile(at("src/missing"), "deleted");
+  const snapshot = await captureFiles(grant);
+  await fs.writeFile(at("src/title"), "edited");
+  await fs.unlink(at("src/missing"));
+  const { files } = await changedFiles(grant, snapshot, ["src/title", "src/missing"]);
+  assert.equal(files.length, 2);
+  for (const file of files) {
+    const { error } = JSON.parse(execFileSync("/usr/bin/python3",
+      ["-I", "-S", "-B", "-c", interruptUndo, helper], { input: JSON.stringify([grant, file, "parent"]) }));
+    assert.ok(error, "Undo reported success after the parent left the project");
+    assert.deepEqual(await fs.readdir(at("src")), []);
+    const outside = join(grant.root, "outside");
+    assert.deepEqual(await fs.readdir(outside), ["title"]);
+    assert.equal(await fs.readFile(join(outside, "title"), "utf8"), "edited");
+    await fs.rmdir(at("src"));
+    await fs.rename(outside, at("src"));
   }
 });

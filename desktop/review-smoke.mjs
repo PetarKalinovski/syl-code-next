@@ -17,7 +17,17 @@ const original = [
 ].join("\n");
 
 const edits = `
-  if (claude) {
+  if (claude && text.includes("Write a long file")) {
+    const file_path = process.cwd() + "/long.txt";
+    emit({ type: "assistant", message: { content: [
+      { type: "tool_use", id: "long", name: "Write", input: { file_path } },
+    ] } });
+    fs.writeFileSync(file_path, "x\\n".repeat(1201));
+    emit({ type: "user", message: { content: [
+      { type: "tool_result", tool_use_id: "long", content: "Done" },
+    ] } });
+    reply = "Added a long file.";
+  } else if (claude) {
     const file_path = process.cwd() + "/src/title.js";
     emit({ type: "assistant", message: { content: [
       { type: "tool_use", id: "edit", name: "Edit", input: { file_path } },
@@ -210,6 +220,22 @@ for (const width of [1170, 390]) {
       await close();
       const saved = JSON.stringify(await snapshot());
       assert.doesNotMatch(saved, /Studio|legacy.txt|<button>|review|Undone/);
+      duringUndo = undefined;
+      await send("Write a long file");
+      await links.nth(2).click();
+      const longFile = join(project, "long.txt");
+      await panel.locator(".diff-body").filter({ hasText: /Too many lines/ }).waitFor();
+      assert.equal((await readFile(longFile)).length, 2402);
+      assert.ok(await panel.locator("[data-undo]").isVisible(), "A captured large change still needs Undo");
+      await undo();
+      await undone();
+      assert.deepEqual(confirmations.at(-1), { project, path: "long.txt", remove: true });
+      await assert.rejects(readFile(longFile), { code: "ENOENT" });
+      await close();
+      await links.nth(2).click();
+      await undone();
+      assert.ok(await panel.locator("[data-undo]").isHidden());
+      await close();
       await rename(project, project + "-old");
       await mkdir(project);
       await links.nth(1).click();
@@ -218,8 +244,8 @@ for (const width of [1170, 390]) {
       await close();
       await restart();
       assert.equal(await links.count(), 0);
-      assert.equal(await page.locator(".sent").count(), 3);
-      console.log(width, "Real staged + unstaged Git files. Both fixture agents, per-answer diffs, safe literal code, comment and explanation drafts, return to answer, close and reopen chat, cancel, restore modified/deleted/new files, conflict during confirmation, stale project, private reload passed.");
+      assert.equal(await page.locator(".sent").count(), 4);
+      console.log(width, "Real staged + unstaged Git files. Both fixture agents, per-answer diffs, safe literal code, comment and explanation drafts, return to answer, close and reopen chat, cancel, restore modified/deleted/new files, undo on oversized inline diff, conflict during confirmation, stale project, private reload passed.");
     });
   });
 }

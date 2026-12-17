@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isAbsolute, relative, sep } from "node:path";
-import { captureFiles, changedFiles, undoFile } from "../src/change-files.mjs";
+import { captureFiles, changedFiles, pinEdit, undoFile } from "../src/change-files.mjs";
 import { lineChanges } from "../src/change-diff.mjs";
 
 const expired = "This review is no longer available. Check the project for current changes.";
@@ -36,20 +36,19 @@ export function attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo }) {
       report(path, deleted = false) {
         const name = relativePath(grant.path, path);
         if (!name || name.length > 1024 || (reports.size >= 64 && !reports.has(name))) partial = true;
-        else reports.set(name, { at: Date.now(), deleted });
+        else reports.set(name, pinEdit(grant, name, deleted));
       },
       release() { editing.delete(entry); },
       async finish() {
         if (!reports.size && !partial) return;
         if (!snapshot || entry.overlap) return { files: [], partial: true };
-        const result = await changedFiles(grant, snapshot, [...reports.keys()], signal).catch(() => null);
+        const names = [...reports.keys()].filter((name) => reports.get(name));
+        if (names.length !== reports.size) partial = true;
+        const result = await changedFiles(grant, snapshot, names, signal).catch(() => null);
         signal.throwIfAborted();
         if (!result || entry.overlap) return { files: [], partial: true };
         // A file can change again while the CLI is still composing its answer.
-        const files = result.files.filter(({ path, after, changedAtMs }) => {
-          const report = reports.get(path);
-          return after === null ? report.deleted : !report.deleted && changedAtMs <= report.at;
-        });
+        const files = result.files.filter((file) => reports.get(file.path)?.(file));
         partial ||= result.partial || files.length !== result.files.length;
         if (!files.length) return partial ? { files: [], partial } : undefined;
         const token = randomUUID();

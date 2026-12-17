@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -152,11 +153,8 @@ test("a file changed after its last edit report cannot be attributed to the repl
   const turn = await start();
   await writeFile(file, "Agent edit");
   await writeFile(other, "First pass");
-  // Separate the event and the subsequent external write even on coarse clocks.
-  const clock = t.mock.method(Date, "now", () => 1);
   turn.report(file);
   turn.report(other);
-  clock.mock.restore();
   await writeFile(file, "Edited elsewhere before the agent finished");
   await writeFile(other, "Second pass");
   turn.report(other);
@@ -166,6 +164,21 @@ test("a file changed after its last edit report cannot be attributed to the repl
   assert.deepEqual(result.files, [{ path: "other.txt", kind: "Added" }]);
   assert.equal((await action(result.token)).diff.rows[0].text, "Second pass");
   assert.equal(await readFile(file, "utf8"), "Edited elsewhere before the agent finished");
+});
+
+test("a same-length write in the same clock tick cannot be included in a review", async (t) => {
+  const { start, file } = await fixture(t);
+  const turn = await start();
+  // Model a clock that cannot order the report and a competing editor's write.
+  const tick = Date.now() + 1000;
+  t.mock.method(Date, "now", () => tick);
+  writeFileSync(file, "first edit");
+  turn.report(file);
+  writeFileSync(file, "other edit");
+  assert.equal(Date.now(), tick);
+  assert.deepEqual(await turn.finish(), { files: [], partial: true });
+  turn.release();
+  assert.equal(await readFile(file, "utf8"), "other edit");
 });
 
 test("an unexpected deletion or recreation while the agent replies is never offered for undo", async (t) => {

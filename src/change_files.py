@@ -198,7 +198,6 @@ def changes(grant, paths, snapshot):
                 remaining -= size
                 files.append({"path": path, "before": before, "after": after, "mode": mode,
                               "origin": [grant["root"], grant["path"], path],
-                              "changedAtMs": info.st_ctime_ns // 1_000_000 if info else None,
                               "parents": parents, "version": version(info) if info else None})
         except SKIP:
             partial = True
@@ -232,7 +231,7 @@ def undo(grant, file):
         os.mkdir(temp, mode=0o700, dir_fd=fd)
         stage = os.open(temp, DIRECTORY, dir_fd=fd)
         moved = False
-        staged = None
+        staged = published = None
         try:
             if before is not None:
                 check(0 <= file["mode"] <= 0o777 and len(before.encode()) <= MAX_FILE)
@@ -259,13 +258,32 @@ def undo(grant, file):
             if staged:
                 check(version(os.stat("restore", dir_fd=stage, follow_symlinks=False)) == version(staged))
                 move(stage, "restore", fd, name)
-                staged = None
+                published, staged = staged, None
+                candidate = lookup(fd, name)
+                check(candidate and version(candidate)[:-1] == version(published)[:-1])
             else:
                 check(lookup(fd, name) is None)
+            # An open directory descriptor follows a folder even if it moves
+            # outside the grant during publication. Keep the original until this check.
+            with folder(grant, parts[:-1]) as (_, current):
+                check(current == parents)
             if moved:
                 check(version(os.stat("current", dir_fd=stage, follow_symlinks=False)) == version(saved))
                 os.unlink("current", dir_fd=stage)
         except SKIP:
+            if published:
+                try:
+                    candidate = lookup(fd, name)
+                    check(candidate and version(candidate)[:-1] == version(published)[:-1])
+                    check(read_text(fd, name, candidate) == before)
+                    move(fd, name, stage, "restore")
+                    recovered = os.stat("restore", dir_fd=stage, follow_symlinks=False)
+                    check(version(recovered)[:-1] == version(candidate)[:-1])
+                    check(read_text(stage, "restore", recovered) == before)
+                    staged = recovered
+                except SKIP:
+                    return {"error": "Undo stopped because the file or folder moved. Check the file and " +
+                                     temp + " in the original folder before continuing."}
             if moved:
                 try:
                     move(stage, "current", fd, name)
@@ -275,7 +293,7 @@ def undo(grant, file):
             raise
         finally:
             try:
-                if staged and os.path.samestat(staged, os.stat("restore", dir_fd=stage, follow_symlinks=False)):
+                if staged and version(staged) == version(os.stat("restore", dir_fd=stage, follow_symlinks=False)):
                     os.unlink("restore", dir_fd=stage)
                 if os.path.samestat(os.fstat(stage), os.stat(temp, dir_fd=fd, follow_symlinks=False)):
                     os.rmdir(temp, dir_fd=fd)

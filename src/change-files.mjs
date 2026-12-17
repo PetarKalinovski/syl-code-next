@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -24,6 +26,40 @@ async function request(action, input, signal, snapshot) {
   } catch {
     signal?.throwIfAborted();
     throw new Error(unavailable);
+  }
+}
+
+// Pin metadata before returning to the CLI stream. Waiting for another task,
+// even within the same millisecond, can attribute a later write to this tool.
+export function pinEdit(grant, name, deleted) {
+  const parts = name.split("/");
+  if (parts.length > 24 || Buffer.byteLength(name) > 1024 ||
+      parts.some((part) => !part || part.startsWith("."))) return;
+  let path = grant.path;
+  const directories = [];
+  try {
+    for (const part of parts) {
+      const parent = lstatSync(path, { bigint: true });
+      if (!parent.isDirectory() || String(parent.dev) !== grant.device ||
+          (!directories.length && String(parent.ino) !== grant.inode)) return;
+      directories.push(String(parent.ino));
+      path = join(path, part);
+    }
+    const info = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (deleted) {
+      if (info) return;
+    } else if (!info?.isFile() || info.nlink !== 1n || String(info.dev) !== grant.device) return;
+    return ({ parents, version }) => {
+      if (!directories.every((inode, i) => parents[i]?.[1] === inode)) return false;
+      if (deleted) return version === null;
+      if (!version) return false;
+      const [device, inode, , mode, links, size, modified, changed] = version;
+      return device === grant.device && inode === String(info.ino) &&
+        mode === Number(info.mode) && links === Number(info.nlink) && size === Number(info.size) &&
+        modified === String(info.mtimeNs) && changed === String(info.ctimeNs);
+    };
+  } catch {
+    return;
   }
 }
 

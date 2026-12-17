@@ -146,6 +146,8 @@ export function openReview(chat, position, project, trigger, append) {
       const result = await api.review(token, next, scope);
       if (!dialog.open || request !== id) return;
       if (result.error) throw new Error(result.error);
+      if (result.undone) markUndone();
+      else undo.hidden = false;
       const diff = result.diff;
       if (diff.tooLarge) {
         body.textContent = "Too many lines changed for inline review. Check this file in your editor.";
@@ -155,8 +157,6 @@ export function openReview(chat, position, project, trigger, append) {
       find(".diff-count").innerHTML = `<span>+${diff.added}</span><span>−${diff.removed}</span>`;
       body.innerHTML = rows.length ? rows.map(renderRow).join("") : "Empty file";
       body.scrollTop = 0;
-      if (result.undone) markUndone();
-      else undo.hidden = false;
     } catch (e) {
       if (!dialog.open || request !== id) return;
       body.replaceChildren();
