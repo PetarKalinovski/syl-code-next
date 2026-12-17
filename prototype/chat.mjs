@@ -727,9 +727,16 @@ function refreshTurn(chat, jump = false) {
   else messages.scrollTop = position;
 }
 
-async function runTurn(chat, text, expectedScope) {
+window.sylHost?.onMessage(({ id, length, ticket, text }) => {
+  const chat = session.list().active.find((row) => row.id === id && row.machineId === "local");
+  if (!chat || chat.history.length !== length || workFor(chat).active || workFor(chat).items.length)
+    return window.sylHost.finish(ticket, "declined");
+  runTurn(chat, text, undefined, ticket);
+});
+
+async function runTurn(chat, text, expectedScope, linkTicket) {
   const work = workFor(chat);
-  const turn = work.begin(text);
+  const turn = work.begin(text, Boolean(linkTicket));
   if (!turn) return;
   activeChats.set(turn.turnId, chat);
   const project = projectOf(chat);
@@ -742,7 +749,7 @@ async function runTurn(chat, text, expectedScope) {
     if (!saveWorkspace()) throw new Error("Restore saving before sending.");
     requested = true;
     response = await agents.run({
-      id: chat.id, turnId: turn.turnId, expectedScope,
+      id: chat.id, turnId: turn.turnId, expectedScope, linkTicket,
       machineId: chat.machineId, provider: model,
       editable: accessFor(chat) === "Ask to edit",
       options: chat.agent,
@@ -769,9 +776,15 @@ async function runTurn(chat, text, expectedScope) {
   }
   const result = work.finish(turn, response, draft);
   session.setDraft(chat, result.draft);
+  if (linkTicket) {
+    const saved = saveWorkspace();
+    const status = !saved ? "unknown" : response.answer ? "sent" : response.stopped ? "stopped" :
+      response.declined ? "declined" : "failed";
+    window.sylHost.finish(linkTicket, status);
+  }
   if (result.next) return runTurn(chat, result.next, result.scope);
   refreshTurn(chat);
-  saveWorkspace();
+  if (!linkTicket) saveWorkspace();
 }
 
 function updateQueue() {

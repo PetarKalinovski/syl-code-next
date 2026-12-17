@@ -4,7 +4,7 @@ import { attachReviews } from "./change-review.mjs";
 import { runAgent } from "../src/agents.mjs";
 import { agentDefaults, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
 
-function sessionScope(project, provider, account, options, editable) {
+export function sessionScope(project, provider, account, options, editable) {
   const fields = [project?.path, project?.device, project?.inode, provider, account, options.account,
     options.model, options.effort, editable];
   // Keep the existing hash for saved sessions while distinguishing ephemeral turns.
@@ -12,7 +12,9 @@ function sessionScope(project, provider, account, options, editable) {
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
-export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts, approve, previous, confirmUndo }) {
+export function attachAgents({
+  contents, trusted, verifyGrant, ipcMain, accounts, approve, previous, confirmUndo, hosting,
+}) {
   const reviews = attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo });
   const turns = new Map();
   const stop = () => {
@@ -59,7 +61,12 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
         typeof editable !== "boolean") return { error: "Check the agent settings." };
     if (!project && (editable || options.remember)) return { error: "Choose a project first." };
     if (turns.has(id)) return { error: "Wait for the current reply or stop it." };
+    const link = request.linkTicket && hosting?.claim(request.linkTicket, id, text);
+    if (request.linkTicket !== undefined && !link) return { error: "This shared request expired." };
     const turn = { turnId, controller: new AbortController() };
+    // Revocation cancels a pending approval or startup. A running turn already belongs to this computer.
+    const revoke = () => turn.controller.abort();
+    link?.signal.addEventListener("abort", revoke, { once: true });
     const { signal } = turn.controller;
     turns.set(id, turn);
     let scope;
@@ -75,6 +82,7 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
       const cwd = grant?.path ?? null;
       const account = await accounts.resolve(provider, options.account);
       const current = sessionScope(grant, provider, account, options, editable);
+      hosting?.checkScope(id, current);
       if (expectedScope !== undefined && expectedScope !== current) {
         throw new Error("The project, sign-in or agent settings changed. Check them before sending.");
       }
@@ -85,7 +93,7 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
         signal.throwIfAborted();
         const allowed = await Promise.race([
           once(signal, "abort"),
-          approve({ provider, account: options.account, cwd }, signal, text),
+          approve({ provider, account: options.account, cwd, ...(link && { shared: true }) }, signal, text),
         ]);
         signal.throwIfAborted();
         if (!allowed) return { error: "Edits declined.", declined: true };
@@ -113,6 +121,7 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
         // A late stop must not discard that result or dispatch a replacement.
         onExit() { turn.exited = true; },
         onStart() {
+          link?.signal.removeEventListener("abort", revoke);
           started = true;
           onProgress({ action: "Working" });
         },
@@ -125,6 +134,7 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
       signal.throwIfAborted();
       return { answer, scope, session: validSession(session) ? session : undefined, review };
     } catch (error) {
+      if (!scope) hosting?.checkScope(id, null);
       const target = turn.agent ?? turn.controller;
       const stopped = target.signal.aborted && error === target.signal.reason;
       const message = stopped || turn.abandoned ? "Stopped." : error.message;
@@ -134,6 +144,7 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
         ...(turn.abandoned ? { abandoned: true } : stopped && { stopped: true, scope }),
       };
     } finally {
+      link?.signal.removeEventListener("abort", revoke);
       capture?.release();
       if (turns.get(id) === turn) turns.delete(id);
     }

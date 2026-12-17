@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createWorkspaceStore } from "../src/workspace.mjs";
@@ -11,6 +11,8 @@ import { attachFolders } from "./folder-ipc.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { projectAccess } from "./projects.mjs";
+import { attachHosting } from "./hosting.mjs";
+import { attachLinkedChats } from "./linked-ipc.mjs";
 
 app.setName("Syl Code Next");
 if (!app.commandLine.hasSwitch("user-data-dir"))
@@ -53,6 +55,13 @@ else
     const store = createWorkspaceStore(app.getPath("userData"));
     let access;
     let loadError;
+    const accounts = agentAccounts(app.getPath("userData"));
+    const verifyGrant = (root, path) => access.verifyGrant(root, path);
+    const hosting = attachHosting({
+      contents, ipcMain, trusted, accounts, verifyGrant, load: store.load,
+      copy: (link) => clipboard.writeText(link),
+    });
+    app.once("will-quit", hosting.stop);
     contents.on("did-start-navigation", (event) => {
       if (event.isMainFrame && !event.isSameDocument) access = undefined;
     });
@@ -81,20 +90,23 @@ else
         }
         if (loadError || !access || action !== "save")
           throw new Error(loadError || "Workspace is not ready.");
-        store.save({ ...snapshot, version: 1, grants: access.remember(snapshot.projects) });
+        const data = { ...snapshot, version: 1, grants: access.remember(snapshot.projects) };
+        store.save(data);
+        hosting.saved(data);
         event.returnValue = {};
       } catch (error) {
+        hosting.stop();
         event.returnValue = { error: error.message };
       }
     });
 
     attachFedora(win, trusted, app.getPath("userData"));
+    attachLinkedChats({ contents, trusted, ipcMain });
     attachRemotes({ contents, trusted, ipcMain, hostname: gatewayHost(app.getPath("userData")) });
     attachChatFiles({ win, trusted, dialog, ipcMain });
     attachAgents({
       contents, trusted, ipcMain,
-      verifyGrant: (root, path) => access.verifyGrant(root, path),
-      accounts: agentAccounts(app.getPath("userData")),
+      verifyGrant, accounts, hosting,
       previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
       async confirmUndo({ project, path, remove }) {
         const { response } = await dialog.showMessageBox(win, {
@@ -106,11 +118,11 @@ else
         });
         return response === 1;
       },
-      async approve({ provider, account, cwd }, signal, text) {
+      async approve({ provider, account, cwd, shared }, signal, text) {
         const { response } = await dialog.showMessageBox(win, {
           type: "question", signal,
           message: "Allow " + provider + " to edit this project for one message?",
-          detail: [cwd, account || "Current CLI sign-in",
+          detail: [shared ? "From a linked device\n" + cwd : cwd, account || "Current CLI sign-in",
             text.length > 240 ? text.slice(0, 240) + "…" : text,
             provider === "Codex"
             ? "Codex can change files and run commands in its workspace sandbox."

@@ -11,6 +11,21 @@ contextBridge.exposeInMainWorld("sylWorkspace", {
   save: (snapshot) => ipcRenderer.sendSync("syl:workspace", "save", snapshot),
 });
 
+contextBridge.exposeInMainWorld("sylHost", {
+  invite: (id) => ipcRenderer.invoke("syl:hosting", "invite", id),
+  stop: () => ipcRenderer.invoke("syl:hosting", "stop"),
+  finish: (ticket, status) => ipcRenderer.invoke("syl:hosting", "finish", { ticket, status }),
+  onState: (receive) => { ipcRenderer.on("syl:sharing", (_, state) => receive(state)); },
+  onMessage: (receive) => { ipcRenderer.on("syl:incoming", (_, message) => receive(message)); },
+});
+
+contextBridge.exposeInMainWorld("sylLinks", {
+  join: (link) => ipcRenderer.invoke("syl:linked", "join", link),
+  read: (id, after) => ipcRenderer.invoke("syl:linked", "read", id, after),
+  reply: (id, message) => ipcRenderer.invoke("syl:linked", "reply", id, message),
+  leave: (id) => ipcRenderer.invoke("syl:linked", "leave", id),
+});
+
 contextBridge.exposeInMainWorld("sylChatFiles", {
   open: () => ipcRenderer.invoke("syl:chat-file", "open"),
   save: (copy) => ipcRenderer.invoke("syl:chat-file", "save", copy),
