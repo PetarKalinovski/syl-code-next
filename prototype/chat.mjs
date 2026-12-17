@@ -1,3 +1,4 @@
+import { rememberReview, reviewAction, openReview } from "./review.mjs";
 import { showComputers, updateExportAvailability } from "./computers.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
 import { createSession } from "../src/session.mjs";
@@ -304,6 +305,7 @@ function feed() {
       return `<div class="response">
       <div class="byline"><i>Syl</i>${local ? "<small>" + escape(provider ?? "Assistant") + "</small>" : `<time>${current.age} ago</time>`}</div>
       <p>${escape(text)}</p>
+      ${reviewAction(current, i, running)}
       ${same(current, chats[0]) && i === 1 ? preview() : ""}
     </div>`;
     })
@@ -612,6 +614,7 @@ async function send() {
   const model = modelFor(chat);
   let answer;
   let nextSession;
+  let review;
   if (agents) {
     if (chat.project && !project) return notice("Choose this project again.");
     saveWorkspace();
@@ -641,6 +644,7 @@ async function send() {
       }
       if (response.error) throw new Error(response.error);
       nextSession = response.session;
+      review = response.review;
       answer = response.answer;
     } catch (error) {
       failures.set(chat, error.message);
@@ -669,6 +673,7 @@ async function send() {
   if (!result.ok) return notice(result.error);
   if (agents) {
     result.chat.history.push({ role: "assistant", text: answer, provider: model });
+    if (review) rememberReview(result.chat, review);
     result.chat.agent = chat.agent;
     result.chat.agentSession = nextSession;
   }
@@ -782,6 +787,21 @@ $("#app").addEventListener("click", (event) => {
         const next = position < 0 ? Math.min(index, rows.length - 1) : position;
         focusChatRow(next);
       }
+      break;
+    }
+    case "review": {
+      const chat = current;
+      if (waiting.has(chat)) return;
+      openReview(chat, Number(index), projectOf(chat), target, (text) => {
+        if (chat !== current || waiting.has(chat)) return;
+        const input = $("#compose textarea");
+        if (terminalOpen && !input.getClientRects().length) toggleTerminal();
+        input.value += (input.value ? "\n\n" : "") + text;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        saveWorkspace();
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      });
       break;
     }
     case "terminal":

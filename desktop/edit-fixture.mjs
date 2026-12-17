@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export async function installEditFixture(dir) {
+export async function installEditFixture(dir, editScript) {
   const bin = join(dir, "agent-fixture");
   await mkdir(bin);
   // The only executable names on PATH are these stand-ins. Only an approved
@@ -29,11 +29,11 @@ if (claude) {
   message("Reading the sample", "commentary");
 }
 function finish() {
+  let reply = edit ? "Updated sample.txt" : "Read only";
   if (edit) {
     if (fs.readFileSync(".fixture", "utf8") !== __dirname) process.exit(5);
-    fs.writeFileSync("sample.txt", claude ? "Claude edit" : "Codex edit");
+    ${editScript ?? `fs.writeFileSync("sample.txt", claude ? "Claude edit" : "Codex edit");`}
   }
-  const reply = edit ? "Updated sample.txt" : "Read only";
   if (claude) emit({ type: "result", subtype: "success", is_error: false, result: reply, session_id: session });
   else {
     message(reply, "final_answer");

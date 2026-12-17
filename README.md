@@ -61,6 +61,17 @@ Open the account menu again to refresh the list. If a selected profile disappear
 
 The desktop stores this data as plain text in `workspace.json` in its own user profile, with owner-only file permissions. On macOS this is `~/Library/Application Support/Syl Code Next/`. If a project folder was replaced or moved, use **Open folder** to choose it again. A damaged or newer workspace pauses saving and keeps the original file. Back it up and restore a valid copy before restarting. The [offline demo](prototype/README.md) still includes sample machines and the Git picker.
 
+### Review changes from a reply
+
+After an approved edit, choose **3 files changed** under the answer. The count reflects the files Syl could compare. Choose a file to see its changes. Close the review or press **Esc** to return to the answer.
+
+- Select a line, write a comment and choose **Add to draft**, or choose **Explain this**. Syl appends the file, line number and an excerpt to the draft in that chat. Check it before you send.
+- **Undo file** asks before restoring the file’s text and ordinary permissions from before the turn. This keeps your earlier unstaged edits, leaves the Git index alone and removes a newly added file. New directories remain. Avoid editing the same file during a turn because the comparison may include your work too. Syl stops if the file or its folder has changed since the review was captured.
+
+The desktop keeps up to 16 reviews in memory until you reload or quit. Snapshots stay out of saved chats, exports and agent prompts. Excerpts you add to a draft follow the usual draft and message rules.
+
+Only successful Codex file changes and Claude Code Edit or Write operations are included. Shell commands may change other files. Syl compares local UTF-8 text files up to 256 KiB each, skipping links, hidden files, common secrets and generated folders. Large projects or overlapping edits can leave an incomplete review. Check your project for any remaining changes.
+
 ## Connect to Fedora
 
 Click the computer name in the chat header to open **Computers**. Search by chat or project. Selecting a chat loads a read-only copy from the Syl Connect gateway. You can read that copy when Fedora is offline as long as your Mac can reach the gateway. Saved copies can be incomplete or older than the live chat.
@@ -103,6 +114,8 @@ After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exerc
 ## Check the prototype
 
 After `pnpm run build:phone`, use `pnpm run smoke:handoff` to download a phone copy, continue from a simulated Fedora gateway, and transfer files between two isolated desktop profiles. The checks use a simulated share sheet and native dialog stand-ins.
+
+Run `node desktop/review-smoke.mjs` to try both providers with stand-ins and real temporary files. It checks the diff, line comments, explanations, undo, conflict protection, staged edits and reload at two window widths.
 
 Run `node desktop/terminal-smoke.mjs` for a headless coding session. It checks out a local Git fixture, approves an edit by a CLI stand-in, and uses an interactive `/bin/sh` to inspect the diff and check the file. It also exercises resize, project switching, interruption, exit and restart.
 

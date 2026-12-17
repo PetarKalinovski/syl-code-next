@@ -1,0 +1,99 @@
+.review-action {
+  margin-top: 14px; min-height: 37px; padding: 0 12px; gap: 9px;
+  background: #c4b5fa10; border: 1px solid #c4b5fa24; color: #ded6fe; font-size: 13px;
+}
+.review-action:hover { background: #c4b5fa1c }
+.review-action svg { color: var(--lilac) }
+.review-action:disabled { opacity: .65 }
+.review-missing { display: block; margin-top: 10px }
+#change-review {
+  width: min(842px, 96vw); max-width: none; max-height: 94dvh; padding: 0;
+  color: var(--ink); background: #202026; border-color: #ffffff20; box-shadow: 0 18px 52px #0005;
+}
+#change-review[open] { display: flex; flex-direction: column }
+#change-review::backdrop { background: #09090fa8; backdrop-filter: blur(3px) }
+#change-review [hidden] { display: none }
+.review-heading, .diff-bar, .line-reply > div, .diff-count { display: flex; align-items: center; gap: 12px }
+.review-heading { padding: 17px 20px 12px; justify-content: space-between }
+.review-heading > div { min-width: 0 }
+.review-heading h2 { margin: 0; font-size: 18px; font-weight: 570; letter-spacing: -.02em }
+.review-heading small { display: block; color: var(--dim); margin-top: 2px }
+.review-files {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(236px,100%), 1fr));
+  gap: 6px; padding: 0 20px 14px; max-height: min(160px,24dvh); overflow: auto;
+}
+.review-files:has(button:only-child) { display: none }
+.review-files button {
+  gap: 8px; height: 40px; padding: 0 10px; background: #ffffff05; border: 1px solid var(--line);
+  font-size: 13px; color: var(--dim);
+}
+.review-files button[aria-pressed=true] { color: #e4ddfc; border-color: #b7a4ff66; background: #baa4ff15 }
+.review-files button:hover { background: #ffffff0d }
+.review-files button small { margin-left: auto; color: inherit; font-size: 11px }
+.diff-bar {
+  border-block: 1px solid var(--line); background: #24242c; padding: 6px 20px;
+  min-height: 48px; flex: none; font-size: 13px;
+}
+.diff-path { overflow-wrap: anywhere; max-height: 64px; overflow-y: auto; font-weight: 550 }
+.diff-count { gap: 7px; font: 12px ui-monospace, monospace; white-space: nowrap }
+.diff-count span:first-child { color: #90ddb8 }
+.diff-count span:last-child { color: #f2a7a7 }
+.diff-bar button {
+  margin-left: auto; flex: none; color: var(--lilac); font-size: 13px; padding: 0 9px; height: 34px;
+}
+.review-error:not(:empty) { padding: 12px 20px; color: #f1ceab; background: #efb4710b; overflow-wrap: anywhere }
+.diff-body {
+  background: #17171c; color: #d2d1dd; overflow: auto; overscroll-behavior: contain;
+  font: 13px/1.6 "SFMono-Regular", Menlo, "DejaVu Sans Mono", monospace;
+  padding: 12px 0; min-height: 96px; max-height: 53dvh; scrollbar-gutter: stable;
+}
+.diff-body:not(:has(button)) { padding: 26px 20px; color: var(--dim) }
+.diff-line {
+  display: grid; grid-template-columns: 5ch 5ch 3ch minmax(0,1fr); align-items: start;
+  width: 100%; min-height: 27px; padding: 3px 14px 3px 0; border-radius: 0; gap: 0;
+  font-weight: 400; tab-size: 2;
+}
+.diff-line code { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; unicode-bidi: plaintext }
+.diff-line span { color: #9795a7; text-align: right; font-size: 12px; line-height: 21px }
+.diff-line b { text-align: center; font-weight: 500 }
+.diff-line small { margin-left: 1ch; font-size: 11px; color: var(--dim); user-select: none }
+.diff-line.add { background: #65d69818; color: #aee5cb }
+.diff-line.remove { background: #f8818618; color: #f8b7b9 }
+.diff-line:is(:hover,:focus-visible) { box-shadow: inset 0 0 0 40em #ffffff0a }
+.diff-line[aria-pressed=true] { background: #b296ff2b; color: #f2edff; box-shadow: inset 3px 0 var(--lilac) }
+.diff-gap { padding: 5px 20px; margin: 6px 0; color: var(--faint); font-size: 11px; background: #ffffff05 }
+.diff-body:not(:has(.diff-line)) + .review-footer .review-hint { display: none }
+.review-footer { padding: 13px 20px 16px; border-top: 1px solid var(--line); font-size: 13px }
+.review-footer small { display: block; margin-top: 4px }
+.line-reply > div { justify-content: space-between }
+.line-reply label { font-weight: 550; color: var(--lilac) }
+.line-reply textarea {
+  border: 1px solid #ffffff26; border-radius: 10px; padding: 9px 12px; font-size: 14px;
+  background: #19191f; margin: 4px 0 10px;
+}
+.line-reply textarea:focus { border-color: #c4b5fa99 }
+.line-reply button:not(.square) { height: 36px; padding: 0 12px; color: var(--lilac); background: #c4b5fa0b }
+.line-reply [data-add]:enabled { background: var(--lilac); color: #231e31 }
+.line-reply [data-add]:disabled { color: var(--faint); background: var(--hover) }
+.line-reply + small { margin-top: 10px }
+@media (max-width: 680px) {
+  #change-review { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); margin: auto auto 8px }
+  .review-action, .review-files button, .diff-bar button, .line-reply button { min-height: 42px }
+  .review-heading { padding: 12px }
+  .review-files { padding: 0 12px 10px; max-height: 150px }
+  .diff-bar { padding: 3px 12px; gap: 8px }
+  .diff-line { min-height: 36px; padding: 7px 8px 7px 0; grid-template-columns: 4ch 4ch 2.4ch minmax(0,1fr) }
+  .diff-line span { font-size: 11px }
+  .review-footer { padding: 9px 12px 12px }
+  .line-reply textarea { font-size: 16px }
+}
+@media (max-height: 600px) {
+  .review-heading { padding-block: 6px }
+  .review-heading small, .review-footer small { display: none }
+  .review-files { display: flex; max-height: 53px; flex: none; padding-bottom: 6px }
+  .review-files button { flex: 1 0 min(204px,80%) }
+  #change-review:has(.line-reply:not([hidden])) .review-files { display: none }
+  .review-footer { padding-block: 5px }
+  .line-reply textarea { max-height: 44px; margin-block: 0 4px }
+  .diff-body { min-height: 64px }
+}
