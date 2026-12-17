@@ -124,7 +124,8 @@ try {
   await page
     .locator(".row")
     .filter({ hasText: "Inspect the selected project" })
-    .locator("time")
+    .locator(".turn-status")
+    .filter({ hasText: "Finished" })
     .waitFor();
   assert.equal(await draft.inputValue(), "Other chat");
   assert.equal(await page.locator(".response").count(), 0);

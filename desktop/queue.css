@@ -1,0 +1,71 @@
+.row .turn-status {
+  display: flex; align-items: center; gap: 5px; margin-top: 2px;
+  color: var(--lilac); font-weight: 470; font-size: 11px;
+}
+.row .turn-status::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+}
+.turn-status[data-state="Finished"] { color: #97d6be }
+.turn-status:is([data-state="Failed"], [data-state="Approval"]) { color: #f2bc8a }
+.turn-status:is([data-state="Stopped"], [data-state="Paused"]) { color: var(--dim) }
+#compose [hidden], #message-dialog [hidden] { display: none }
+#bottom { min-height: 0; overflow-y: auto; flex-shrink: 0; max-height: calc(100dvh - 110px) }
+#app:has(#terminal:not([hidden])) #bottom { flex-shrink: 1 }
+
+.controls.running { gap: 8px }
+.controls.running button { white-space: nowrap; flex: none }
+.controls.running [data-action=stop] { color: #f3c5bb; padding: 0 9px }
+.controls.running [data-action=stop]:hover { background: #eeaf9e13 }
+.controls.running .stop { width: 10px; height: 10px; border-radius: 2px; background: currentColor }
+.run-agent { margin-left: auto; color: var(--dim); font-size: 12px; margin-right: 6px }
+.controls.running [data-action=replace] { color: #dcd5eb; margin-left: auto; padding: 0 10px }
+.controls.running .queue-send {
+  padding: 0 14px; margin-left: 0; width: auto; font-weight: 550; gap: 6px;
+}
+.controls.running .queue-send:disabled { color: #a8a5b8; background: #ffffff0d }
+
+.follow-ups {
+  background: #23232a; border: 1px solid #ffffff18; border-radius: 17px 17px 0 0;
+  padding: 5px 9px 17px; margin: 0 4px -15px; border-bottom: 0;
+}
+.outbox:not(:empty) + .composer { position: relative }
+.queue-header, .follow-ups li { display: flex; align-items: center; gap: 5px }
+.queue-header { padding: 0 3px 0 11px; justify-content: space-between }
+.queue-header strong { font-weight: 500; font-size: 12px; color: var(--dim) }
+.queue-header button { padding: 0 9px; height: 30px; font-size: 12px; color: var(--lilac) }
+.follow-ups ol { margin: 0; padding: 0; overflow-y: auto; max-height: min(18dvh, 144px); list-style: none }
+.follow-ups li { font-size: 13px; color: #dedde9 }
+.follow-ups li > span { color: var(--dim); width: 18px; flex: none; margin-left: 6px; text-align: center; font-size: 12px }
+.follow-ups .queue-edit { flex: 1; height: 36px; padding: 0 7px; font-weight: 420 }
+.queue-edit span { margin-right: auto }
+.queue-edit svg { color: var(--dim) }
+.follow-ups button:hover { background: #ffffff0a; color: var(--ink) }
+#message-dialog { width: min(448px, 95vw); padding: 20px; font-size: 14px }
+#message-dialog h2 { margin: 0 0 14px; font-size: 17px; font-weight: 550; letter-spacing: -.02em }
+#message-dialog p { color: var(--dim); line-height: 1.5; overflow-wrap: anywhere }
+#message-dialog .replacement, #message-dialog textarea {
+  margin-bottom: 12px; background: #19191f; padding: 12px; border-radius: 10px; font-size: 15px;
+  color: var(--ink); white-space: pre-wrap; overflow: auto; max-height: 28dvh;
+}
+#message-dialog textarea { border: 1px solid #bda9fa75 }
+#message-dialog footer { display: flex; justify-content: flex-end; gap: 6px; margin-top: 18px }
+#message-dialog button { height: 40px; padding: 0 14px; color: var(--dim) }
+#message-dialog [data-confirm] { background: var(--lilac); color: #282238; font-weight: 550 }
+#message-dialog [data-confirm]:disabled { opacity: .5 }
+#message-dialog [data-finished] { color: #f2bc8a; margin-top: 10px }
+@media (max-width: 680px) {
+  .controls.running { gap: 4px }
+  .controls.running button, .controls.running .queue-send, .queue-header button { min-height: 40px }
+  .follow-ups .queue-edit, .follow-ups .square { height: 42px }
+  .follow-ups .square { width: 40px }
+  .follow-ups ol { max-height: min(18dvh, 126px) }
+  .follow-ups { margin-inline: 2px; padding-inline: 5px }
+  #message-dialog textarea { font-size: 16px }
+  .row .turn-status { font-size: 12px }
+}
+@media (max-height: 560px) {
+  .follow-ups ol { max-height: 85px }
+  .queue-header button { min-height: 30px }
+  #bottom { max-height: calc(100dvh - 105px) }
+  #compose .notice { max-height: 48px; overflow: auto }
+}

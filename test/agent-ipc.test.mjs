@@ -258,6 +258,7 @@ for (const reason of ["did-start-navigation", "destroyed", "render-process-gone"
     const result = await pending;
     assert.match(result.error, /Stopped/);
     assert.equal(result.stopped, undefined);
+    assert.equal(result.abandoned, true);
     assert.equal(events.length, 1);
   });
 }

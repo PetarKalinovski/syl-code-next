@@ -103,11 +103,13 @@ else
         });
         return response === 1;
       },
-      async approve({ provider, account, cwd }) {
+      async approve({ provider, account, cwd }, signal, text) {
         const { response } = await dialog.showMessageBox(win, {
-          type: "question",
+          type: "question", signal,
           message: "Allow " + provider + " to edit this project for one message?",
-          detail: [cwd, account || "Current CLI sign-in", provider === "Codex"
+          detail: [cwd, account || "Current CLI sign-in",
+            text.length > 240 ? text.slice(0, 240) + "…" : text,
+            provider === "Codex"
             ? "Codex can change files and run commands in its workspace sandbox."
             : "Claude Code can read and edit project files.",
             "Syl compares local text files in memory so you can review reported edits."].join("\n\n"),

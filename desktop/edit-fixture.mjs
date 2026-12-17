@@ -16,7 +16,7 @@ const edit = claude ? flag("--permission-mode") === "acceptEdits" &&
   flag("--tools").includes("Edit") && flag("--tools").includes("Write") :
   flag("--sandbox") === "workspace-write";
 const session = claude ? "3e547b76-6c60-45ad-90bc-61198c636001" : "1657dc53-2040-489a-9d79-e66dcd6bc002";
-const record = { cwd: process.cwd(), edit, args, account: process.env[claude ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"] };
+const record = { cwd: process.cwd(), edit, args, input: text, account: process.env[claude ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"] };
 fs.appendFileSync(__dirname + "/calls", JSON.stringify(record) + "\\n");
 const emit = (value) => console.log(JSON.stringify(value));
 const message = (value, phase) => emit({ type: "item.completed", item: { type: "agent_message", text: value, phase } });

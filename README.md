@@ -44,7 +44,7 @@ Without a project, the CLI starts in a private temporary folder on this computer
 
 In a project, enable **Resume the CLI session** in agent settings to keep a session in the CLI’s local history. Subsequent messages use the recorded session ID. The CLI receives the new message and retains its own context. Changing the account, model, effort, permissions or project starts a fresh session. **Start fresh next time** and **Save settings** forget the link to the current session. The chat remains in Syl and the old session remains with the CLI.
 
-You can switch chats as work progresses. Syl shows visible messages and action updates as the CLI supplies them. Only completed answers join the saved conversation. Use **Stop** to cancel. If a turn stops or fails, check the files before retrying because changes already made stay on disk. Your message remains a draft. Nothing is sent automatically on restart.
+You can switch chats as work progresses. The sidebar shows which chat is working, waiting for approval, finished or needs attention. Only completed replies and their prompts join the saved history.
 
 #### Optional accounts
 
@@ -60,6 +60,16 @@ The default uses your CLI sign-in. For multiple accounts, prepare separate signe
 Open the account menu again to refresh the list. If a selected profile disappears, choose a different one before sending. Authentication and any keychain integration remain with the installed CLI.
 
 The desktop stores this data as plain text in `workspace.json` in its own user profile, with owner-only file permissions. On macOS this is `~/Library/Application Support/Syl Code Next/`. If a project folder was replaced or moved, use **Open folder** to choose it again. A damaged or newer workspace pauses saving and keeps the original file. Back it up and restore a valid copy before restarting. The [offline demo](prototype/README.md) still includes sample machines and the Git picker.
+
+### Direct work during a reply
+
+Keep typing while Codex or Claude Code works. **Enter** or **Queue** adds a follow-up to this chat. **Shift + Enter** adds a line break. Follow-ups run in order after the preceding reply finishes. Each editable message needs its own approval.
+
+- Select a queued message to edit it, or use its **×** to remove it. **Pause** holds the queue while the current reply continues. If the reply finishes during an edit, the queue waits for you.
+- **Stop** cancels the current reply. To change direction, type a new message and choose **Stop & send**. The current CLI connections take one prompt at a time. Syl waits for the old run to stop before sending the replacement and leaves other follow-ups paused. If the answer finishes first, the replacement stays unsent.
+- If an edit is declined, a run fails or you stop it, look for the unfinished prompt in the composer or at the front of the paused queue. Check the files before retrying. Edits already made stay on disk. **Resume** sends the queue in order and leaves the text in the composer alone.
+
+Closing a chat pauses queued follow-ups. Switching chats lets them continue. Restarting Syl restores unfinished messages locally with sending paused. Review the queue before resuming, especially if the agent may have finished work just before the interruption.
 
 ### Review changes from a reply
 
@@ -114,6 +124,8 @@ After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exerc
 ## Check the prototype
 
 After `pnpm run build:phone`, use `pnpm run smoke:handoff` to download a phone copy, continue from a simulated Fedora gateway, and transfer files between two isolated desktop profiles. The checks use a simulated share sheet and native dialog stand-ins.
+
+Run `node desktop/queue-smoke.mjs` to exercise concurrent chats at two widths. It checks the prompts received by isolated CLI stand-ins, ordering, per-message consent, replacement, retry and recovery after reload.
 
 Run `node desktop/review-smoke.mjs` to try both providers with stand-ins and real temporary files. It checks the diff, line comments, explanations, undo, conflict protection, staged edits and reload at two window widths.
 

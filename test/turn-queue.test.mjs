@@ -3,7 +3,7 @@ import test from "node:test";
 import { TurnQueue } from "../src/turn-queue.mjs";
 
 const success = { answer: "Done", scope: "verified" };
-const stopped = { error: "Stopped. Your draft is here.", stopped: true, scope: "verified" };
+const stopped = { error: "Stopped.", stopped: true, scope: "verified" };
 
 test("follow-ups run in order once, keeping the pending draft and scope separate", () => {
   const work = new TurnQueue();
@@ -35,6 +35,7 @@ test("failed and stopped messages stay separate from a new draft and cannot adva
       work.enqueue("After");
       assert.deepEqual(work.finish(first, response, draft), { draft });
       assert.deepEqual(work.items, ["First", "After"]);
+      assert.match(work.error, /first queued message/);
       assert.equal(work.paused, true);
       assert.equal(work.label, response.stopped ? "Stopped" : "Failed");
       work.remove(0);

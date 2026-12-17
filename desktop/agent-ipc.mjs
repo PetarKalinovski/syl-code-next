@@ -17,7 +17,10 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
   const turns = new Map();
   const stop = () => {
     // A reloaded renderer must wait for the exiting CLI to release its chat.
-    for (const { controller } of turns.values()) controller.abort();
+    for (const turn of turns.values()) {
+      turn.abandoned = true;
+      turn.controller.abort();
+    }
     reviews.clear();
   };
   contents.on("did-start-navigation", (event) => {
@@ -84,7 +87,7 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
           approve({ provider, account: options.account, cwd }, signal, text),
         ]);
         signal.throwIfAborted();
-        if (!allowed) return { error: "Edits declined. Your draft is here.", declined: true };
+        if (!allowed) return { error: "Edits declined.", declined: true };
       }
       const prior = options.remember ? await previous(id) : undefined;
       signal.throwIfAborted();
@@ -114,11 +117,11 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
       signal.throwIfAborted();
       return { answer, scope, session: validSession(session) ? session : undefined, review };
     } catch (error) {
-      const message = signal.aborted ? "Stopped. Your draft is here." : error.message;
+      const message = signal.aborted ? "Stopped." : error.message;
       return {
         error: message + (editable && started ? " Check the project for edits before retrying." : ""),
         interrupted: started,
-        ...(turn.stopped && { stopped: true, scope }),
+        ...(turn.abandoned ? { abandoned: true } : turn.stopped && { stopped: true, scope }),
       };
     } finally {
       capture?.release();

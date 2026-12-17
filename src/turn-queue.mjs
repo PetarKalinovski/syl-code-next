@@ -95,7 +95,7 @@ export class TurnQueue {
       else {
         this.items.unshift(turn.text);
         this.pause();
-        this.error = this.error.replace("Your draft is here.", "Message saved in the paused queue.");
+        this.error += " Check the first queued message before resuming.";
       }
     } else {
       this.status = "Finished";

@@ -174,7 +174,6 @@ textarea { display: block; width: 100%; resize: none; font-size: 16px; padding: 
 #agent-settings footer button { min-height: 42px; padding: 0 14px; font-size: 14px }
 #agent-settings .apply { color: #282238; font-weight: 580; background: var(--lilac) }
 .working { margin: 22px 0 0 }
-.send .stop { width: 12px; height: 12px; border-radius: 3px; background: currentColor }
 .controls .send { width: 36px; height: 36px; border-radius: 12px; padding: 0; justify-content: center; background: var(--lilac); color: #292139 }
 .send:enabled:hover { background: #e0d4ff }
 .send:disabled { opacity: .78 }

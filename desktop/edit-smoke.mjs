@@ -103,7 +103,7 @@ async function exercise(width) {
       await draft.fill("An unrelated draft");
       await rm(hold);
       await openSidebar();
-      await row("Change the sample").locator("time").waitFor({ state: "attached" });
+      await row("Change the sample").locator(".turn-status").filter({ hasText: "Finished" }).waitFor({ state: "attached" });
       assert.equal(await draft.inputValue(), "An unrelated draft");
       assert.equal(await page.locator(".partial").count(), 0);
       assert.equal(await page.locator(".response p").innerText(), "Read only");
