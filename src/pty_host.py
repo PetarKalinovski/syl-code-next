@@ -126,7 +126,6 @@ def stop(shell, master, events):
     except (ProcessLookupError, PermissionError):
         # Darwin can report EPERM when only the unreaped shell remains.
         shell.kill()
-    shell.wait()
 
 
 def main(path, device, inode, cols, rows):
@@ -157,8 +156,13 @@ def main(path, device, inode, cols, rows):
             os.write(STATUS, b"X")
             return code if code >= 0 else 128 - code
     finally:
-        stop(shell, master, events)
-        os.close(master)
+        try:
+            stop(shell, master, events)
+        finally:
+            # Darwin can wait for queued TTY output while closing the last
+            # slave. Release the master before waiting for the shell to exit.
+            os.close(master)
+        shell.wait()
 
 
 if __name__ == "__main__":

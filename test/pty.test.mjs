@@ -121,6 +121,18 @@ test("pause and resume preserve output and limit oversized or queued input", lim
   await terminal.close();
 });
 
+test("closing a busy shell releases the terminal even with unread output", limits, async (t) => {
+  const { open, until, exits } = fixture(t);
+  const terminal = await open();
+  terminal.write("/bin/sh -c 'echo flooded-$$; exec yes filling-the-terminal'\r");
+  const [, pid] = await until(/flooded-(\d+)\r\n/);
+  await until(/filling-the-terminal\r\n/);
+  terminal.pause();
+  await terminal.close();
+  assert.deepEqual(exits, [{ code: null, error: null }]);
+  assert.throws(() => process.kill(Number(pid), 0), { code: "ESRCH" });
+});
+
 for (const mode of ["-m", "+m"]) {
   test("close stops a paused foreground group once with set " + mode, limits, async (t) => {
     const { open, until, exits } = fixture(t);

@@ -39,6 +39,8 @@ export async function openPty({ cwd, device, inode, cols, rows, onData, onExit }
   let ready = false;
   let exited = false;
   let closing = false;
+  let closeTimeout;
+  let forced = false;
   let paused = false;
 
   function send(pipe, chunk) {
@@ -55,6 +57,10 @@ export async function openPty({ cwd, device, inode, cols, rows, onData, onExit }
       input.destroy();
       control.destroy();
       output.resume();
+      // Bound shutdown if the platform hangs while releasing a busy PTY.
+      closeTimeout = setTimeout(() => {
+        forced = child.kill("SIGKILL");
+      }, 3000).unref();
     }
     return closed.promise;
   }
@@ -111,6 +117,7 @@ export async function openPty({ cwd, device, inode, cols, rows, onData, onExit }
   for (const pipe of [input, output, control, status]) pipe.on("error", () => pipe.destroy());
   child.once("close", (code) => {
     clearTimeout(timeout);
+    clearTimeout(closeTimeout);
     const cancelled = closing;
     closing = true;
     closed.resolve();
@@ -119,7 +126,8 @@ export async function openPty({ cwd, device, inode, cols, rows, onData, onExit }
     } else {
       onExit({
         code: exited && !cancelled ? code : null,
-        error: exited || cancelled ? null : "The terminal stopped unexpectedly. Open a new terminal.",
+        error: forced ? "The shell didn’t close cleanly. Check for running commands." :
+          exited || cancelled ? null : "The terminal stopped unexpectedly. Open a new terminal.",
       });
     }
   });
