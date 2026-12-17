@@ -19,7 +19,7 @@ export function phoneSource(request = fetch) {
     } catch {
       throw new Error("Couldn’t reach Syl Connect. Check your connection and try again.");
     }
-    if (response?.status === 403) throw new Error("This phone isn’t authorized for Syl Connect.");
+    if (response?.status === 403) throw new Error("This device isn’t authorized for Syl Connect.");
     if (!response?.ok || response.redirected) {
       throw new Error("Syl Connect is unavailable. Try again.");
     }
@@ -109,5 +109,5 @@ export function phoneSource(request = fetch) {
     return { id, connected, hostOpen, origin, live };
   }
 
-  return { list, read, target, machine };
+  return { list, read, target, machine, entriesById };
 }

@@ -48,6 +48,82 @@ const launch = () => ({
   text: "Where are the field notes?",
 });
 
+test("checking computers only reads the gateway and returns no titles, origins or credentials", async (t) => {
+  const { calls, machines, fedora, mac, pi, call, invoke } = setup(t);
+  const at = Date.now() - 7_200_000;
+  Object.assign(fedora.machine, {
+    snapshotAt: new Date(at).toISOString(), chats: [{ title: "private", text: "secret" }],
+  });
+  mac.machine.hostOpen = false;
+  pi.machine.connected = false;
+  assert.ok((await invoke({}, "status")).error);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await call("status"), {
+    machines: [
+      { id: fedora.id, state: "available", snapshotAt: at },
+      { id: mac.id, state: "closed", snapshotAt: null },
+      { id: pi.id, state: "offline", snapshotAt: null },
+    ],
+  });
+  mac.machine.hostOpen = null;
+  machines.push(fedora.machine, { id: "elsewhere", connected: true, origin: "secret" });
+  pi.machine.connected = true;
+  const status = await call("status");
+  assert.deepEqual(status.machines.map((m) => m.state), ["unknown", "unknown", "available"]);
+  assert.equal(status.machines[0].snapshotAt, null);
+  assert.deepEqual(calls.map((c) => [c.method, c.path]), Array(2).fill(["GET", "/syl-phone/api/machines"]));
+  const denied = setup(t, { request: async () => new Response("private", { status: 403 }) });
+  assert.match((await denied.call("status")).error, /authorized/);
+  const offline = setup(t, { request: async () => { throw new Error("secret"); } });
+  assert.match((await offline.call("status")).error, /reach/);
+  assert.match((await setup(t, { hostname: "" }).call("status")).error, /Configure/);
+});
+
+test("timed access is enforced before dispatch, including when a project check outlasts access", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { calls, call, connect, fedora, mac, deliveries, commands, open } = setup(t);
+  const ref = { machineId: fedora.id, connectionId: crypto.randomUUID() };
+  for (const minutes of [null, "15", 0, -1, 481, 1.5]) {
+    assert.ok((await call("connect", { ...ref, minutes })).error);
+  }
+  assert.deepEqual(calls, []);
+  const result = await call("connect", { ...ref, minutes: 15 });
+  assert.equal(result.expiresAt, now + 900_000);
+  const { selection } = await open({ ...ref, environmentId: result.environmentId });
+  const other = await open(await connect(mac));
+  const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  fedora.delayProjects = () => { entered.resolve(); return resume.promise; };
+  const pending = call("reply", selection, reply());
+  await entered.promise;
+  now = result.expiresAt;
+  resume.resolve();
+  assert.ok((await pending).error);
+  assert.equal(commands.length, 0);
+  assert.equal(fedora.sockets.size, 0);
+  assert.ok(deliveries.some((event) => event.connectionId === ref.connectionId && /expired/.test(event.error)));
+  assert.ok((await call("launch", { ...selection, chatId: null }, launch())).error);
+  assert.deepEqual(await call("reply", other.selection, reply()), {});
+  assert.equal(commands.length, 1);
+  await connect(fedora);
+  assert.equal(calls.filter((c) => c.path.endsWith("/pair-machine")).length, 3);
+});
+
+test("a timed session rejects the first socket event after sleep even before timers run", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { call, open, fedora, deliveries, commands } = setup(t);
+  const ref = { machineId: fedora.id, connectionId: crypto.randomUUID(), minutes: 60 };
+  const { environmentId, expiresAt } = await call("connect", ref);
+  await open({ ...ref, environmentId });
+  assert.equal(expiresAt, now + 3600_000);
+  now = expiresAt + 1;
+  fedora.append("chat-1", "assistant", "private late answer");
+  assert.equal(fedora.sockets.size, 0);
+  assert.equal(commands.length, 0);
+  assert.match(deliveries.at(-1).error, /expired/);
+});
+
 test("only trusted explicit choices can pair and disconnected or ambiguous hosts never fall back", async (t) => {
   const { calls, machines, fedora, call, invoke } = setup(t);
   const ref = { machineId: fedora.id, connectionId: crypto.randomUUID() };

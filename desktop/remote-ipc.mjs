@@ -1,4 +1,5 @@
 import { gatewayOrigin } from "../src/fedora.mjs";
+import { computers, durations, snapshotTime } from "../src/connection-options.mjs";
 import { phoneSource } from "../src/phone.mjs";
 import { LiveAccessDenied, phonePairing } from "../src/phone-pairing.mjs";
 import { openChat, MessageDeclined } from "../src/live-chat.mjs";
@@ -13,7 +14,12 @@ const uncertain = { error: "Delivery unconfirmed. Check the chat before retrying
 
 export function attachRemotes({ contents, trusted, ipcMain, hostname, request = fetch, Socket }) {
   const hosts = new Map();
-  let pairing;
+  let origin;
+  try {
+    origin = gatewayOrigin(hostname);
+  } catch {
+    // A local-only profile needs no gateway until the user asks for one.
+  }
   // The main process has no page origin. Validate the destination before any
   // request and use the same signed requests and redirect rules as the phone.
   const fetchHost = (url, options) => request(url, {
@@ -30,13 +36,13 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
   function disconnect(host) {
     if (hosts.get(host.machineId) !== host) return;
     hosts.delete(host.machineId);
+    clearTimeout(host.timer);
     host.controller.abort();
     leave(host);
   }
 
   function dispose() {
     for (const host of hosts.values()) disconnect(host);
-    pairing = null;
   }
   contents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) dispose();
@@ -52,35 +58,64 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
     });
   }
 
-  function expired(host) {
-    const error = "Live access expired. Reconnect to this computer.";
+  function expired(host, error = "Live access expired. Reconnect to this computer.") {
     notify(host, { error });
     disconnect(host);
     return { error };
   }
 
-  async function connect({ machineId, connectionId }) {
-    if (hosts.has(machineId) || !["fedora-1", "petars-macbook-pro", "pi"].includes(machineId))
-      return stale;
-    let origin;
+  function gateway(send = fetchHost) {
+    return {
+      source: phoneSource((path, options) => send(origin + path, options)),
+      pairing: phonePairing(origin, send, "Syl Code Next"),
+    };
+  }
+
+  async function status() {
     try {
-      origin = gatewayOrigin(hostname);
-    } catch {
-      return { error: "Configure syl-connect-host in this desktop profile first." };
+      const { source, pairing } = gateway();
+      const { byId } = await source.entriesById(AbortSignal.timeout(20_000));
+      const machines = computers.map(([id]) => {
+        const entry = byId.get(id);
+        const state = entry?.connected === false ? "offline" :
+          entry?.connected === true && id !== "pi" && entry.hostOpen === false ? "closed" :
+          pairing.available(entry) ? "available" : "unknown";
+        return { id, state, snapshotAt: snapshotTime(entry?.snapshotAt) };
+      });
+      return { machines };
+    } catch (error) {
+      return { error: error.message };
     }
+  }
+
+  async function connect({ machineId, connectionId, minutes }) {
+    if (hosts.has(machineId) || !computers.some(([id]) => id === machineId) ||
+        (minutes !== undefined && !durations.has(minutes)))
+      return stale;
     const host = { machineId, connectionId, controller: new AbortController() };
     hosts.set(machineId, host);
     const { signal } = host.controller;
+    const end = () => expired(host, "Connection time expired. Reconnect when you’re ready.");
+    function checkAccess() {
+      // After sleep, a network callback can run before the expiry timer.
+      if (host.expiresAt && Date.now() >= host.expiresAt) end();
+      signal.throwIfAborted();
+    }
     try {
-      const source = phoneSource((path, options) => fetchHost(origin + path, options));
+      // Keep the pairing and its credentials inside this connection's lifetime.
+      const { source, pairing } = gateway(async (url, options) => {
+        checkAccess();
+        const response = await fetchHost(url, options);
+        checkAccess();
+        return response;
+      });
       const machine = await source.machine(machineId, signal);
       signal.throwIfAborted();
-      pairing ??= phonePairing(origin, fetchHost, "Syl Code Next");
       if (!pairing.available(machine)) {
         disconnect(host);
         return { error: "Open Syl Code and connect Syl Connect on this computer, then try again." };
       }
-      host.session = await pairing.connect(machine, signal);
+      host.session = { ...await pairing.connect(machine, signal), checkAccess };
       signal.throwIfAborted();
       host.live = await remoteHost(host.session, {
         signal,
@@ -94,7 +129,15 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
         },
       }, Socket);
       signal.throwIfAborted();
-      return { environmentId: host.session.environmentId, catalog: host.live.catalog };
+      if (minutes) {
+        host.expiresAt = Date.now() + minutes * 60_000;
+        host.timer = setTimeout(end, minutes * 60_000);
+        host.timer.unref();
+      }
+      return {
+        environmentId: host.session.environmentId, catalog: host.live.catalog,
+        ...(minutes && { expiresAt: host.expiresAt }),
+      };
     } catch {
       disconnect(host);
       return { error: "Can’t connect. Check Tailscale, Syl Connect and the Syl Code host, then try again." };
@@ -155,7 +198,10 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
   }
 
   ipcMain.handle("syl:remote", async (event, action, ref, input) => {
-    if (!trusted(event) || !uuid(ref?.connectionId)) return stale;
+    if (!trusted(event)) return stale;
+    if (!origin) return { error: "Configure syl-connect-host in this desktop profile first." };
+    if (action === "status") return status();
+    if (!uuid(ref?.connectionId)) return stale;
     if (action === "connect") return connect(ref);
     const host = hosts.get(ref.machineId);
     if (host?.connectionId !== ref.connectionId) return stale;
@@ -164,6 +210,7 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
       return {};
     }
     if (!host.live || host.session.environmentId !== ref.environmentId) return stale;
+    if (host.expiresAt && Date.now() >= host.expiresAt) return expired(host);
     try {
       if (action === "open") return await open(host, ref);
       if (action === "leave") {

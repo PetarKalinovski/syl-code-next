@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { savedCatalog, savedMessages } from "./catalog.mjs";
+import { snapshotTime } from "./connection-options.mjs";
 
 const validId = (value) =>
   typeof value === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,199}$/.test(value);
@@ -60,10 +61,13 @@ export function fedoraConnection(hostname, request = fetch) {
       throw new Error("The configured Fedora machine isn’t available through Syl Connect.");
     }
     const { chats, ambiguous } = savedCatalog(entry.chats);
+    const snapshotAt = snapshotTime(entry.snapshotAt);
     for (const chat of chats) ids.add(chat.id);
     return {
       chats,
       ...(ambiguous && { ambiguous }),
+      ...(snapshotAt && { snapshotAt }),
+      ...(entry.connected === true && entry.hostOpen === false && { closed: true }),
       live: entry.connected === true && entry.hostOpen === true,
       connected: entry.connected === true,
     };

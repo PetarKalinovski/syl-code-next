@@ -1,14 +1,10 @@
 import { chatLinks } from "./links.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
+import { computers as hosts } from "../src/connection-options.mjs";
 import { confirms } from "../src/live-chat.mjs";
 import { replyRoute } from "../src/remote-catalog.mjs";
 import { choices, projectName, remotePanel, route } from "./remote-chat.mjs";
 
-const hosts = [
-  ["fedora-1", "Fedora", "desktop"],
-  ["petars-macbook-pro", "MacBook", "laptop"],
-  ["pi", "Pi", "pi"],
-];
 const key = ({ machineId, environmentId, chatId }) => JSON.stringify([machineId, environmentId, chatId]);
 const ref = ({ machineId, connectionId, environmentId }, chatId) =>
   ({ machineId, connectionId, environmentId, chatId });

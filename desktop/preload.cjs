@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld("sylChatFiles", {
 });
 
 contextBridge.exposeInMainWorld("sylRemote", {
+  status: () => ipcRenderer.invoke("syl:remote", "status"),
   connect: (ref) => ipcRenderer.invoke("syl:remote", "connect", ref),
   disconnect: (ref) => ipcRenderer.invoke("syl:remote", "disconnect", ref),
   open: (ref) => ipcRenderer.invoke("syl:remote", "open", ref),

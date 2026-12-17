@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fedoraConnection } from "../src/fedora.mjs";
+import { savedList, snapshotTime } from "../src/connection-options.mjs";
 
 const host = "gateway.test-tail.ts.net";
 const origin = `https://${host}:8897`;
@@ -83,6 +84,25 @@ test("the saved list and messages stay on Fedora even while offline", async () =
     { url: api + "machines", redirect: "error" },
     { url: api + "chat?machine=fedora-1&chat=chat-1", redirect: "error" },
   ]);
+});
+
+test("a closed app still has a dated saved list, with a visible age and an hour-old warning", async (t) => {
+  const now = 1797000000000;
+  t.mock.method(Date, "now", () => now);
+  const at = now - 3600_000;
+  const gateway = scripted({ machines: [{ ...fedora, hostOpen: false, snapshotAt: at / 1000 }] });
+  const list = await fedoraConnection(host, gateway.request).list();
+  assert.equal(list.closed, true);
+  assert.equal(list.live, false);
+  assert.equal(list.snapshotAt, at);
+  assert.equal(snapshotTime(new Date(at).toISOString()), at);
+  assert.equal(snapshotTime(at), at);
+  assert.equal(savedList(at), "Saved list · 1h ago · Stale");
+  assert.equal(savedList(at + 1), "Saved list · 59m ago");
+  for (const value of [0, -1, false, null, {}, "", "private", now + 1]) {
+    assert.equal(snapshotTime(value), null);
+    assert.match(savedList(snapshotTime(value)), /unknown/);
+  }
 });
 
 test("a missing, ambiguous, or redirected Fedora never resolves to the Pi", async () => {

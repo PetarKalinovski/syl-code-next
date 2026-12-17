@@ -7,6 +7,7 @@ export async function openStream(
   session, { signal, tag, payload, apply, publish, onClose }, Socket = WebSocket,
 ) {
   const url = await session.socketUrl(signal);
+  session.checkAccess?.();
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     let socket;
@@ -23,7 +24,10 @@ export async function openStream(
     const timeout = setTimeout(() => finish(lost()), 20000);
     const cancel = () => finish(null);
     signal.addEventListener("abort", cancel, { once: true });
-    const write = (frame) => socket.send(JSON.stringify(frame));
+    const write = (frame) => {
+      session.checkAccess?.();
+      socket.send(JSON.stringify(frame));
+    };
     const request = (id, tag, payload) => write({ _tag: "Request", id, tag, payload, headers: [] });
 
     function finish(error) {
@@ -120,6 +124,7 @@ export async function openStream(
       if (closed) return;
       lastFrame = Date.now();
       try {
+        session.checkAccess?.();
         const batch = JSON.parse(typeof data === "string" ? data : new TextDecoder().decode(data));
         for (const frame of Array.isArray(batch) ? batch : [batch]) {
           if (closed) return;
