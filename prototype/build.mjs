@@ -14,7 +14,7 @@ if (!lstatSync("dist").isDirectory() || isLink(shared) || (github && isLink(pers
 
 const { outputFiles } = await build({
   entryPoints: ["prototype/chat.mjs"],
-  define: { __GITHUB_REPOS__: JSON.stringify(github ? githubRepositories() : null) },
+  define: { __GITHUB_REPOS__: JSON.stringify(github ? await githubRepositories() : null) },
   bundle: true,
   write: false,
   format: "iife",

@@ -1,4 +1,5 @@
 import { lstat } from "node:fs/promises";
+import { cloneRepository } from "../src/git-clone.mjs";
 import { createLocalFolders } from "../src/local-folders.mjs";
 
 async function identify(path, root) {
@@ -40,8 +41,13 @@ export function projectAccess(saved = []) {
       const scope = roots.get(root);
       if (!scope) throw new Error("Choose a folder on this computer first.");
       if (action === "list") return scope.list(path);
-      if (action !== "open" && action !== "create") throw new Error("Unknown folder action.");
-      const project = action === "create" ? await scope.create(path, names) : await scope.open(path);
+      let project;
+      if (action === "open") project = await scope.open(path);
+      else if (action === "create") project = await scope.create(path, names);
+      else if (action === "clone") {
+        const { repository, name, signal } = names ?? {};
+        project = await cloneRepository({ repository, parent: path, name, signal }, scope);
+      } else throw new Error("Unknown folder action.");
       const identity = await identify(project, root);
       grants.set(project, identity);
       return project;
