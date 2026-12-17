@@ -15,7 +15,15 @@ const approval = (host, id) => {
     id: "session", status: "waiting", driver: "codex", providerInstanceId: "codex", cwd: "/work/notes",
     capabilities: { approvals: { supportsCommandApproval: true } },
   }];
+  projection.providerThreads = [{
+    id: "notes-thread", appThreadId: "chat-1", driver: "codex", providerInstanceId: "codex",
+    providerSessionId: "session", status: "active",
+  }];
+  projection.providerTurns = [{
+    id: "turn", providerThreadId: "notes-thread", nodeId: "root", status: "running", completedAt: null,
+  }];
   projection.turnItems = [{
+    providerThreadId: "notes-thread",
     id: "card", type: "approval_request", requestKind: "command", requestId: id, status: "waiting",
     nodeId: "node", providerTurnId: "turn", threadId: "chat-1", prompt: "node --test <notes>",
     reason: "Check the latest route before saving.",
@@ -502,14 +510,40 @@ async function exercise(width, height) {
   await tap("#back");
   await back();
   await open("Fedora");
+  for (const field of ["chat", "turn"]) {
+    const changed = approval(fedora, "replaced-" + field);
+    await choose();
+    await tap("#review-command");
+    await button("Allow once on Fedora").waitFor();
+    if (field === "chat") {
+      changed.providerThreads[0].appThreadId = "chat-2";
+      changed.turnItems[0].providerThreadId = changed.providerThreads[0].id =
+        changed.providerTurns[0].providerThreadId = "garden-thread";
+    } else {
+      changed.turnItems[0].providerTurnId = changed.runtimeRequests[0].providerTurnId =
+        changed.providerTurns[0].id = "next-turn";
+    }
+    await button("Allow once on Fedora").tap();
+    await page.waitForFunction(() => !document.querySelector("#approval").open ||
+      document.querySelector("#approval [role=status]").textContent.startsWith("Response unconfirmed"));
+    assert.equal(only("runtime-request.respond").length, 0, field + " changed after review");
+    await button("Cancel review").tap();
+    await page.waitForFunction(() => !history.state.action);
+    await tap("#back");
+  }
   const projection = approval(fedora, "first");
+  projection.providerSessions[0].cwd = "/work/garden";
+  projection.turnItems[0].prompt = "node --test <notes>\ncwd /work/notes/test";
   await tap('[data-tab="needs"]');
   await liveRow.waitFor();
   assert.ok(await page.locator("#new-live").evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight));
   await snap(page, "workspace-needs-" + width);
   await choose();
   await tap("#review-command");
-  await page.getByText("node --test <notes>").waitFor();
+  await button("Allow once on Fedora").waitFor();
+  assert.match(await page.locator("#question small").first().innerText(), /Chat folder · \/work\/notes$/);
+  assert.doesNotMatch(await page.locator("#question").innerText(), /garden/);
+  assert.equal(await page.locator("#question pre").innerText(), "node --test <notes>\ncwd /work/notes/test");
   await snap(page, "workspace-review-" + width);
   projection.turnItems[0].prompt = "node --test changed.mjs";
   await button("Allow once on Fedora").tap();
@@ -624,7 +658,7 @@ async function exercise(width, height) {
   assert.deepEqual(await page.evaluate(() => ({ ...localStorage })), { "offline-home": "unchanged" });
   assert.deepEqual(hostErrors, []);
   await page.close();
-  console.log(width + " × " + height + " · Recovered a device draft, retried the same message, closed and reopened the original, checked command reviews and ambiguous tool requests, and sent to the selected host only.");
+  console.log(width + " × " + height + " · Recovered a device draft, retried the same message, closed and reopened the original, verified shared-session commands, blocked chat and turn changes and ambiguous tool requests, and sent to the selected host only.");
 }
 
 try {

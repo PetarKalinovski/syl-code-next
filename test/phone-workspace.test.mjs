@@ -93,7 +93,15 @@ function command(host) {
     id: "live", driver: "codex", status: "running", cwd: "/work/notes", providerInstanceId: "codex",
     capabilities: { approvals: { supportsCommandApproval: true } }, token: "private",
   }];
+  p.providerThreads = [{
+    id: "notes-thread", appThreadId: "chat-1", driver: "codex", providerInstanceId: "codex",
+    providerSessionId: "live", status: "active",
+  }];
+  p.providerTurns = [{
+    id: "turn", providerThreadId: "notes-thread", nodeId: "root", status: "running", completedAt: null,
+  }];
   p.turnItems = [{
+    providerThreadId: "notes-thread",
     id: "item", type: "approval_request", requestKind: "command", requestId: "request",
     threadId: "chat-1", nodeId: "node", providerTurnId: "turn", status: "waiting",
     prompt: "node --test", reason: "Check the changes", nativeItemRef: "private",
@@ -176,7 +184,18 @@ test("a fresh review refuses withdrawn, ambiguous, unsupported or changed comman
     (p) => { p.runtimeRequests[0].responseCapability.type = "message"; },
     (p) => { p.runtimeRequests.push(p.runtimeRequests[0]); },
     (p) => { p.providerSessions[0].providerInstanceId = "syl"; },
-    (p) => { p.providerSessions[0].cwd = "/changed"; },
+    (p) => { p.providerThreads[0].providerSessionId = "other"; },
+    (p) => { p.providerThreads[0].driver = "claudeAgent"; },
+    (p) => { p.providerThreads[0].providerInstanceId = "other"; },
+    (p) => { p.providerThreads[0].appThreadId = "other"; },
+    (p) => { p.providerThreads[0].status = "archived"; },
+    (p) => { p.providerThreads.push(p.providerThreads[0]); },
+    (p) => { p.providerTurns[0].providerThreadId = "other"; },
+    (p) => { p.providerTurns[0].completedAt = "2026-12-17T16:00:00Z"; },
+    (p) => { p.providerTurns[0].status = "interrupted"; },
+    (p) => { p.providerTurns.push(p.providerTurns[0]); },
+    (p) => { p.providerTurns = []; },
+    (p) => { p.turnItems[0].providerTurnId = p.runtimeRequests[0].providerTurnId = null; },
     (p) => { p.providerSessions[0].capabilities.approvals.supportsCommandApproval = false; },
     (p) => { p.turnItems[0].threadId = "other"; },
     (p) => { p.turnItems[0].requestKind = "file-change"; },
@@ -190,6 +209,51 @@ test("a fresh review refuses withdrawn, ambiguous, unsupported or changed comman
     await assert.rejects(live.respond(route, review, "accept", signal), String(change));
   }
   assert.deepEqual(commands, []);
+});
+
+test("a shared Codex session verifies the chat folder independently of its first project and command", async (t) => {
+  const { live, route, signal, projection: p } = await setup(t);
+  p.providerSessions[0].cwd = "/work/garden";
+  p.providerThreads.unshift({ ...p.providerThreads[0], id: "garden-thread", appThreadId: "chat-2" });
+  p.turnItems[0].prompt = "pwd\ncwd /work/notes/test";
+  const review = await live.reviewCommand(route, signal);
+  assert.equal(review.folder, "/work/notes");
+  assert.equal(review.prompt, "pwd\ncwd /work/notes/test");
+  assert.doesNotMatch(JSON.stringify(review), /garden/);
+});
+
+test("a first review needs a unique active binding for this chat, turn and session", async (t) => {
+  const { live, route, signal, fedora, commands } = await setup(t);
+  for (const change of [
+    (p) => { p.providerThreads[0].appThreadId = "different"; },
+    (p) => { p.providerThreads[0].providerSessionId = "different"; },
+    (p) => { p.providerTurns[0].providerThreadId = "different"; },
+    (p) => { p.providerTurns[0].id = "different"; },
+    (p) => { p.providerTurns[0].status = "completed"; },
+    (p) => { p.providerThreads = []; },
+  ]) {
+    change(command(fedora));
+    await assert.rejects(live.reviewCommand(route, signal), /on its computer/);
+  }
+  assert.deepEqual(commands, []);
+});
+
+test("changing a shared session's chat binding or turn between reviews never dispatches", async (t) => {
+  const { live, route, signal, review, fedora, commands } = await setup(t);
+  for (const change of [
+    (p) => { p.providerThreads[0].appThreadId = "another-chat"; },
+    (p) => {
+      // Even a consistent replacement in the same app chat needs a new decision.
+      p.providerThreads[0].id = p.providerTurns[0].providerThreadId = p.turnItems[0].providerThreadId = "other";
+    },
+    (p) => {
+      p.providerTurns[0].id = p.turnItems[0].providerTurnId = p.runtimeRequests[0].providerTurnId = "other";
+    },
+  ]) {
+    change(command(fedora));
+    await assert.rejects(live.respond(route, review, "accept", signal), String(change));
+    assert.deepEqual(commands, []);
+  }
 });
 
 test("leaving a chat during the approval preflight cancels the dispatch", async (t) => {

@@ -26,7 +26,7 @@ export async function reviewCommand(link, destination, signal, trackDialog, repo
     const review = await host.reviewCommand(destination, reading);
     if (!dialog.open || reading.aborted) return;
     status.textContent = "";
-    question.innerHTML = `<small>${escape(destination.instanceId)} · ${escape(review.cwd)}</small>
+    question.innerHTML = `<small>${escape(destination.instanceId)} · Chat folder · <bdi dir="ltr">${escape(review.folder)}</bdi></small>
       <pre dir="ltr">${escape(review.prompt)}</pre>
       ${review.reason ? "<p>" + escape(review.reason) + "</p>" : ""}`;
     for (const { decision, label: description, warning } of review.choices) {

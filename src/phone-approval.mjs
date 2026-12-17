@@ -31,8 +31,7 @@ export function commandReview(destination, projection) {
     // Other adapters can label a summary of a non-shell tool as a command.
     provider?.driver !== "codex" || instanceId === "syl" ||
     provider.providerInstanceId !== instanceId || !["running", "waiting", "ready"].includes(provider.status) ||
-    provider.capabilities?.approvals?.supportsCommandApproval !== true ||
-    provider.cwd !== (worktreePath ?? workspaceRoot)
+    provider.capabilities?.approvals?.supportsCommandApproval !== true
   ) return;
   if (!Array.isArray(projection.turnItems)) return;
   const cards = projection.turnItems.filter((item) => item?.requestId === request.id);
@@ -46,6 +45,17 @@ export function commandReview(destination, projection) {
     // Without a command, Codex can still supply directory or network metadata.
     /^(?:cwd|network)(?:\s|$)/iu.test(card.prompt.trimStart()) ||
     (card.reason != null && !readable(card.reason))
+  ) return;
+  // Codex can share a session across projects. Its cwd describes the first chat.
+  const binding = one(projection.providerThreads, card.providerThreadId);
+  const turn = one(projection.providerTurns, card.providerTurnId);
+  const folder = worktreePath ?? workspaceRoot;
+  if (
+    binding?.appThreadId !== id || binding.driver !== provider.driver ||
+    binding.providerInstanceId !== instanceId || binding.providerSessionId !== provider.id ||
+    binding.status !== "active" || !turn || turn.providerThreadId !== binding.id ||
+    turn.status !== "running" || turn.completedAt !== null || !validChatId(turn.nodeId) ||
+    !readable(folder)
   ) return;
   const options = card.options ?? [
     { decision: "decline", label: "Decline" }, { decision: "accept", label: "Allow once" },
@@ -62,7 +72,7 @@ export function commandReview(destination, projection) {
   if (!choices.length) return;
   return {
     threadId: id, requestId: request.id, sessionId: provider.id, itemId: card.id,
-    nodeId: request.nodeId, turnId: request.providerTurnId, cwd: provider.cwd,
+    nodeId: request.nodeId, providerThreadId: binding.id, turnId: turn.id, turnNodeId: turn.nodeId, folder,
     prompt: card.prompt, reason: card.reason, choices,
   };
 }
