@@ -84,6 +84,23 @@ Only successful Codex file changes and Claude Code Edit or Write operations are 
 
 ## Work on another computer
 
+### Link a Next chat directly
+
+Keep Syl Code Next open on the Mac or Fedora computer that owns the chat. This route works independently of the previous Syl Code app, Syl Connect and the Pi. Local chats work with sharing off.
+
+1. Connect both devices to your tailnet. On the host, set up [Tailscale Serve with HTTPS](https://tailscale.com/docs/features/tailscale-serve). Next uses the [Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli/serve) to start a temporary private route on port 8899 when you copy a link. Leave this port free. If setup fails, check `tailscale serve status` and your tailnet permissions.
+2. Open a saved, active local Codex or Claude Code chat. Choose **Computers → Link a chat** in the sidebar, check the chat and permissions, then **Copy private link**.
+3. Open the link in a browser on your phone. On a second desktop, choose **Link a chat**, paste the link under **Open a link** and select **Open**. Each link works once for up to ten minutes. Copying another replaces any unused link. You can link up to eight devices to one chat.
+4. Check the computer and project above the messages. Send your reply when the host is free. Work stays on that computer, including for **No project**. For **Ask to edit**, approve or decline each message on the host.
+
+**Treat the link like a password.** Anyone who can reach it and use it first can read recent messages and ask the agent to work with the host’s files. Share only with your own devices. The client receives up to 60 saved text messages within a size limit. Drafts and queued prompts stay private until they become saved messages. The terminal and file review stay on the host.
+
+**Reconnect** checks delivery without sending. If needed, **Retry** uses the same message ID. After a failure, check for edits before sending again. Linked devices keep their drafts and access in memory. Use a new link after closing or reloading the page.
+
+Choose **Disconnect** to leave one device or **Sharing → Stop sharing** on the host to revoke all devices. This cancels pending approvals. Work already running can continue on the host. Closing the chat, changing the project or agent settings, reloading or quitting the host, or reaching eight hours also ends sharing. Reopening a closed chat keeps its history and requires a fresh link. Stop sharing before changing the signed-in user within the same CLI profile. Syl checks the selected profile and folder identity, and cannot detect every sign-in change inside that folder.
+
+### Use Syl Connect
+
 Under **Computers** in the desktop sidebar, choose **Connect** beside Fedora, MacBook or Pi. Connecting loads the live chat list for that computer. Open a chat to read recent messages and reply here. The conversation and the work stay on its host. Check the computer name above the chat and the existing agent’s permissions beside the composer before sending. If the agent needs approval, respond on the host.
 
 - Use **+** beside the computer to start a draft there. Choose a project from that computer or leave **No project** selected. Choose a model and send the first message to create the chat. New chats use **Ask first**. While viewing a remote chat, **New chat** also names and keeps that computer.
@@ -118,6 +135,8 @@ A `.sylchat` file stores the title, text and speaker roles as unencrypted JSON. 
 
 ## Continue a chat on your phone
 
+For a direct link from Syl Code Next, follow [Link a Next chat directly](#link-a-next-chat-directly). The following instructions cover the separate Syl Connect chat list.
+
 Run `pnpm run build:phone` and open [the offline phone preview](dist/phone-demo.html). You can filter by machine, search for words from a project and title together, and try **Connect** and **Send**. It only uses sample chats. The preview makes no network requests.
 
 The separate `dist/phone.html` build is for the Syl Connect HTTPS gateway under `/syl-phone/` on port 8894. Opening a conversation reads its saved copy. The gateway used for development returns up to 400 recent records. The copy may be older than the live chat. When the gateway is reachable you can still read this copy while the computer is offline.
@@ -134,6 +153,8 @@ Building leaves the existing phone link unchanged. Before hosting the new page, 
 After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exercise the offline preview, saved reads and live replies with simulated gateway and host traffic in Chromium at phone sizes. For a second engine, install the matching browser with `pnpm exec playwright install webkit` and append `--webkit` to `pnpm run smoke:phone`, `pnpm run smoke:live` or `pnpm run smoke:handoff`. Phone screenshots use Chromium.
 
 ## Check the prototype
+
+Run `node desktop/host-smoke.mjs` for a direct link between two isolated desktops and a phone-sized browser. It checks the original session and folder, work without a project, approval, lost replies, draft isolation, disconnect and revocation. The test uses headless Chromium, a loopback server, simulated HTTPS forwarding and a CLI stand-in. It never starts Tailscale.
 
 After `pnpm run build:phone`, use `pnpm run smoke:handoff` to download a phone copy, continue from a simulated Fedora gateway, and transfer files between two isolated desktop profiles. The checks use a simulated share sheet and native dialog stand-ins.
 
