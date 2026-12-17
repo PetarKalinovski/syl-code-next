@@ -31,7 +31,12 @@ test("work labels use a listed parent or an unambiguous ID without revealing mes
     { ...row, id: "first-000000" }, { ...row, id: "second-000000" },
     { id: "main", title: "Hidden" }, { id: "main", title: "Conflict" },
   ]).chats;
-  assert.deepEqual(displayTitles(chats).map((c) => c.label), ["Work chat · first-000000", "Work chat · second-000000"]);
+  assert.deepEqual(displayTitles(chats).map((c) => c.label), ["first-000000 · Work chat", "second-000000 · Work chat"]);
+  const long = ["b", "a"].map((letter) => ({ ...row, id: "x".repeat(490) + letter + "-000000" }));
+  const labels = (chats) => displayTitles(chats).map((c) => c.label);
+  const marked = labels(long);
+  assert.notEqual(marked[0].slice(0, 10), marked[1].slice(0, 10));
+  assert.deepEqual(labels(long.toReversed()), marked.toReversed());
   assert.match(savedCoverage([]), /No saved text.*may be missing.*Attachments unavailable/);
 });
 
@@ -129,8 +134,23 @@ test("search tokens and reads end on refresh, cancel, navigation or device denia
   const leaving = invoke(owner, "savedRead", read(b));
   contents.emit("did-start-navigation", { isMainFrame: true });
   assert.equal(signal.aborted, true);
+  const c = list();
+  await invoke(owner, "savedList", c);
+  const slow = invoke(owner, "savedRead", read(c));
+  const outstanding = signal;
+  deny = true;
+  const denied = await invoke(owner, "savedRead", read(c));
+  assert.match(denied.error, /authorized/);
+  assert.equal(outstanding.aborted, true);
+  deny = false;
   late.resolve();
-  for (const pending of [canceled, replaced, leaving]) assert.ok((await pending).error);
+  const before = calls;
+  assert.ok((await invoke(owner, "savedRead", read(c))).error);
+  assert.equal(calls, before);
+  for (const pending of [canceled, replaced, leaving, slow]) assert.ok((await pending).error);
+  const fresh = list();
+  await invoke(owner, "savedList", fresh);
+  assert.ok((await invoke(owner, "savedRead", read(fresh))).messages);
   deny = true;
   assert.match((await invoke(owner, "savedList", list())).error, /authorized/);
   assert.ok((await invoke(owner, "savedRead", read(b))).error);

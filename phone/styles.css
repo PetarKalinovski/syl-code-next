@@ -69,9 +69,9 @@ select { position:absolute; inset:0; width:100%; opacity:0 }
 .empty { display:grid; justify-items:center; text-align:center; gap:10px; padding:48px 22px; color:var(--muted); font-size:15px }
 .empty button { padding:0 18px; border-radius:12px; background:#bc9fff1a; color:var(--lavender) }
 .chat .text-hit { color:var(--lavender); font-size:12px }
-#text-search { display:flex; flex:none; align-items:center; gap:8px; padding-inline:var(--pad) }
+#text-search { display:flex; flex:none; flex-wrap:wrap; align-items:center; gap:0 8px; padding-inline:var(--pad) }
 #text-search button { min-height:44px; flex:none; color:var(--lavender); font-size:13px }
-#text-search small { font-size:12px; line-height:1.25; overflow-wrap:anywhere }
+#text-search small { flex:1 1 96px; font-size:12px; line-height:1.25; overflow-wrap:anywhere }
 .notice { padding:12px var(--pad); font-size:13px; color:#edc9ad; background:#e4995910 }
 #back { margin-left:-12px; color:var(--lavender) }
 #reader .top { gap:8px }

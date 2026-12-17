@@ -47,14 +47,20 @@ export function displayTitles(chats) {
     if (!groups.has(key)) groups.set(key, { count: 0, tails: new Map() });
     const group = groups.get(key);
     group.count++;
-    group.tails.set(suffix, (group.tails.get(suffix) ?? 0) + 1);
+    if (!group.tails.has(suffix)) group.tails.set(suffix, []);
+    group.tails.get(suffix).push(chat.id);
+  }
+  const markers = new Map();
+  for (const { count, tails } of groups.values()) {
+    if (count < 2) continue;
+    for (const [suffix, ids] of tails) {
+      if (ids.length === 1) markers.set(ids[0], suffix);
+      else ids.sort().forEach((id, i) => markers.set(id, id.length <= 14 ? id : (i + 1) + ". " + suffix));
+    }
   }
   return chats.map((chat) => {
-    const title = labelOf(chat);
-    const { count, tails } = groups.get(keyOf(chat));
-    const suffix = chat.id.slice(-6);
-    const label = count === 1 ? title : title + " · " + (tails.get(suffix) === 1 ? suffix : chat.id);
-    return { ...chat, label };
+    const prefix = markers.get(chat.id);
+    return { ...chat, label: (prefix ? prefix + " · " : "") + labelOf(chat) };
   });
 }
 
@@ -99,7 +105,7 @@ export async function searchBatch(candidates, words, read, signal) {
 
 // The Pi has a list endpoint and an individual chat reader, but no text index.
 // Keep only match membership for this query and fetch a bounded batch on request.
-export function savedFinder(button, status, read, update) {
+export function savedFinder(button, retryButton, status, read, update) {
   let rows = [], pending = [], retry = [], words = [], task, countChecked = 0;
   const hits = new Set();
   function cancel() {
@@ -108,10 +114,10 @@ export function savedFinder(button, status, read, update) {
     showProgress();
   }
   function showProgress() {
-    const count = Math.min(batchSize, pending.length || retry.length);
-    button.hidden = !words.length || !count;
-    button.textContent = task ? "Stop search" :
-      pending.length ? "Search message text (" + count + ")" : "Retry " + count + " unavailable";
+    button.hidden = !words.length || (!task && !pending.length);
+    button.textContent = task ? "Stop search" : "Search message text (" + Math.min(batchSize, pending.length) + ")";
+    retryButton.hidden = Boolean(task) || !retry.length;
+    retryButton.textContent = "Retry " + Math.min(batchSize, retry.length) + " unavailable";
     const done = countChecked;
     status.textContent = !words.length ? "" :
       [task ? "Checking saved text…" : "", done ? done + " checked" : "",
@@ -122,10 +128,10 @@ export function savedFinder(button, status, read, update) {
   function results() {
     return rows.filter(({ chat, listed }) => listed || hits.has(chat));
   }
-  button.onclick = async () => {
-    if (task) return cancel();
-    const items = pending.length ? pending : retry;
-    if (!items.length || !words.length) return;
+  button.onclick = () => task ? cancel() : run(pending);
+  retryButton.onclick = () => run(retry);
+  async function run(items) {
+    if (task || !items.length || !words.length) return;
     task = new AbortController();
     const { signal } = task;
     showProgress();
@@ -143,7 +149,7 @@ export function savedFinder(button, status, read, update) {
     } catch (error) {
       if (!signal.aborted) throw error;
     }
-  };
+  }
   function filter(machines, query, project) {
     cancel();
     words = terms(query);

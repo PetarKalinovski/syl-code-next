@@ -50,16 +50,17 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
   function receive(target, view) {
     const { draft } = target;
     const attempt = draft.attempt;
-    if (attempt && view.messages.some((m) => confirms(m, attempt))) {
+    const confirmed = attempt && view.messages.some((m) => confirms(m, attempt));
+    if (confirmed) {
       draft.text = draft.error = "";
       draft.attempt = null;
-      sidebar();
     }
     target.view = view;
     const index = target.host.recentText;
     if (index && target.ref.connectionId === target.host.connectionId) {
       rememberLiveText(index, target.ref.chatId, view.messages);
     }
+    if (confirmed || target.searchChanged?.()) sidebar();
     panel.render(target);
   }
 
@@ -311,10 +312,19 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
   function list(filter, closed) {
     const results = filter || closed;
     const words = terms(filter);
+    if (selected) selected.searchChanged = null;
     const newButton = app.querySelector("#new");
     newButton.innerHTML = links.active ? `${icon("link", 17)}Open a link` : `${icon("write", 17)}<span class="clip">New chat${selected ? " · " + selected.host.label : ""}</span>
       ${selected ? "" : "<kbd>⇧ ⌘ O</kbd>"}`;
-    const count = computers.filter((h) => h.live).length + links.online;
+    const live = computers.filter((h) => h.live);
+    const count = live.length + links.online;
+    let coverage = "";
+    if (filter && live.length) {
+      const opened = live.reduce((total, host) => total + host.recentText.size, 0);
+      coverage = opened
+        ? `Live search includes recent text from ${opened} ${opened === 1 ? "chat" : "chats"} opened here.`
+        : "Live search covers titles and projects. Open a chat to include recent text.";
+    }
     app.querySelector(".brand small").innerHTML = links.sharing
       ? '<button data-remote="links" aria-label="Manage sharing">Sharing</button>'
       : count ? count + " live" : links.active ? "Offline" : "Local";
@@ -345,12 +355,20 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
         else active++;
         const draft = drafts.get(key(ref(host, chat.id)));
         const project = projectName(catalog, chat.projectId);
-        if (filter ? !matchesChat(words, [machineId, label, host.nickname, chat.title, project, draft?.text], host.recentText.get(chat.id))
-          : Boolean(chat.closed) !== closed) continue;
-        if (!results && (host.folded || (!host.expanded && rows.length >= 6))) continue;
-        const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;
         const current = selected?.host === host && selected.ref.connectionId === host.connectionId &&
           selected.ref.chatId === chat.id;
+        if (filter) {
+          const matches = () => matchesChat(words, [machineId, label, host.nickname, chat.title, project, draft?.text],
+            host.recentText.get(chat.id));
+          const matched = matches();
+          if (current) {
+            const opened = host.recentText.has(chat.id);
+            selected.searchChanged = () => !opened || matches() !== matched;
+          }
+          if (!matched) continue;
+        } else if (Boolean(chat.closed) !== closed) continue;
+        if (!results && (host.folded || (!host.expanded && rows.length >= 6))) continue;
+        const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;
         const toggle = chat.closed ? "Reopen" : "Close";
         const subtitle = [results && label, project, filter && chat.closed && "Closed"].filter(Boolean).join(" · ");
         rows.push(`<div class="row remote-row">
@@ -382,7 +400,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
         </div>`}
       </section>`;
     }
-    return { html, active, closed: hidden };
+    return { html, active, closed: hidden, coverage };
   }
 
   return {

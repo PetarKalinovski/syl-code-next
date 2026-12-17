@@ -56,10 +56,10 @@ function nearEnd(el) {
 }
 
 // Keep the rows the reader is looking at in place while a reply streams.
-function render(article, { title, messages, partial }, { reset, saved = false }) {
+function render(article, { title, label = title, messages, partial }, { reset, saved = false }) {
   const follow = reset || nearEnd(article);
   if (reset) article.innerHTML = '<h1 dir="auto"></h1><small hidden>Recent messages</small>';
-  if (article.firstChild.textContent !== title) article.firstChild.textContent = title;
+  if (article.firstChild.textContent !== label) article.firstChild.textContent = label;
   article.children[1].hidden = !partial && !saved;
   if (saved) article.children[1].textContent = savedCoverage(messages);
   const rows = article.children;
@@ -295,7 +295,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
       try {
         const messages = await source.read(ref.machineId, ref.chatId, task.signal);
         if (onScreen(task)) {
-          display({ title, messages }, "saved");
+          display({ title, label: chat.label, messages }, "saved");
         }
       } catch (error) {
         if (!onScreen(task)) return;

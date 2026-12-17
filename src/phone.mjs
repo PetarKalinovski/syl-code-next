@@ -3,10 +3,13 @@ import { savedCatalog, savedMessages } from "./catalog.mjs";
 
 const validMachineId = (id) => typeof id === "string" && /^[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,199}$/.test(id);
 
-export function phoneSource(request = fetch) {
+export class SavedAccessDenied extends Error {}
+
+export function phoneSource(request = fetch, onDenied) {
   let known = new Map();
 
   async function get(path, field, signal) {
+    const ids = known;
     if (signal?.aborted) throw new Error("Request canceled. Try again.");
     let response;
     try {
@@ -20,7 +23,15 @@ export function phoneSource(request = fetch) {
     } catch {
       throw new Error("Couldn’t reach Syl Connect. Check your connection and try again.");
     }
-    if (response?.status === 403) throw new Error("This device isn’t authorized for Syl Connect.");
+    if (response?.status === 401 || response?.status === 403) {
+      if (signal?.aborted) throw new Error("Request canceled. Try again.");
+      const error = new SavedAccessDenied("This device isn’t authorized for Syl Connect. Refresh chats to check access.");
+      if (field === "messages" && ids === known) {
+        known = new Map();
+        onDenied?.(error.message);
+      }
+      throw error;
+    }
     if (!response?.ok || response.redirected) {
       throw new Error("Syl Connect is unavailable. Try again.");
     }

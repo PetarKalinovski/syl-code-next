@@ -7,9 +7,9 @@ import { phoneReader } from "./reader.mjs";
 import { phoneDrafts } from "../src/phone-drafts.mjs";
 import { phoneWorkspace } from "./workspace.mjs";
 
-const source = phoneSource(__DEMO__ ? sampleRequest : undefined);
+const source = phoneSource(__DEMO__ ? sampleRequest : undefined, denied);
 const find = (selector) => document.querySelector(selector);
-const name = (chat) => chat.label || chat.title.trim() || "Untitled chat";
+const name = (chat) => chat.title.trim() || "Untitled chat";
 const projectName = (chat) => chat.project || "No project";
 const label = (m) => escape(m.label);
 const badge = (m) =>
@@ -32,7 +32,7 @@ find("main").innerHTML = `
       </label>
     </div>
   </header>
-  <div id="text-search"><button hidden></button><small hidden role="status"></small></div>
+  <div id="text-search"><button hidden></button><button hidden></button><small hidden role="status"></small></div>
   <div id="results" tabindex="-1"></div>
   <footer id="dock" hidden>
     <button data-view="live">${icon("desktop")}Live chats</button>
@@ -148,7 +148,7 @@ function state(text, action = "", retry) {
   if (action) list.querySelector("button").onclick = retry;
 }
 
-const finder = savedFinder(find("#text-search button"), find("#text-search small"),
+const finder = savedFinder(find("#text-search button"), find("#text-search button + button"), find("#text-search small"),
   (id, chat, signal) => source.read(id, chat, AbortSignal.any([signal, AbortSignal.timeout(20000)])), renderResults);
 function results() {
   const machines = catalog.machines.filter((m) => machineId === null || m.id === machineId);
@@ -181,7 +181,7 @@ function renderResults(rows) {
   for (const { m, chat, listed } of rows) {
     const row = document.createElement("button");
     row.className = conversation.hasDraft(m.id, chat.id) ? "chat draft" : "chat";
-    row.innerHTML = `${badge(m)}<span class="text"><strong dir="auto">${escape(name(chat))}</strong>
+    row.innerHTML = `${badge(m)}<span class="text"><strong dir="auto">${escape(chat.label)}</strong>
       <small><bdi>${label(m)}</bdi>${m.connected ? "" : "<span>·</span>Offline"}<span>·</span><bdi>${escape(projectName(chat))}</bdi></small>${listed ? "" : '<small class="text-hit">Text match</small>'}</span>${icon("right", 16)}`;
     row.onclick = () => {
       currentRead = { m, chat, row, top: list.scrollTop };
@@ -218,14 +218,39 @@ function filters() {
   results();
 }
 
-async function refresh() {
+function reset() {
   currentRead = null;
+  catalog = { machines: [], ambiguous: false };
   finder.filter([], "");
-  find("#refresh").disabled = search.disabled = true;
+  search.disabled = true;
   find("#dock").hidden = true;
   find("#project").hidden = find("#clear").hidden = true;
   nav.replaceChildren();
+  project.replaceChildren();
   find("#count").textContent = "";
+}
+
+function updateDock() {
+  if (!workspace) return;
+  find("#dock").hidden = search.disabled && !drafts.enabled && !drafts.size;
+  for (const button of find("#dock").children)
+    button.disabled = search.disabled && button.dataset.view !== "drafts";
+}
+
+function denied(message) {
+  if (!reader.hidden) {
+    leaveReader();
+    inbox.hidden = false;
+    history.replaceState(null, "");
+  }
+  reset();
+  updateDock();
+  state(message, "Refresh", refresh);
+}
+
+async function refresh() {
+  reset();
+  find("#refresh").disabled = true;
   state("Loading saved chats…");
   try {
     catalog = await source.list(AbortSignal.timeout(20000));
@@ -253,11 +278,7 @@ async function refresh() {
   } catch (error) {
     state(error.message, "Try again", refresh);
   } finally {
-    if (workspace) {
-      find("#dock").hidden = search.disabled && !drafts.enabled && !drafts.size;
-      for (const button of find("#dock").children)
-        button.disabled = search.disabled && button.dataset.view !== "drafts";
-    }
+    updateDock();
     find("#refresh").disabled = false;
   }
 }
@@ -298,7 +319,7 @@ function showDetails() {
   if (reader.hidden || !currentRead || details.open) return;
   const { m, chat } = currentRead;
   details.querySelector(".info-header strong").innerHTML = icon(m.icon, 20) + label(m);
-  find("#info-title").textContent = find("article h1")?.textContent || name(chat);
+  find("#info-title").textContent = find("article h1")?.textContent || chat.label || name(chat);
   find("#info-machine").textContent = m.fullLabel;
   find("#info-id").textContent = m.id;
   details.querySelector("#info-project").textContent = currentRead.project;

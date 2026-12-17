@@ -16,7 +16,7 @@ export function searchSaved({ query = "", projects, commit }) {
     <section>
       <label class="find">${icon("search", 17)}<input type="search" autocomplete="off" aria-label="Search saved chats" placeholder="Title, project or computer"></label>
       <div class="saved-tools"><select aria-label="Filter by computer"></select>
-        <button data-text hidden></button></div>
+        <button data-text hidden></button><button data-retry hidden></button></div>
       <small data-count role="status" hidden></small>
       <div class="remote-list"></div>
       <small data-summary></small>
@@ -49,6 +49,10 @@ export function searchSaved({ query = "", projects, commit }) {
     signal.addEventListener("abort", stop, { once: true });
     try {
       const response = await api.savedRead(ref);
+      if (response.denied && ref.searchId === searchId && dialog.open) {
+        reset();
+        warning.textContent = response.error;
+      }
       signal.throwIfAborted();
       if (response.error) throw new Error(response.error);
       return response.messages;
@@ -77,7 +81,7 @@ export function searchSaved({ query = "", projects, commit }) {
     const summary = group.length === 1 ? listSync(group[0]) : "Only chat titles and projects load with the list.";
     get("[data-summary]").textContent = summary + " Search saved text on request. Earlier messages may be missing. Attachments unavailable here.";
   }
-  const finder = savedFinder(get("[data-text]"), get("[data-count]"), read, render);
+  const finder = savedFinder(get("[data-text]"), get("[data-retry]"), get("[data-count]"), read, render);
   function home() {
     task?.abort();
     reader.hidden = true;
@@ -127,15 +131,22 @@ export function searchSaved({ query = "", projects, commit }) {
     }
   }
 
-  async function refresh() {
+  function reset() {
     home();
-    finder.cancel();
+    catalog = null;
+    finder.filter([], "");
+    input.disabled = machine.disabled = true;
+    machine.replaceChildren(new Option("All computers", ""));
+    list.replaceChildren();
+    get("h2").textContent = get("[data-place]").textContent = "";
+    warning.textContent = get("[data-summary]").textContent = "";
+  }
+
+  async function refresh() {
     const selected = machine.value;
+    reset();
     searchId = crypto.randomUUID();
     const id = searchId;
-    input.disabled = machine.disabled = true;
-    get("[data-text]").hidden = get("[data-count]").hidden = true;
-    warning.textContent = get("[data-summary]").textContent = "";
     list.innerHTML = "<p>Loading chat lists…</p>";
     try {
       const response = await api.savedList(id);
@@ -143,7 +154,6 @@ export function searchSaved({ query = "", projects, commit }) {
       if (response.error) throw new Error(response.error);
       catalog = response;
       catalog.machines = describeMachines(catalog.machines);
-      machine.replaceChildren(new Option("All computers", ""));
       for (const m of catalog.machines) {
         m.chats = displayTitles(m.chats);
         machine.add(new Option(m.label, m.id));

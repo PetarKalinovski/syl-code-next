@@ -97,6 +97,28 @@ test("a newer refresh invalidates pending catalogs and saved messages", async ()
   assert.equal(gateway.calls.length, 4);
 });
 
+test("device denial invalidates only its own saved list, including outstanding reads", async () => {
+  for (const status of [401, 403]) {
+    const late = Promise.withResolvers();
+    const old = Promise.withResolvers();
+    const gateway = scripted(list, late.promise, new Response("", { status }),
+      list, old.promise, list, history);
+    await gateway.list();
+    const pending = gateway.read(mac.id, chat.id);
+    await assert.rejects(gateway.read(fedora.id, chat.id), /authorized/i);
+    late.resolve(history);
+    await assert.rejects(pending, /refresh/i);
+    await assert.rejects(gateway.read(mac.id, chat.id), /refresh/i);
+    assert.equal(gateway.calls.length, 3);
+    await gateway.list();
+    const stale = gateway.read(mac.id, chat.id);
+    await gateway.list();
+    old.resolve(new Response("", { status }));
+    await assert.rejects(stale);
+    assert.deepEqual(await gateway.read(mac.id, chat.id), history.messages);
+  }
+});
+
 test("even a transport that ignores abort cannot return stale messages or grant access", async () => {
   const gateway = scripted(list, history, list);
   await gateway.list();

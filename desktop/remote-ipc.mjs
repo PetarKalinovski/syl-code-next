@@ -1,7 +1,7 @@
 import { gatewayOrigin } from "../src/fedora.mjs";
 import { computers, connectionName, durations, snapshotTime } from "../src/connection-options.mjs";
 import { createComputerNamesStore } from "../src/workspace.mjs";
-import { phoneSource } from "../src/phone.mjs";
+import { phoneSource, SavedAccessDenied } from "../src/phone.mjs";
 import { LiveAccessDenied, phonePairing } from "../src/phone-pairing.mjs";
 import { openChat, MessageDeclined } from "../src/live-chat.mjs";
 import { sameDestination } from "../src/remote-catalog.mjs";
@@ -76,8 +76,13 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     reads.set(ref.requestId, request);
     try {
       const signal = AbortSignal.any([controller.signal, request.signal]);
-      return { messages: await source.read(ref.machineId, ref.chatId, signal) };
+      const messages = await source.read(ref.machineId, ref.chatId, signal);
+      return signal.aborted ? stale : { messages };
     } catch (error) {
+      if (error instanceof SavedAccessDenied && saved?.controller === controller) {
+        clearSaved();
+        return { error: error.message, denied: true };
+      }
       return { error: error.message };
     } finally {
       reads.delete(ref.requestId);

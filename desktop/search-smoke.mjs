@@ -15,7 +15,10 @@ function fixtures() {
     { id: "pi", label: "Pi", connected: true, chats: [same,
       { id: "main", title: "Tide charts", project: "Gallery" }] },
   ];
+  for (let i = 0; i < 12; i++)
+    machines[0].chats.push({ id: "item-" + i, title: "Notes " + i, project: "Sketches" });
   const reads = [];
+  const access = { denied: true, hold: Promise.withResolvers() };
   let offline = true;
   async function request(input, options) {
     const url = new URL(input);
@@ -26,6 +29,10 @@ function fixtures() {
     const chat = url.searchParams.get("chat");
     assert.ok(machines.find((m) => m.id === machine)?.chats.some((c) => c.id === chat));
     reads.push(machine + "/" + chat);
+    if (access.denied) {
+      if (reads.length === 1) await access.hold.promise;
+      else return new Response("", { status: 403 });
+    }
     if (offline && machine === "fedora-1" && chat === "same") {
       offline = false;
       return new Response("", { status: 503 });
@@ -36,14 +43,40 @@ function fixtures() {
       { role: "assistant", text: "Ultramarine", notification: true },
     ] });
   }
-  return { request, reads };
+  return { request, reads, access };
 }
 
-async function check(page, reads, mobile, capture) {
+async function check(page, reads, access, mobile, capture) {
   const get = (s) => page.locator(s);
   const input = get(mobile ? ".search input" : "#saved-search input");
-  const button = get(mobile ? "#text-search button" : "#saved-search [data-text]");
+  const button = get(mobile ? "#text-search button:first-child" : "#saved-search [data-text]");
   const rows = get(mobile ? "#results .chat" : "#saved-search .remote-list button");
+  await rows.first().waitFor();
+  const refresh = get(mobile ? "#refresh" : "#saved-search [data-refresh]");
+  const denied = page.getByText(/isn’t authorized for Syl Connect/);
+  await input.fill("Gallery");
+  assert.equal(await rows.count(), 4);
+  try {
+    await button.click();
+    await denied.waitFor({ timeout: 5000 });
+    assert.equal(reads.length, 2);
+    assert.equal(await rows.count(), 0);
+    assert.ok(await input.isDisabled());
+    assert.ok(await button.isHidden());
+    await capture("search-denied");
+  } finally {
+    access.hold.resolve();
+    console.log("Saved chat requests through batch denial:", reads.length);
+  }
+  await refresh.click();
+  await rows.first().click();
+  await denied.waitFor();
+  assert.equal(reads.length, 3);
+  assert.ok(await input.isDisabled());
+  assert.equal(await rows.count(), 0);
+  access.denied = false;
+  reads.length = 0;
+  await refresh.click();
   await rows.first().waitFor();
   await input.fill("Pi Gallery tide");
   assert.equal(await rows.count(), 2);
@@ -54,15 +87,18 @@ async function check(page, reads, mobile, capture) {
   assert.equal(await rows.count(), 0);
   assert.equal(reads.length, 0);
   await button.click();
-  await page.getByText("Retry 1 unavailable", { exact: true }).waitFor();
-  assert.equal(reads.length, 4);
+  const retry = page.getByText("Retry 1 unavailable", { exact: true });
+  await retry.waitFor();
+  assert.equal(reads.length, 12);
   assert.equal(await rows.count(), 0);
-  await button.click();
+  assert.match(await button.innerText(), /Search message text \(4\)/);
+  await capture("search-retry");
+  await retry.click();
   await rows.first().waitFor();
   assert.equal(await rows.count(), 1);
   assert.match(await rows.innerText(), /Fedora/);
   assert.match(await rows.innerText(), /Text match/);
-  assert.equal(reads.length, 5);
+  assert.equal(reads.length, 13);
   assert.equal(reads.at(-1), "fedora-1/same");
   await capture("search-matches");
   await rows.click();
@@ -70,7 +106,7 @@ async function check(page, reads, mobile, capture) {
   await feed.getByText(/Ultramarine tint/).waitFor();
   assert.doesNotMatch(await feed.innerText(), /Another shade/);
   assert.equal(await feed.locator("img").count(), 0);
-  assert.equal(reads.length, 6);
+  assert.equal(reads.length, 14);
   assert.equal(reads.at(-1), "fedora-1/same");
   await get(mobile ? "#reader article" : "[data-place]").getByText(/Earlier messages may be missing.*Attachments unavailable/).waitFor();
   if (mobile) {
@@ -88,13 +124,13 @@ async function check(page, reads, mobile, capture) {
   await rows.first().waitFor();
   assert.equal(await rows.count(), 1);
   assert.equal(await input.inputValue(), "ultramarine");
-  assert.equal(reads.length, 6);
+  assert.equal(reads.length, 14);
   return rows;
 }
 
 async function desktop(width) {
   const profile = await mkdtemp(join(tmpdir(), "syl-search-"));
-  const { request, reads } = fixtures();
+  const { request, reads, access } = fixtures();
   const live = remoteFixture();
   let saved = false;
   try {
@@ -113,17 +149,37 @@ async function desktop(width) {
       await sidebar();
       await get('nav [data-machine="fedora-1"][data-remote=connect]').click();
       const first = get('nav [data-machine="fedora-1"][data-remote=open][data-chat="chat-1"]');
-      await first.click();
-      await get("#remote-feed").getByText(/Fedora has the latest route/).waitFor();
-      await sidebar();
-      await get("#search").fill("fedora latest route");
       await first.waitFor();
-      await get("#search").fill("macbook latest route");
+      const search = get("#search");
+      const coverage = get("nav [role=status]");
+      await search.fill("fedora latest route");
       assert.equal(await first.count(), 0);
-      await get("#search").fill("Gallery");
+      assert.match(await coverage.innerText(), /Open a chat to include recent text/);
+      await search.fill("");
+      assert.equal(await coverage.count(), 0);
+      await first.click();
+      const feed = get("#remote-feed");
+      await feed.getByText(/Fedora has the latest route/).waitFor();
+      await sidebar();
+      await search.fill("fedora latest route");
+      await first.waitFor();
+      assert.match(await coverage.innerText(), /recent text from 1 chat opened here/);
+      await search.fill("helicopter");
+      assert.equal(await get("nav .results p").innerText(), "No chats found");
+      live.fedora.append("chat-1", "assistant", "The helicopter landed.");
+      await feed.getByText("The helicopter landed.").waitFor({ state: "attached" });
+      assert.equal(await first.count(), 1);
+      assert.equal(await search.inputValue(), "helicopter");
+      const result = await first.elementHandle();
+      live.fedora.append("chat-1", "assistant", "The crew arrived.");
+      await feed.getByText("The crew arrived.").waitFor({ state: "attached" });
+      assert.ok(await result.evaluate((row) => row.isConnected), "an unchanged result should keep its row");
+      await search.fill("macbook latest route");
+      assert.equal(await first.count(), 0);
+      await search.fill("Gallery");
       saved = true;
       await get("[data-action=search-saved]").click();
-      const rows = await check(page, reads, false, async (name) => {
+      const rows = await check(page, reads, access, false, async (name) => {
         assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#saved-search, #saved-search section, .saved-tools, #saved-search .remote-history")]
           .filter((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).map((e) => e.className)), []);
         await capture(name);
@@ -153,7 +209,7 @@ try {
   const html = await readFile("dist/phone-workspace.html", "utf8");
   for (const [width, height] of [[390, 812], [320, 640], [640, 320]]) {
     const page = await phone(width, height);
-    const { request, reads } = fixtures();
+    const { request, reads, access } = fixtures();
     const uri = "https://gateway.test-tail.ts.net:8894/syl-phone/phone-workspace.html";
     await page.route("**/*", async (route) => {
       const req = route.request();
@@ -162,7 +218,7 @@ try {
       return route.fulfill({ status: res.status, contentType: "application/json", body: await res.text() });
     });
     await page.goto(uri);
-    await check(page, reads, true, async (name) => {
+    await check(page, reads, access, true, async (name) => {
       await noOverflow(page);
       await snap(page, width + "-" + name);
     });
