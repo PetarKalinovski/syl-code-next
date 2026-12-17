@@ -87,14 +87,15 @@ function newChat({ list, projectId }, draft, locked, label) {
     <small>${escape(draft.workspaceRoot || "A new workspace")} on ${label} · Created on send</small></div>`;
 }
 
-function transcript(view, label, error) {
-  if (!view) return `<div class="empty"><small>${error ? "Chat unavailable" : "Opening on " + label + "…"}</small></div>`;
+function transcript(view, label, unavailable) {
+  if (!view) return `<div class="empty"><small>${unavailable ? "Chat unavailable" : "Opening on " + label + "…"}</small></div>`;
   const rows = view.messages.map(({ role, text, author }) => {
     if (role === "user" && author !== "Agent") return `<p class="sent">${escape(text)}</p>`;
     return `<div class="response"><div class="byline"><i>${author === "Agent" ? "Agent" : "Syl"}</i>
       <small>${label}</small></div><p>${escape(text)}</p></div>`;
   });
-  const status = { preparing: "Preparing…", starting: "Starting…", queued: "Queued",
+  const status = unavailable ? "Showing the last messages received from " + label : {
+    preparing: "Preparing…", starting: "Starting…", queued: "Queued",
     running: "Working…", waiting: "Waiting for input on " + label, failed: "Reply failed" }[view.status];
   return `<article class="column">
     ${view.partial ? '<small class="recent">Most recent messages</small>' : ""}
@@ -119,7 +120,7 @@ export function remotePanel(app, { change, edit, send }) {
   const find = (selector) => main.querySelector(selector);
   const input = find("textarea");
   const feed = find("#remote-feed");
-  let previous, lastView, lastError;
+  let previous, lastView, wasUnavailable;
   let enabled = false;
 
   const update = (el, html) => {
@@ -167,8 +168,9 @@ export function remotePanel(app, { change, edit, send }) {
       </div>
       <button class="square" data-action="new" aria-label="New chat on ${label}" ${!current ? "disabled" : ""}>
         ${icon("write", 19)}</button>`);
-    if (fresh || previous !== target || lastView !== view || lastError !== target.error)
-      update(feed, fresh ? newChat(state, draft, locked || !current, label) : transcript(view, label, target.error));
+    const unavailable = !current || Boolean(target.error);
+    if (fresh || previous !== target || lastView !== view || wasUnavailable !== unavailable)
+      update(feed, fresh ? newChat(state, draft, locked || !current, label) : transcript(view, label, unavailable));
     const agent = chat ?? original;
     const access = fresh ? "approval-required" : agent.runtimeMode;
     const labelForModel = !fresh && list.models.find((m) =>
@@ -199,7 +201,7 @@ export function remotePanel(app, { change, edit, send }) {
       else input.focus();
     }
     lastView = view;
-    lastError = target.error;
+    wasUnavailable = unavailable;
     previous = target;
   }
 

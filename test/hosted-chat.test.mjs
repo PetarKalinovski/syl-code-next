@@ -167,6 +167,17 @@ test("time starts on redemption, ends before a late claim, and never extends the
   assert.equal(stops(), 1);
 });
 
+test("the host enforces the device limit even if a stale panel requests another invitation", async (t) => {
+  const { host, join, call } = fixture(t);
+  const a = await join();
+  for (let index = 1; index < 8; index++) await join();
+  assert.throws(() => host.invite(), /Revoke/);
+  assert.equal(host.count, 8);
+  assert.equal(host.revoke(host.access().paired[1].id), true);
+  assert.ok((await join()).view);
+  assert.ok((await call("view", a.token)).view);
+});
+
 test("an idle device expires on its own timer and the next deadline stays armed", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { host, call, stops, advance } = fixture(t);

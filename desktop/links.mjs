@@ -1,7 +1,7 @@
 import { escape, icon } from "../prototype/icons.mjs";
 import { folderLabel } from "../src/projects.mjs";
 import { sharedChat } from "../src/shared-chat.mjs";
-import { durations } from "../src/connection-options.mjs";
+import { durations, maxLinkedDevices } from "../src/connection-options.mjs";
 import { changeAccess, durationOptions, localTime } from "./connections.mjs";
 
 const errors = {
@@ -209,6 +209,7 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back }) {
 
     function update() {
       const source = sharing ?? chat;
+      const full = sharing?.devices >= maxLinkedDevices;
       get(".link-source").hidden = !source;
       get(".link-source strong").textContent = source?.title ?? "";
       get(".link-source small").textContent = !sharing ? "" : sharing.starting ? "Starting…" :
@@ -219,13 +220,14 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back }) {
       get(".link-hint").textContent = source
         ? "Only use your own devices on Tailscale. Anyone with the link can read recent messages and ask the agent to read files."
         : "Open a saved chat on this computer to share it with another device.";
-      get(".invite-options").hidden = !source;
+      get(".invite-options").hidden = !source || full;
       name.disabled = duration.disabled = inviting || connecting;
       get(".sharing-end").textContent = sharing?.expiresAt
         ? "Sharing ends by " + localTime(sharing.expiresAt) + " or when you quit. Pending requests stop. Running work can finish here."
         : source ? "Access starts when the link opens. All links end within 8 hours or when you quit." : "";
-      copy.hidden = !source;
-      copy.disabled = inviting || connecting || Boolean(sharing?.starting);
+      if (full) result.textContent = "All eight slots are in use. Revoke a device to copy another link.";
+      copy.hidden = !source || full;
+      copy.disabled = inviting || connecting || full || Boolean(sharing?.starting);
       get("[data-invite] span").textContent = inviting ? "Preparing…" : sharing ? "Copy another link" : "Copy private link";
       stop.hidden = !sharing;
       input.disabled = connecting;

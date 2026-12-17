@@ -89,9 +89,7 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
     buttons();
     const hint = machine.live
       ? "Select a chat to read, copy or open on Fedora."
-      : machine.connected
-        ? "Read a saved chat or make a copy here. Open Syl Code on Fedora for live access."
-        : "You can read saved chats and make a copy here while Fedora is offline.";
+      : "You can still read or copy saved chats. Open Syl Code on Fedora for live access.";
     body.innerHTML = `<label class="find">${icon("search", 17)}<input type="search" placeholder="Search Fedora chats" aria-label="Search Fedora chats" value="${escape(query)}"></label>
       <div class="remote-list"></div>
       <small class="source" role="status">${savedList(machine.snapshotAt)}<br>${machine.ambiguous ? "Chats with duplicate IDs are hidden. Refresh Fedora to check again." : hint}</small>`;
@@ -134,7 +132,7 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
     }
     machine = value;
     status.textContent = machine.live ? "Available" : machine.closed ? "Syl Code closed" :
-      machine.connected ? "Status unknown" : "Offline or asleep";
+      machine.connected === false ? "Offline or asleep" : "Status unknown";
     status.classList.toggle("connected", machine.live);
     renderList();
   }

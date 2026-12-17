@@ -89,7 +89,7 @@ Only successful Codex file changes and Claude Code Edit or Write operations are 
 Keep Syl Code Next open on the Mac or Fedora computer that owns the chat. This route works independently of the previous Syl Code app, Syl Connect and the Pi. Local chats work with sharing off.
 
 1. Connect both devices to your tailnet. On the host, set up [Tailscale Serve with HTTPS](https://tailscale.com/docs/features/tailscale-serve). Next uses the [Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli/serve) to start a temporary private route on port 8899 when you copy a link. Leave this port free. If setup fails, check `tailscale serve status` and your tailnet permissions.
-2. Open a saved, active local Codex or Claude Code chat and wait for any current reply to finish. Choose **Computers → Link a chat** in the sidebar, check the chat and permissions, then **Copy private link**.
+2. Open a saved, active local Codex or Claude Code chat and wait for any current reply to finish. Choose **Computers → Link a chat** in the sidebar. Check the chat and permissions, give the device a name if you like, choose 15 minutes, 1 hour, 4 hours or 8 hours and select **Copy private link**. The clock starts when the link opens. All devices share the original eight-hour host limit.
 3. Open the link in a browser on your phone. On a second desktop, choose **Link a chat**, paste the link under **Open a link** and select **Open**. Each link works once for up to ten minutes. Copying another replaces any unused link. You can link up to eight devices to one chat.
 4. Check the computer and project above the messages. Send your reply when the host is free. Work stays on that computer, including for **No project**. For **Ask to edit**, read the full message on the host and choose **Allow once** or **Decline**. If the sign-in can’t be verified, even a read-only request requires approval. The sending device shows when the host needs your decision.
 
@@ -99,13 +99,21 @@ Keep Syl Code Next open on the Mac or Fedora computer that owns the chat. This r
 
 Choose **Disconnect** before closing a phone tab. When the host receives the disconnect, it cancels pending requests and approvals from that device. Work already running can continue on the host. The browser tries to disconnect on exit, but a lost connection or a forced quit can leave a device slot occupied.
 
-Choose **Sharing → Stop sharing** on the host to revoke all devices. If all eight slots are full and you can’t reach the old devices, stop sharing and copy fresh links for the devices you still use. Sharing also ends after eight hours, when a save fails, or when you close the chat, change its project or agent settings, reload or quit the host. Reopening a closed chat keeps its history and requires a fresh link.
+Choose **Manage sharing** on the host to check expiry times, rename a device, cancel an unused link or **Revoke** one device. The name is a private label you assign. Anyone who opens its link first gets that label. You can also choose **Revoke device** while reviewing a request. Revocation or expiry stops that device’s pending requests. Other devices stay linked. Work that has already started can finish on the host.
+
+**Stop sharing** revokes every device and cancels the unused link. Sharing also ends after eight hours, when a save fails, or when you close the chat, change its project or agent settings, reload or quit the host. Reopening a closed chat keeps its history and requires a fresh link.
 
 **Stop sharing before switching accounts.** Next checks the default or named profile folder and the metadata of the [Codex](https://developers.openai.com/codex/auth) or [Claude Code](https://code.claude.com/docs/en/authentication) login cache and configuration when devices join, reconnect or read messages, before starting work and before sharing saved results. It never reads the credential contents. Changing these files can end a link, including after a token refresh.
 
 Some sign-ins, such as those kept in an operating system keychain, can change independently of the profile. When Next can’t verify the sign-in, you approve each linked request on the host. Sending a message on the host or starting a queued follow-up ends sharing automatically. Your local work continues. Copy a fresh link after the reply finishes if you want to share the updated chat.
 
 ### Use Syl Connect
+
+Choose **Manage** beside **Computers** in the sidebar, or click the computer name above a local chat and choose **Manage connections**. Opening this panel checks the gateway without pairing. **Refresh** checks again. The pencil sets a nickname on this desktop. Clear it to return to the original name.
+
+- **Available** means the gateway reports that live access is available. **Connected** means this desktop has a live session. **Syl Code closed** means the computer answered but its app is closed. **Offline or asleep** means the gateway cannot distinguish those two states. **Status unknown** means it couldn’t confirm the host state.
+- The saved list shows its last reported sync time or age. **Stale** means the list is at least an hour old. Individual messages may be older or missing. A missing or invalid timestamp displays **Sync time unknown**.
+- Select a duration beside the computer and choose **Connect**. The timer starts when the connection succeeds. **Until disconnect** leaves the session open until you disconnect, reload or quit. A network interruption or the host’s own access limit can end any session earlier. Reconnecting starts a new session with the last duration you chose for that computer in this window.
 
 Under **Computers** in the desktop sidebar, choose **Connect** beside Fedora, MacBook or Pi. Connecting loads the live chat list for that computer. Open a chat to read recent messages and reply here. The conversation and the work stay on its host. Check the computer name above the chat and the existing agent’s permissions beside the composer before sending. If the agent needs approval, respond on the host.
 
@@ -160,7 +168,9 @@ After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exerc
 
 ## Check the prototype
 
-Run `node desktop/host-smoke.mjs` for a direct link between two isolated desktops and a phone-sized browser. It checks the original session and folder, work without a project, approval, lost replies, draft isolation, disconnect and revocation. The test uses headless Chromium, a loopback server, simulated HTTPS forwarding and a CLI stand-in. It never starts Tailscale.
+Run `node desktop/connections-smoke.mjs` for the manager at desktop and phone widths. It checks gateway and saved-list status, nicknames, timed access, lost connections, explicit disconnect and draft recovery with simulated hosts.
+
+Run `node desktop/host-smoke.mjs` for a direct link between two isolated desktops and a phone-sized browser. It checks the original session and folder, work without a project, approval, lost replies, draft isolation, per-device access, canceling a link and revoking a sender during approval. The test uses headless Chromium, a loopback server, simulated HTTPS forwarding and a CLI stand-in. It never starts Tailscale.
 
 After `pnpm run build:phone`, use `pnpm run smoke:handoff` to download a phone copy, continue from a simulated Fedora gateway, and transfer files between two isolated desktop profiles. The checks use a simulated share sheet and native dialog stand-ins.
 

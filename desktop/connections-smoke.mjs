@@ -121,11 +121,19 @@ async function exercise(width) {
       if (await find("aside").isVisible() && width < 680) await page.keyboard.press("Escape");
       await notice.filter({ hasText: "You disconnected" }).waitFor();
       assert.equal(await field.inputValue(), "Keep this on Fedora");
+      fedora.delayRead = () => [...fedora.sockets].find((s) => s.stream === "shell").drop();
+      await notice.getByText("Reconnect").click();
+      await notice.filter({ hasText: "Connection lost" }).waitFor();
+      assert.doesNotMatch(await find("#remote-feed").innerText(), /Opening on/,
+        "the chat still claimed to be opening after the host disconnected");
+      fedora.delayRead = null;
       await notice.getByText("Reconnect").click();
       await find("#remote-feed article").waitFor();
+      await notice.waitFor({ state: "hidden" });
       const shell = [...fedora.sockets].find((s) => s.stream === "shell");
       shell.drop();
       await notice.filter({ hasText: "Connection lost" }).waitFor();
+      assert.match(await find("#remote-feed").innerText(), /last messages received from Fedora/);
       await check("connection-lost");
       await manage();
       await button.click();

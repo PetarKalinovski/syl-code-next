@@ -315,9 +315,10 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       const name = escape(label + (host.nickname ? " · " + host.nickname : ""));
       const problem = host.error ? `<small class="connection-error" role="alert">${escape(host.error)}</small>` : "";
       if (!host.live) {
+        const action = host.connecting ? "Cancel" : host.disconnected || host.error ? "Reconnect" : "Connect";
         if (!results) html += `<div><button data-remote="${host.connecting ? "disconnect" : "connect"}"
-          class="connect" data-machine="${machineId}" aria-label="${host.connecting ? "Cancel" : "Connect to"} ${label}">
-          ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><small>${host.connecting ? "Cancel" : host.disconnected ? "Reconnect" : "Connect"}</small>
+          class="connect" data-machine="${machineId}" aria-label="${action}${host.connecting ? "" : " to"} ${name}">
+          ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><small>${action}</small>
           </button>${problem}</div>`;
         continue;
       }

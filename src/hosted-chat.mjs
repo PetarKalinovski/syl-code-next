@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { agentDefaults, validSessionId } from "./agent-options.mjs";
-import { connectionName, durations } from "./connection-options.mjs";
+import { connectionName, durations, maxLinkedDevices } from "./connection-options.mjs";
 import { folderLabel } from "./projects.mjs";
 
 const secret = () => randomBytes(32).toString("base64url");
@@ -127,7 +127,7 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
 
   function invite({ name = "", minutes = 480 } = {}) {
     if (expire()) throw new Error("Start sharing again.");
-    if (devices.size >= 8) throw new Error("Eight devices are connected. Disconnect a device first.");
+    if (devices.size >= maxLinkedDevices) throw new Error("Revoke a device before copying another link.");
     if (!durations.has(minutes)) throw new Error("Choose a connection duration.");
     name = connectionName(name);
     if (name === undefined || taken(name, invitation)) throw new Error("Choose a different device name.");

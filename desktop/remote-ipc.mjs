@@ -9,7 +9,7 @@ import { remoteHost, LaunchUnconfirmed } from "../src/remote-host.mjs";
 const uuid = (v) => typeof v === "string" &&
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
 const stale = { error: "Select this chat again on its computer." };
-const disconnected = "Connection lost. Reconnect to check for updates.";
+const disconnected = "Connection lost.";
 const uncertain = { error: "Delivery unconfirmed. Check the chat before retrying.", uncertain: true };
 
 export function attachRemotes({ contents, trusted, ipcMain, hostname, request = fetch, Socket }) {
@@ -58,7 +58,7 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
     });
   }
 
-  function expired(host, error = "Live access expired. Reconnect to this computer.") {
+  function expired(host, error = "Live access expired.") {
     notify(host, { error });
     disconnect(host);
     return { error };
@@ -95,7 +95,7 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
     const host = { machineId, connectionId, controller: new AbortController() };
     hosts.set(machineId, host);
     const { signal } = host.controller;
-    const end = () => expired(host, "Connection time expired. Reconnect when you’re ready.");
+    const end = () => expired(host, "Connection time expired.");
     function checkAccess() {
       // After sleep, a network callback can run before the expiry timer.
       if (host.expiresAt && Date.now() >= host.expiresAt) end();

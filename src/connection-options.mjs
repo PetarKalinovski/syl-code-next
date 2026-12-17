@@ -1,6 +1,7 @@
 export const durations = new Map([
   [15, "15 minutes"], [60, "1 hour"], [240, "4 hours"], [480, "8 hours"],
 ]);
+export const maxLinkedDevices = 8;
 
 export const computers = [
   ["fedora-1", "Fedora", "desktop"],

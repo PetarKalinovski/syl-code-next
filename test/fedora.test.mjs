@@ -99,6 +99,10 @@ test("a closed app still has a dated saved list, with a visible age and an hour-
   assert.equal(snapshotTime(at), at);
   assert.equal(savedList(at), "Saved list · 1h ago · Stale");
   assert.equal(savedList(at + 1), "Saved list · 59m ago");
+  const incomplete = scripted({ machines: [{ ...fedora, connected: undefined }] });
+  const uncertain = await fedoraConnection(host, incomplete.request).list();
+  assert.equal(uncertain.live, false);
+  assert.equal(uncertain.connected, null);
   for (const value of [0, -1, false, null, {}, "", "private", now + 1]) {
     assert.equal(snapshotTime(value), null);
     assert.match(savedList(snapshotTime(value)), /unknown/);

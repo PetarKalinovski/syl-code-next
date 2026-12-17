@@ -428,8 +428,9 @@ try {
         window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
       });
       await act("nav [data-remote=links]");
-      await act("[data-invite]");
-      await select(owner, ".link-result").filter({ hasText: "Disconnect a device" }).waitFor();
+      await select(owner, ".link-result").filter({ hasText: "Revoke a device" }).waitFor();
+      assert.equal(await select(owner, "[data-invite]").isVisible(), false);
+      assert.equal(await select(owner, ".linked-device [data-revoke]").count(), 8);
       await capture("all-devices");
       await act("#chat-links [data-close]");
       // Keep Playwright's intercepted connection alive while the page sends its final request.

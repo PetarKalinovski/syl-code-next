@@ -69,7 +69,7 @@ export function fedoraConnection(hostname, request = fetch) {
       ...(snapshotAt && { snapshotAt }),
       ...(entry.connected === true && entry.hostOpen === false && { closed: true }),
       live: entry.connected === true && entry.hostOpen === true,
-      connected: entry.connected === true,
+      connected: typeof entry.connected === "boolean" ? entry.connected : null,
     };
   }
 
