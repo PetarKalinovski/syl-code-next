@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { attachRemotes } from "../desktop/remote-ipc.mjs";
 import { remoteFixture } from "../desktop/remote-fixture.mjs";
@@ -45,6 +48,29 @@ const launch = () => ({
   projectId: null, scratchId: "scratch", scratchRoot: "/scratch", model: "gpt-5", instanceId: "codex",
   messageId: crypto.randomUUID(), commandId: crypto.randomUUID(), threadId: crypto.randomUUID(),
   text: "Where are the field notes?",
+});
+
+test("only verified local nicknames persist across desktop launches, independently of the gateway", async (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "syl-names-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const file = join(profile, "computer-names.json");
+  const { invoke, call, fedora, calls } = setup(t, { profile, hostname: "" });
+  assert.ok((await invoke({}, "rename", fedora.id, "Wrong")).error);
+  assert.deepEqual(await call("names"), { names: {} });
+  const names = { [fedora.id]: "Studio" };
+  assert.deepEqual(await call("rename", fedora.id, " Studio "), { names });
+  assert.deepEqual(await setup(t, { profile }).call("names"), { names });
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  for (const [id, value] of [["../other", "Invalid"], ["pi", "x".repeat(41)], [fedora.id, "Bad\nName"], ["pi", {}]]) {
+    assert.ok((await call("rename", id, value)).error);
+  }
+  assert.deepEqual(JSON.parse(readFileSync(file)), names);
+  assert.deepEqual(await call("rename", fedora.id, ""), { names: {} });
+  const unexpected = '{"unknown-host":"private"}';
+  writeFileSync(file, unexpected);
+  assert.ok((await call("rename", "pi", "Kitchen")).error);
+  assert.equal(readFileSync(file, "utf8"), unexpected);
+  assert.deepEqual(calls, []);
 });
 
 test("checking computers only reads the gateway and returns no titles, origins or credentials", async (t) => {
@@ -176,6 +202,24 @@ for (const stream of ["shell", "thread"]) {
     }
   });
 }
+
+test("a socket command timeout after sleep retires the timed connection as expired", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { fedora, call, deliveries } = setup(t);
+  const ref = { machineId: fedora.id, connectionId: crypto.randomUUID(), minutes: 15 };
+  const { environmentId, expiresAt } = await call("connect", ref);
+  const sent = Promise.withResolvers();
+  fedora.intercept = () => { sent.resolve(); return true; };
+  const pending = call("setClosed", { ...ref, environmentId, chatId: "chat-1" }, true);
+  await sent.promise;
+  now = expiresAt + 1;
+  t.mock.timers.tick(20_000);
+  assert.ok((await pending).error);
+  assert.equal(deliveries.at(-1).error, "Connection time expired.");
+  assert.equal(fedora.sockets.size, 0);
+});
 
 test("only trusted explicit choices can pair and disconnected or ambiguous hosts never fall back", async (t) => {
   const { calls, machines, fedora, call, invoke } = setup(t);

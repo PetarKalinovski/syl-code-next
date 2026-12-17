@@ -1,5 +1,5 @@
 import { chatLinks } from "./links.mjs";
-import { manageConnections, nickname } from "./connections.mjs";
+import { manageConnections } from "./connections.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { computers as hosts } from "../src/connection-options.mjs";
 import { confirms } from "../src/live-chat.mjs";
@@ -12,9 +12,9 @@ const ref = ({ machineId, connectionId, environmentId }, chatId) =>
 const button = (host, name, label, image) => `<button class="square" data-machine="${host.machineId}"
   data-remote="${name}" aria-label="${label}" title="${label}">${icon(image, 16)}</button>`;
 
-export function mountRemotes({ app, api, sidebar, enter, back, localName, showChats, shareable }) {
+export function mountRemotes({ app, api, sidebar, enter, back, localName, showChats, shareable, names }) {
   const computers = hosts.map(([machineId, label, image]) =>
-    ({ machineId, label, image, nickname: nickname(machineId) }));
+    ({ machineId, label, image, nickname: names[machineId] ?? "" }));
   const drafts = new Map();
   const panel = remotePanel(app, { change, edit, send });
   let selected;

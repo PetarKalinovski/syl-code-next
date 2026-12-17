@@ -1,5 +1,6 @@
 import { gatewayOrigin } from "../src/fedora.mjs";
-import { computers, durations, snapshotTime } from "../src/connection-options.mjs";
+import { computers, connectionName, durations, snapshotTime } from "../src/connection-options.mjs";
+import { createComputerNamesStore } from "../src/workspace.mjs";
 import { phoneSource } from "../src/phone.mjs";
 import { LiveAccessDenied, phonePairing } from "../src/phone-pairing.mjs";
 import { openChat, MessageDeclined } from "../src/live-chat.mjs";
@@ -13,8 +14,9 @@ const disconnected = "Connection lost.";
 const timedOut = "Connection time expired.";
 const uncertain = { error: "Delivery unconfirmed. Check the chat before retrying.", uncertain: true };
 
-export function attachRemotes({ contents, trusted, ipcMain, hostname, request = fetch, Socket }) {
+export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, request = fetch, Socket }) {
   const hosts = new Map();
+  const nicknames = profile && createComputerNamesStore(profile);
   let origin;
   try {
     origin = gatewayOrigin(hostname);
@@ -200,6 +202,23 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
 
   ipcMain.handle("syl:remote", async (event, action, ref, input) => {
     if (!trusted(event)) return stale;
+    if (action === "names" || action === "rename") {
+      if (!nicknames) return { error: "The desktop profile is unavailable." };
+      try {
+        const names = nicknames.load() ?? {};
+        if (action === "rename") {
+          const name = connectionName(input);
+          if (!computers.some(([id]) => id === ref) || name === undefined)
+            return { error: "Choose a short name on one line." };
+          if (name) names[ref] = name;
+          else delete names[ref];
+          nicknames.save(names);
+        }
+        return { names };
+      } catch (error) {
+        return { error: error.message };
+      }
+    }
     if (!origin) return { error: "Configure syl-connect-host in this desktop profile first." };
     if (action === "status") return status();
     if (!uuid(ref?.connectionId)) return stale;

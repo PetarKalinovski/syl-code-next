@@ -109,7 +109,7 @@ Some sign-ins, such as those kept in an operating system keychain, can change in
 
 ### Use Syl Connect
 
-Choose **Manage** beside **Computers** in the sidebar, or click the computer name above a local chat and choose **Manage connections**. Opening this panel checks the gateway without pairing. **Refresh** checks again. The pencil sets a nickname on this desktop. Clear it to return to the original name.
+Choose **Manage** beside **Computers** in the sidebar, or click the computer name above a local chat and choose **Manage connections**. Opening this panel checks the gateway without pairing. **Refresh** checks again. The pencil sets a nickname in this desktop’s `computer-names.json` profile file. It survives a restart. Clear the nickname to return to the original name.
 
 - **Available** means the gateway reports that live access is available. **Connected** means this desktop has a live session. **Syl Code closed** means the computer answered but its app is closed. **Offline or asleep** means the gateway cannot distinguish those two states. **Status unknown** means it couldn’t confirm the host state.
 - The saved list shows its last reported sync time or age. **Stale** means the list is at least an hour old. Individual messages may be older or missing. A missing or invalid timestamp displays **Sync time unknown**.

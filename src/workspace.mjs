@@ -1,4 +1,5 @@
 import { validOptions, validSession } from "./agent-options.mjs";
+import { computers, connectionName } from "./connection-options.mjs";
 import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -108,7 +109,20 @@ function validWorkspace(value) {
 }
 
 export function createWorkspaceStore(profileDirectory) {
-  const file = join(profileDirectory, "workspace.json");
+  return profileStore(profileDirectory, "workspace", validWorkspace,
+    "Cannot save an invalid workspace. Check the chat and project data.");
+}
+
+export function createComputerNamesStore(profileDirectory) {
+  const allowed = computers.map(([id]) => id);
+  const valid = (names) => fields(names, allowed) &&
+    Object.values(names).every((name) => name && name === connectionName(name));
+  return profileStore(profileDirectory, "computer-names", valid, "Check the computer names and try again.");
+}
+
+function profileStore(profileDirectory, name, valid, invalid) {
+  const filename = name + ".json";
+  const file = join(profileDirectory, filename);
 
   function load() {
     let bytes;
@@ -124,34 +138,34 @@ export function createWorkspaceStore(profileDirectory) {
     } catch (error) {
       if (error.code === "ENOENT") return null;
       if (error.code === "ELOOP") {
-        throw new Error("Replace the workspace.json symbolic link with a regular file.");
+        throw new Error("Replace the " + filename + " symbolic link with a regular file.");
       }
-      throw new Error("Cannot read workspace.json. Check the file and its permissions.");
+      throw new Error("Cannot read " + filename + ". Check the file and its permissions.");
     }
 
     try {
       const value = isUtf8(bytes) && JSON.parse(bytes.toString());
-      if (validWorkspace(value)) return value;
+      if (valid(value)) return value;
     } catch {
       // Parse errors can include private chat text.
     }
     throw new Error(
-      "Invalid or unsupported workspace.json. Back it up and restore a valid file before restarting.",
+      "Invalid or unsupported " + filename + ". Back it up and restore a valid file before restarting.",
     );
   }
 
   function save(snapshot) {
-    // A direct save or damage since the last load must not replace an unreadable workspace.
+    // A direct save or damage since the last load must not replace an unreadable file.
     load();
     let json;
     try {
       json = JSON.stringify(snapshot);
-      if (!validWorkspace(JSON.parse(json))) throw new Error();
+      if (!valid(JSON.parse(json))) throw new Error();
     } catch {
-      throw new Error("Cannot save an invalid workspace. Check the chat and project data.");
+      throw new Error(invalid);
     }
 
-    const temporary = join(profileDirectory, ".workspace-" + randomUUID() + ".tmp");
+    const temporary = join(profileDirectory, "." + name + "-" + randomUUID() + ".tmp");
     try {
       fs.writeFileSync(temporary, json, { flag: "wx", mode: 0o600, flush: true });
       fs.renameSync(temporary, file);
@@ -164,7 +178,7 @@ export function createWorkspaceStore(profileDirectory) {
         }
       }
       throw new Error(
-        "Cannot save workspace.json. Check free space and folder permissions, then try again.",
+        "Cannot save " + filename + ". Check free space and folder permissions, then try again.",
       );
     }
   }

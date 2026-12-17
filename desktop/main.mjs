@@ -52,10 +52,11 @@ else
       event.sender === contents &&
       event.senderFrame === contents.mainFrame &&
       event.senderFrame?.url === pathToFileURL(page).href;
-    const store = createWorkspaceStore(app.getPath("userData"));
+    const profile = app.getPath("userData");
+    const store = createWorkspaceStore(profile);
     let access;
     let loadError;
-    const accounts = agentAccounts(app.getPath("userData"));
+    const accounts = agentAccounts(profile);
     const verifyGrant = (root, path) => access.verifyGrant(root, path);
     const hosting = attachHosting({
       contents, ipcMain, trusted, accounts, verifyGrant, load: store.load,
@@ -100,9 +101,9 @@ else
       }
     });
 
-    attachFedora(win, trusted, app.getPath("userData"));
+    attachFedora(win, trusted, profile);
     attachLinkedChats({ contents, trusted, ipcMain });
-    attachRemotes({ contents, trusted, ipcMain, hostname: gatewayHost(app.getPath("userData")) });
+    attachRemotes({ contents, trusted, ipcMain, profile, hostname: gatewayHost(profile) });
     attachChatFiles({ win, trusted, dialog, ipcMain });
     attachAgents({
       contents, trusted, ipcMain,

@@ -1,5 +1,5 @@
-import { escape, icon } from "../prototype/icons.mjs";
-import { connectionName, durations, savedList } from "../src/connection-options.mjs";
+import { icon } from "../prototype/icons.mjs";
+import { durations, savedList } from "../src/connection-options.mjs";
 
 export function durationOptions(minutes) {
   return [...durations].map(([value, label]) =>
@@ -53,15 +53,6 @@ export function changeAccess({ title, name, hint, action, apply }) {
   return dialog;
 }
 
-const key = (id) => "syl:computer-name:" + id;
-export function nickname(id) {
-  try {
-    return connectionName(localStorage.getItem(key(id))) || "";
-  } catch {
-    return "";
-  }
-}
-
 const states = {
   available: "Available", offline: "Offline or asleep", closed: "Syl Code closed", unknown: "Status unknown",
 };
@@ -112,12 +103,10 @@ export function manageConnections({ computers, api, connect, disconnect, redraw,
     find("[data-rename]").onclick = () => changeAccess({
       title: "Rename " + label, name: host.nickname, action: "Save",
       hint: "This nickname appears only on this desktop. Leave it blank to remove it.",
-      apply(value) {
-        const name = connectionName(value);
-        if (name === undefined) return { error: "Choose a short name on one line." };
-        if (name) localStorage.setItem(key(machineId), name);
-        else localStorage.removeItem(key(machineId));
-        host.nickname = name;
+      async apply(value) {
+        const result = await api.rename(machineId, value);
+        if (result.error) return result;
+        host.nickname = result.names[machineId] ?? "";
         redraw();
       },
     });

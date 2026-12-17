@@ -23,7 +23,7 @@ async function exercise(width) {
       profile, width,
       setup(bridge) {
         attachRemotes({
-          ...bridge, ...fixture,
+          ...bridge, ...fixture, profile,
           request(url, options) {
             if (offline) throw new Error("Gateway offline");
             return fixture.request(url, options);
@@ -163,16 +163,31 @@ async function exercise(width) {
       assert.equal(await local.inputValue(), "Keep my local notes");
       await manage();
       await row.getByText("Fedora · Studio").waitFor();
-      await row.locator("[data-rename]").click();
-      await editor.fill("");
-      await editor.press("Enter");
-      await row.getByText("Fedora", { exact: true }).waitFor();
       await manager.locator("[data-links]").click();
       await find("#chat-links").waitFor();
       await find("#chat-links [data-close]").click();
       assert.equal(page.context().pages().length, 1);
       assert.deepEqual(fixture.errors, []);
       console.log(width, "deliberate disconnect, network loss and expiry stayed distinct. Reconnect kept the Fedora draft. No sends, Pi pairing or extra windows.");
+    });
+    const count = calls.length;
+    await headlessDesktop({
+      profile, width, setup: (bridge) => attachRemotes({ ...bridge, ...fixture, profile }),
+    }, async ({ page }) => {
+      if (!await page.locator("aside").isVisible()) await page.locator("main:visible [data-action=show]").click();
+      const fedoraButton = page.locator('nav [data-machine="fedora-1"][data-remote=connect]');
+      assert.equal(await page.evaluate(() => localStorage.length), 0);
+      assert.match(await fedoraButton.innerText(), /Fedora · Studio/);
+      assert.equal(calls.length, count);
+      await page.locator("nav [data-remote=connections]").click();
+      const row = page.locator('#connections [data-host="fedora-1"]');
+      await row.locator("[data-rename]").click();
+      const editor = page.locator(".change-access input");
+      await editor.fill("");
+      await editor.press("Enter");
+      await row.getByText("Fedora", { exact: true }).waitFor();
+      assert.deepEqual(await page.evaluate(() => window.sylRemote.names()), { names: {} });
+      console.log(width, "a fresh isolated desktop recovered only the local computer nickname. Clearing it restored the original name.");
     });
   } finally {
     await rm(profile, { force: true, recursive: true });
