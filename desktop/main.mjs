@@ -93,13 +93,24 @@ else
       verifyGrant: (root, path) => access.verifyGrant(root, path),
       accounts: agentAccounts(app.getPath("userData")),
       previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
+      async confirmUndo({ project, path, remove }) {
+        const { response } = await dialog.showMessageBox(win, {
+          type: "warning",
+          message: remove ? "Remove the added file?" : "Restore the file from before this reply?",
+          detail: [path, project, "This undoes all changes to this file during the turn, including any simultaneous edits. The Git index stays unchanged."].join("\n\n"),
+          buttons: ["Cancel", remove ? "Remove file" : "Restore file"],
+          defaultId: 0, cancelId: 0,
+        });
+        return response === 1;
+      },
       async approve({ provider, account, cwd }) {
         const { response } = await dialog.showMessageBox(win, {
           type: "question",
           message: "Allow " + provider + " to edit this project for one message?",
           detail: [cwd, account || "Current CLI sign-in", provider === "Codex"
             ? "Codex can change files and run commands in its workspace sandbox."
-            : "Claude Code can read and edit project files."].join("\n\n"),
+            : "Claude Code can read and edit project files.",
+            "Syl compares local text files in memory so you can review reported edits."].join("\n\n"),
           buttons: ["Decline", "Allow once"],
           defaultId: 0,
           cancelId: 0,

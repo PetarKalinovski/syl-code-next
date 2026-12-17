@@ -2,7 +2,8 @@ import { validSessionId } from "./agent-options.mjs";
 
 // CLI output also contains tool arguments, stderr, thinking and other private fields.
 // Only forward top-level visible text and labels chosen here.
-export function agentOutput({ provider, persist, sessionId, onProgress, signal }) {
+export function agentOutput({ provider, persist, sessionId, onProgress, onFileEdit, signal }) {
+  const edits = new Map();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let pending = "";
   let id;
@@ -38,6 +39,11 @@ export function agentOutput({ provider, persist, sessionId, onProgress, signal }
       if (item?.type === "file_change") progress({ action: "Editing files" });
       if (item?.type === "web_search") progress({ action: "Searching the web" });
     }
+    if (type === "item.completed" && item?.type === "file_change" && item.status === "completed") {
+      if (Array.isArray(item.changes)) {
+        for (const change of item.changes) onFileEdit?.(change?.path, change?.kind === "delete");
+      }
+    }
     if (type !== "item.completed" || item?.type !== "agent_message") return;
     if (item.phase === "final_answer" || item.phase == null) answer = item.text;
     else if (item.phase !== "commentary") return;
@@ -48,6 +54,20 @@ export function agentOutput({ provider, persist, sessionId, onProgress, signal }
   function claude(event) {
     if (event.parent_tool_use_id != null) return;
     if (event.session_id !== undefined) identify(event.session_id);
+    // Match a completed tool result to its original path. Stream previews can
+    // be partial, fail or be cancelled before any write.
+    if (onFileEdit && Array.isArray(event.message?.content)) {
+      for (const block of event.message.content) {
+        if (event.type === "assistant" && block?.type === "tool_use" &&
+            ["Write", "Edit"].includes(block.name) && typeof block.id === "string" && block.id) {
+          edits.set(block.id, block.input?.file_path);
+        }
+        if (event.type === "user" && block?.type === "tool_result" && edits.has(block.tool_use_id)) {
+          if (!block.is_error) onFileEdit(edits.get(block.tool_use_id));
+          edits.delete(block.tool_use_id);
+        }
+      }
+    }
     if (event.type === "result") {
       complete = true;
       if (event.subtype === "success" && event.is_error === false) answer = event.result;

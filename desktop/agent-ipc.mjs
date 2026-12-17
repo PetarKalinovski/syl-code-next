@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { attachReviews } from "./change-review.mjs";
 import { runAgent } from "../src/agents.mjs";
 import { agentDefaults, validOptions, validSession } from "../src/agent-options.mjs";
 
@@ -8,11 +9,13 @@ function sessionScope(project, provider, account, options, editable) {
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 
-export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts, approve, previous }) {
+export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts, approve, previous, confirmUndo }) {
+  const reviews = attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo });
   const turns = new Map();
   const stop = () => {
     for (const controller of turns.values()) controller.abort();
     turns.clear();
+    reviews.clear();
   };
   contents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) stop();
@@ -46,6 +49,7 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
     const { signal } = controller;
     turns.set(id, controller);
     let started = false;
+    let capture;
     const onProgress = (update) => {
       if (turns.get(id) === controller && !signal.aborted) {
         contents.send("syl:progress", { id, ...update });
@@ -70,12 +74,14 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
       }
       if (editable) {
         await verifyGrant(project.root, cwd);
+        signal.throwIfAborted();
+        capture = await reviews.begin(grant, signal);
         if (account) await accounts.resolve(provider, options.account, account);
       }
       signal.throwIfAborted();
       const { answer, sessionId } = await runAgent({
         provider, cwd, history, text, signal, editable, accountHome: account?.path, onProgress,
-        projectGrant: grant, accountGrant: account,
+        projectGrant: grant, accountGrant: account, onFileEdit: capture?.report,
         onStart() {
           started = true;
           onProgress({ action: "Working" });
@@ -85,7 +91,9 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
       });
       signal.throwIfAborted();
       const session = { id: sessionId, scope };
-      return { answer, session: validSession(session) ? session : undefined };
+      const review = await capture?.finish();
+      signal.throwIfAborted();
+      return { answer, session: validSession(session) ? session : undefined, review };
     } catch (error) {
       const message = signal.aborted ? "Stopped. Your draft is here." : error.message;
       return {
@@ -93,6 +101,7 @@ export function attachAgents({ contents, trusted, verifyGrant, ipcMain, accounts
         interrupted: started,
       };
     } finally {
+      capture?.release();
       if (turns.get(id) === controller) turns.delete(id);
     }
   });

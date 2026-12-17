@@ -198,6 +198,7 @@ def changes(grant, paths, snapshot):
                 remaining -= size
                 files.append({"path": path, "before": before, "after": after, "mode": mode,
                               "origin": [grant["root"], grant["path"], path],
+                              "changedAtMs": info.st_ctime_ns // 1_000_000 if info else None,
                               "parents": parents, "version": version(info) if info else None})
         except SKIP:
             partial = True

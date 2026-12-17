@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld("sylFedora", {
 
 contextBridge.exposeInMainWorld("sylAgents", {
   accounts: (provider) => ipcRenderer.invoke("syl:accounts", provider),
+  review: (token, index, project) => ipcRenderer.invoke("syl:review", "read", token, index, project),
+  undo: (token, index, project) => ipcRenderer.invoke("syl:review", "undo", token, index, project),
   onProgress: (receive) => {
     const listener = (_event, update) => receive(update);
     ipcRenderer.on("syl:progress", listener);
