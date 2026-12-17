@@ -1,6 +1,6 @@
 import { gatewayOrigin } from "../src/fedora.mjs";
 import { phoneSource } from "../src/phone.mjs";
-import { phonePairing } from "../src/phone-pairing.mjs";
+import { LiveAccessDenied, phonePairing } from "../src/phone-pairing.mjs";
 import { openChat, MessageDeclined } from "../src/live-chat.mjs";
 import { remoteHost, LaunchUnconfirmed } from "../src/remote-host.mjs";
 
@@ -51,6 +51,13 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
     });
   }
 
+  function expired(host) {
+    const error = "Live access expired. Reconnect to this computer.";
+    notify(host, { error });
+    disconnect(host);
+    return { error };
+  }
+
   async function connect({ machineId, connectionId }) {
     if (hosts.has(machineId) || !["fedora-1", "petars-macbook-pro", "pi"].includes(machineId))
       return stale;
@@ -79,7 +86,8 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
         onCatalog(catalog) {
           if (host.live) notify(host, { catalog });
         },
-        onClose() {
+        onClose(error) {
+          if (error instanceof LiveAccessDenied) return expired(host);
           notify(host, { error: disconnected });
           disconnect(host);
         },
@@ -114,7 +122,8 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
       }, Socket);
       if (host.watch !== watch) return stale;
       return { view: watch.view };
-    } catch {
+    } catch (error) {
+      if (error instanceof LiveAccessDenied) return expired(host);
       if (host.watch === watch) leave(host);
       return { error: "Couldn’t open this live chat. Reconnect to its computer and try again." };
     }
@@ -124,15 +133,26 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
     const watch = host.watch;
     if (!watch?.chat || watch.watchId !== watchId || watch.route.id !== chatId ||
         watch.sending || !uuid(input.id)) return stale;
-    const route = host.live.route(chatId);
-    if (route.closed || route.readOnly || watch.route.readOnly ||
-        ["projectId", "instanceId", "model", "runtimeMode"].some((k) => route[k] !== watch.route[k]))
-      return stale;
+    if (watch.route.readOnly) return stale;
     watch.sending = true;
+    let dispatched = false;
     try {
+      // Check the folder on the host without downloading other chats. Shell
+      // updates can arrive later, and project IDs survive moves.
+      const { projects } = await host.session.projects(host.controller.signal);
+      if (host.watch !== watch) return stale;
+      const route = host.live.route(chatId);
+      const matches = projects.filter((p) => p?.id === route.projectId);
+      if (route.closed || route.readOnly || matches.length !== 1 || matches[0].archivedAt ||
+          matches[0].deletedAt || matches[0].workspaceRoot !== watch.route.workspaceRoot ||
+          ["projectId", "workspaceRoot", "instanceId", "model", "runtimeMode"].some((k) => route[k] !== watch.route[k]))
+        return stale;
+      dispatched = true;
       await watch.chat.send(input);
       return {};
     } catch (error) {
+      if (error instanceof LiveAccessDenied) return expired(host);
+      if (!dispatched) return { error: "Couldn’t check this chat’s project. Select the chat again." };
       return error instanceof MessageDeclined ? { error: error.message, declined: true } : uncertain;
     } finally {
       watch.sending = false;
@@ -172,6 +192,7 @@ export function attachRemotes({ contents, trusted, ipcMain, hostname, request = 
         host.launching = false;
       }
     } catch (error) {
+      if (error instanceof LiveAccessDenied) return expired(host);
       if (error instanceof LaunchUnconfirmed) return { error: error.message, uncertain: true };
       if (action === "setClosed")
         return { error: "Couldn’t change this chat. Check for running work and try again." };

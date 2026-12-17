@@ -107,7 +107,19 @@ export function remoteFixture() {
       ticket: "secret-ticket-" + host.id, expiresAt: new Date(Date.now() + 60000).toISOString(),
     });
     assert.equal(options.headers["x-t3-orchestration-protocol"], "2");
-    if (path === "/api/orchestration/shell") return Response.json(host.shell);
+    if (path === "/api/projects") {
+      if (host.denyProjects) return new Response("", { status: 401 });
+      return Response.json({ projects: host.shell.projects });
+    }
+    if (path === "/api/orchestration/shell") {
+      if (host.blockShell) return new Response("", { status: host.blockShell });
+      return Response.json(host.shell);
+    }
+    if (host.denyRead) {
+      const status = host.denyRead;
+      delete host.denyRead;
+      return new Response("", { status });
+    }
     const threadId = decodeURIComponent(path.split("/").at(-2));
     assert.ok(path.endsWith("/bounded"));
     await host.delayRead?.(threadId);
@@ -168,7 +180,8 @@ export function remoteFixture() {
           });
           projection.runs.push({ id: runId, threadId, userMessageId: initialMessage.messageId,
             providerInstanceId: modelSelection.instanceId, modelSelection, status: "running" });
-          host.emit(thread);
+          if (host.delayListing) host.blockShell = host.delayListing;
+          else host.emit(thread);
         }
         if (host.loseReceipt) return this.drop();
         return exit({ threadId, projection: host.histories.get(threadId), resumed });

@@ -91,6 +91,7 @@ for (const machine of [fedora, mac, pi]) {
           environmentId: info.environmentId,
           snapshot: client.snapshot,
           shell: client.shell,
+          projects: client.projects,
           socketUrl: client.socketUrl,
         },
       );

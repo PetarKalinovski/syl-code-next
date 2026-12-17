@@ -178,11 +178,12 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       draft.attempt = null;
       draft.text = "";
       if (fresh) {
-        drafts.delete(key(address));
-        if (host.connectionId === address.connectionId && selected?.draft === draft) {
-          if (host.catalog.chats.some((row) => row.id === result.chatId)) return select(host, result.chatId);
-          draft.error = "Sent. Reconnect to see the new chat.";
-        }
+        if (selected?.draft !== draft) drafts.delete(key(address));
+        else if (host.connectionId === address.connectionId &&
+            host.catalog.chats.some((row) => row.id === result.chatId)) {
+          drafts.delete(key(address));
+          return select(host, result.chatId);
+        } else draft.error = "Sent. Reconnect to see the new chat.";
       }
     }
     redraw();

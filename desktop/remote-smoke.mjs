@@ -264,6 +264,45 @@ async function exercise(width) {
       console.log(width, "saved-copy picker opened the verified live conversation in the same window and refused a missing chat.");
 
       await on(fedora, "new").click();
+      fedora.delayListing = 503;
+      await field.fill("A confirmed chat not yet listed");
+      await field.press("Enter");
+      await find("#remote-chat .notice").filter({ hasText: "Sent." }).waitFor();
+      fedora.blockShell = fedora.delayListing = false;
+      const confirmed = commands.at(-1).payload.threadId;
+      const sentCount = commands.length;
+      await field.fill("Keep my next unsent message");
+      fedora.emit(fedora.histories.get(confirmed).thread);
+      await open(fedora);
+      await sidebar();
+      await on(fedora, "new").click();
+      assert.equal(await field.inputValue(), "Keep my next unsent message", "lost the next draft");
+      assert.equal(commands.length, sentCount);
+      await field.fill("");
+
+      fedora.denyRead = 401;
+      await sidebar();
+      await on(fedora, "open", "chat-1").click();
+      await find("#remote-chat .notice").filter({ hasText: "Reconnect" }).waitFor();
+      await field.fill("Do not send after re-pairing");
+      await find("#remote-chat .notice button").first().click();
+      await feed.locator("article").waitFor();
+      assert.equal(await field.inputValue(), "Do not send after re-pairing");
+      assert.equal(commands.length, sentCount);
+      const projectRow = fedora.shell.projects.find((p) => p.id === "work");
+      projectRow.workspaceRoot = "/moved/notes";
+      const channel = [...fedora.sockets].find((s) => s.stream === "shell");
+      channel.chunk({ kind: "project.updated", sequence: ++fedora.shell.snapshotSequence, project: projectRow });
+      await find("#remote-chat .notice").filter({ hasText: "changed" }).waitFor();
+      await field.press("Enter");
+      assert.equal(commands.length, sentCount);
+      await open(fedora);
+      assert.equal(await field.inputValue(), "Do not send after re-pairing");
+      assert.ok(await find("#remote-chat .send").isEnabled());
+      console.log(width, "retained a second draft through a delayed listing, re-paired after denial without sending, and blocked replies across a folder move.");
+
+      await sidebar();
+      await on(fedora, "new").click();
       await project.selectOption("side");
       await field.fill("Draft for a project that moved");
       const beforeRemoval = commands.length;

@@ -110,6 +110,9 @@ function timeline(threadId, route) {
       case "run.updated":
         run(e.payload);
         break;
+      case "thread.runtime-mode-updated":
+      case "thread.model-selection-updated":
+      case "thread.provider-switched":
       case "thread.metadata-updated":
         thread(e.payload);
         break;

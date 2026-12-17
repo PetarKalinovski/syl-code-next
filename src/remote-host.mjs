@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { LiveAccessDenied } from "./phone-pairing.mjs";
 import { openStream } from "./live-stream.mjs";
 import { remoteCatalog, launchPayload, confirmsLaunch, confirmsFirstTurn } from "./remote-catalog.mjs";
 
@@ -75,6 +76,7 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     const next = await session.shell(signal);
     signal.throwIfAborted();
     if (replace(next)) publish();
+    return next;
   }
 
   function chat(id) {
@@ -87,8 +89,9 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
   function route(id) {
     const entry = chat(id);
     const projectId = entry.projectId ?? catalog.scratchId;
-    if (!projectId) throw changed();
-    return { ...entry, projectId };
+    const workspaceRoot = shell.projects.find((p) => p?.id === projectId)?.workspaceRoot;
+    if (!projectId || !workspaceRoot) throw changed();
+    return { ...entry, projectId, workspaceRoot };
   }
 
   async function setClosed(id, closed) {
@@ -125,10 +128,15 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     const updated = await call("server.getConfig", {});
     if (!updated) throw changed();
     config = updated;
-    if (scratch && catalog.scratchId !== ensured) await refresh();
+    // A folder can move without a new project ID, ahead of its sidebar event.
+    const snapshot = await refresh();
     publish();
-    if (!scratch && !catalog.projects.some((p) =>
-      p.id === input.projectId && p.workspaceRoot === input.workspaceRoot)) throw changed();
+    const current = scratch ? ensured : input.projectId;
+    const matches = snapshot.projects.filter((p) => p?.id === current);
+    if (matches.length !== 1 || matches[0].archivedAt || matches[0].deletedAt) throw changed();
+    if (!scratch && (matches[0].workspaceRoot !== input.workspaceRoot ||
+        !catalog.projects.some((p) => p.id === current && p.workspaceRoot === input.workspaceRoot)))
+      throw changed();
     const payload = launchPayload(catalog, input, ensured);
     try {
       const receipt = await call("orchestration.launchThread", payload);
@@ -139,7 +147,9 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     // A receipt can arrive ahead of the shell event. A failed read after this
     // point cannot turn the committed first message into a new attempt.
     if (!catalog.chats.some((row) => row.id === payload.threadId))
-      await refresh().catch(() => {});
+      await refresh().catch((error) => {
+        if (error instanceof LiveAccessDenied) onClose(error);
+      });
     return payload.threadId;
   }
 

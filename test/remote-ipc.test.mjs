@@ -239,3 +239,89 @@ test("a reader pins its verified model and rejects a changed bounded snapshot", 
   assert.ok((await call("reply", stale, reply())).error);
   assert.equal(commands.length, 0);
 });
+
+for (const [type, change] of [
+  ["thread.runtime-mode-updated", { runtimeMode: "full-access" }],
+  ["thread.model-selection-updated", { modelSelection: { instanceId: "codex", model: "mini" } }],
+  ["thread.provider-switched", { providerInstanceId: "syl", modelSelection: { instanceId: "syl", model: "pi" } }],
+]) test(type + " invalidates a reader even before the sidebar catches up", async (t) => {
+  const { connect, open, fedora, call, deliveries, commands } = setup(t);
+  const { selection } = await open(await connect(fedora));
+  const { thread } = fedora.histories.get(selection.chatId);
+  const reader = [...fedora.sockets].find((s) => s.stream === "thread");
+  reader.chunk({ kind: "event", sequence: fedora.shell.snapshotSequence + 1,
+    event: { type, threadId: thread.id, payload: { ...thread, ...change } } });
+  const result = await call("reply", selection, reply());
+  assert.equal(commands.length, 0, "sent after the host changed routing or permissions");
+  assert.ok(result.error);
+  assert.equal(deliveries.at(-1).watchId, selection.watchId);
+  assert.ok(deliveries.at(-1).error);
+});
+
+test("a project move ahead of its sidebar event blocks launch into the replacement folder", async (t) => {
+  const { connect, fedora, call, commands } = setup(t);
+  const ref = { ...await connect(fedora), chatId: null };
+  const input = { ...launch(), projectId: "work", workspaceRoot: "/work/notes" };
+  fedora.shell.projects[0].workspaceRoot = "/different";
+  fedora.shell.snapshotSequence++;
+  const result = await call("launch", ref, input);
+  assert.equal(commands.length, 0, "launched in the changed folder");
+  assert.ok(result.error);
+  assert.equal((await call("launch", ref, { ...input, workspaceRoot: "/different" })).chatId, input.threadId);
+});
+
+for (const delivered of [true, false]) test(
+  "a reply checks the project root with a " + (delivered ? "delivered" : "delayed") + " move event",
+  async (t) => {
+    const { connect, open, fedora, call, commands } = setup(t);
+    const ref = await connect(fedora);
+    const { selection } = await open(ref);
+    const project = fedora.shell.projects[0];
+    project.workspaceRoot = "/different";
+    const sequence = ++fedora.shell.snapshotSequence;
+    const shell = [...fedora.sockets].find((s) => s.stream === "shell");
+    const move = { kind: "project.updated", sequence, project };
+    if (delivered) shell.chunk(move);
+    const result = await call("reply", selection, reply());
+    assert.equal(commands.length, 0, "sent to a different project folder under the original ID");
+    assert.ok(result.error);
+    if (!delivered) shell.chunk(move);
+    const reopened = await open(ref);
+    assert.deepEqual(await call("reply", reopened.selection, reply()), {});
+    assert.equal(commands.length, 1);
+  },
+);
+
+for (const status of [401, 403]) test("an HTTP " + status + " retires only the denied host", async (t) => {
+  const { connect, open, fedora, mac, call, commands, deliveries, calls } = setup(t);
+  const ref = await connect(fedora);
+  const other = await open(await connect(mac));
+  fedora.denyRead = status;
+  const failed = await call("open", { ...ref, watchId: crypto.randomUUID(), chatId: "chat-1" });
+  assert.ok(failed.error);
+  assert.equal(fedora.sockets.size, 0, "denied host incorrectly remained live");
+  assert.ok(deliveries.some((e) => e.connectionId === ref.connectionId && e.error && !e.watchId));
+  assert.equal(calls.filter((c) => c.path.endsWith("pair-machine")).length, 2);
+  await open(await connect(fedora));
+  assert.equal(calls.filter((c) => c.path.endsWith("pair-machine")).length, 3);
+  assert.equal(commands.length, 0);
+  assert.deepEqual(await call("reply", other.selection, reply()), {});
+});
+
+test("denied access before dispatch never sends, and denial after confirmation never undoes the receipt", async (t) => {
+  const { connect, open, fedora, call, commands } = setup(t);
+  const ref = await connect(fedora);
+  const { selection } = await open(ref);
+  fedora.denyProjects = true;
+  assert.ok((await call("reply", selection, reply())).error);
+  assert.equal(fedora.sockets.size, 0);
+  assert.equal(commands.length, 0);
+  fedora.denyProjects = false;
+  const next = { ...await connect(fedora), chatId: null };
+  const input = launch();
+  fedora.delayListing = 403;
+  const result = await call("launch", next, input);
+  assert.equal(result.chatId, input.threadId);
+  assert.equal(fedora.histories.get(input.threadId).messages.length, 1);
+  assert.equal(fedora.sockets.size, 0, "a denied refresh must retire the host after a successful launch");
+});

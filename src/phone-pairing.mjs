@@ -4,6 +4,7 @@ const gateway = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net
 const validToken = (value) => typeof value === "string" && /^[a-zA-Z0-9._-]+$/.test(value);
 const scopes = "orchestration:read orchestration:operate";
 const accessType = "urn:ietf:params:oauth:token-type:access_token";
+export class LiveAccessDenied extends Error {}
 const denied = "Live access was denied. Check Syl Connect and reconnect.";
 
 function destination(gatewayOrigin, machine) {
@@ -85,7 +86,7 @@ export function phonePairing(gatewayOrigin, request = fetch, label) {
     if (response?.status === 401 || response?.status === 403) {
       if (current && sessions.get(sessionOrigin) === current) sessions.delete(sessionOrigin);
       checkSignal(signal);
-      throw new Error(denied);
+      throw new LiveAccessDenied(denied);
     }
     checkSignal(signal);
     if (response?.status === 429) throw new Error("Too many attempts. Try again in ten minutes.");
@@ -155,7 +156,7 @@ export function phonePairing(gatewayOrigin, request = fetch, label) {
   function connection({ id, origin }, environmentId, { sign, access, expires }) {
     function check(signal) {
       checkSignal(signal);
-      if (sessions.get(origin)?.client !== client || expires <= Date.now()) throw new Error(denied);
+      if (sessions.get(origin)?.client !== client || expires <= Date.now()) throw new LiveAccessDenied(denied);
     }
     async function authorized(method, path, signal, headers) {
       check(signal);
@@ -178,6 +179,9 @@ export function phonePairing(gatewayOrigin, request = fetch, label) {
       const path =
         "/api/orchestration/threads/" + encodeURIComponent(threadId) + "/bounded?deferWork=1";
       return authorized("GET", path, signal, { "x-t3-orchestration-protocol": "2" });
+    }
+    async function projects(signal) {
+      return authorized("GET", "/api/projects", signal, { "x-t3-orchestration-protocol": "2" });
     }
     async function shell(signal) {
       return authorized("GET", "/api/orchestration/shell", signal, {
@@ -202,7 +206,7 @@ export function phonePairing(gatewayOrigin, request = fetch, label) {
       });
       return origin.replace("https:", "wss:") + "/ws?" + query;
     }
-    const client = Object.freeze({ machineId: id, environmentId, snapshot, shell, socketUrl });
+    const client = Object.freeze({ machineId: id, environmentId, snapshot, shell, projects, socketUrl });
     sessions.set(origin, { client, expires });
     return client;
   }
@@ -220,7 +224,7 @@ export function phonePairing(gatewayOrigin, request = fetch, label) {
       const saved = sessions.get(origin);
       const info = await json(origin + "/.well-known/t3/environment", signal, {}, origin);
       checkSignal(signal);
-      if (sessions.get(origin) !== saved) throw new Error(denied);
+      if (sessions.get(origin) !== saved) throw new LiveAccessDenied(denied);
       const environmentId = info?.environmentId;
       if (
         info?.platform?.os !== os ||

@@ -42,6 +42,9 @@ export function route(target) {
       block = models.length ? "Choose an available model." : "No available Codex or Claude models for this project.";
   } else if (!chat) {
     block = "This chat is no longer available.";
+  } else if (projectId === null ? list.scratchId !== target.catalog.scratchId :
+      project?.workspaceRoot !== target.catalog.projects.find((p) => p.id === projectId)?.workspaceRoot) {
+    block = "The project folder changed. " + escape(project?.workspaceRoot ?? "") + " " + action("reload", "Reload chat");
   } else if (chat.closed) {
     block = "Closed. " + action("reopen", "Reopen chat");
   } else if (chat.readOnly) {
