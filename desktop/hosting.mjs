@@ -153,19 +153,19 @@ export function attachHosting({
   return {
     stop, approve,
     saved(snapshot) {
+      if (owner) checkLogin(owner);
       if (owner) owner.chat.update(chatToHost(snapshot, owner.id));
     },
-    checkScope(id, scope) {
+    checkScope(id, scope, env) {
       if (owner?.id !== id) return;
       if (!scope || (owner.scope && owner.scope !== scope)) return stop();
-      checkLogin(owner);
+      checkLogin(owner, env);
     },
     claim(ticket, id, text) {
       const host = owner;
       const signal = host?.chat.claim(ticket, id, text);
       if (signal) return {
         signal, confirmLogin: host.profile.confirmLogin,
-        beforeStart: (env) => checkLogin(host, env),
         started: () => host.chat.approval(false),
       };
     },

@@ -119,7 +119,9 @@ export function attachAgents({
       const { answer, sessionId } = await runAgent({
         provider, cwd, history, text, editable, accountHome: account?.path, onProgress,
         signal: AbortSignal.any([signal, turn.agent.signal]),
-        projectGrant: grant, accountGrant: account, onFileEdit: capture?.report, beforeStart: link?.beforeStart,
+        projectGrant: grant, accountGrant: account, onFileEdit: capture?.report,
+        // Local and queued replies also become visible to linked devices.
+        beforeStart: (env) => hosting?.checkScope(id, current, env),
         // Once the process exits, cleanup and file review still own the chat.
         // A late stop must not discard that result or dispatch a replacement.
         onExit() { turn.exited = true; },

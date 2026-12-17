@@ -2,15 +2,17 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { attachHosting } from "../desktop/hosting.mjs";
-import { attachAgents } from "../desktop/agent-ipc.mjs";
+import { attachAgents, sessionScope } from "../desktop/agent-ipc.mjs";
+import { installEditFixture } from "../desktop/edit-fixture.mjs";
+import { projectAccess } from "../desktop/projects.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 import { parseNextLink } from "../src/next-link.mjs";
 
-function fixture(t, { provider = "Codex", named = true, path } = {}) {
+function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
   if (!path) {
     path = mkdtempSync(pathJoin(tmpdir(), "syl-named-fixture-"));
     t.after(() => rmSync(path, { recursive: true, force: true }));
@@ -22,7 +24,7 @@ function fixture(t, { provider = "Codex", named = true, path } = {}) {
   const events = [];
   const approvals = [];
   const clipboard = [];
-  const grant = { path: "/workspace/notes", root: "/workspace", device: "1", inode: "23" };
+  const grant = project ?? { path: "/workspace/notes", root: "/workspace", device: "1", inode: "23" };
   const chat = {
     id: "chat-1", machineId: "local", title: "Notes", project: grant.path, model: provider,
     agent: { ...agentDefaults, account: named ? "Work" : "" }, mode: "Ask to edit",
@@ -168,7 +170,7 @@ test("a different account folder or permissions revokes access before the agent 
 });
 
 function isolatedLogin(t, provider) {
-  const dir = mkdtempSync(pathJoin(tmpdir(), "syl-linked-login-"));
+  const dir = realpathSync(mkdtempSync(pathJoin(tmpdir(), "syl-linked-login-")));
   const env = process.env;
   process.env = { HOME: dir, PATH: dir, TMPDIR: dir };
   t.after(() => {
@@ -230,6 +232,54 @@ for (const [provider, override] of [["Codex"], ["Codex", "OPENAI_API_KEY"], ["Cl
     assert.equal((await result).declined, true);
   });
 }
+
+for (const [provider, queued] of [["Codex", false], ["Claude Code", true]]) {
+  test((queued ? "queued" : "local") + " approval after a login change keeps the answer on the host", async (t) => {
+    const { file } = isolatedLogin(t, provider);
+    const root = process.env.HOME;
+    const project = pathJoin(root, "notes");
+    mkdirSync(project);
+    const access = projectAccess();
+    await access.choose(root);
+    await access.perform("open", root, project);
+    const grant = await access.verifyGrant(root, project);
+    const bin = await installEditFixture(root);
+    process.env.PATH = bin;
+    writeFileSync(pathJoin(project, ".fixture"), bin);
+    writeFileSync(file, "original");
+    const { run, join, approval, hosting, snapshot } = fixture(t, { provider, named: false, project: grant });
+    const { host, signal, token } = await join();
+    const { chat } = snapshot.rows[0];
+    const text = "Local edits in a shared chat";
+    const result = run({
+      id: chat.id, turnId: randomUUID(), machineId: "local", provider, text,
+      project: grant, history: chat.history, options: chat.agent, editable: true,
+      expectedScope: queued ? sessionScope(grant, provider, undefined, chat.agent, true) : undefined,
+    });
+    const choice = await approval;
+    assert.equal(choice.info.shared, undefined);
+    writeFileSync(file, "changed during local approval");
+    choice.decide(true);
+    const { answer } = await result;
+    assert.equal(answer, "Updated sample.txt");
+    assert.ok(signal.aborted, "local launch kept a link to a different sign-in");
+    chat.history.push({ role: "user", text }, { role: "assistant", text: answer });
+    hosting.saved(snapshot);
+    assert.deepEqual(await host.request("view", token, {}, signal), { error: "ended" });
+  });
+}
+
+test("a profile change before saving a completed reply keeps it off the link", async (t) => {
+  const { file } = isolatedLogin(t, "Codex");
+  writeFileSync(file, "original");
+  const { join, snapshot, hosting } = fixture(t, { named: false });
+  const { host, token, signal } = await join();
+  writeFileSync(file, "changed after launch");
+  snapshot.rows[0].chat.history.push({ role: "user", text: "Local" }, { role: "assistant", text: "Private" });
+  hosting.saved(snapshot);
+  const result = await host.request("view", token, {}, signal);
+  assert.equal(result.error, "ended", "post-launch profile change exposed a new answer");
+});
 
 test("host teardown and closing a chat invalidate an outstanding ticket", async (t) => {
   for (const event of ["destroyed", "render-process-gone", "close"]) {

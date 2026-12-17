@@ -784,8 +784,14 @@ async function runTurn(chat, text, expectedScope, linkTicket) {
     const status = !saved ? "unknown" : response.answer ? "sent" : response.stopped ? "stopped" :
       response.declined ? "declined" : "failed";
     window.sylHost.finish(linkTicket, status);
+    if (!saved && result.advance) {
+      work.pause();
+      return refreshTurn(chat);
+    }
   }
-  if (result.next) return runTurn(chat, result.next, result.scope);
+  // A linked receipt saves the finished turn. Keep the follow-up in that snapshot
+  // until it moves directly into the next turn’s in-flight save.
+  if (result.advance) return runTurn(chat, work.items.shift().text, result.scope);
   refreshTurn(chat);
   if (!linkTicket) saveWorkspace();
 }

@@ -218,3 +218,21 @@ test("stopping a linked message keeps the owner's draft and never queues the gue
   assert.deepEqual(work.items, [{ text: "My own follow-up" }]);
   assert.equal(work.paused, true);
 });
+
+for (const replace of [false, true]) {
+  const kind = replace ? "confirmed replacement" : "queued follow-up";
+  test("a linked completion snapshot keeps the " + kind + " until the next launch", () => {
+    const work = new TurnQueue();
+    const turn = work.begin("Guest message", true);
+    if (!replace) work.enqueue("Local next");
+    work.enqueue("Later");
+    if (replace) assert.ok(work.stop(turn, "Local next"));
+    const result = work.finish(turn, { scope: "approved", ...(replace ? { stopped: true } : { answer: "Done" }) },
+      "Local draft");
+    const restored = new TurnQueue();
+    assert.equal(restored.restore({ draft: result.draft, ...work.snapshot() }), "Local draft");
+    assert.deepEqual(restored.snapshot(), { queue: ["Local next", "Later"] }, "lost the next local message");
+    assert.equal(restored.paused, true);
+    assert.equal(restored.active, null);
+  });
+}

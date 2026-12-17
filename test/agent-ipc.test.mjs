@@ -250,7 +250,8 @@ for (const provider of ["Codex", "Claude Code"]) {
       if (cancelled) {
         assert.deepEqual(exit, [null, "SIGKILL"]);
         assert.equal(response.stopped, true);
-        assert.deepEqual(result, { draft: "", next: "Replacement", scope: response.scope });
+        assert.deepEqual(result, { draft: "", advance: true, scope: response.scope });
+        assert.deepEqual(work.snapshot().queue, ["Replacement"]);
         assert.equal(work.finish(turn, response, ""), undefined);
       } else {
         assert.deepEqual(exit, [outcome === "success" ? 0 : 3, null]);

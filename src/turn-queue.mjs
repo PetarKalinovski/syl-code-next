@@ -86,7 +86,8 @@ export class TurnQueue {
     const { answer, stopped, error, scope } = response;
     if (turn.stopping || this.editing || !scope || !answer) this.pause();
     if (turn.replacement && stopped && !answer && scope) {
-      return { draft, next: turn.replacement, scope };
+      this.items.unshift({ text: turn.replacement });
+      return { draft, advance: true, scope };
     }
     if (turn.replacement) {
       if (draft || this.items.length) this.items.unshift({ text: turn.replacement });
@@ -107,7 +108,7 @@ export class TurnQueue {
     } else {
       this.status = "Finished";
       if (turn.replacement) this.error = "The reply finished first. Your replacement hasn’t been sent.";
-      if (this.items.length && !this.paused) return { draft, next: this.items.shift().text, scope };
+      if (this.items.length && !this.paused) return { draft, advance: true, scope };
     }
     return { draft };
   }

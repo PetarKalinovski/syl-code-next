@@ -437,6 +437,62 @@ try {
       assert.ok(net.routes.at(-1).signal.aborted);
     });
     console.log("Full linked prompt, device withdrawal during approval and a profile change before launch passed. No live accounts, devices or Tailscale routes.");
+
+    for (const failure of ["follow-up", "replacement", "completion"]) {
+      const replace = failure === "replacement";
+      await act("#new");
+      await send(owner, replace ? "Plan a break" : "Plan a return route");
+      const before = (await calls()).length;
+      const local = replace ? "Stop and take another route" : "Add a stop on the way";
+      await net.phone(owner.context().browser(), await invite(), async (page) => {
+        await writeFile(hold, "");
+        await select(page, "textarea").fill("Check this from my phone");
+        await click(page, "[data-submit]");
+        await select(owner, ".partial").filter({ hasText: "Reading the sample" }).waitFor();
+        const input = select(owner, composer);
+        await input.fill(local);
+        if (replace) await act("[data-action=replace]");
+        else await input.press("Enter");
+        // Refuse the completion once, or all writes after a successful completion.
+        await owner.evaluate((failure) => {
+          const save = window.sylWorkspace.save;
+          let completed = false;
+          window.sylWorkspace.save = (state) => {
+            const row = state.rows.find(({ chat }) => chat.id === state.selected);
+            if (completed) return { error: "Storage full after linked reply" };
+            if (!row.inFlight && failure === "completion") {
+              window.sylWorkspace.save = save;
+              return { error: "Storage full saving completion" };
+            }
+            completed = !row.inFlight;
+            return save(state);
+          };
+        }, failure);
+        if (replace) await act("#message-dialog [data-confirm]");
+        else await rm(hold);
+        await select(owner, "#saving").filter({ hasText: "Storage full" }).waitFor();
+        if (failure === "completion") {
+          await status(page, "Couldn’t confirm delivery");
+          assert.equal(await select(owner, "[data-action=queue-toggle]").textContent(), "Resume");
+        } else if (replace) {
+          await rm(hold);
+          await status(page, "Stopped");
+        } else await select(page, ".link-user").filter({ hasText: "Check this from my phone" }).waitFor();
+      });
+      await restart();
+      assert.equal((await calls()).length, before + 1);
+      const answers = failure === "follow-up" ? 2 : 1;
+      assert.equal(await select(owner, ".response").count(), answers);
+      assert.deepEqual(await select(owner, ".queue-edit .clip").allTextContents(), [local],
+        "a failed handoff lost the local " + failure);
+      await act('[aria-label="Resume queue"]');
+      await select(owner, ".response").nth(answers).waitFor();
+      const requests = await calls();
+      assert.equal(requests.length, before + 2);
+      assert.equal(JSON.parse(requests.at(-1).input.split("\n")[1]).at(-1).text, local);
+      assert.equal(await select(owner, ".queue-edit").count(), 0);
+    }
+    console.log("Storage refusal at completion or the next launch preserved the queue and confirmed replacement. Each resumed exactly once.");
   });
 } finally {
   process.env = env;
