@@ -1,6 +1,6 @@
 import { validChatId } from "./catalog.mjs";
+import { echoed, openStream } from "./live-stream.mjs";
 
-const lost = () => new Error("Connection lost. Reconnect to see the latest messages.");
 const changed = () => new Error("This chat is no longer available. Refresh the chat list.");
 const invalid = () => new Error("Couldn’t verify this conversation on its computer.");
 
@@ -38,7 +38,8 @@ export function confirms(message, attempt) {
   return message?.role === "user" && message.id === attempt.id && message.text === attempt.text;
 }
 
-function timeline(threadId) {
+function timeline(threadId, route) {
+  let selection;
   let sequence;
   let title;
   let partial;
@@ -62,6 +63,14 @@ function timeline(threadId) {
   function thread(t) {
     if (t?.id !== threadId || typeof t.title !== "string") throw invalid();
     if (t.archivedAt || t.deletedAt) throw changed();
+    if (route) {
+      if (
+        t.projectId !== route.projectId || t.modelSelection?.instanceId !== route.instanceId ||
+        t.modelSelection?.model !== route.model || t.providerInstanceId !== route.instanceId ||
+        (t.runtimeMode ?? null) !== route.runtimeMode
+      ) throw changed();
+      selection = t.modelSelection;
+    }
     title = t.title;
   }
 
@@ -121,172 +130,67 @@ function timeline(threadId) {
     return { title, partial, messages: Array.from(messages.values()), status };
   }
 
-  return { reset, apply, view };
+  return { reset, apply, view, selection: () => selection };
 }
 
 // A bounded HTTP read followed by the host's protocol-2 thread stream avoids
 // polling or downloading the entire workspace to watch one reply.
 export async function openChat(
   session,
-  { machineId, chatId },
+  { machineId, chatId, route },
   { signal, onChange, onClose },
   Socket = WebSocket,
 ) {
   if (session.machineId !== machineId || !validChatId(chatId)) throw invalid();
   signal.throwIfAborted();
-  const model = timeline(chatId);
+  const model = timeline(chatId, route);
   const snapshot = await session.snapshot(chatId, signal);
   signal.throwIfAborted();
   model.reset(snapshot);
-  const url = await session.socketUrl(signal);
-  signal.throwIfAborted();
+  const call = await openStream(session, {
+    signal, onClose,
+    tag: "orchestration.subscribeThread",
+    payload: {
+      threadId: chatId,
+      afterSequence: snapshot.snapshotSequence,
+      acceptBoundedSnapshot: true,
+      acceptDeferredWork: true,
+      requestCompletionMarker: true,
+    },
+    apply: model.apply,
+    publish() {
+      const view = model.view();
+      onChange(view);
+      return view;
+    },
+  }, Socket);
 
-  return new Promise((resolve, reject) => {
-    let socket;
+  let sending = false;
+  async function send({ id, text }) {
+    if (sending || !id || typeof text !== "string" || !text.trim())
+      throw new Error("This message isn’t ready to send.");
+    sending = true;
     try {
-      socket = new Socket(url);
-    } catch {
-      return reject(lost());
-    }
-    socket.binaryType = "arraybuffer";
-    let ready = false,
-      closed = false,
-      pending,
-      nextId = 2;
-    let heartbeat;
-    let lastFrame = Date.now();
-    const timeout = setTimeout(() => finish(lost()), 20000);
-    const cancel = () => finish(null);
-    signal.addEventListener("abort", cancel, { once: true });
-    const write = (frame) => socket.send(JSON.stringify(frame));
-    const request = (id, method, payload) =>
-      write({ _tag: "Request", id, tag: "orchestration." + method, payload, headers: [] });
-
-    function finish(error) {
-      if (closed) return;
-      closed = true;
-      clearTimeout(timeout);
-      clearInterval(heartbeat);
-      signal.removeEventListener("abort", cancel);
-      socket.close();
-      if (pending) {
-        clearTimeout(pending.timer);
-        pending.reject(lost());
-      }
-      if (!ready) reject(error ?? lost());
-      else if (error) onClose(error);
-    }
-
-    function send({ id, text }) {
-      if (closed || !ready || pending || !id || typeof text !== "string" || !text.trim())
-        return Promise.reject(new Error("This message isn’t ready to send."));
-      const requestId = String(nextId++);
-      return new Promise((resolve, reject) => {
-        pending = {
-          requestId,
-          id,
-          text,
-          resolve,
-          reject,
-          timer: setTimeout(() => finish(lost()), 20000),
-        };
-        // Keep the command ID on an explicit retry. The host replays its receipt.
-        try {
-          request(requestId, "dispatchCommand", {
-            type: "message.dispatch",
-            commandId: id,
-            messageId: id,
-            threadId: chatId,
-            text,
-            createdBy: "user",
-            creationSource: "mobile",
-            attachments: [],
-            dispatchMode: { type: "queue_after_active" },
-          });
-        } catch {
-          finish(lost());
-        }
+      const result = await call("orchestration.dispatchCommand", {
+        type: "message.dispatch",
+        commandId: id,
+        messageId: id,
+        threadId: chatId,
+        text,
+        createdBy: "user",
+        creationSource: route ? "web" : "mobile",
+        ...(route && { modelSelection: model.selection() }),
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      }, {
+        failure: (exit) => dispatchFailure(exit, id),
+        confirmed: (view) => view.messages.some((m) => confirms(m, { id, text })),
       });
+      if (result !== echoed && !(Number.isSafeInteger(result?.sequence) && result.sequence >= 0))
+        throw new Error("Delivery unconfirmed. Check the chat before retrying.");
+    } finally {
+      sending = false;
     }
-
-    function receive(frame) {
-      if (frame?._tag === "Pong") return;
-      if (frame?._tag === "Defect" || frame?._tag === "ClientProtocolError") throw lost();
-      if (frame?._tag === "Exit" && pending && String(frame.requestId) === pending.requestId) {
-        const { exit } = frame;
-        if (
-          exit?._tag === "Success" &&
-          Number.isSafeInteger(exit.value?.sequence) &&
-          exit.value.sequence >= 0
-        ) {
-          pending.resolve();
-        } else if (exit?._tag === "Failure") {
-          pending.reject(dispatchFailure(exit, pending.id));
-        } else throw lost();
-        clearTimeout(pending.timer);
-        pending = null;
-        return;
-      }
-      if (String(frame?.requestId) !== "1") return;
-      if (frame._tag !== "Chunk" || !Array.isArray(frame.values)) throw lost();
-      let update = false;
-      for (const item of frame.values) {
-        if (item?.kind === "synchronized") {
-          if (!ready) {
-            clearTimeout(timeout);
-            ready = true;
-            resolve({ send, environmentId: session.environmentId });
-          }
-          update = true;
-        } else if (model.apply(item)) update = true;
-      }
-      write({ _tag: "Ack", requestId: "1" });
-      if (ready && update) {
-        const view = model.view();
-        if (pending && view.messages.some((m) => confirms(m, pending))) {
-          clearTimeout(pending.timer);
-          pending.resolve();
-          pending = null;
-        }
-        onChange(view);
-      }
-    }
-
-    socket.onopen = () => {
-      if (closed) return;
-      try {
-        request("1", "subscribeThread", {
-          threadId: chatId,
-          afterSequence: snapshot.snapshotSequence,
-          acceptBoundedSnapshot: true,
-          acceptDeferredWork: true,
-          requestCompletionMarker: true,
-        });
-        heartbeat = setInterval(() => {
-          if (Date.now() - lastFrame > 50000) return finish(lost());
-          try {
-            write({ _tag: "Ping" });
-          } catch {
-            finish(lost());
-          }
-        }, 20000);
-      } catch {
-        finish(lost());
-      }
-    };
-    socket.onclose = socket.onerror = () => finish(lost());
-    socket.onmessage = ({ data }) => {
-      if (closed) return;
-      lastFrame = Date.now();
-      try {
-        const batch = JSON.parse(typeof data === "string" ? data : new TextDecoder().decode(data));
-        for (const frame of Array.isArray(batch) ? batch : [batch]) {
-          if (closed) return;
-          receive(frame);
-        }
-      } catch {
-        finish(invalid());
-      }
-    };
-  });
+  }
+  return { send, environmentId: session.environmentId };
 }

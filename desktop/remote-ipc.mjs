@@ -1,0 +1,183 @@
+import { gatewayOrigin } from "../src/fedora.mjs";
+import { phoneSource } from "../src/phone.mjs";
+import { phonePairing } from "../src/phone-pairing.mjs";
+import { openChat, MessageDeclined } from "../src/live-chat.mjs";
+import { remoteHost, LaunchUnconfirmed } from "../src/remote-host.mjs";
+
+const uuid = (v) => typeof v === "string" &&
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
+const stale = { error: "Select this chat again on its computer." };
+const disconnected = "Connection lost. Reconnect to check for updates.";
+const uncertain = { error: "Delivery unconfirmed. Check the chat before retrying.", uncertain: true };
+
+export function attachRemotes({ contents, trusted, ipcMain, hostname, request = fetch, Socket }) {
+  const hosts = new Map();
+  let pairing;
+  // The main process has no page origin. Validate the destination before any
+  // request and use the same signed requests and redirect rules as the phone.
+  const fetchHost = (url, options) => request(url, {
+    ...options, mode: "cors", credentials: "omit",
+    signal: AbortSignal.any([options.signal, AbortSignal.timeout(25000)]),
+  });
+
+  function leave(host) {
+    const watch = host.watch;
+    host.watch = null;
+    if (watch && !watch.sending) watch.controller.abort();
+  }
+
+  function disconnect(host) {
+    if (hosts.get(host.machineId) !== host) return;
+    hosts.delete(host.machineId);
+    host.controller.abort();
+    leave(host);
+  }
+
+  function dispose() {
+    for (const host of hosts.values()) disconnect(host);
+    pairing = null;
+  }
+  contents.on("did-start-navigation", (event) => {
+    if (event.isMainFrame && !event.isSameDocument) dispose();
+  });
+  contents.on("render-process-gone", dispose);
+  contents.once("destroyed", dispose);
+
+  function notify(host, update) {
+    if (hosts.get(host.machineId) !== host || contents.isDestroyed()) return;
+    const { machineId, connectionId, session } = host;
+    contents.send("syl:remote-event", {
+      machineId, connectionId, environmentId: session.environmentId, ...update,
+    });
+  }
+
+  async function connect({ machineId, connectionId }) {
+    if (hosts.has(machineId) || !["fedora-1", "petars-macbook-pro", "pi"].includes(machineId))
+      return stale;
+    let origin;
+    try {
+      origin = gatewayOrigin(hostname);
+    } catch {
+      return { error: "Configure syl-connect-host in this desktop profile first." };
+    }
+    const host = { machineId, connectionId, controller: new AbortController() };
+    hosts.set(machineId, host);
+    const { signal } = host.controller;
+    try {
+      const source = phoneSource((path, options) => fetchHost(origin + path, options));
+      const machine = await source.machine(machineId, signal);
+      signal.throwIfAborted();
+      pairing ??= phonePairing(origin, fetchHost, "Syl Code Next");
+      if (!pairing.available(machine)) {
+        disconnect(host);
+        return { error: "Open Syl Code and connect Syl Connect on this computer, then try again." };
+      }
+      host.session = await pairing.connect(machine, signal);
+      signal.throwIfAborted();
+      host.live = await remoteHost(host.session, {
+        signal,
+        onCatalog(catalog) {
+          if (host.live) notify(host, { catalog });
+        },
+        onClose() {
+          notify(host, { error: disconnected });
+          disconnect(host);
+        },
+      }, Socket);
+      signal.throwIfAborted();
+      return { environmentId: host.session.environmentId, catalog: host.live.catalog };
+    } catch {
+      disconnect(host);
+      return { error: "Can’t connect. Check Tailscale, Syl Connect and the Syl Code host, then try again." };
+    }
+  }
+
+  async function open(host, { chatId, watchId }) {
+    if (!uuid(watchId)) return stale;
+    const route = host.live.route(chatId);
+    leave(host);
+    const watch = { route, watchId, controller: new AbortController() };
+    host.watch = watch;
+    const signal = AbortSignal.any([watch.controller.signal, host.controller.signal]);
+    try {
+      watch.chat = await openChat(host.session, { machineId: host.machineId, chatId, route }, {
+        signal,
+        onChange(view) {
+          watch.view = view;
+          if (host.watch === watch && watch.chat) notify(host, { watchId, chatId, view });
+        },
+        onClose() {
+          if (host.watch !== watch) return;
+          notify(host, { watchId, chatId, error: disconnected });
+          leave(host);
+        },
+      }, Socket);
+      if (host.watch !== watch) return stale;
+      return { view: watch.view };
+    } catch {
+      if (host.watch === watch) leave(host);
+      return { error: "Couldn’t open this live chat. Reconnect to its computer and try again." };
+    }
+  }
+
+  async function reply(host, { chatId, watchId }, input) {
+    const watch = host.watch;
+    if (!watch?.chat || watch.watchId !== watchId || watch.route.id !== chatId ||
+        watch.sending || !uuid(input.id)) return stale;
+    const route = host.live.route(chatId);
+    if (route.closed || route.readOnly || watch.route.readOnly ||
+        ["projectId", "instanceId", "model", "runtimeMode"].some((k) => route[k] !== watch.route[k]))
+      return stale;
+    watch.sending = true;
+    try {
+      await watch.chat.send(input);
+      return {};
+    } catch (error) {
+      return error instanceof MessageDeclined ? { error: error.message, declined: true } : uncertain;
+    } finally {
+      watch.sending = false;
+      if (host.watch !== watch) watch.controller.abort();
+    }
+  }
+
+  ipcMain.handle("syl:remote", async (event, action, ref, input) => {
+    if (!trusted(event) || !uuid(ref?.connectionId)) return stale;
+    if (action === "connect") return connect(ref);
+    const host = hosts.get(ref.machineId);
+    if (host?.connectionId !== ref.connectionId) return stale;
+    if (action === "disconnect") {
+      disconnect(host);
+      return {};
+    }
+    if (!host.live || host.session.environmentId !== ref.environmentId) return stale;
+    try {
+      if (action === "open") return await open(host, ref);
+      if (action === "leave") {
+        if (host.watch?.watchId === ref.watchId && host.watch?.route.id === ref.chatId) leave(host);
+        return {};
+      }
+      if (action === "setClosed") {
+        await host.live.setClosed(ref.chatId, input);
+        return {};
+      }
+      if (typeof input?.text !== "string" || !input.text.trim() || input.text.length > 100000) return stale;
+      if (action === "reply") return await reply(host, ref, input);
+      if (action !== "launch" || ref.chatId !== null || host.launching ||
+          ![input.threadId, input.commandId, input.messageId].every(uuid)) return stale;
+      host.launching = true;
+      try {
+        const chatId = await host.live.launch(input);
+        return { chatId, catalog: host.live.catalog };
+      } finally {
+        host.launching = false;
+      }
+    } catch (error) {
+      if (error instanceof LaunchUnconfirmed) return { error: error.message, uncertain: true };
+      if (action === "setClosed")
+        return { error: "Couldn’t change this chat. Check for running work and try again." };
+      if (action === "launch")
+        return { error: "Check this computer’s connection, project and model, then try again." };
+      return stale;
+    }
+  });
+}

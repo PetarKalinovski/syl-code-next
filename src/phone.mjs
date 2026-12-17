@@ -98,5 +98,16 @@ export function phoneSource(request = fetch) {
     return { id, connected, hostOpen, origin, live };
   }
 
-  return { list, read, target };
+  // Live desktop lists come from the paired computer, including new chats that
+  // have not reached the gateway’s saved index yet.
+  async function machine(machineId, signal) {
+    const { byId } = await entriesById(signal);
+    checkCurrent(known, signal);
+    const entry = byId.get(machineId);
+    if (!entry) throw new Error("Choose a connected computer in Syl Connect.");
+    const { id, connected, hostOpen, origin, live } = entry;
+    return { id, connected, hostOpen, origin, live };
+  }
+
+  return { list, read, target, machine };
 }

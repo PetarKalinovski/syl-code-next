@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import test from "node:test";
+import { attachRemotes } from "../desktop/remote-ipc.mjs";
+import { remoteFixture } from "../desktop/remote-fixture.mjs";
+
+function setup(t, overrides = {}) {
+  const fixture = remoteFixture();
+  const contents = new EventEmitter();
+  const deliveries = [];
+  const event = {};
+  let invoke;
+  contents.isDestroyed = () => false;
+  contents.send = (name, update) => {
+    assert.equal(name, "syl:remote-event");
+    deliveries.push(update);
+  };
+  const ipcMain = { handle(name, fn) { assert.equal(name, "syl:remote"); invoke = fn; } };
+  attachRemotes({ ...fixture, ...overrides, contents, trusted: (e) => event === e, ipcMain });
+  const call = (...args) => invoke(event, ...args);
+  const connect = async (host) => {
+    const ref = { machineId: host.id, connectionId: crypto.randomUUID() };
+    const result = await call("connect", ref);
+    assert.equal(result.error, undefined);
+    assert.equal(result.environmentId, host.environment.environmentId);
+    assert.doesNotMatch(JSON.stringify(result), /secret|private/);
+    return { ...ref, environmentId: result.environmentId };
+  };
+  const open = async (ref, chatId = "chat-1") => {
+    const selection = { ...ref, chatId, watchId: crypto.randomUUID() };
+    const result = await call("open", selection);
+    assert.equal(result.error, undefined);
+    return { selection, view: result.view };
+  };
+  t.after(() => {
+    contents.emit("destroyed");
+    assert.deepEqual(fixture.errors, []);
+    assert.doesNotMatch(JSON.stringify(deliveries), /secret|private/);
+    for (const host of [fixture.fedora, fixture.mac, fixture.pi]) assert.equal(host.sockets.size, 0);
+  });
+  return { ...fixture, invoke, contents, deliveries, connect, open, call };
+}
+
+const reply = () => ({ text: "A follow-up", id: crypto.randomUUID() });
+const launch = () => ({
+  projectId: null, scratchId: "scratch", model: "gpt-5", instanceId: "codex",
+  messageId: crypto.randomUUID(), commandId: crypto.randomUUID(), threadId: crypto.randomUUID(),
+  text: "Where are the field notes?",
+});
+
+test("only trusted explicit choices can pair and disconnected or ambiguous hosts never fall back", async (t) => {
+  const { calls, machines, fedora, call, invoke } = setup(t);
+  const ref = { machineId: fedora.id, connectionId: crypto.randomUUID() };
+  assert.ok((await invoke({}, "connect", ref)).error);
+  assert.ok((await call("connect", { ...ref, machineId: "foo" })).error);
+  assert.deepEqual(calls, []);
+  fedora.machine.connected = false;
+  assert.ok((await call("connect", ref)).error);
+  fedora.machine.connected = true;
+  machines.push({ id: fedora.id });
+  assert.ok((await call("connect", ref)).error);
+  machines.pop();
+  fedora.machine.origin = "https://other.test-tail.ts.net:8897";
+  assert.ok((await call("connect", ref)).error);
+  assert.deepEqual(calls.map((c) => c.path), Array(3).fill("/syl-phone/api/machines"));
+});
+
+test("a misconfigured gateway or mismatched session fails without exposing credentials", async (t) => {
+  const invalid = setup(t, { hostname: "other.invalid/path" });
+  const ref = { machineId: invalid.fedora.id, connectionId: crypto.randomUUID() };
+  assert.ok((await invalid.call("connect", ref)).error);
+  assert.equal(invalid.calls.length, 0);
+  const { call, fedora } = setup(t);
+  fedora.config.environment = { ...fedora.environment, environmentId: "wrong" };
+  const result = await call("connect", ref);
+  assert.ok(result.error);
+  assert.doesNotMatch(result.error, /secret|private/);
+  assert.equal(fedora.sockets.size, 0);
+});
+
+test("same IDs stay scoped to host, environment, open reader and latest connection", async (t) => {
+  const { mac, fedora, connect, open, calls, call, commands, deliveries, contents } = setup(t);
+  const a = await connect(fedora), b = await connect(mac);
+  assert.equal(calls.filter(({ path }) => path.endsWith("/bounded")).length, 0);
+  const { selection, view } = await open(a);
+  const other = await open(b);
+  assert.match(view.messages.at(-1).text, /Fedora/);
+  assert.match(other.view.messages.at(-1).text, /MacBook/);
+  for (const bad of [
+    { machineId: mac.id }, { environmentId: b.environmentId }, { chatId: "other" },
+    { watchId: other.selection.watchId }, { connectionId: b.connectionId },
+  ]) assert.ok((await call("reply", { ...selection, ...bad }, reply())).error);
+  assert.deepEqual(commands, []);
+  const input = reply();
+  assert.deepEqual(await call("reply", selection, input), {});
+  const { machine, payload } = commands[0];
+  assert.equal(machine, fedora.id);
+  assert.equal(payload.messageId, input.id);
+  assert.equal(payload.creationSource, "web");
+  assert.deepEqual(payload.modelSelection, { instanceId: "codex", model: "gpt-5" });
+  assert.equal(deliveries[0].watchId, selection.watchId);
+  assert.equal(deliveries[0].view.messages.at(-1).text, input.text);
+  fedora.append("chat-1", "assistant", "Fresh reply");
+  assert.equal(deliveries.at(-1).view.messages.at(-1).text, "Fresh reply");
+  await call("disconnect", a);
+  const next = await connect(fedora);
+  assert.notEqual(next.connectionId, a.connectionId);
+  assert.ok((await call("setClosed", selection, true)).error);
+  contents.emit("did-start-navigation", { isMainFrame: true });
+  assert.ok((await call("reply", other.selection, reply())).error);
+  assert.equal(commands.length, 1);
+  assert.equal(mac.sockets.size + fedora.sockets.size, 0);
+});
+
+test("the previous reader cannot publish a delayed response or act after navigation", async (t) => {
+  const { connect, fedora, open, call, commands } = setup(t);
+  const ref = await connect(fedora);
+  const wait = Promise.withResolvers(), started = Promise.withResolvers();
+  fedora.delayRead = (id) => {
+    if (id !== "chat-1") return;
+    started.resolve();
+    return wait.promise;
+  };
+  const old = { ...ref, chatId: "chat-1", watchId: crypto.randomUUID() };
+  const pending = call("open", old);
+  await started.promise;
+  const next = await open(ref, "other");
+  wait.resolve();
+  assert.ok((await pending).error);
+  assert.ok((await call("reply", old, reply())).error);
+  assert.deepEqual(await call("reply", next.selection, reply()), {});
+  assert.deepEqual(commands.map((c) => c.payload.threadId), ["other"]);
+});
+
+test("close and reopen use the host receipt and stream, and archived or changed routes block replies", async (t) => {
+  const { connect, fedora, open, call, commands, deliveries } = setup(t);
+  const { selection } = await open(await connect(fedora));
+  const row = () => deliveries.at(-1).catalog.chats.find((c) => c.id === selection.chatId);
+  assert.deepEqual(await call("setClosed", selection, true), {});
+  assert.equal(row().closed, true);
+  assert.ok((await call("reply", selection, reply())).error);
+  assert.deepEqual(await call("setClosed", selection, false), {});
+  assert.equal(row().closed, false);
+  assert.equal(commands[1].payload.reason, "user");
+  const { thread } = fedora.histories.get("chat-1");
+  const socket = [...fedora.sockets].find((s) => s.stream === "shell");
+  socket.chunk({ kind: "snapshot", resolvedRepositoryIdentityRoots: ["/work/notes"],
+    snapshot: { ...fedora.shell, threads: [] } });
+  thread.modelSelection = { instanceId: "syl", model: "main" };
+  thread.providerInstanceId = "syl";
+  fedora.emit(thread);
+  assert.equal(row().readOnly, true);
+  assert.ok((await call("reply", selection, reply())).error);
+  fedora.emit(thread, true);
+  assert.equal(row(), undefined);
+  assert.ok((await call("reply", selection, reply())).error);
+  assert.equal(commands.length, 2);
+});
+
+test("a new projectless chat always uses the chosen host, including explicit Pi, and commits once", async (t) => {
+  const { connect, fedora, mac, pi, call, commands, open } = setup(t);
+  for (const host of [fedora, mac, pi]) {
+    const ref = { ...await connect(host), chatId: null };
+    const input = launch();
+    const result = await call("launch", ref, input);
+    assert.equal(result.chatId, input.threadId);
+    assert.equal(result.catalog.chats.find((row) => row.id === result.chatId).projectId, null);
+    assert.deepEqual(commands.slice(-2).map((c) => [c.machine, c.tag]), [
+      [host.id, "projects.ensureScratch"], [host.id, "orchestration.launchThread"],
+    ]);
+    const { payload } = commands.at(-1);
+    assert.equal(payload.projectId, "scratch");
+    assert.equal(payload.modelSelection.instanceId, "codex");
+    assert.equal(payload.runtimeMode, "approval-required");
+    const { view } = await open(ref, result.chatId);
+    assert.deepEqual(view.messages.map((m) => m.text), [input.text]);
+  }
+  assert.equal(commands.length, 6);
+});
+
+test("the selected project must still exist at its original path and support the chosen model", async (t) => {
+  const { connect, fedora, call, commands } = setup(t);
+  const ref = { ...await connect(fedora), chatId: null };
+  const input = { ...launch(), projectId: "work", workspaceRoot: "/work/notes", model: "mini" };
+  for (const bad of [{ workspaceRoot: "/bad" }, { instanceId: "syl" }, { projectId: "missing" }])
+    assert.ok((await call("launch", ref, { ...input, ...bad })).error);
+  assert.equal(commands.length, 0);
+  const result = await call("launch", ref, input);
+  assert.equal(result.chatId, input.threadId);
+  assert.equal(commands.length, 1);
+  assert.equal(commands[0].payload.projectId, "work");
+  assert.equal(commands[0].payload.modelSelection.model, "mini");
+});
+
+test("a lost launch receipt reconciles the existing first turn without sending it again", async (t) => {
+  const { connect, fedora, call, commands } = setup(t);
+  const original = { ...await connect(fedora), chatId: null };
+  const input = launch();
+  fedora.loseReceipt = true;
+  const pending = await call("launch", original, input);
+  assert.equal(pending.uncertain, true);
+  fedora.loseReceipt = false;
+  const retry = { ...await connect(fedora), chatId: null };
+  assert.equal(commands.length, 2);
+  assert.equal((await call("launch", retry, input)).chatId, input.threadId);
+  assert.equal(commands.filter((c) => c.tag === "orchestration.launchThread").length, 1);
+  const changed = await call("launch", retry, { ...input, text: "Other text" });
+  assert.ok(changed.error);
+  assert.equal(commands.filter((c) => c.tag === "orchestration.launchThread").length, 1);
+});
+
+test("a new scratch root is verified after provisioning, with no fallback on a mismatch", async (t) => {
+  const { connect, fedora, call, commands } = setup(t);
+  const scratch = fedora.shell.projects.pop();
+  const ref = { ...await connect(fedora), chatId: null };
+  const input = { ...launch(), scratchId: null };
+  fedora.intercept = ({ tag, exit }) => {
+    if (tag !== "projects.ensureScratch") return;
+    exit({ projectId: "work" });
+    return true;
+  };
+  assert.ok((await call("launch", ref, input)).error);
+  assert.equal(commands.length, 1);
+  fedora.intercept = null;
+  fedora.shell.projects.push(scratch);
+  fedora.shell.snapshotSequence++;
+  assert.equal((await call("launch", ref, input)).chatId, input.threadId);
+  assert.equal(commands.at(-1).payload.projectId, "scratch");
+});
+
+test("a reader pins its verified model and rejects a changed bounded snapshot", async (t) => {
+  const { connect, fedora, call, commands } = setup(t);
+  const ref = await connect(fedora);
+  const thread = fedora.histories.get("chat-1").thread;
+  thread.providerInstanceId = "syl";
+  thread.modelSelection = { instanceId: "syl", model: "pi" };
+  const stale = { ...ref, chatId: "chat-1", watchId: crypto.randomUUID() };
+  assert.ok((await call("open", stale)).error);
+  assert.ok((await call("reply", stale, reply())).error);
+  assert.equal(commands.length, 0);
+});

@@ -2,6 +2,8 @@ import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createWorkspaceStore } from "../src/workspace.mjs";
+import { gatewayHost } from "../src/fedora.mjs";
+import { attachRemotes } from "./remote-ipc.mjs";
 import { attachFedora } from "./fedora.mjs";
 import { attachChatFiles } from "./chat-files.mjs";
 import { attachTerminals } from "./terminal-ipc.mjs";
@@ -87,6 +89,7 @@ else
     });
 
     attachFedora(win, trusted, app.getPath("userData"));
+    attachRemotes({ contents, trusted, ipcMain, hostname: gatewayHost(app.getPath("userData")) });
     attachChatFiles({ win, trusted, dialog, ipcMain });
     attachAgents({
       contents, trusted, ipcMain,

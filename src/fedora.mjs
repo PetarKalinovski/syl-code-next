@@ -16,13 +16,17 @@ export function gatewayHost(profile) {
   }
 }
 
-export function fedoraConnection(hostname, request = fetch) {
+export function gatewayOrigin(hostname) {
   const gateway = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net$/;
   if (typeof hostname !== "string" || !gateway.test(hostname)) {
     throw new Error("Configure the Syl Connect gateway for this profile first.");
   }
+  return "https://" + hostname + ":8894";
+}
+
+export function fedoraConnection(hostname, request = fetch) {
+  const api = gatewayOrigin(hostname) + "/syl-phone/api/";
   const origin = "https://" + hostname + ":8897";
-  const api = "https://" + hostname + ":8894/syl-phone/api/";
   let known = new Set();
 
   async function get(url, options) {

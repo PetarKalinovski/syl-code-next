@@ -138,13 +138,19 @@ export function launchPayload(catalog, input, ensuredId) {
 }
 
 export function confirmsLaunch(payload, receipt) {
-  const { thread, messages, runs } = receipt?.projection ?? {};
+  if (
+    receipt?.threadId !== payload.threadId || typeof receipt.resumed !== "boolean" ||
+    (receipt.sequence !== undefined && !sequence(receipt.sequence))
+  ) return false;
+  return confirmsFirstTurn(payload, receipt.projection);
+}
+
+export function confirmsFirstTurn(payload, projection) {
+  const { thread, messages, runs } = projection ?? {};
   const { threadId, projectId, modelSelection, initialMessage } = payload;
   const matches = (row) => row.providerInstanceId === modelSelection.instanceId &&
     row.modelSelection?.instanceId === modelSelection.instanceId && row.modelSelection.model === modelSelection.model;
   if (
-    receipt?.threadId !== threadId || typeof receipt.resumed !== "boolean" ||
-    (receipt.sequence !== undefined && !sequence(receipt.sequence)) ||
     thread?.id !== threadId || thread.projectId !== projectId || !matches(thread) ||
     thread.runtimeMode !== payload.runtimeMode || thread.interactionMode !== payload.interactionMode ||
     thread.archivedAt !== null || thread.deletedAt !== null ||

@@ -16,6 +16,21 @@ contextBridge.exposeInMainWorld("sylChatFiles", {
   save: (copy) => ipcRenderer.invoke("syl:chat-file", "save", copy),
 });
 
+contextBridge.exposeInMainWorld("sylRemote", {
+  connect: (ref) => ipcRenderer.invoke("syl:remote", "connect", ref),
+  disconnect: (ref) => ipcRenderer.invoke("syl:remote", "disconnect", ref),
+  open: (ref) => ipcRenderer.invoke("syl:remote", "open", ref),
+  leave: (ref) => ipcRenderer.invoke("syl:remote", "leave", ref),
+  reply: (ref, input) => ipcRenderer.invoke("syl:remote", "reply", ref, input),
+  launch: (ref, input) => ipcRenderer.invoke("syl:remote", "launch", ref, input),
+  setClosed: (ref, closed) => ipcRenderer.invoke("syl:remote", "setClosed", ref, closed),
+  onChange: (receive) => {
+    const listener = (_event, update) => receive(update);
+    ipcRenderer.on("syl:remote-event", listener);
+    return () => ipcRenderer.removeListener("syl:remote-event", listener);
+  },
+});
+
 contextBridge.exposeInMainWorld("sylFedora", {
   list: () => ipcRenderer.invoke("syl:fedora", "list"),
   read: (id) => ipcRenderer.invoke("syl:fedora", "read", id),

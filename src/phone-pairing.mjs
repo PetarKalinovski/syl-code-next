@@ -59,7 +59,7 @@ function checkSignal(signal) {
   if (signal?.aborted) throw new DOMException("Request canceled.", "AbortError");
 }
 
-export function phonePairing(gatewayOrigin, request = fetch) {
+export function phonePairing(gatewayOrigin, request = fetch, label) {
   const sessions = new Map();
   const connecting = new Map();
 
@@ -113,7 +113,7 @@ export function phonePairing(gatewayOrigin, request = fetch) {
       {
         method: "POST",
         headers: { "X-Syl-App": "1", "Content-Type": "application/json" },
-        body: JSON.stringify(pi ? {} : { machine: id }),
+        body: JSON.stringify(pi ? {} : { machine: id, label }),
       },
     );
     const url = pi ? response?.url : response?.pairingUrl;
@@ -179,6 +179,11 @@ export function phonePairing(gatewayOrigin, request = fetch) {
         "/api/orchestration/threads/" + encodeURIComponent(threadId) + "/bounded?deferWork=1";
       return authorized("GET", path, signal, { "x-t3-orchestration-protocol": "2" });
     }
+    async function shell(signal) {
+      return authorized("GET", "/api/orchestration/shell", signal, {
+        "x-t3-orchestration-protocol": "2",
+      });
+    }
     async function socketUrl(signal) {
       const reply = await authorized("POST", "/api/auth/websocket-ticket/rpc", signal);
       if (
@@ -197,7 +202,7 @@ export function phonePairing(gatewayOrigin, request = fetch) {
       });
       return origin.replace("https:", "wss:") + "/ws?" + query;
     }
-    const client = Object.freeze({ machineId: id, environmentId, snapshot, socketUrl });
+    const client = Object.freeze({ machineId: id, environmentId, snapshot, shell, socketUrl });
     sessions.set(origin, { client, expires });
     return client;
   }
