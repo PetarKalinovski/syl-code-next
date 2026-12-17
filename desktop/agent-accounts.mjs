@@ -26,13 +26,17 @@ export function agentAccounts(directory) {
     async list(provider) {
       return Object.keys(await profiles(provider));
     },
-    async resolve(provider, account) {
+    async resolve(provider, account, expected) {
       if (!account) return;
       const values = await profiles(provider);
       if (Object.hasOwn(values, account)) {
         const path = values[account];
-        const info = await lstat(path).catch(() => null);
-        if (info?.isDirectory()) return path;
+        const info = await lstat(path, { bigint: true }).catch(() => null);
+        if (info?.isDirectory()) {
+          const identity = { path, device: String(info.dev), inode: String(info.ino) };
+          if (!expected || (expected.path === path && expected.device === identity.device &&
+              expected.inode === identity.inode)) return identity;
+        }
       }
       throw new Error("This account profile is unavailable. Choose another sign-in.");
     },

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -82,6 +82,33 @@ test("a pending approval authorizes one unchanged directory and refuses a second
   assert.deepEqual(events, [["syl:progress", { id: "chat-1", action: "Waiting for approval" }]]);
 });
 
+for (const change of ["symlink", "replacement", "remapped"]) {
+  test("changing the selected account during approval blocks launch — " + change, async (t) => {
+    const { root, send, waiting, decide } = await fixture(t);
+    const profile = join(root, "profile");
+    const other = join(root, "other");
+    const config = join(root, "agent-accounts.json");
+    const called = join(root, "called");
+    await mkdir(profile);
+    await mkdir(other);
+    await writeFile(config, JSON.stringify({ Codex: { Work: profile } }));
+    await writeFile(join(root, "codex"), '#!/bin/sh\n: > "$PATH/called"\nexit 1\n', { mode: 0o700 });
+    const run = send({ options: { ...agentDefaults, account: "Work" } });
+    await waiting;
+    if (change === "remapped") {
+      await writeFile(config, JSON.stringify({ Codex: { Work: other } }));
+    } else {
+      await rename(profile, profile + "-old");
+      if (change === "symlink") await symlink(other, profile);
+      else await mkdir(profile);
+    }
+    decide(true);
+    const result = await run;
+    await assert.rejects(access(called), { code: "ENOENT" });
+    assert.match(result.error, /account profile/);
+  });
+}
+
 test("stop or navigation invalidates pending consent before the CLI can run", async (t) => {
   for (const action of ["stop", "navigate"]) {
     const { handlers, send, decide, contents, waiting, trusted, events } = await fixture(t);
@@ -101,7 +128,7 @@ test("local profiles stay provider-specific and unavailable paths never become d
   assert.deepEqual(await accounts.list("Codex"), []);
   await writeFile(file, JSON.stringify({ Codex: { Team: path } }));
   assert.deepEqual(await handlers["syl:accounts"](trusted, "Codex"), { accounts: ["Team"] });
-  assert.equal(await accounts.resolve("Codex", "Team"), path);
+  assert.equal((await accounts.resolve("Codex", "Team")).path, path);
   await assert.rejects(accounts.resolve("Claude Code", "Team"), /unavailable/);
   await rename(path, path + "-old");
   await symlink(path + "-old", path);

@@ -98,7 +98,7 @@ else
           message: "Allow " + provider + " to edit this project for one message?",
           detail: [cwd, account || "Current CLI sign-in", provider === "Codex"
             ? "Codex can change files and run commands in its workspace sandbox."
-            : "Claude Code can read and edit project files."].join("\\n\\n"),
+            : "Claude Code can read and edit project files."].join("\n\n"),
           buttons: ["Decline", "Allow once"],
           defaultId: 0,
           cancelId: 0,

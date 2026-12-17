@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
@@ -33,7 +33,7 @@ function environment(provider, accountHome) {
   const env = { ...process.env };
   if (accountHome !== undefined) {
     try {
-      if (!isAbsolute(accountHome) || !statSync(accountHome).isDirectory()) throw new Error();
+      if (!isAbsolute(accountHome) || !lstatSync(accountHome).isDirectory()) throw new Error();
       accessSync(accountHome, constants.R_OK | constants.X_OK);
     } catch {
       throw new Error("The selected account folder is unavailable. Check its location and permissions.");

@@ -3,12 +3,9 @@ import { stat } from "node:fs/promises";
 import { runAgent } from "../src/agents.mjs";
 import { agentDefaults, validOptions, validSession } from "../src/agent-options.mjs";
 
-async function sessionScope(cwd, provider, accountHome, options, editable) {
-  const identity = async (path) => {
-    const { dev, ino } = await stat(path, { bigint: true });
-    return [path, String(dev), String(ino)];
-  };
-  const fields = [await identity(cwd), provider, accountHome && await identity(accountHome), options.account,
+async function sessionScope(cwd, provider, account, options, editable) {
+  const { dev, ino } = await stat(cwd, { bigint: true });
+  const fields = [cwd, String(dev), String(ino), provider, account, options.account,
     options.model, options.effort, editable];
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
@@ -58,26 +55,29 @@ export function attachAgents({ contents, trusted, verify, ipcMain, accounts, app
     };
     try {
       const cwd = project === null ? null : await verify(project.root, project.path);
-      const accountHome = await accounts.resolve(provider, options.account);
+      const account = await accounts.resolve(provider, options.account);
       signal.throwIfAborted();
       if (editable) {
         onProgress({ action: "Waiting for approval" });
         const allowed = await approve({ provider, account: options.account, cwd });
         signal.throwIfAborted();
         if (!allowed) return { error: "Edits declined. Your draft is here.", declined: true };
-        await verify(project.root, cwd);
       }
       const scope = options.remember
-        ? await sessionScope(cwd, provider, accountHome, options, editable) : null;
+        ? await sessionScope(cwd, provider, account, options, editable) : null;
       const prior = scope && await previous(id);
       if (prior && (!validSession(prior) || prior.scope !== scope)) {
         return { error: "The project or sign-in changed. Start a fresh session in agent settings." };
+      }
+      if (editable) {
+        await verify(project.root, cwd);
+        if (account) await accounts.resolve(provider, options.account, account);
       }
       signal.throwIfAborted();
       started = true;
       onProgress({ action: "Working" });
       const { answer, sessionId } = await runAgent({
-        provider, cwd, history, text, signal, editable, accountHome, onProgress,
+        provider, cwd, history, text, signal, editable, accountHome: account?.path, onProgress,
         model: options.model, effort: options.effort, persist: options.remember,
         sessionId: prior?.id,
       });
