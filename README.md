@@ -137,13 +137,15 @@ When Fedora is online, **Show live chats** brings its chat list into the sidebar
 
 Click the computer name above a local chat to open **Computers**.
 
-- To copy a Fedora conversation, select its saved chat and click **Continue here**. This works while Fedora is offline if the gateway has a saved copy.
+- To work in the original chat, select **Open live here**. Its replies run on Fedora. To create a separate conversation, choose **Continue here** on a saved chat or use the copy icon in a live or linked desktop chat. A saved copy can be used while Fedora is offline.
+- For a direct transfer, on the **receiving desktop** choose **Transfer a copy**, pick an existing local project or **No project**, then **Copy receiving link**. Keep the panel open. Use Tailscale Serve as described above and stop any existing share on this receiver first. The private link shares the folder name and accepts one copy for ten minutes. Only give it to your own device.
+- On the **sending desktop**, open the source chat and choose **Transfer a copy**. Paste the link, select **Review**, check the receiving host and project, select the text, and choose **Send copy**. If confirmation is lost, check the receiver or retry the same text with the same link. A different copy needs a new link. On the receiver choose **Review incoming text**, verify the folder and contents, then create the chat. Closing the receiving panel discards an unaccepted copy.
 - To go between two Syl Code Next desktops, choose **Save this chat**. Transfer the file privately, then choose **Open chat file** on the other computer. These file actions work without a configured gateway.
 - To bring a phone conversation to the desktop, tap the download icon at the top of the conversation. Choose **Download** or use **Share** if your browser supports sharing this file type. Open the resulting file on the desktop with **Open chat file**.
 
 Check the source, destination, title and text in the preview. For longer chats the last 10 messages are selected by default. You can choose the last two or all the loaded messages. **All** covers only the text available when you opened the preview. A saved chat can be incomplete, and older gateways may omit who wrote an automated message. Review the text before you use it.
 
-**Create local chat** makes a separate conversation under **No project** on this computer. The original and its drafts stay in place. Future messages stay separate. You can attach a local project later. The selected agent gets recent history only when you send a message.
+**Create local chat** makes a separate read-only conversation on this computer. The default is **No project**. Choose an existing local project explicitly or attach one later. Check the full path, especially if several folders have the same name. The original and its drafts stay in place. Future messages stay separate. The selected agent gets recent history only when you send a message.
 
 A `.sylchat` file stores the title, text and speaker roles as unencrypted JSON. Treat it as private and only open files you trust. Drafts, project settings, credentials, attachments and permissions aren’t added to a copy. Anything written in a message or the title, including sensitive text, travels with it. The limits are 2 MiB, 4,096 messages and 512 UTF-16 code units for the title. Choose fewer messages if your selection is too large. Use a new filename when saving.
 

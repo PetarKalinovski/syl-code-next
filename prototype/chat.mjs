@@ -2,6 +2,7 @@ import { TurnQueue } from "../src/turn-queue.mjs";
 import { messageDialog, queueMarkup, runningControls, statusBadge } from "./follow-ups.mjs";
 import { rememberReview, reviewAction, openReview } from "./review.mjs";
 import { showComputers, updateExportAvailability } from "./computers.mjs";
+import { reviewCopy } from "./handoff.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
 import { createSession } from "../src/session.mjs";
 import {
@@ -120,6 +121,7 @@ let navigation = 0;
 export function registerRemote(mount) {
   remote = mount({
     app: $("#app"), api: window.sylRemote, localName: local.machine, sidebar,
+    copyHere: (source) => reviewCopy({ ...source, to: local.machine, commit: continueHere, projects }),
     shareable: () => !remote?.active && !current.unsent && !isClosed(current) ? current : null,
     showChats() {
       resetSearch();
@@ -537,11 +539,15 @@ function focusChatRow(index = 0) {
   ($('.row [data-action="open"][data-index="' + index + '"]') ?? $("#shelf button")).focus();
 }
 
-function continueHere(copy) {
+async function continueHere(copy, project = null) {
   if (loaded.error) throw new Error("Restore workspace saving before copying a chat.");
+  if (project) {
+    if (!projects.includes(project) || project.machineId !== "local") throw new Error("Choose a local project.");
+    await local.verify(project.root, project.path);
+  }
   const result = session.continueHere(copy, (chat) => {
     if (!saveWorkspace(chat)) throw new Error("Couldn’t save this copy.");
-  });
+  }, project);
   if (!result.ok) throw new Error(result.error);
   openChat(result.chat, false);
   return true;
@@ -990,7 +996,7 @@ $("#app").addEventListener("click", (event) => {
       toggleTerminal();
       break;
     case "computers":
-      showComputers(() => current, continueHere, remote?.fromSaved, remote?.manage, remote?.connections);
+      showComputers(() => current, continueHere, remote?.fromSaved, remote?.manage, remote?.connections, projects);
       break;
     case "agent-settings":
       editAgentSettings({

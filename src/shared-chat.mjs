@@ -10,7 +10,7 @@ const stale = "The chat changed. Check the latest messages before sending.";
 const offline = () => ({ error: "offline" });
 
 // The phone and the second desktop share delivery, recovery and rendering.
-export function sharedChat(root, client, { desktop, disconnect, changed }) {
+export function sharedChat(root, client, { desktop, disconnect, changed, copyHere }) {
   let view = client.view;
   const expires = Number.isSafeInteger(view.expiresAt) ? view.expiresAt : null;
   const until = expires ? "Linked until " + new Date(expires).toLocaleTimeString([], {
@@ -33,6 +33,8 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
         <div>${icon("desktop", 15)}<strong></strong><span>/</span><span class="link-project"></span></div>
         <h1></h1>
       </div>
+      ${copyHere ? `<button class="square" data-copy-here title="Continue here in a separate chat"
+        aria-label="Continue here in a separate chat">${icon("copy", 17)}</button>` : ""}
       <button data-disconnect>Disconnect</button>
     </header>
     <div class="link-scroll" tabindex="0" aria-label="Messages"><div class="link-history"></div></div>
@@ -92,6 +94,7 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
     const uncertain = pending && !accepted && !sending;
     root.dataset.connection = connection;
     get("[data-disconnect]").textContent = connection === "ended" ? "Close" : "Disconnect";
+    if (copyHere) get("[data-copy-here]").hidden = !online || !view.messages.length;
     input.readOnly = Boolean(pending) || connection === "ended";
     send.disabled = !online || sending || Boolean(pending) || view.busy || !input.value.trim() || confirming;
     reconnect.hidden = confirming || connection !== "offline";
@@ -203,6 +206,9 @@ export function sharedChat(root, client, { desktop, disconnect, changed }) {
     void client.leave().catch(offline);
     disconnect();
   }
+  if (copyHere) get("[data-copy-here]").onclick = () => {
+    if (!ended() && connection === "online") copyHere({ title: view.title, history: view.messages, from: client.label });
+  };
   get("[data-disconnect]").onclick = () => {
     if (!input.value && !pending) return leave();
     confirming = true;

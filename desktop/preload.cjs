@@ -30,6 +30,18 @@ contextBridge.exposeInMainWorld("sylLinks", {
   leave: (id) => ipcRenderer.invoke("syl:linked", "leave", id),
 });
 
+contextBridge.exposeInMainWorld("sylTransfers", {
+  check: (link) => ipcRenderer.invoke("syl:transfer", "check", link),
+  send: (link, copy) => ipcRenderer.invoke("syl:transfer", "send", link, copy),
+  receive: (id, project) => ipcRenderer.invoke("syl:transfer", "receive", id, project),
+  stop: (id) => ipcRenderer.invoke("syl:transfer", "stop", id),
+  onChange: (receive) => {
+    const listener = (_, update) => receive(update);
+    ipcRenderer.on("syl:transfer-event", listener);
+    return () => ipcRenderer.removeListener("syl:transfer-event", listener);
+  },
+});
+
 contextBridge.exposeInMainWorld("sylChatFiles", {
   open: () => ipcRenderer.invoke("syl:chat-file", "open"),
   save: (copy) => ipcRenderer.invoke("syl:chat-file", "save", copy),

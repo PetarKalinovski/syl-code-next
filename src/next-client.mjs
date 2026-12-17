@@ -3,7 +3,7 @@ import { parseNextLink } from "./next-link.mjs";
 const offline = { error: "offline" };
 const ended = { error: "ended" };
 
-async function readResponse(response) {
+export async function readResponse(response, limit = 1280 * 1024) {
   // A pasted link can point at a different service. Bound decoded bytes even
   // when there is no Content-Length or the body arrived compressed.
   const reader = response.body.getReader();
@@ -15,7 +15,7 @@ async function readResponse(response) {
       const { done, value } = await reader.read();
       if (done) return JSON.parse(text + decoder.decode());
       size += value.byteLength;
-      if (size > 1280 * 1024) throw new Error("Oversized response");
+      if (size > limit) throw new Error("Oversized response");
       text += decoder.decode(value, { stream: true });
     }
   } finally {

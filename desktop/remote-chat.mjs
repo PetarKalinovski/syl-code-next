@@ -166,6 +166,8 @@ export function remotePanel(app, { change, edit, send }) {
         <div class="location"><button class="host" data-remote="machines" title="Show computers">
           <b class="dot ${current ? "" : "off"}"></b>${label}${icon("down", 14)}</button></div>
       </div>
+      ${current && chat && !target.error && view?.messages.length ? `<button class="square" data-remote="copy"
+        title="Continue here in a separate chat" aria-label="Continue here in a separate chat">${icon("copy", 17)}</button>` : ""}
       <button class="square" data-action="new" aria-label="New chat on ${label}" ${!current ? "disabled" : ""}>
         ${icon("write", 19)}</button>`);
     const unavailable = !current || Boolean(target.error);

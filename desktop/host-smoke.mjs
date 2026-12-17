@@ -268,6 +268,23 @@ try {
         assert.equal(original().chat.history.length, 6);
         assert.doesNotMatch(JSON.stringify(saved()), /coastal|packing list|Field notes|#join|fedora/);
 
+        await guestAct(".linked-chat [data-copy-here]");
+        await guestAct('.copy-options [value="2"]');
+        assert.equal(await select(page, ".copy-history p").count(), 2);
+        assert.equal(await select(page, ".copy-history p span").first().textContent(), third);
+        await guestAct(".handoff [data-confirm]");
+        await select(page, ".handoff").waitFor({ state: "detached" });
+        const localCopy = saved().rows.find((r) => r.chat.title === first).chat;
+        assert.equal(localCopy.machineId, "local");
+        assert.equal(localCopy.project, null);
+        assert.deepEqual(localCopy.history, original().chat.history.slice(-2).map(({ role, text }) => ({ role, text })));
+        assert.equal(localCopy.agentSession, undefined);
+        assert.equal(original().chat.history.length, 6);
+        await select(page, "nav [data-action=open]").filter({ hasText: "A different local conversation" }).click();
+        await guestAct("[data-remote=linked]");
+        await status(page, "Linked until");
+        console.log("A linked desktop copied just the last two messages locally and returned to its original conversation.");
+
         dropBeforeSend = true;
         connected = false;
         const long = "Review the packing list with these notes.\n" + "More detail from the route.\n".repeat(24) +

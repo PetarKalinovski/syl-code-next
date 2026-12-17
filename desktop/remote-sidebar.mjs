@@ -12,14 +12,14 @@ const ref = ({ machineId, connectionId, environmentId }, chatId) =>
 const button = (host, name, label, image) => `<button class="square" data-machine="${host.machineId}"
   data-remote="${name}" aria-label="${label}" title="${label}">${icon(image, 16)}</button>`;
 
-export function mountRemotes({ app, api, sidebar, enter, back, localName, showChats, shareable, names }) {
+export function mountRemotes({ app, api, sidebar, enter, back, localName, showChats, shareable, names, copyHere }) {
   const computers = hosts.map(([machineId, label, image]) =>
     ({ machineId, label, image, nickname: names[machineId] ?? "" }));
   const drafts = new Map();
   const panel = remotePanel(app, { change, edit, send });
   let selected;
   let refreshConnections;
-  const links = chatLinks({ app, sidebar: refreshSidebar, enter, back, shareable, leave });
+  const links = chatLinks({ app, sidebar: refreshSidebar, enter, back, shareable, leave, copyHere });
 
   function connections() {
     refreshConnections = manageConnections({
@@ -266,6 +266,12 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       case "connections": return connections();
       case "links": return links.manage();
       case "linked": return links.select(el.dataset.entry);
+      case "copy": {
+        if (!selected?.view || !route(selected).current || selected.error) return;
+        const chat = host.catalog.chats.find((row) => row.id === chatId);
+        if (chat) return copyHere({ from: host.label, title: chat.title, history: selected.view.messages });
+        return;
+      }
       case "home": return back();
       case "machines": return reveal(host);
       case "connect": return connect(host, host.minutes);

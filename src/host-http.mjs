@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { once } from "node:events";
 import { isNextOrigin } from "./next-link.mjs";
+import { maxHandoffBytes } from "./handoff.mjs";
 
 const assets = new Map([
   ["/prototype/icons.mjs", "/prototype/icons.mjs"],
@@ -19,7 +20,7 @@ const headers = {
   "Cross-Origin-Opener-Policy": "same-origin",
 };
 
-async function serve(req, res, origin, chat) {
+async function serve(req, res, origin, service, receiving) {
   const reply = (status, value = {}, type = "application/json") => {
     res.writeHead(status, { ...headers, "Content-Type": type + "; charset=utf-8" });
     res.end(type === "application/json" ? JSON.stringify(value) : value);
@@ -28,11 +29,12 @@ async function serve(req, res, origin, chat) {
   if (!origin || "https://" + h.host !== origin || h["x-forwarded-proto"] !== "https" ||
       (h.origin && h.origin !== origin)) return reply(403);
   const path = assets.get(req.url);
-  if (req.method === "GET" && path) {
+  if (!receiving && req.method === "GET" && path) {
     const type = path.endsWith(".html") ? "text/html" : path.endsWith(".css") ? "text/css" : "text/javascript";
     return reply(200, await readFile(new URL(".." + path, import.meta.url)), type);
   }
-  const method = /^\/api\/(join|view|reply|leave)$/.exec(req.url)?.[1];
+  const routes = receiving ? /^\/api\/(destination|transfer)$/ : /^\/api\/(join|view|reply|leave)$/;
+  const method = routes.exec(req.url)?.[1];
   if (req.method !== "POST" || !method) return reply(404);
   const key = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(h.authorization)?.[1];
   if (!key) return reply(401, { error: "ended" });
@@ -41,7 +43,7 @@ async function serve(req, res, origin, chat) {
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 800 * 1024) return reply(413);
+    if (size > (receiving ? maxHandoffBytes : 800 * 1024)) return reply(413);
     chunks.push(chunk);
   }
   let body;
@@ -54,19 +56,19 @@ async function serve(req, res, origin, chat) {
   const cancel = new AbortController();
   res.once("close", () => cancel.abort());
   if (res.destroyed) return;
-  const result = await chat.request(method, key, body, cancel.signal);
+  const result = await service.request(method, key, body, cancel.signal);
   if (!res.destroyed) reply(({ ended: 401, invalid: 400, stale: 409, busy: 429 })[result.error] ?? 200, result);
 }
 
 // Only a verified, foreground tailnet proxy can activate this per-share port.
-export async function hostHttp(chat, { signal, tunnel, onExit }) {
+export async function hostHttp(service, { signal, tunnel, onExit, receiving = false }) {
   signal.throwIfAborted();
   let origin;
   const server = createServer({
     headersTimeout: 8000, requestTimeout: 12000, keepAliveTimeout: 3000,
     connectionsCheckingInterval: 2000,
   }, (req, res) => {
-    serve(req, res, origin, chat).catch(() => {
+    serve(req, res, origin, service, receiving).catch(() => {
       if (res.headersSent) res.destroy();
       else res.writeHead(500, headers).end();
     });

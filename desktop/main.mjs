@@ -6,6 +6,7 @@ import { gatewayHost } from "../src/fedora.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 import { attachFedora } from "./fedora.mjs";
 import { attachChatFiles } from "./chat-files.mjs";
+import { attachTransfers } from "./transfer-ipc.mjs";
 import { attachTerminals } from "./terminal-ipc.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
@@ -63,6 +64,9 @@ else
       copy: (link) => clipboard.writeText(link),
     });
     app.once("will-quit", hosting.stop);
+    app.once("will-quit", attachTransfers({
+      contents, ipcMain, trusted, verifyGrant, copyLink: (link) => clipboard.writeText(link),
+    }));
     contents.on("did-start-navigation", (event) => {
       if (event.isMainFrame && !event.isSameDocument) access = undefined;
     });

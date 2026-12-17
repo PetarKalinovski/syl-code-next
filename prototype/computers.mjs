@@ -1,5 +1,6 @@
 import { icon, escape } from "./icons.mjs";
 import { reviewCopy } from "./handoff.mjs";
+import { transferDialog } from "./transfer.mjs";
 import { savedList } from "../src/connection-options.mjs";
 
 export function updateExportAvailability(chat) {
@@ -7,7 +8,7 @@ export function updateExportAvailability(chat) {
   if (button) button.disabled = !chat.history.length;
 }
 
-export function showComputers(currentChat, continueHere, openHere, manage, connections) {
+export function showComputers(currentChat, continueHere, openHere, manage, connections, projects) {
   const local = window.sylFolders.machine;
   const dialog = document.createElement("dialog");
   dialog.id = "computers";
@@ -17,6 +18,7 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
     <button class="option this-host" data-cancel>${icon("laptop", 19)}${local}<small>Current</small>${icon("check", 17)}</button>
     ${connections ? `<button data-connections>${icon("desktop", 18)}Manage connections${icon("right", 15)}</button>` : ""}
     ${manage ? `<button data-manage>${icon("link", 18)}Link a chat<span>Share or join</span>${icon("right", 15)}</button>` : ""}
+    <button data-transfer>${icon("copy", 18)}Transfer a copy${icon("right", 15)}</button>
     <div class="chat-files">
       <button data-import>${icon("folderOpen", 17)}Open chat file</button>
       <button data-export>${icon("save", 17)}Save this chat</button>
@@ -53,6 +55,7 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
   function buttons() {
     back.hidden = !selected;
     files.hidden = Boolean(selected);
+    find("[data-transfer]").hidden = Boolean(selected);
     if (manage) find("[data-manage]").hidden = Boolean(selected);
     if (connections) find("[data-connections]").hidden = Boolean(selected);
     copy.hidden = !selected;
@@ -148,6 +151,7 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
       from: saved ? "Fedora" : "Chat file",
       to: local,
       saved,
+      projects,
       commit: continueHere,
     });
     if (confirmed) {
@@ -186,6 +190,10 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
     if (e.target === dialog || button?.hasAttribute("data-cancel")) return dialog.close();
     if (!button) return;
     fileStatus.textContent = "";
+    if (button.hasAttribute("data-transfer")) {
+      dialog.close();
+      return transferDialog({ current: currentChat(), projects, local, continueHere });
+    }
     if (button.hasAttribute("data-connections")) {
       dialog.close();
       return connections();

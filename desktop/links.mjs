@@ -105,7 +105,7 @@ function showDevices(list, state, host) {
   list.replaceChildren(...rows);
 }
 
-export function chatLinks({ app, sidebar, shareable, enter, leave, back }) {
+export function chatLinks({ app, sidebar, shareable, enter, leave, back, copyHere }) {
   const connections = new Map();
   const host = window.sylHost;
   confirmLinked(host);
@@ -143,6 +143,7 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back }) {
         leave: () => links.leave(id),
       }, {
         desktop: true,
+        copyHere,
         changed(badge, online) {
           target.badge = badge;
           target.online = online;

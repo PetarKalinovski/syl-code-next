@@ -76,12 +76,15 @@ export function createSession({ machines, chats, localMachineId }) {
       sidebar[index].chat = chat;
       return { ok: true, chat };
     },
-    continueHere(copy, beforeAdd) {
+    continueHere(copy, beforeAdd, project = null) {
       const destination = resolveChatDestination({
         machines,
         selection: { machineId: localMachineId, source: "local" },
+        project,
       });
       if (!destination.ok) return destination;
+      if (project !== null && (typeof project.path !== "string" || !project.path.trim()))
+        return { ok: false, error: "Choose a local project or No project." };
 
       let validated;
       try {
@@ -92,7 +95,7 @@ export function createSession({ machines, chats, localMachineId }) {
       const chat = {
         id: newId(destination.machineId),
         machineId: destination.machineId,
-        project: null,
+        project: project?.path ?? null,
         title: validated.title,
         history: validated.messages,
       };

@@ -1,8 +1,25 @@
 import { makeHandoff, portableMessages } from "../src/handoff.mjs";
 import { icon } from "./icons.mjs";
 
+export function destinationPicker(label, projects) {
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", "Destination project");
+  const options = [null, ...projects];
+  for (const project of options) {
+    const option = document.createElement("option");
+    option.textContent = project?.name ?? "No project";
+    option.value = project?.path ?? "No project";
+    if (project) option.textContent += " · " + project.path;
+    select.append(option);
+  }
+  const path = document.createElement("small");
+  select.onchange = () => { path.textContent = options[select.selectedIndex]?.path ?? ""; };
+  label.append(select, path);
+  return () => options[select.selectedIndex];
+}
+
 // Take one snapshot. A streaming response must never change the text after it was reviewed.
-export function reviewCopy({ title, history, from, to, save, saved = false, commit, share }) {
+export function reviewCopy({ title, history, from, to, save, saved = false, commit, share, projects, note }) {
   const messages = portableMessages(history);
   const dialog = document.createElement("dialog");
   dialog.className = "handoff";
@@ -10,6 +27,7 @@ export function reviewCopy({ title, history, from, to, save, saved = false, comm
   dialog.innerHTML = `
   <div class="copy-route"><span dir="auto"></span>${icon("right", 16)}<strong></strong></div>
   <h2 id="copy-title" dir="auto" tabindex="-1" autofocus></h2>
+  ${projects ? '<label class="copy-project">Destination project</label>' : ""}
   <div class="copy-options">
     <span role="status"></span>
     <div role="group" aria-label="Messages to copy"></div>
@@ -28,17 +46,19 @@ export function reviewCopy({ title, history, from, to, save, saved = false, comm
   const error = find(".copy-error");
   const count = find("[role=status]");
   const historyView = find(".copy-history");
+  const project = projects && destinationPicker(find(".copy-project"), projects);
   find(".copy-route span").textContent = from;
   find(".copy-route strong").textContent = to;
   find("h2").textContent = title?.trim() ? title : "Untitled chat";
   confirm.textContent = save || "Create local chat";
-  find(".copy-note").textContent =
+  find(".copy-note").textContent = note ??
     (saved
       ? "Only loaded text is included. Saved chats can be out of date. "
       : "Only loaded text is included. ") +
     (save
       ? "Anyone with the .sylchat file can read it. Keep it private."
-      : "The new chat starts under No project. Nothing runs until you send.");
+      : projects ? "This creates a separate chat. Files and drafts stay behind. Nothing runs until you send."
+        : "The new chat starts under No project. Nothing runs until you send.");
   let copy,
     result,
     busy = false;
@@ -92,15 +112,17 @@ export function reviewCopy({ title, history, from, to, save, saved = false, comm
   async function submit(action) {
     if (!copy || busy) return;
     busy = cancel.disabled = confirm.disabled = true;
+    if (project) find("select").disabled = true;
     if (shareButton) shareButton.disabled = true;
     error.textContent = "";
     try {
-      result = await action(copy);
+      result = await action(copy, project?.());
       if (result) dialog.close();
     } catch (e) {
       error.textContent = e.message;
     } finally {
       busy = cancel.disabled = confirm.disabled = false;
+      if (project) find("select").disabled = false;
       if (shareButton) shareButton.disabled = false;
     }
   }
