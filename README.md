@@ -22,7 +22,7 @@ On a Mac, you can also double-click [Syl Code Next.command](desktop/Syl%20Code%2
 - Choose a parent folder, adjust the new folder name and check the full path before you press **Clone repository**. You can cancel a running clone. Git needs noninteractive access to the remote. If prompted to check access, set up `gh auth login` for GitHub or your usual Git or SSH credentials for that host outside Syl, then try again.
 - If the app encounters a conflict, it stops without overwriting existing files. A failure partway through can leave already-created folders on disk. The picker skips symbolic links. Avoid directories other processes are actively replacing.
 
-Desktop projects are local to this computer. Chats, drafts, closed chats, recent projects and the last selection return on the next launch. Created directories remain on disk.
+The project picker manages folders on this computer. Local chats, drafts, closed chats, recent projects and the last local selection return on the next launch. Created directories remain on disk.
 
 ### Use the project terminal
 
@@ -59,7 +59,7 @@ The default uses your CLI sign-in. For multiple accounts, prepare separate signe
 
 Open the account menu again to refresh the list. If a selected profile disappears, choose a different one before sending. Authentication and any keychain integration remain with the installed CLI.
 
-The desktop stores this data as plain text in `workspace.json` in its own user profile, with owner-only file permissions. On macOS this is `~/Library/Application Support/Syl Code Next/`. If a project folder was replaced or moved, use **Open folder** to choose it again. A damaged or newer workspace pauses saving and keeps the original file. Back it up and restore a valid copy before restarting. The [offline demo](prototype/README.md) still includes sample machines and the Git picker.
+The desktop stores local workspace data as plain text in `workspace.json` in its own user profile, with owner-only file permissions. On macOS this is `~/Library/Application Support/Syl Code Next/`. If a project folder was replaced or moved, use **Open folder** to choose it again. A damaged or newer workspace pauses saving and keeps the original file. Back it up and restore a valid copy before restarting. The [offline demo](prototype/README.md) still includes sample machines and the Git picker.
 
 ### Direct work during a reply
 
@@ -82,17 +82,28 @@ The desktop keeps up to 16 reviews in memory until you reload or quit. Snapshots
 
 Only successful Codex file changes and Claude Code Edit or Write operations are included. Shell commands may change other files. Syl compares local UTF-8 text files up to 256 KiB each, skipping links, hidden files, common secrets and generated folders. Large projects or overlapping edits can leave an incomplete review. Check your project for any remaining changes.
 
-## Connect to Fedora
+## Work on another computer
 
-Click the computer name in the chat header to open **Computers**. Search by chat or project. Selecting a chat loads a read-only copy from the Syl Connect gateway. You can read that copy when Fedora is offline as long as your Mac can reach the gateway. Saved copies can be incomplete or older than the live chat.
+Under **Computers** in the desktop sidebar, choose **Connect** beside Fedora, MacBook or Pi. Connecting loads the live chat list for that computer. Open a chat to read recent messages and reply here. The conversation and the work stay on its host. Check the computer name above the chat and the existing agent’s permissions beside the composer before sending. If the agent needs approval, respond on the host.
 
-Click **Open live on Fedora** to continue in the existing Fedora Syl Code client. This opens a separate window with its own session. The first connection pairs this Mac with Fedora. Syl Connect and Syl Code must be running on Fedora. The Mac keeps its local draft. The live Fedora client manages its own providers and project choices. Close its window to return to your Mac workspace.
+- Use **+** beside the computer to start a draft there. Choose a project from that computer or leave **No project** selected. Choose a model and send the first message to create the chat. New chats use **Ask first**. While viewing a remote chat, **New chat** also names and keeps that computer.
+- Use **Search chats** to find a connected chat by title, project or machine. Use **×** beside the chat to close it on the host. **Closed** includes chats from connected computers. Reopen a chat to reply. A host can refuse to close a chat while work is running.
+- Use the power icon to disconnect. This ends the connection in this window. Running work can continue on its host. Remote drafts stay in memory on this desktop until reload or quit. Reconnecting never sends a draft. If delivery is uncertain, check the conversation first. **Retry same message** keeps the original message ID. **Edit draft** starts a new attempt on your next send.
+- Select a local chat or the local computer name beside **Computers** to return. The project terminal, local queue and file review belong to local chats.
 
-Use the dedicated desktop profile’s `syl-connect-host` file for the bare Tailscale hostname of your existing gateway. No scheme, port, URL path or secret belongs in this file. The app requests the machine list only when you open Computers, refresh it or request live access. The gateway lists saved chats on port 8894. Only Fedora’s entry and its existing bridge on port 8897 are used. The new client keeps the live Fedora session in a separate Chromium partition. No local project contents or Mac drafts are sent to this gateway.
+The live client uses the existing Syl Code host and Syl Connect. Save the bare Tailscale hostname of the gateway in the desktop profile’s `syl-connect-host` file before starting the app. Omit the scheme, port, path and credentials. The gateway on port 8894 handles pairing and Pi access. Its bridges on 8897 and 8898 reach Fedora and MacBook. Opening the app alone makes no connection. This desktop keeps credentials for the live sidebar in memory and leaves remote messages and drafts out of `workspace.json`.
+
+This view supports text replies and new chats with available standard Codex and Claude Code models. Unsupported agents, including the older Syl provider that redirects work to the Pi, are read-only. Connecting to the Pi itself is an explicit choice.
+
+### Read a saved Fedora conversation
+
+Click the computer name above a local chat to open **Computers**. Search by title or project and select a saved chat. The gateway can show a read-only copy while Fedora is offline. Saved copies can be incomplete or older than the live conversation.
+
+When Fedora is online, **Show live chats** brings its chat list into the sidebar. From a saved copy, **Open live here** opens the corresponding live chat. The separate-window icon opens the previous Fedora client in its own isolated session.
 
 ## Continue on another computer
 
-Click the computer name in the desktop header to open **Computers**.
+Click the computer name above a local chat to open **Computers**.
 
 - To copy a Fedora conversation, select its saved chat and click **Continue here**. This works while Fedora is offline if the gateway has a saved copy.
 - To go between two Syl Code Next desktops, choose **Save this chat**. Transfer the file privately, then choose **Open chat file** on the other computer. These file actions work without a configured gateway.
@@ -135,4 +146,4 @@ Run `node desktop/edit-smoke.mjs` to check editing, refusal, cancellation, sessi
 
 Run `node desktop/clone-smoke.mjs` to test GitHub search, cancellation, conflicts, a local Git clone and restoration in headless Chromium. It uses a temporary Git configuration, a GitHub CLI stand-in and a simulated Electron bridge.
 
-Use `node --test` for unit tests and `pnpm run smoke:desktop` for the Electron check. Run `pnpm run smoke:restart` for reload, quit, recovery and profile isolation. Run `pnpm run smoke:agents` for provider selection, project routing, chat switching, failure and cancellation. Run `pnpm run smoke:fedora` for the machine picker, isolated live window and offline behavior using a simulated gateway. These checks use temporary profiles and local stand-ins for the CLIs and folder dialog. They do not need a subscription. The [browser check](prototype/README.md#check-the-demo) exercises the sample file separately.
+Use `node --test` for unit tests and `pnpm run smoke:desktop` for the Electron check. Run `pnpm run smoke:restart` for reload, quit, recovery and profile isolation. Run `pnpm run smoke:agents` for provider selection, project routing, chat switching, failure and cancellation. Run `node desktop/remote-smoke.mjs` for the sidebar, in-window live messages, draft isolation and reconnection at two widths using simulated hosts and headless Chromium. Run `pnpm run smoke:fedora` for the saved picker, isolated live window and offline behavior using a simulated gateway. These checks use temporary profiles and local stand-ins for the CLIs and folder dialog. They do not need a subscription. The [browser check](prototype/README.md#check-the-demo) exercises the sample file separately.
