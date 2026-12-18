@@ -1,4 +1,4 @@
-import { includesChat, observeRemote, observeTranscript, pinnedFirst } from "../src/sidebar.mjs";
+import { hideHere, includesChat, observeRemote, observeTranscript, pinnedFirst } from "../src/sidebar.mjs";
 import { displayName, entryId, isVisibleChat, markers, menuButton } from "../prototype/sidebar.mjs";
 import { forgetRemoved, matchesChat, rememberLiveText, terms } from "../src/saved-search.mjs";
 import { machineSource } from "../src/phone-labels.mjs";
@@ -260,7 +260,7 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     if (!host.live || host.closing) return;
     const state = stateOf(host, chatId);
     if (closed && state.surfaced) {
-      delete state.surfaced;
+      hideHere(state);
       return sidebar();
     }
     const address = ref(host, chatId);

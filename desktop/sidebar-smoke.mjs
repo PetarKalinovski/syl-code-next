@@ -277,8 +277,8 @@ async function exercise(width) {
       await click("[data-action=quiet]");
       assert.deepEqual(await titles(), [first, second]);
 
-      const on = (host, action) => find(`nav [data-machine="${host.id}"][data-remote="${action}"]` +
-        (["open", "close", "reopen"].includes(action) ? '[data-chat="chat-1"]' : ""));
+      const on = (host, action, id = "chat-1") => find(`nav [data-machine="${host.id}"][data-remote="${action}"]` +
+        (["open", "close", "reopen"].includes(action) ? `[data-chat="${id}"]` : ""));
       const remote = (host) => on(host, "open").locator("..");
       for (const host of [fedora, mac]) {
         await on(host, "connect").click();
@@ -477,10 +477,13 @@ async function exercise(width) {
         await feed.getByText(updates.at(-1).payload.text, { exact: true }).waitFor({ state: "attached" });
         return unread.count();
       };
-      const announceRevision = ({ sequence, payload }) => {
-        source.thread.latestVisibleMessage = payload;
-        source.thread.title = "Trail progress " + sequence;
-        socket("shell").chunk({ kind: "thread.updated", location: "active", sequence, thread: source.thread });
+      const announceRevision = (...updates) => {
+        socket("shell").chunk(...updates.map(({ sequence, payload }) => {
+          const { thread } = fedora.histories.get(payload.threadId);
+          thread.latestVisibleMessage = payload;
+          thread.title = "Trail progress " + sequence;
+          return { kind: "thread.updated", location: "active", sequence, thread: { ...thread } };
+        }));
       };
 
       await hide();
@@ -549,6 +552,76 @@ async function exercise(width) {
       console.log(width, "Unread after visible batch, late catalog revisions and reopening", seen);
       assert.deepEqual(seen, [0, 0, 0, 0]);
 
+      const slowRead = async ({ thread, messages }, change, { hidden = true, retry, first = "thread" }) => {
+        const button = on(fedora, "open", thread.id);
+        const dots = button.locator(".unread");
+        await nav();
+        if (retry) {
+          fedora.denyRead = 503;
+          await button.click();
+        }
+        const started = Promise.withResolvers();
+        const read = Promise.withResolvers();
+        fedora.delayRead = () => { started.resolve(); return read.promise; };
+        await (retry ? find("#remote-chat [data-remote=reload]") : button).click();
+        await started.promise;
+        if (hidden) {
+          await nav();
+          await menu(remote(mac));
+          await rename.fill("Keep editing on Mac");
+        }
+        const text = (hidden ? "Hidden " : "Visible ") + change + " while opening Fedora";
+        if (change === "reply") fedora.append(thread.id, "assistant", text);
+        if (change === "edit") {
+          messages.at(-1).text = text;
+          fedora.shell.snapshotSequence++;
+        }
+        const payload = messages.at(-1);
+        const announce = async () => {
+          if (change === "unchanged") fedora.shell.snapshotSequence++;
+          announceRevision({ sequence: fedora.shell.snapshotSequence, payload });
+          await button.filter({ hasText: thread.title }).waitFor({ state: "attached" });
+        };
+        const last = feed.getByText(payload.text, { exact: true });
+        const deliver = async () => {
+          read.resolve();
+          delete fedora.delayRead;
+          await last.waitFor({ state: "attached" });
+        };
+        const [initial, echo] = first === "catalog" ? [announce, deliver] : [deliver, announce];
+        await initial();
+        const before = await dots.count();
+        await echo();
+        const result = [before, await dots.count()];
+        if (hidden) {
+          assert.ok(await focused(rename));
+          assert.equal(await rename.inputValue(), "Keep editing on Mac");
+          await esc();
+          await button.click();
+          await last.waitFor();
+          assert.equal(await dots.count(), 0, "Reading the reopened chat clears its dot");
+        } else await checkVisible(last);
+        return result;
+      };
+
+      const retried = [];
+      for (const [change, first] of [
+        ["unchanged", "thread"], ["reply", "thread"], ["edit", "thread"], ["reply", "catalog"], ["edit", "catalog"],
+      ]) {
+        const id = randomUUID();
+        const thread = fedora.add(id, "Retry " + change + " " + first, "work");
+        fedora.append(id, "user", "Older notes");
+        fedora.append(id, "assistant", "Original reply");
+        const history = fedora.histories.get(id);
+        thread.latestVisibleMessage = history.messages.at(-1);
+        fedora.emit(thread);
+        retried.push(await slowRead(history, change, { retry: true, first }));
+        fedora.emit(thread, true);
+        fedora.shell.threads = fedora.shell.threads.filter((row) => row !== thread);
+      }
+      console.log(width, "Unread on first successful retry with history, then replies and edits in both orders", retried);
+      assert.deepEqual(retried, [[0, 0], [1, 1], [1, 1], [1, 1], [1, 1]]);
+
       const reopened = [];
       for (const [change, hidden] of [
         ["unchanged", true], ["reply", true], ["edit", true], ["reply", false], ["edit", false],
@@ -556,43 +629,7 @@ async function exercise(width) {
         await nav();
         await on(mac, "open").click();
         await feed.getByText(/MacBook has the latest route/).waitFor();
-        const started = Promise.withResolvers();
-        const read = Promise.withResolvers();
-        fedora.delayRead = () => { started.resolve(); return read.promise; };
-        await nav();
-        await on(fedora, "open").click();
-        await started.promise;
-        if (hidden) {
-          await nav();
-          await menu(remote(mac));
-          await rename.fill("Keep editing on Mac");
-        }
-        const text = (hidden ? "Hidden " : "Visible ") + change + " while reopening Fedora";
-        if (change === "reply") fedora.append("chat-1", "assistant", text);
-        if (change === "edit") {
-          source.messages.at(-1).text = text;
-          fedora.shell.snapshotSequence++;
-        }
-        const payload = source.messages.at(-1);
-        source.thread.latestVisibleMessage = payload;
-        read.resolve();
-        delete fedora.delayRead;
-        const last = feed.getByText(payload.text, { exact: true });
-        await last.waitFor({ state: "attached" });
-        const before = await unread.count();
-        if (change !== "unchanged") {
-          announceRevision({ sequence: fedora.shell.snapshotSequence, payload });
-          await remote(fedora).filter({ hasText: source.thread.title }).waitFor({ state: "attached" });
-        }
-        reopened.push([before, await unread.count()]);
-        if (hidden) {
-          assert.ok(await focused(rename));
-          assert.equal(await rename.inputValue(), "Keep editing on Mac");
-          await esc();
-          await on(fedora, "open").click();
-          await last.waitFor();
-          assert.equal(await unread.count(), 0, "Reading the reopened chat clears its dot");
-        } else await checkVisible(last);
+        reopened.push(await slowRead(source, change, { hidden }));
       }
       console.log(width, "Unread before and after late catalog updates on slow reopen", reopened);
       assert.deepEqual(reopened, [[0, 0], [1, 1], [1, 1], [0, 0], [0, 0]]);
@@ -712,24 +749,32 @@ async function exercise(width) {
       assert.equal(commands.length, priorCommands);
       console.log(width, "Closed Fedora chat stayed hidden on echoes and resurfaced unread on longer and equal-length edits from the catalog.");
 
-      const [older, latest] = revisions("Lake tr", "Lake trail");
-      announceRevision(latest);
-      await unread.waitFor();
-      await mark("read");
-      await rowAction(remote(fedora), '[title="Hide here"]');
-      await search.fill("Fedora route");
-      await on(fedora, "reopen").waitFor();
-      assert.equal(await unread.count(), 0);
-      await menu(remote(fedora));
-      for (const update of [older, latest]) {
-        const dots = await transcript(update);
-        assert.deepEqual([dots, await on(fedora, "reopen").count()], [0, 1],
-          "Mark read and Hide here cover " + update.payload.text);
+      for (const kind of ["edit", "batch", "snapshot"]) {
+        const [older, latest] = kind === "edit" ? revisions("Lake tr", "Lake trail")
+          : [...revisions("First reply in " + kind), ...revisions("Last reply in " + kind)];
+        if (kind === "snapshot") {
+          source.thread.latestVisibleMessage = latest.payload;
+          socket("shell").chunk({ kind: "snapshot", snapshot: fedora.shell });
+        } else if (kind === "batch") announceRevision(older, latest);
+        else announceRevision(latest);
+        await unread.waitFor();
+        await mark("read");
+        await rowAction(remote(fedora), '[title="Hide here"]');
+        assert.equal(await remote(fedora).count(), 0);
+        await search.fill("Field notes");
+        await on(fedora, "reopen").waitFor();
+        assert.equal(await unread.count(), 0);
+        await menu(remote(mac));
+        for (const update of [older, latest]) {
+          const dots = await transcript(update);
+          assert.deepEqual([dots, await on(fedora, "reopen").count()], [0, 1],
+            "Mark read and Hide here cover " + update.payload.text);
+        }
+        await esc();
+        await search.fill("");
+        assert.equal(await remote(fedora).count(), 0);
+        assert.equal(commands.length, priorCommands);
       }
-      await esc();
-      await search.fill("");
-      assert.equal(await remote(fedora).count(), 0);
-      assert.equal(commands.length, priorCommands);
 
       for (const first of ["thread", "catalog", "batch"]) {
         const id = randomUUID();

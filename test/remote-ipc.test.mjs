@@ -189,7 +189,8 @@ test("a shell snapshot reports coverage separately from the sequence of a reply"
   fedora.shell.snapshotSequence++;
   shell.chunk({ kind: "snapshot", snapshot: fedora.shell });
   assert.equal(current().messageId, "no-text");
-  assert.equal(current().snapshotSequence, undefined, "an ID alone cannot date the text");
+  assert.equal(current().snapshotSequence, fedora.shell.snapshotSequence);
+  assert.equal(current().messageSequence, undefined, "an ID alone cannot date the text");
 });
 
 test("metadata in the same shell batch does not move a reply past its thread delivery", async (t) => {
