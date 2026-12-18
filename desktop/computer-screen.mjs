@@ -5,6 +5,12 @@ import { releaseCapture } from "../node_modules/@novnc/novnc/core/util/events.js
 // public viewOnly switch suppresses replies but leaves that text in memory.
 // Keep the version-specific cleanup and capability checks here.
 export class PiViewer extends RFB {
+  constructor(...args) {
+    super(...args);
+    // noVNC handles window blur, but toolbar focus also takes keyup away from the canvas.
+    this._canvas.addEventListener("blur", () => this._keyboard._allKeysUp());
+  }
+
   _isSupportedSecurityType(type) {
     return type === 2;
   }

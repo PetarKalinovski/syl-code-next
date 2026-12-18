@@ -144,13 +144,33 @@ for (const width of [1170, 390]) {
       assert.deepEqual(fixture.inputs.filter(([key]) => key !== "pointer"),
         [[0xffe3, 1], [0x76, 1], [0x76, 0], [0xffe3, 0]]);
       assert.ok(fixture.inputs.some(([key, mask]) => key === "pointer" && mask === 1));
+      async function leaveCanvas(action) {
+        const start = fixture.inputs.length;
+        await canvas.click();
+        await page.keyboard.down("ControlLeft");
+        // Ctrl-click opens a context menu on macOS. Move focus before releasing Ctrl.
+        await button(action).focus();
+        await page.keyboard.up("ControlLeft");
+        await button(action).click();
+        await canvas.click();
+        await page.keyboard.press("v");
+        assert.equal(await mode.innerText(), "In control");
+        assert.equal(fixture.field, fixture.local);
+        assert.equal(fixture.reads, 1);
+        assert.equal(fixture.provided, 1);
+        assert.deepEqual(fixture.inputs.slice(start).filter(([key]) => key !== "pointer"),
+          [[0xffe3, 1], [0xffe3, 0], [0x76, 1], [0x76, 0]]);
+      }
+      await leaveCanvas("size");
+      assert.equal((await canvas.boundingBox()).width, 1024);
+      await button("size").click();
       fixture.socket.copy("From Pi ✓");
       await screen.getByText(/Pi text ready/).waitFor();
       assert.deepEqual(fixture.writes, []);
       const write = fixture.clipboard.writeText;
       const denied = Promise.withResolvers();
       fixture.clipboard.writeText = () => denied.promise;
-      await button("copy").click();
+      await leaveCanvas("copy");
       assert.equal(await screen.locator("[data-hint]").innerText(), "Copying from Pi…");
       assert.ok(await button("copy").isDisabled());
       assert.ok(await button("paste").isDisabled());
@@ -266,7 +286,7 @@ for (const width of [1170, 390]) {
       assert.doesNotMatch(JSON.stringify(await snapshot()), /sample|Stale text|From Pi|Hello/);
       assert.deepEqual(fixture.holders.slice(-4), ["petar", "syl", "petar", "syl"]);
       assert.ok(fixture.sockets.every((s) => s.readyState === 3));
-      console.log(width, "password, Pi screen, takeover, UTF-8 paste, copy, held input release on hide, expiry and denied renewal, reconnect, fallback and draft passed.");
+      console.log(width, "password, Pi screen, takeover, one UTF-8 paste across toolbar focus, copy, held input release on hide, expiry and denied renewal, reconnect, fallback and draft passed.");
     });
   } finally {
     await rm(profile, { recursive: true, force: true });
