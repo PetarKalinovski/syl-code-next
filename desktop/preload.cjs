@@ -113,6 +113,7 @@ contextBridge.exposeInMainWorld("sylTerminal", {
 });
 
 contextBridge.exposeInMainWorld("sylFolders", {
+  platform: process.platform,
   machine: process.platform === "darwin" ? "This Mac" : "This computer",
   choose: () => invoke("choose"),
   repositories: () => invoke("repositories"),

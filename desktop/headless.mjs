@@ -9,7 +9,9 @@ import { attachFolders } from "./folder-ipc.mjs";
 
 // Load the same renderer and preload in a windowless, offline browser. Only the
 // Electron transport, synchronous workspace handoff and native chooser are simulated.
-export async function headlessDesktop({ profile, width, choose, setup, mediaOrigin }, exercise) {
+export async function headlessDesktop({
+  profile, width, choose, setup, mediaOrigin, resources = join(import.meta.dirname, ".."), platform = process.platform,
+}, exercise) {
   const browser = await chromium.launch({ headless: true });
   const contents = new EventEmitter();
   try {
@@ -30,14 +32,14 @@ export async function headlessDesktop({ profile, width, choose, setup, mediaOrig
       if (mediaOrigin && url.origin === mediaOrigin && url.pathname.startsWith("/preview/"))
         return route.continue();
       if (mediaOrigin && url.origin === mediaOrigin && url.pathname === "/desktop/index.html") {
-        const html = await readFile(join(import.meta.dirname, "index.html"), "utf8");
+        const html = await readFile(join(resources, "desktop/index.html"), "utf8");
         return route.fulfill({ contentType: "text/html", body: html.replaceAll("syl-media:", "'self'") });
       }
       if (url.origin !== origin || !/\.(html|css|mjs|js)$/.test(url.pathname)) {
         errors.push(url.href);
         return route.abort();
       }
-      await route.fulfill({ path: join(import.meta.dirname, "..", url.pathname) });
+      await route.fulfill({ path: join(resources, url.pathname) });
     });
 
     const callbacks = new Map();
@@ -78,9 +80,9 @@ export async function headlessDesktop({ profile, width, choose, setup, mediaOrig
       bridge.saved(data);
     });
     await page.exposeFunction("invoke", (name, ...args) => callbacks.get(name)(event, ...args));
-    const preload = await readFile(join(import.meta.dirname, "preload.cjs"), "utf8");
+    const preload = await readFile(join(resources, "desktop/preload.cjs"), "utf8");
     await page.addInitScript({ content: `(() => {
-      const process = { platform: ${JSON.stringify(process.platform)} };
+      const process = { platform: ${JSON.stringify(platform)} };
       const contextBridge = { exposeInMainWorld(name, value) { window[name] = value; } };
       const listeners = new Map();
       window.deliver = (name, args) => {

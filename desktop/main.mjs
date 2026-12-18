@@ -22,6 +22,10 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true, stream: true },
 }]);
 app.setName("Syl Code Next");
+if (app.isPackaged && process.platform === "darwin") {
+  const extras = ["/opt/homebrew/bin", join(app.getPath("home"), ".local/bin"), "/usr/local/bin"];
+  process.env.PATH = [...new Set([...extras, ...(process.env.PATH ?? "").split(":").filter(Boolean)])].join(":");
+}
 if (!app.commandLine.hasSwitch("user-data-dir"))
   app.setPath("userData", join(app.getPath("appData"), "Syl Code Next"));
 const page = join(import.meta.dirname, "index.html");
@@ -31,6 +35,7 @@ else
   app.whenReady().then(async () => {
     const win = new BrowserWindow({
       title: "Syl Code Next",
+      icon: app.isPackaged && process.platform === "linux" ? join(process.resourcesPath, "../syl.png") : undefined,
       width: 1170,
       height: 810,
       minWidth: 360,

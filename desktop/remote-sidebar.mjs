@@ -16,7 +16,9 @@ const ref = ({ machineId, connectionId, environmentId }, chatId) =>
 const button = (host, name, label, image) => `<button class="square" data-machine="${host.machineId}"
   data-remote="${name}" aria-label="${label}" title="${label}">${icon(image, 16)}</button>`;
 
-export function mountRemotes({ app, api, sidebar, enter, back, localName, showChats, shareable, names, copyHere, annotate }) {
+export function mountRemotes({
+  app, api, sidebar, enter, back, localName, newChatShortcut, showChats, shareable, names, copyHere, annotate,
+}) {
   const computers = hosts.map(([machineId, label, image]) =>
     ({ machineId, label, image, nickname: names[machineId] ?? "" }));
   const drafts = new Map();
@@ -358,7 +360,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     if (selected) selected.searchChanged = null;
     const newButton = app.querySelector("#new");
     newButton.innerHTML = links.active ? `${icon("link", 17)}Open a link` : `${icon("write", 17)}<span class="clip">New chat${selected ? " · " + selected.host.label : ""}</span>
-      ${selected ? "" : "<kbd>⇧ ⌘ O</kbd>"}`;
+      ${selected ? "" : `<kbd>${newChatShortcut}</kbd>`}`;
     const live = computers.filter((h) => h.live);
     const count = live.length + links.online;
     let coverage = "";

@@ -25,6 +25,9 @@ import { pickProject } from "./project-picker.mjs";
 import { paint } from "./landscape.mjs";
 
 const local = window.sylFolders;
+const shortcuts = !local || local.platform === "darwin"
+  ? { newChat: "⇧ ⌘ O", search: "⌘ K" }
+  : { newChat: "Ctrl+Shift+O", search: "Ctrl+K" };
 const workspace = window.sylWorkspace;
 const loaded = workspace?.load();
 const saved = loaded?.value;
@@ -134,6 +137,7 @@ let navigation = 0;
 export function registerRemote(mount) {
   remote = mount({
     app: $("#app"), api: window.sylRemote, localName: local.machine, sidebar,
+    newChatShortcut: shortcuts.newChat,
     copyHere: (source) => reviewCopy({ ...source, to: local.machine, commit: continueHere, projects }),
     shareable: () => !remote?.active && !current.unsent && !isClosed(current) ? current : null,
     showChats() {
@@ -162,8 +166,8 @@ $("#app").innerHTML = `
   <div id="scrim" data-action="hide"></div>
   <aside aria-label="Chats">
     <div class="brand"><i>Syl</i><small>${local ? "Local" : "Demo"}</small>${button("hide", "Hide chats", "panel", 19)}</div>
-    <button id="new" data-action="new">${icon("write", 17)}New chat<kbd>⇧ ⌘ O</kbd></button>
-    <label class="find">${icon("search", 17)}<input id="search" type="search" placeholder="Search chats" aria-label="Search chats"><kbd>⌘ K</kbd></label>
+    <button id="new" data-action="new">${icon("write", 17)}New chat<kbd>${shortcuts.newChat}</kbd></button>
+    <label class="find">${icon("search", 17)}<input id="search" type="search" placeholder="Search chats" aria-label="Search chats"><kbd>${shortcuts.search}</kbd></label>
     <nav aria-label="Conversations"></nav>
     <div id="shelf"></div>
   </aside>

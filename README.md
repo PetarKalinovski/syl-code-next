@@ -2,6 +2,15 @@
 
 A fresh start for Syl Code. Chat across your machines with explicit control of where work runs.
 
+## Install or update a local build
+
+Quit Syl Code Next before updating. Use a build from a trusted source. In the folder containing the installers, check the file you plan to use against `SHA256SUMS`. The app uses a separate profile from Syl Code. Keep private exports and recovery files outside the installation folder.
+
+- **Mac with Apple silicon**. Open `Syl-Code-Next-mac-arm64.pkg` to install or replace **Syl Code Next** in Applications. This development build has an ad hoc app signature. The package is unsigned and unnotarized, so macOS may block installation. On a development Mac you can also run from source below.
+- **Fedora x86-64**. Extract `syl-code-next-fedora-x64.tar.gz`, open its folder and run `python3 install.py` as your own user. Open **Syl Code Next** from Applications or run `~/.local/bin/syl-code-next`. Run the installer from a newer build to switch versions. To return to the previous build, run `python3 install.py --rollback`. Only the application changes. Your profile stays in place.
+
+Updates are manual. To produce both builds on a Mac, install the locked dependencies and Playwright Chromium, then run `pnpm run package` from a clean commit. The packager checks the Electron downloads. You can supply a directory of the exact archives in `SYL_ELECTRON_ZIPS`. The output goes into `dist/installers` under the commit ID. Run `pnpm run smoke:package` to inspect both packages, install Fedora files into a temporary home and open the packaged interfaces in headless Chromium.
+
 ## Start the desktop app
 
 Use Node.js 22.12 or newer and pnpm 12. Folder creation, cloning and the local terminal use the standard library in `/usr/bin/python3` (available with the command line developer tools on macOS). From the repository root run the following commands.

@@ -1,0 +1,106 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve } from "node:path";
+import { build } from "esbuild";
+import { chromium } from "playwright";
+
+export const root = resolve(import.meta.dirname, "..");
+export const name = "Syl Code Next";
+export const id = "com.sylcode.next";
+export const manifest = JSON.parse(await readFile(join(root, "package.json")));
+export const config = {
+  name: "syl-code-next",
+  productName: name,
+  desktopName: "syl-code-next.desktop",
+  version: manifest.version,
+  type: "module",
+  main: "desktop/main.mjs",
+};
+const vendors = {
+  "@novnc/novnc": ["core", "vendor", "AUTHORS", "LICENSE.txt", "docs"],
+  "@xterm/xterm": ["lib", "css", "LICENSE"],
+  "@xterm/addon-fit": ["lib", "LICENSE"],
+  diff: ["libesm", "libcjs", "LICENSE"],
+};
+
+export async function digest(path) {
+  const sha = createHash("sha256");
+  for await (const chunk of createReadStream(path)) sha.update(chunk);
+  return sha.digest("hex");
+}
+
+// Use the module graph as an allowlist while keeping import.meta.url and the
+// on-disk locations that Python helpers and linked-chat assets depend on.
+export async function stage(dir, revision) {
+  const { metafile } = await build({
+    absWorkingDir: root, platform: "node", format: "esm", bundle: true, write: false, metafile: true,
+    outdir: dir, packages: "external", external: ["../node_modules/*"],
+    entryPoints: ["desktop/main.mjs", "desktop/preload.cjs", "desktop/renderer.mjs", "phone/join.mjs"],
+  });
+  const paths = new Set(Object.keys(metafile.inputs));
+  for (const html of ["desktop/index.html", "phone/join.html"]) {
+    paths.add(html);
+    for (const [, ref] of (await readFile(join(root, html), "utf8")).matchAll(/href="([^"]+\.css)"/g)) {
+      const file = ref.startsWith("/") ? ref.slice(1) : relative(root, resolve(root, dirname(html), ref));
+      if (!file.startsWith("node_modules/")) paths.add(file);
+    }
+  }
+  for (const file of ["change_files.py", "clone_at.py", "mkdir_at.py", "pty_host.py"]) {
+    paths.add("src/" + file);
+  }
+  for (const file of paths) {
+    if (!/^(?:desktop|src|prototype|phone)\/[\w.-]+\.(?:mjs|cjs|py|html|css)$/.test(file)) {
+      throw new Error("Unexpected resource in app graph: " + file);
+    }
+    await cp(join(root, file), join(dir, file));
+  }
+  for (const [vendor, files] of Object.entries(vendors)) {
+    const base = join("node_modules", vendor);
+    const { version } = JSON.parse(await readFile(join(root, base, "package.json")));
+    if (version !== manifest.devDependencies[vendor]) throw new Error("Install the locked version of " + vendor);
+    for (const file of ["package.json", ...files]) {
+      await cp(join(root, base, file), join(dir, base, file), {
+        recursive: true, dereference: true, filter: (path) => !path.endsWith(".map"),
+      });
+    }
+  }
+  await writeFile(join(dir, "package.json"), JSON.stringify({ ...config, revision }, null, 2) + "\n");
+  return [...paths];
+}
+
+// Keep the same serif wordmark on the two launchers until a mark is chosen.
+export async function wordmark(dir) {
+  const icons = join(dir, "Syl.iconset");
+  await mkdir(icons);
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    for (const size of [16, 32, 128, 256, 512]) {
+      for (const scale of [1, 2]) {
+        const png = await page.evaluate((pixels) => {
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = pixels;
+          const c = canvas.getContext("2d");
+          c.scale(pixels / 512, pixels / 512);
+          c.fillStyle = "#1c1c24";
+          c.beginPath();
+          c.roundRect(26, 26, 460, 460, 105);
+          c.fill();
+          c.font = 'italic 242px Georgia, "Times New Roman", serif';
+          c.textAlign = "center";
+          const m = c.measureText("Syl");
+          c.fillStyle = "#e3d8ff";
+          c.fillText("Syl", 256 + (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2,
+            256 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2, 398);
+          return canvas.toDataURL().split(",")[1];
+        }, size * scale);
+        await writeFile(join(icons, "icon_" + size + "x" + size + (scale === 2 ? "@2x" : "") + ".png"),
+          Buffer.from(png, "base64"));
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+  return icons;
+}

@@ -213,6 +213,7 @@ dialog::backdrop { background: #09090f91 }
 }
 @media (max-width: 800px) and (min-width: 681px) {
   aside { width: 207px }
+  #new:has(kbd), .find:has(kbd) { gap: 6px; padding-inline: 8px }
   .row { font-size: 12px }
   .tree { margin-left: 10px; padding-left: 3px }
   .row :is([data-action="open"], [data-remote="open"]) { padding-left: 7px }
