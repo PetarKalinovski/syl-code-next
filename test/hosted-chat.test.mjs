@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { hostedChat, chatToHost } from "../src/hosted-chat.mjs";
 import { joinChat } from "../src/next-client.mjs";
+import { deliverTask } from "../src/task-data.mjs";
 import { TurnQueue } from "../src/turn-queue.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 
@@ -256,6 +257,97 @@ test("a dropped response or two simultaneous senders cannot start the same turn 
   assert.equal(sent.messages.at(-1).text, "Clouds.");
   assert.equal((await call("reply", b.token, body)).error, "stale");
   assert.equal(inbox.length, 1);
+});
+
+function completedTask(parent, answer) {
+  return {
+    id: randomUUID(), parent: parent.id, provider: "Codex", instruction: "Check weather", stage: "complete", answer,
+  };
+}
+
+async function linkedTurn(t, text) {
+  const { join, call, host, inbox, snapshot, update } = fixture(t);
+  const { token, view } = await join();
+  const reply = { id: randomUUID(), version: view.revision, text };
+  await call("reply", token, reply);
+  const [{ ticket, id, length }] = inbox;
+  const row = snapshot.rows[0];
+  row.inFlight = { source: "link" };
+  update();
+  const read = async () => (await call("view", token)).view;
+  return {
+    chat: row.chat, inbox, length, reply, read, update,
+    claim: () => host.claim(ticket, id, text),
+    retry: () => call("reply", token, reply),
+    finish(status) {
+      delete row.inFlight;
+      update();
+      host.finish(ticket, status);
+      return read();
+    },
+  };
+}
+
+test("a task result before claim still invalidates the original linked request", async (t) => {
+  const turn = await linkedTurn(t, "Should I bring a coat?");
+  assert.ok(deliverTask(turn.chat, completedTask(turn.chat, "Rain likely.")));
+  turn.update();
+  assert.equal(turn.claim(), undefined);
+  assert.equal((await turn.finish("declined")).receipt.status, "declined");
+});
+
+test("a linked reply is confirmed once after task results arrive during the turn", async (t) => {
+  const turn = await linkedTurn(t, "Should I bring a coat?");
+  assert.ok(turn.claim());
+  const answers = ["Rain likely.", "High winds."];
+  for (const answer of answers) {
+    assert.ok(deliverTask(turn.chat, completedTask(turn.chat, answer)));
+    turn.update();
+    const interim = await turn.read();
+    assert.equal(interim.busy, true);
+    assert.deepEqual(interim.receipt, { id: turn.reply.id, status: "working" });
+    assert.deepEqual(interim.messages.at(-1), { role: "assistant", text: answer });
+  }
+  const pair = [{ role: "user", text: turn.reply.text }, { role: "assistant", text: "Yes, a raincoat." }];
+  turn.chat.history.push(...pair);
+  const done = await turn.finish("sent");
+  assert.deepEqual(done.messages.slice(turn.length), [...answers.map((text) => ({ role: "assistant", text })), ...pair]);
+  assert.deepEqual(done.receipt, { id: turn.reply.id, status: "sent" });
+  assert.equal(done.busy, false);
+  assert.deepEqual((await turn.retry()).view.receipt, done.receipt);
+  assert.equal(turn.inbox.length, 1);
+});
+
+test("only valid task results can precede the exact linked turn and none can stand in for its answer", async (t) => {
+  const parent = { id: "chat-1", machineId: "local", history: [] };
+  assert.ok(deliverTask(parent, completedTask(parent, "Task done.")));
+  const [result] = parent.history;
+  const user = { role: "user", text: "Why?" };
+  const answer = { role: "assistant", text: "Clouds." };
+  for (const messages of [
+    [answer, user, answer],
+    [result, { ...user, text: "Unrelated" }, answer, user, answer],
+    [{ ...result, task: { ...result.task, parent: "chat-2" } }, user, answer],
+    [{ ...result, task: { ...result.task, stage: "working" } }, user, answer],
+    [{ ...result, task: { ...result.task, id: "invalid" } }, user, answer],
+    [{ ...result, provider: "Claude Code" }, user, answer],
+    [result, user],
+    [user, result],
+  ]) {
+    const turn = await linkedTurn(t, user.text);
+    assert.ok(turn.claim());
+    turn.chat.history.push(...messages);
+    assert.equal((await turn.finish("sent")).receipt.status, "unknown", JSON.stringify(messages));
+  }
+});
+
+test("task completion cannot turn a failed or declined linked reply into a success", async (t) => {
+  for (const status of ["failed", "declined", "stopped", "unknown"]) {
+    const turn = await linkedTurn(t, "Will it?");
+    assert.ok(turn.claim());
+    assert.ok(deliverTask(turn.chat, completedTask(turn.chat, "Task done.")));
+    assert.equal((await turn.finish(status)).receipt.status, status);
+  }
 });
 
 test("missing persistence never confirms delivery and invalid input never runs", async (t) => {

@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { agentDefaults, validSessionId } from "./agent-options.mjs";
 import { connectionName, durations, maxLinkedDevices } from "./connection-options.mjs";
 import { folderLabel } from "./projects.mjs";
+import { validTaskMessage } from "./task-data.mjs";
 
 const secret = () => randomBytes(32).toString("base64url");
 const ended = { error: "ended" };
@@ -40,6 +41,16 @@ function recent(history) {
     if (remaining <= 0) break;
   }
   return { messages: messages.reverse(), earlier: messages.length < history.length || remaining < 0 };
+}
+
+function savedReply(chat, { length, text }) {
+  // Tasks can finish mid-turn. The renderer then saves the linked question and answer together.
+  let index = length;
+  while (validTaskMessage(chat.history[index], chat)) index++;
+  const message = chat.history[index];
+  const answer = chat.history[index + 1];
+  return message?.role === "user" && message.text === text &&
+    answer?.role === "assistant" && answer.task === undefined;
 }
 
 export function hostedChat(initial, { dispatch, changed, stop, validate, now = Date.now }) {
@@ -207,10 +218,8 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
   function finish(ticket, status) {
     if (closed || !pending || pending.ticket !== ticket) return;
     clearTimeout(pending.deadline);
-    const { device, length, text } = pending;
-    const message = chat.history[length];
-    const saved = status === "sent" && message?.role === "user" && message.text === text &&
-      chat.history[length + 1]?.role === "assistant";
+    const { device } = pending;
+    const saved = status === "sent" && savedReply(chat, pending);
     device.receipt = { id: device.receipt.id, status: saved ? "sent" :
       ["declined", "stopped", "failed"].includes(status) ? status : "unknown" };
     pending = null;

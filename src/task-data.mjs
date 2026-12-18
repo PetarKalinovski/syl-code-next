@@ -21,6 +21,13 @@ export function validTask(task) {
     (finished(task) ? typeof task.answer === "string" && task.answer.length > 0 : task.answer === undefined);
 }
 
+export function validTaskMessage(message, parent) {
+  const task = message?.task;
+  return message?.role === "assistant" && task?.parent === parent.id &&
+    task.provider === message.provider && finished(task) && !Object.hasOwn(task, "answer") &&
+    validTask({ ...task, answer: message.text });
+}
+
 export function deliverTask(parent, task) {
   if (parent.id !== task.parent || parent.machineId !== "local" || !validTask(task) || !finished(task)) return false;
   if (parent.history.some((m) => m.task?.id === task.id)) return false;
