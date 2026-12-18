@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { isDeepStrictEqual } from "node:util";
 import { runAgent } from "../src/agents.mjs";
 import { profileKey } from "./agent-accounts.mjs";
-import { hasAgentHistory, settingsFor, validSessionId } from "../src/agent-options.mjs";
+import { validSessionId } from "../src/agent-options.mjs";
 import { finished, isTaskParent } from "../src/task-data.mjs";
 import { checkTaskFolder, taskFolder } from "../src/task-folder.mjs";
 import { createTaskStore } from "../src/workspace.mjs";
@@ -28,12 +28,11 @@ function destination(snapshot, id) {
       (chat.model && !["Codex", "Claude Code"].includes(chat.model))) {
     throw new Error("Choose a saved local chat in a Git project first.");
   }
-  const options = settingsFor(chat);
-  if (!options.profile && hasAgentHistory(chat))
-    throw new Error("Choose an account in agent settings and start a new chat before delegating.");
+  if (!chat.agent?.profile)
+    throw new Error("Check the account in agent settings and verify the sign-in before delegating.");
   return {
     parentKey: chat.taskKey, project, editable: chat.mode === "Ask to edit",
-    provider: chat.model || "Codex", options,
+    provider: chat.model || "Codex", options: chat.agent,
   };
 }
 
@@ -128,7 +127,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
 
   function sameSignIn(job, env) {
     const { provider, options } = job.origin;
-    return accountProfile(provider, options.account, job.account, env) === job.signIn;
+    return accountProfile(provider, options.account, job.account, env) === options.profile;
   }
 
   async function check(job, signal) {
@@ -143,7 +142,8 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
     if (job.folder) job.head = await checkTaskFolder(job.folder, job.head);
     signal.throwIfAborted();
     checkParent(job);
-    if (!sameSignIn(job)) throw new Error(changed);
+    if (!sameSignIn(job))
+      throw new Error("The account sign-in changed. Switch back to this chat’s sign-in or start a new chat.");
   }
 
   async function allowOnce(job, signal) {
@@ -215,7 +215,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
           });
           if (signal.aborted) continue;
           if (!result?.answer) throw new Error("The agent didn’t return a result.");
-          accounts.recordUsage?.(job.signIn, result.usage);
+          accounts.recordUsage?.(options.profile, result.usage);
           record.answer = result.answer;
           record.stage = "complete";
           return;
@@ -259,9 +259,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
         if (snapshot.rows.find((r) => r.chat.id === parent).settled) throw new Error("Reopen this chat first.");
         const id = randomUUID();
         const record = { id, parent, parentKey, instruction: text, provider: origin.provider, stage: "starting" };
-        // A text-only copy can use the current CLI. Pin it before any asynchronous preparation.
-        const signIn = origin.options.profile ?? accountProfile(origin.provider, origin.options.account);
-        const job = { record, origin, signIn };
+        const job = { record, origin };
         jobs.set(id, job);
         try { save(); } catch (error) {
           jobs.delete(id);

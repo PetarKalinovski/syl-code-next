@@ -24,6 +24,7 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
   const projects = [{ root, path: project }];
   const chat = { id: "chat-1", taskKey: randomUUID(), machineId: "local", project, title: "Notes",
     mode: editable ? "Ask to edit" : "Read only", model: "Codex",
+    agent: { ...agentDefaults, profile: profileKey("Codex", "", undefined, { HOME: profile }) },
     history: [{ role: "user", text: "Private parent text" }] };
   const snapshot = { version: 1, projects, selected: chat.id, grants: access.remember(projects),
     rows: [{ chat, draft: "Preserved", settled: false }] };
@@ -509,11 +510,13 @@ test("a named task stays on its saved profile across redirects and refuses a cha
 });
 
 test("default profile changes before or during task review invalidate approval", async (t) => {
-  const { start, wait, call, profile, decisions, runs } = await setup(t, true, async () => {
+  const { start, wait, call, profile, decisions, runs, chat, store, snapshot, launchEnv } = await setup(t, true, async () => {
     await writeFile(join(profile, ".codex", "auth.json"), "replaced during approval");
     return true;
   });
   for (const text of ["Before review", "During review"]) {
+    chat.agent.profile = profileKey("Codex", "", undefined, launchEnv);
+    store.save(snapshot);
     const id = await start(text);
     const { approval } = await wait(id, "approval");
     if (text === "Before review") await mkdir(join(profile, ".codex"));
@@ -547,10 +550,59 @@ test("a child checks the effective CLI environment at launch and the parent's co
 
 test("a caller cannot supply an account for agent history saved before sign-in checks", async (t) => {
   const { chat, store, snapshot, call, runs } = await setup(t);
+  delete chat.agent;
   chat.history.push({ role: "assistant", text: "Older reply", provider: "Codex" });
   store.save(snapshot);
   const result = await call("start", { parent: chat.id, parentKey: chat.taskKey, text: "Wrong account", profile: "a".repeat(64) });
   assert.match(result.error, /account/);
   assert.deepEqual((await call("list")).tasks, []);
   assert.equal(runs.length, 0);
+});
+
+for (const [name, work] of Object.entries({
+  "fresh copy": { draft: "" },
+  "recovered draft": { draft: "Interrupted prompt" },
+  "recovered queue": { draft: "", queue: ["Interrupted prompt", "Follow-up"] },
+})) {
+  test("direct task startup needs a saved profile on a " + name, async (t) => {
+    const { chat, store, snapshot, call, project, runs, pending } = await setup(t);
+    const { profile } = chat.agent;
+    delete chat.agent;
+    Object.assign(snapshot.rows[0], work);
+    store.save(snapshot);
+    const result = await call("start", { parent: chat.id, parentKey: chat.taskKey, text: "Review", profile });
+    assert.equal(result.id, undefined, "Unverified " + name + " accepted a task");
+    assert.match(result.error, /verify.*sign-in/i);
+    assert.deepEqual((await call("list")).tasks, []);
+    assert.equal(pending.load(), null);
+    assert.deepEqual(store.load(), snapshot);
+    assert.equal(await git(project, "branch", "--format=%(refname:short)"), "main");
+    assert.equal(runs.length, 0);
+  });
+}
+
+test("removing the saved parent profile during approval prevents launch until verification and a new start", async (t) => {
+  const { chat, store, snapshot, call, start, wait, runs } = await setup(t, true, () => {
+    delete chat.agent;
+    store.save(snapshot);
+    return true;
+  });
+  const verified = chat.agent;
+  const id = await start("Check my notes");
+  const { approval } = await wait(id, "approval");
+  await call("decide", { id, approval, allow: true });
+  assert.match((await wait(id, "failed")).answer, /sign-in|account/);
+  assert.equal(runs.length, 0);
+  const result = await call("start", { parent: chat.id, parentKey: chat.taskKey, text: "Retry" });
+  assert.equal(result.id, undefined, "Retry accepted a task without a saved profile");
+  assert.match(result.error, /verify.*sign-in/i);
+  chat.agent = verified;
+  chat.mode = "Read only";
+  store.save(snapshot);
+  assert.equal(runs.length, 0);
+  const retry = await start("Retry");
+  await wait(retry, "working");
+  assert.equal(runs.length, 1);
+  runs[0].resolve({ answer: "Ready" });
+  await wait(retry, "complete");
 });

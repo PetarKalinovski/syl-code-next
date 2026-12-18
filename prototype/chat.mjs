@@ -714,10 +714,10 @@ function needsVerification(chat) {
   return !chat.agent?.profile && Boolean(chat.agent?.account || work?.items.length || unverifiedWork.has(work));
 }
 
-function configureAgent(chat) {
+function configureAgent(chat, verify = needsVerification(chat)) {
   const provider = modelFor(chat);
   editAgentSettings({
-    agents, provider, chat, hasContent: hasContent(chat), verify: needsVerification(chat),
+    agents, provider, chat, hasContent: hasContent(chat), verify,
     queued: Boolean(workByChat.get(chat)?.items.length),
     save(options, separate, forget) {
       if (current !== chat || remote?.active || workByChat.get(chat)?.active) return;
@@ -1075,6 +1075,10 @@ $("#app").addEventListener("click", (event) => {
       break;
     }
     case "delegate":
+      if (!current.agent?.profile) {
+        if (workByChat.get(current)?.active) return notice("Wait for the current reply or stop it before delegating.");
+        return configureAgent(current, true);
+      }
       tasks?.open({ parent: current, provider: modelFor(current), editable: accessFor(current) === "Ask to edit" });
       break;
     case "task":

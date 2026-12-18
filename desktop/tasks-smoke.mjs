@@ -8,7 +8,9 @@ import { attachTasks } from "./task-ipc.mjs";
 async function exercise(width) {
   const { profile, project, cleanup } = await taskFixture();
   const pending = join(profile, "pending-tasks.json");
-  const jobs = [], confirmed = [];
+  const jobs = [], confirmed = [], sent = [];
+  const workProfile = "a".repeat(64), personalProfile = "b".repeat(64);
+  let signIn = workProfile;
   const reply = Promise.withResolvers();
   const compact = width < 680;
   try {
@@ -16,7 +18,6 @@ async function exercise(width) {
     await headlessDesktop({
       profile, width, choose: () => project,
       setup(bridge) {
-        const signIn = "a".repeat(64);
         bridge.ipcMain.handle("syl:accounts", (_, provider, label) =>
           label === undefined ? { accounts: [] } : { profile: signIn });
         const controller = attachTasks({
@@ -31,8 +32,10 @@ async function exercise(width) {
           },
         });
         bridge.saved = controller.saving;
-        bridge.ipcMain.handle("syl:agent", (_, request) => request.text === "One more question"
-          ? reply.promise : { answer: "Reply to " + request.text });
+        bridge.ipcMain.handle("syl:agent", (_, request) => {
+          sent.push(request);
+          return request.text === "One more question" ? reply.promise : { answer: "Reply to " + request.text, scope: signIn };
+        });
       },
     }, async ({ page, capture, snapshot, restart }) => {
       const find = (s) => page.locator(s);
@@ -75,8 +78,7 @@ async function exercise(width) {
       await input.fill("Review the trail");
       await input.press("Enter");
       await find("#feed .response").waitFor();
-      assert.equal((await snapshot()).rows.find((row) => row.chat.title === "Review the trail").chat.agent.profile,
-        "a".repeat(64));
+      assert.equal((await snapshot()).rows.find((row) => row.chat.title === "Review the trail").chat.agent.profile, workProfile);
       await input.fill("One more question");
       await input.press("Enter");
       await find(".working").waitFor();
@@ -217,6 +219,119 @@ async function exercise(width) {
       assert.equal(recovered.draft, "Unsent parent note");
       assert.equal(jobs.length, 5);
       console.log(width, "parallel branches, redirect, cancel, approval, focus, storage errors, retry and reload passed.");
+
+      // Restoring the unrelated workspace dropped this project's grant.
+      await click("header [data-action=attach]");
+      await click("[data-view=open]");
+      await click("#project-picker .confirm");
+      await find("#project-picker").waitFor({ state: "detached" });
+      const verify = find("#agent-settings[open] .apply").filter({ hasText: "Verify sign-in" });
+      const copy = { id: "chat-200", machineId: "local", project, title: "Reviewed copy",
+        history: [{ role: "user", text: "Private question" }, { role: "assistant", text: "Private answer" }] };
+      const freshCopy = async () => {
+        await replaceWorkspace({ selected: copy.id, projects: original.projects,
+          rows: [{ chat: copy, settled: false, draft: "" }] });
+        await restart();
+      };
+      for (const queued of [false, true]) {
+        const count = sent.length, started = jobs.length;
+        await freshCopy();
+        await page.evaluate(() => {
+          window.sylAgents.accounts = () => {
+            document.body.dataset.checkingProfile = "true";
+            return new Promise(() => {});
+          };
+        });
+        const prompts = ["Interrupted first reply"];
+        await input.fill(prompts[0]);
+        await input.press("Enter");
+        await find("body[data-checking-profile]").waitFor();
+        if (queued) {
+          prompts.push("Private follow-up");
+          await input.fill(prompts[1]);
+          await input.press("Enter");
+        }
+        assert.equal((await snapshot()).rows[0].inFlight, prompts[0]);
+        await delegate.click();
+        await find("#compose .notice").filter({ hasText: "stop it before delegating" }).waitFor();
+        assert.equal(await find("dialog[open]").count(), 0);
+        signIn = personalProfile;
+        await restart();
+        const send = () => queued ? click("[data-action=queue-toggle]") : input.press("Enter");
+        const recovered = (await snapshot()).rows[0];
+        assert.deepEqual(recovered.chat, copy);
+        assert.equal(recovered.draft, queued ? "" : prompts[0]);
+        assert.deepEqual(recovered.queue, queued ? prompts : undefined);
+        await send();
+        await verify.waitFor();
+        await page.keyboard.press("Escape");
+        await delegate.click();
+        assert.equal(await find(".task-panel[open]").count(), 0, "Delegation bypassed verification");
+        await verify.waitFor();
+        await check(queued ? "verify-queue" : "verify-draft");
+        await page.keyboard.press("Escape");
+        await send();
+        await verify.waitFor();
+        await page.keyboard.press("Escape");
+        assert.deepEqual((await snapshot()).rows[0], recovered);
+
+        signIn = workProfile;
+        await delegate.click();
+        await verify.click();
+        const verified = (await snapshot()).rows[0];
+        assert.equal(verified.chat.agent.profile, workProfile);
+        assert.deepEqual(verified, { ...recovered, chat: { ...copy, agent: verified.chat.agent } });
+        assert.equal(await find(".task-panel[open]").count(), 0);
+        assert.equal(sent.length, count);
+        assert.equal(jobs.length, started);
+        assert.deepEqual(JSON.parse(await readFile(pending, "utf8")), []);
+        await restart();
+        await spawn("Check the project");
+        await task("Check the project").filter({ hasText: "Working" }).waitFor();
+        await hide();
+        assert.equal(jobs.length, started + 1);
+        assert.deepEqual(jobs.at(-1).history, []);
+        assert.equal(sent.length, count);
+        await send();
+        await find("#feed").getByText("Reply to " + prompts.at(-1), { exact: true }).waitFor();
+        assert.deepEqual(sent.slice(count).map((r) => r.text), prompts);
+        assert.ok(sent.slice(count).every((r) => r.options.profile === workProfile));
+        assert.deepEqual(sent[count].history, copy.history);
+        jobs.at(-1).resolve({ answer: "Project checked" });
+        await find("#feed").getByText("Project checked", { exact: true }).waitFor();
+        await find("nav .child-row").waitFor({ state: "detached" });
+        console.log(width, queued ? "Recovered queue" : "Recovered draft",
+          "stayed paused through dismissal and verification. A separate task and explicit send used Work.");
+      }
+
+      await freshCopy();
+      const started = jobs.length, count = sent.length;
+      await delegate.click();
+      await verify.click();
+      assert.equal((await snapshot()).rows[0].chat.agent.profile, workProfile);
+      assert.equal(await find(".task-panel[open]").count(), 0);
+      await delegate.click();
+      await find(".task-panel textarea").fill("Check before starting");
+      signIn = personalProfile;
+      await click(".task-panel [data-go]");
+      await find("#feed").getByText(/account sign-in changed/).waitFor();
+      await find("nav .child-row").waitFor({ state: "detached" });
+      const failed = (await snapshot()).rows[0].chat;
+      assert.equal(failed.agent.profile, workProfile);
+      assert.equal(failed.history.at(-1).task.stage, "failed");
+      assert.equal(failed.history.at(-1).task.folder, undefined);
+      assert.equal(jobs.length, started);
+      await check("changed-sign-in");
+      signIn = workProfile;
+      await spawn("Retry with Work");
+      await task("Retry with Work").filter({ hasText: "Working" }).waitFor();
+      await hide();
+      assert.equal(jobs.length, started + 1);
+      assert.equal(sent.length, count);
+      jobs.at(-1).resolve({ answer: "Retry completed" });
+      await find("#feed").getByText("Retry completed", { exact: true }).waitFor();
+      await find("nav .child-row").waitFor({ state: "detached" });
+      console.log(width, "A fresh copy required verification. A later switch stopped startup before folder creation. Restoring Work allowed retry.");
     });
   } finally {
     await cleanup();

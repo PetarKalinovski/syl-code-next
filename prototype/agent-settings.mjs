@@ -74,7 +74,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     const limited = context.value !== "recent";
     dialog.querySelector(".separate").textContent = branch
       ? "Your history, drafts and queue stay in the original chat. The new chat has read-only access on this computer."
-      : verify ? "Check the current CLI sign-in for this recovered work. Verifying keeps your draft and queue here without sending."
+      : verify ? "Check the CLI sign-in for this chat. Verifying keeps your draft and queue here without sending messages or starting a task."
       : queued ? "Finish or remove queued messages before changing this chat’s settings." : "";
     dialog.querySelector(".context-hint").textContent = context.value === "none"
       ? "Syl leaves out earlier messages. The agent still has its selected project access."

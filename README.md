@@ -75,7 +75,9 @@ Closing a chat pauses queued follow-ups. Switching chats lets them continue. Res
 
 ### Delegate a task
 
-In a saved local chat with a Git project, choose **Delegate a task**, write instructions and choose **Start task**. Each task starts on a new branch in a separate working folder at the current commit. Commit any changes the child needs first. The child receives the task instructions and inherits the parent’s access limits. It starts without the parent’s conversation history.
+In a saved local chat with a Git project, choose **Delegate a task**. If prompted, check the account, choose **Verify sign-in**, then choose **Delegate a task** again. Verification alone starts no task and sends no messages.
+
+Write instructions and choose **Start task**. Each task starts on a new branch in a separate working folder at the current commit. Commit any changes the child needs first. The child receives the task instructions and uses the parent’s sign-in and access limits. It starts without the parent’s conversation history.
 
 Select a task beneath its parent in the sidebar. **Redirect** stops the current attempt and keeps the files for the next one. **Review edits** opens the approval for that task. **Cancel task** stops further work and keeps the working folder. Expand the result in the parent chat to see the branch and folder. You decide what to bring back into your project.
 
