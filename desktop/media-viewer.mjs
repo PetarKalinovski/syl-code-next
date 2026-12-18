@@ -99,7 +99,7 @@ export function mediaViewer({ api, reconnect, annotate }) {
     <div class="media-stage"></div>
     <div class="media-actions"><span role="status"></span>
       <button class="retry" hidden></button>
-      <button class="annotate" hidden>${icon("write", 16)}Annotate</button>
+      <button class="annotate" aria-haspopup="dialog" hidden>${icon("write", 16)}Annotate</button>
     </div>`;
   const find = (selector) => dialog.querySelector(selector);
   const stage = find(".media-stage");
@@ -145,7 +145,15 @@ export function mediaViewer({ api, reconnect, annotate }) {
     if (!loading?.element || mark.hidden) return;
     const { element, ref } = loading;
     if (element instanceof HTMLVideoElement) element.pause();
-    annotate({ element, ref, media: current.media, messageId: current.messageId });
+    try {
+      annotate({
+        element, ref, media: current.media, messageId: current.messageId,
+        origin: { machine: target.host.label, chat: target.reader.title },
+        signal: loading.controller.signal, done: close,
+      });
+    } catch {
+      status("Couldn’t capture this preview. Reload it and try again.", "Retry");
+    }
   };
 
   function playback(task, url) {

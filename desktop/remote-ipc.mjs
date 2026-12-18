@@ -282,8 +282,9 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
       return {};
     } catch (error) {
       if (accessDenied(host, error)) return expired(host);
+      if (!dispatched && !host.controller.signal.aborted && host.watch !== watch)
+        return input.files ? { error: "Upload stopped when you left this chat. Check the files and retry." } : stale;
       if (error instanceof UploadFailed) return { error: error.message };
-      if (!dispatched && !host.controller.signal.aborted && host.watch !== watch) return stale;
       if (!dispatched) return { error: "Couldn’t check this chat’s project. Select the chat again." };
       return error instanceof MessageDeclined ? { error: error.message, declined: true } : uncertain;
     } finally {

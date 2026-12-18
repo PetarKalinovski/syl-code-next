@@ -9,6 +9,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { mediaChunk } from "../src/media-range.mjs";
+import { checkFeedback } from "./feedback-smoke.mjs";
 import { headlessDesktop } from "./headless.mjs";
 import { remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
@@ -463,6 +464,8 @@ async function exercise(width) {
     assert.equal(await page.evaluate(() => window.mediaMetrics.thumbnail), true);
     assert.equal(requests.slice(mark).reduce((sum, r) => sum + r.sent, 0), files.get(image).length);
     await check("image");
+    assert.equal(await composer.inputValue(), draft);
+    const annotatedDraft = await checkFeedback({ page, capture, width, fixture, video, image });
 
     const before = fixture.commands.length;
     const original = fedora.environment.environmentId;
@@ -474,7 +477,7 @@ async function exercise(width) {
     fedora.environment.environmentId = original;
     await page.keyboard.press("Escape");
     await modal.waitFor({ state: "detached" });
-    assert.equal(await composer.inputValue(), draft);
+    assert.equal(await composer.inputValue(), annotatedDraft);
     assert.ok(fixture.commands.every((c) => c.tag === "assets.createUrl"));
     assert.deepEqual(fixture.errors, []);
     requests.length = 0;

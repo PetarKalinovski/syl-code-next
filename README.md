@@ -129,6 +129,12 @@ A small image preview and its full view use the same download. Some image format
 
 To check playback locally, run `node desktop/media-smoke.mjs` with Playwright Chromium and an ffmpeg build that includes libvpx. The check measures time to first frame, bytes and stalls against a simulated host on loopback.
 
+#### Mark an image or video frame
+
+Choose **Annotate** in the preview. Video pauses on the current frame. Tap to mark a point or drag to mark a rectangle. For keyboard control, focus the image and move with the arrow keys. Hold Shift to extend a rectangle and press Enter to mark it. Select a number to edit its note or remove the mark.
+
+**Add to draft** attaches a marked PNG and numbered notes to the original chat. For a video, the notes include the timestamp. If the draft is full, choose which old files to remove and use **Add to draft** again. Nothing is removed until the image fits. Review the draft before sending. Canceling, leaving the chat or losing the connection discards marks you haven’t added.
+
 ### Use Syl Connect
 
 Choose **Manage** beside **Computers** in the sidebar, or click the computer name above a local chat and choose **Manage connections**. Opening this panel checks the gateway without pairing. **Refresh** checks again. The pencil sets a nickname in this desktop’s `computer-names.json` profile file. It survives a restart. Clear the nickname to return to the original name.

@@ -266,7 +266,7 @@ dialog::backdrop { background: #09090f91 }
   .choose button { font-size: 12px; gap: 5px; padding: 9px }
 }
 @media (max-width: 365px) {
-  .controls button:not(.send) svg:first-child { display: none }
+  .controls button:not(.send, .pick-file) svg:first-child { display: none }
   .project-link { font-size: 11px }
   main { --pad: 12px }
   header .square { width: 32px }

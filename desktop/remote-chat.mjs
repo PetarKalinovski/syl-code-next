@@ -1,5 +1,6 @@
 import { fileNames, markdown, messageActions, toolDetails } from "../prototype/messages.mjs";
 import { fileTray } from "../prototype/attachments.mjs";
+import { frameTime } from "../src/attachments.mjs";
 import { mediaButtons, mediaViewer } from "./media-viewer.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { replyRoute, sameDestination } from "../src/remote-catalog.mjs";
@@ -116,13 +117,45 @@ function previewRoot(target, state) {
   return null;
 }
 
+// Chat IDs can repeat across machines and a reconnect replaces the watch.
+export function feedbackAttachment(event, current, stage) {
+  const origin = current();
+  return ({ file, notes, seconds, omit }) => {
+    if (event.signal?.aborted || !origin || current() !== origin || route(origin).block ||
+        !["machineId", "environmentId", "connectionId", "chatId", "watchId"].every((k) =>
+          origin.ref[k] === event.ref[k]) || !origin.view?.messages.some((m) => m.id === event.messageId))
+      return { ok: false, error: "The chat changed. Open this preview again in its original chat." };
+    if (!(file instanceof File) || !["image/png", "image/jpeg"].includes(file.type) ||
+        typeof notes !== "string" || (seconds != null && (!Number.isFinite(seconds) || seconds < 0)))
+      return { ok: false, error: "Check the image, timestamp and notes." };
+    const feedback = "Feedback on " + event.media.name + (seconds == null ? "" : " at " + frameTime(seconds)) +
+      (notes.trim() ? "\n" + notes : "");
+    const { text } = origin.draft;
+    return stage(file, text + (text ? "\n\n" : "") + feedback, omit);
+  };
+}
+
 export function remotePanel(app, { change, edit, send, api, reconnect, annotate, changed }) {
   let shown, dismissPreview;
   function closePreview() {
     dismissPreview?.();
   }
 
-  const viewer = mediaViewer({ api, reconnect, annotate });
+  function stage(file, next, omit) {
+    if (next.length > input.maxLength) return { ok: false, error: "Shorten the notes or existing draft first." };
+    const result = tray.stage([file], { omit });
+    if (result.ok) {
+      edit(next);
+      changed();
+      const files = find(".file-tray");
+      files.scrollTop = files.scrollHeight;
+      input.scrollTop = input.scrollHeight;
+    }
+    return result;
+  }
+
+  const viewer = mediaViewer({ api, reconnect, annotate: annotate && ((event) =>
+    annotate({ ...event, attach: feedbackAttachment(event, () => main.isConnected && shown, stage) })) });
   const main = document.createElement("main");
   main.id = "remote-chat";
   main.innerHTML = `<header></header>

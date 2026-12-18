@@ -5,10 +5,11 @@ import test from "node:test";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { previewFile } from "../src/change-files.mjs";
+import { feedbackAttachment } from "../desktop/remote-chat.mjs";
 import { attachRemotes } from "../desktop/remote-ipc.mjs";
 import { attachmentFixture, photo } from "../desktop/attachment-fixture.mjs";
 import { withAgentFiles } from "../src/agent-files.mjs";
-import { checkedBytes, messageFiles } from "../src/attachments.mjs";
+import { checkedBytes, frameTime, messageFiles } from "../src/attachments.mjs";
 import { phoneDrafts } from "../src/phone-drafts.mjs";
 
 const image = { name: "frame.png", sizeBytes: photo.length, type: "image", mimeType: "image/png", bytes: photo };
@@ -129,7 +130,9 @@ for (const cause of ["project", "leave", "disconnect"]) {
     if (cause === "project") fedora.shell.projects[0].workspaceRoot = "/elsewhere";
     else await call(cause, ref);
     release.resolve();
-    assert.ok((await task).error);
+    const { error } = await task;
+    assert.ok(error);
+    if (cause === "leave") assert.match(error, /Upload stopped.*retry/);
     assert.equal(sent().length, 0);
     assert.equal(uploads.length, 1);
   });
@@ -222,6 +225,42 @@ test("cleanup never removes an unrelated directory at a replaced temporary path"
     await writeFile(copy, "unrelated", { flag: "wx" });
   }), /Temporary files/);
   assert.equal(await readFile(path, "utf8"), "unrelated");
+});
+
+test("feedback uses the original frame timestamp, rounding across minutes and hours", () => {
+  assert.equal(frameTime(0), "0:00.000");
+  assert.equal(frameTime(3661.123), "1:01:01.123");
+  assert.equal(frameTime(59.9999), "1:00.000");
+});
+
+test("feedback binds to the original draft, message, watch and live reader", async (t) => {
+  const { ref, catalog, view } = await setup(t);
+  const { destination, environmentId, connectionId } = ref;
+  const reader = {
+    ref, view, reader: destination, host: { environmentId, connectionId, catalog, live: true },
+    draft: { text: "Keep this", destination },
+  };
+  const control = new AbortController();
+  const event = { ref: { ...ref }, media: { name: "clip.mp4" }, messageId: view.messages[0].id, signal: control.signal };
+  let shown = reader;
+  const attached = [];
+  const file = new File([photo], "frame.png", { type: "image/png" });
+  const attach = feedbackAttachment(event, () => shown, (file, text) => {
+    attached.push({ file, text });
+    return { ok: true };
+  });
+  const item = { file, notes: "Check spacing", seconds: 1.25 };
+  assert.ok(attach(item).ok);
+  assert.deepEqual(attached, [{ file, text: "Keep this\n\nFeedback on clip.mp4 at 0:01.250\nCheck spacing" }]);
+  shown = { ...reader, ref: { ...ref, machineId: "pi" } };
+  assert.equal(attach(item).ok, false);
+  shown = reader;
+  ref.watchId = crypto.randomUUID();
+  assert.equal(attach(item).ok, false);
+  ref.watchId = event.ref.watchId;
+  control.abort();
+  assert.equal(attach(item).ok, false);
+  assert.equal(attached.length, 1);
 });
 
 test("a new chat with a file never starts after its project folder changes during upload", async (t) => {

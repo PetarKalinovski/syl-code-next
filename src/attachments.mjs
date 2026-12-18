@@ -5,6 +5,14 @@ export const limits = { files: 8, totalMiB: 20, imageMiB: 10, textKiB: 128 };
 const images = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const pending = /^pending-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}(?:-[a-z0-9]{1,10})?$/i;
 
+export function frameTime(seconds) {
+  const ms = Math.round(seconds * 1000);
+  const minutes = Math.floor(ms / 60000);
+  const pad = (num) => String(num).padStart(2, "0");
+  return (minutes >= 60 ? Math.floor(minutes / 60) + ":" + pad(minutes % 60) : minutes) +
+    ":" + pad(Math.floor(ms / 1000) % 60) + "." + String(ms % 1000).padStart(3, "0");
+}
+
 export function fileInfo({ name, type, sizeBytes, mimeType }) {
   if (typeof name !== "string" || !name || name !== name.trim() || name.length > 255 ||
       name === "." || name === ".." || /[\\/\p{Cc}\p{Cf}\p{Zp}\p{Zl}]/u.test(name) ||

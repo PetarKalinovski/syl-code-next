@@ -1,7 +1,7 @@
 import { checkFiles, limits, picked } from "../src/attachments.mjs";
 import { escape, icon } from "./icons.mjs";
 
-const bytes = (n) => n < 1024 ? n + " B" : n < 1024 ** 2 ? Math.ceil(n / 1024) + " KiB" :
+export const fileSize = (n) => n < 1024 ? n + " B" : n < 1024 ** 2 ? Math.ceil(n / 1024) + " KiB" :
   (n / 1024 ** 2).toFixed(1) + " MiB";
 
 export function clearFiles(draft) {
@@ -59,13 +59,19 @@ export function fileTray({ box, state, changed, retry, phone = false }) {
   choose.innerHTML = "<button>Photos</button><button>Files</button>";
   if (phone) tray.after(choose);
 
-  function stage(selection, source = state()) {
+  function stage(selection, { source = state(), omit = [] } = {}) {
     const { draft, target, label, locked, allow } = state();
     if (!allow || locked || source.draft !== draft || source.target !== target ||
         (draft.fileTarget && draft.fileTarget.key !== target))
       return { ok: false, error: "The destination changed or is busy. Select the original chat and try again." };
-    const next = [...(draft.files ?? []), ...selection];
-    try { checkFiles(next.map(picked)); } catch (error) { return { ok: false, error: error.message }; }
+    // Apply removals and the new image together only if the selection fits.
+    const kept = (draft.files ?? []).filter((file, i) => file !== omit[i]);
+    const next = [...kept, ...selection];
+    let items;
+    try { items = next.map(picked); } catch (error) { return { ok: false, error: error.message }; }
+    try { checkFiles(items); } catch (error) {
+      return { ok: false, error: error.message, files: draft.files?.slice() };
+    }
     draft.files = next;
     draft.fileTarget ??= { key: target, label };
     delete draft.invalidSelection;
@@ -76,7 +82,7 @@ export function fileTray({ box, state, changed, retry, phone = false }) {
 
   function attach(selection, source) {
     if (!selection.length || !box.isConnected) return;
-    const result = stage(selection, source);
+    const result = stage(selection, { source });
     const { draft, locked } = state();
     if (!result.ok && !locked && (!source || source.draft === draft)) {
       draft.invalidSelection = true;
@@ -148,7 +154,7 @@ export function fileTray({ box, state, changed, retry, phone = false }) {
       mismatch ? "Destination changed. Remove these files before using another destination." : draft.fileError;
     const list = (draft.files ?? []).map((file, index) => `
       <div class="file-row">${icon("file", 15)}
-        <bdi title="${escape(file.name)}">${escape(file.name)}</bdi><span>${bytes(file.size)}</span>
+        <bdi title="${escape(file.name)}">${escape(file.name)}</bdi><span>${fileSize(file.size)}</span>
         <button type="button" data-remove-file="${index}" aria-label="Remove ${escape(file.name)}" ${disabled}>${icon("close", 15)}</button>
       </div>`).join("");
     const destination = list ? draft.fileTarget.label.map((item) => "<bdi>" + escape(item) + "</bdi>").join(" · ") : "";

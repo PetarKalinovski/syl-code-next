@@ -1,0 +1,243 @@
+import assert from "node:assert/strict";
+
+// Start and finish with the image viewer open in the loopback media fixture.
+export async function checkFeedback({ page, capture, width, fixture, video, image }) {
+  const viewer = page.locator(".media-viewer[open]");
+  const editor = page.locator(".feedback[open]");
+  const canvas = editor.locator("canvas");
+  const input = editor.locator("textarea");
+  const attachments = () => page.locator("#remote-chat .file-tray .file-row bdi").allTextContents();
+  const message = page.getByLabel("Remote message", { exact: true });
+  const original = await message.inputValue();
+  assert.ok(original, "Start annotation with a draft");
+  const button = (name) => editor.getByRole("button", { name, exact: true });
+  const annotate = () => viewer.getByRole("button", { name: "Annotate" }).click();
+  const add = () => button("Add to draft").click();
+  const open = (name) => page.locator("[data-media-message]").filter({ hasText: name }).click();
+  const check = async (name) => {
+    assert.equal(await editor.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 &&
+      el.scrollHeight <= el.clientHeight + 1), true);
+    await capture("feedback-" + name);
+  };
+  async function point() {
+    const rect = await canvas.boundingBox();
+    const x = rect.x + rect.width / 4, y = rect.y + rect.height / 3;
+    if (width < 680) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+  }
+  async function area() {
+    const { x, y, width, height } = await canvas.boundingBox();
+    await page.mouse.move(x + width * 0.8, y + height * 0.7);
+    await page.mouse.down();
+    await page.mouse.move(x + width * 0.5, y + height * 0.5, { steps: 3 });
+    await page.mouse.up();
+  }
+
+  await page.evaluate(() => {
+    window.File = class extends File {
+      constructor(...args) {
+        super(...args);
+        if (this.name.startsWith("notes-")) window.markedCopy = this;
+      }
+    };
+  });
+  const pixels = () => page.evaluate(async () => {
+    const file = window.markedCopy;
+    const bitmap = await createImageBitmap(file);
+    const { width, height } = bitmap;
+    const context = new OffscreenCanvas(width, height).getContext("2d");
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const pixel = (x, y) => [...context.getImageData(x, y, 1, 1).data];
+    return { name: file.name, type: file.type, width, height, source: pixel(19, 12),
+      point: pixel(width / 4, height / 3), area: pixel(width * 0.65, height / 2) };
+  });
+  const gold = [255, 207, 114, 255];
+  await annotate();
+  assert.equal(await button("Add to draft").isDisabled(), true);
+  assert.match(await editor.innerText(), /Fedora\s+Map the shoreline/);
+  await check("start");
+  await canvas.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await page.keyboard.press("Enter");
+  await button("Area 1").waitFor();
+  await input.fill("Drop this.");
+  await page.keyboard.press("Escape");
+  await editor.waitFor({ state: "detached" });
+  assert.equal(await message.inputValue(), original);
+  await viewer.getByLabel("Close preview").click();
+
+  await open(image);
+  await annotate();
+  await point();
+  await input.fill("Keep the bend.");
+  await area();
+  await button("Undo").click();
+  assert.equal(await input.inputValue(), "Keep the bend.");
+  await area();
+  await input.fill("Move this label.");
+  const bounds = await canvas.boundingBox();
+  await page.mouse.click(bounds.x + bounds.width / 4 + 22, bounds.y + bounds.height / 3 - 22);
+  assert.equal(await input.inputValue(), "Keep the bend.");
+  await button("Remove").click();
+  assert.equal(await input.inputValue(), "Move this label.");
+  await point();
+  await input.fill("Keep the bend.");
+  await check("image");
+  await canvas.evaluate((el) => {
+    el.toBlob = (callback) => {
+      delete el.toBlob;
+      callback(null);
+    };
+  });
+  await add();
+  await editor.getByText(/Couldn’t attach/).waitFor();
+  assert.equal(await input.inputValue(), "Keep the bend.");
+  assert.equal(await message.inputValue(), original);
+  const thread = fixture.fedora.histories.get("chat-1").thread;
+  thread.settledOverride = "settled";
+  fixture.fedora.emit(thread);
+  const reopen = page.locator("#remote-chat [data-remote=reopen]");
+  await reopen.waitFor({ state: "attached" });
+  await add();
+  await editor.getByText(/chat changed/).waitFor();
+  assert.equal(await input.inputValue(), "Keep the bend.");
+  assert.deepEqual(await attachments(), []);
+  assert.equal(await message.inputValue(), original);
+  thread.settledOverride = null;
+  fixture.fedora.emit(thread);
+  await reopen.waitFor({ state: "detached" });
+  await add();
+  await viewer.waitFor({ state: "detached" });
+  const draft = await message.inputValue();
+  assert.ok(draft.startsWith(original));
+  assert.match(draft.slice(original.length), /^\s+Feedback on trail\.png\n1\. Area .*Move this label\.\n2\. Point .*Keep the bend\.$/);
+  const marked = await pixels();
+  assert.equal(marked.name, "notes-trail.png");
+  assert.deepEqual(await attachments(), [marked.name]);
+  assert.equal(marked.type, "image/png");
+  assert.deepEqual([marked.width, marked.height], [1440, 810]);
+  assert.deepEqual(marked.point, gold);
+  assert.deepEqual(marked.area, gold);
+
+  if (width < 680) {
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ ...viewport, width: 360 });
+    assert.ok(await page.locator("#remote-chat .pick-file svg").isVisible(), "Show the attachment icon on narrow drafts");
+    await page.setViewportSize(viewport);
+  }
+  const filler = Array.from({ length: 7 }, (_, i) => "draft-" + i + ".txt");
+  const [picker] = await Promise.all([
+    page.waitForEvent("filechooser"), page.locator("#remote-chat .pick-file").click(),
+  ]);
+  await picker.setFiles(
+    filler.map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) })),
+  );
+  assert.deepEqual(await attachments(), [marked.name, ...filler]);
+  await open(video);
+  const player = viewer.locator("video");
+  await viewer.locator(".annotate:visible").waitFor();
+  await player.evaluate((v) => v.play());
+  await annotate();
+  assert.equal(await player.evaluate((v) => v.paused), true);
+  await button("Cancel").click();
+  const source = await player.evaluate(async (v) => {
+    v.pause();
+    v.currentTime = 3.125;
+    await new Promise((resolve) => v.addEventListener("seeked", resolve, { once: true }));
+    const ctx = new OffscreenCanvas(v.videoWidth, v.videoHeight).getContext("2d");
+    ctx.drawImage(v, 0, 0);
+    return [...ctx.getImageData(19, 12, 1, 1).data];
+  });
+  await annotate();
+  assert.equal(await editor.locator("time").innerText(), "0:03.125");
+  const changed = await player.evaluate(async (v) => {
+    v.currentTime = 1;
+    await new Promise((resolve) => v.addEventListener("seeked", resolve, { once: true }));
+    const ctx = new OffscreenCanvas(v.videoWidth, v.videoHeight).getContext("2d");
+    ctx.drawImage(v, 0, 0);
+    return [...ctx.getImageData(19, 12, 1, 1).data];
+  });
+  assert.notDeepEqual(changed, source);
+  await point();
+  await input.fill("Trim here.");
+  await check("frame");
+  await add();
+  await editor.getByText(/up to eight files/).waitFor();
+  assert.equal(await editor.getByRole("checkbox").count(), 8);
+  await editor.getByRole("checkbox", { name: /draft-6.txt/ }).check();
+  assert.equal(await input.inputValue(), "Trim here.");
+  assert.equal(await message.inputValue(), draft);
+  assert.deepEqual(await attachments(), [marked.name, ...filler]);
+  await check("make-room");
+  await add();
+  await viewer.waitFor({ state: "detached" });
+  assert.deepEqual(await attachments(), [marked.name, ...filler.slice(0, 6), "notes-coast-3.125s.png"]);
+  assert.ok(await page.locator("#remote-chat .file-row").last().evaluate((row) => {
+    const tray = row.parentElement.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    return rect.top >= tray.top && rect.bottom <= tray.bottom;
+  }));
+  for (const name of filler.slice(0, 6))
+    await page.getByRole("button", { name: "Remove " + name, exact: true }).click();
+  const text = await message.inputValue();
+  assert.ok(text.startsWith(draft));
+  assert.match(text, /Feedback on coast\.webm at 0:03\.125\n1\. Point .*Trim here\.$/);
+  const frame = await pixels();
+  assert.equal(frame.name, "notes-coast-3.125s.png");
+  assert.deepEqual(await attachments(), [marked.name, frame.name]);
+  assert.deepEqual(frame.source, source);
+  assert.deepEqual(frame.point, gold);
+  await capture("feedback-draft");
+
+  async function delayedAdd() {
+    await open(image);
+    await annotate();
+    await point();
+    await input.fill("Must stay out.");
+    await canvas.evaluate((el) => {
+      const encode = el.toBlob.bind(el);
+      el.toBlob = (callback) => {
+        window.finishEncoding = () => new Promise((resolve) => encode((blob) => {
+          callback(blob);
+          resolve();
+        }));
+      };
+    });
+    await add();
+  }
+  await delayedAdd();
+  await button("Cancel").click();
+  await page.evaluate(() => window.finishEncoding());
+  assert.equal(await message.inputValue(), text);
+  await viewer.getByLabel("Close preview").click();
+  if (width >= 680) {
+    const row = (machine) => page.locator('[data-remote=open][data-chat=chat-1][data-machine="' + machine + '"]');
+    await page.locator('[data-remote=connect][data-machine="petars-macbook-pro"]').click();
+    await row("petars-macbook-pro").waitFor();
+    await delayedAdd();
+    // Drive the actual sidebar handler even though the modal blocks direct clicks.
+    await row("petars-macbook-pro").evaluate((el) => el.click());
+    await editor.waitFor({ state: "detached" });
+    await page.evaluate(() => window.finishEncoding());
+    assert.equal(await message.inputValue(), "");
+    assert.deepEqual(await attachments(), []);
+    await row("fedora-1").click();
+    assert.equal(await message.inputValue(), text);
+    console.log("Switching to MacBook with the same chat ID canceled the pending Fedora attachment.");
+  }
+  await delayedAdd();
+  [...fixture.fedora.sockets].find((s) => s.stream === "shell").drop();
+  await editor.waitFor({ state: "detached" });
+  await viewer.getByRole("button", { name: "Reconnect" }).click();
+  await viewer.locator("img").waitFor();
+  await page.evaluate(() => window.finishEncoding());
+  assert.equal(await message.inputValue(), text);
+  assert.deepEqual(await attachments(), [marked.name, frame.name]);
+  assert.ok(fixture.commands.every((command) => command.tag === "assets.createUrl"));
+  console.log(width + "px marked PNG and 0:03.125 frame verified. Cancel and reconnect kept the draft unsent.");
+  return text;
+}
