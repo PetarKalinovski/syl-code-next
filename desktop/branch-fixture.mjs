@@ -24,6 +24,13 @@ const repo = state.repository;
 const pr = repo.pullRequests.nodes[0];
 if (args[3] === "repos/studio/canvas/collaborators/cora/permission") {
   record("rights");
+  if (state.duringRights) {
+    if (state.duringRights === "base") pr.baseRefOid = "d".repeat(40);
+    if (state.duringRights === "viewer") state.viewer.id = "other";
+    if (state.duringRights === "checks") pr.commits.nodes[0].commit.statusCheckRollup.state = "FAILURE";
+    if (state.duringRights === "review") pr.latestReviews.nodes[0].state = "CHANGES_REQUESTED";
+    fs.writeFileSync(path, JSON.stringify(state));
+  }
   send(state.rights);
 } else if (args[3] !== "graphql" || !args.includes("--input")) process.exit(11);
 else if (query.startsWith("query InspectBranch")) {
@@ -35,7 +42,15 @@ else if (query.startsWith("query InspectBranch")) {
   if (!query.includes("expectedHeadOid:$head") || !query.includes("mergeMethod:MERGE") ||
       variables.id !== pr.id || variables.head !== pr.headRefOid) process.exit(13);
   if (state.result === "denied") { send({errors:[{message:"denied"}]}); process.exit(0); }
-  if (state.result !== "unchanged") Object.assign(pr, { state:"MERGED", merged:true, closed:true, mergeCommit:{oid:"c".repeat(40)} });
+  if (state.result !== "unchanged") {
+    const parents = { totalCount: 2, nodes: [{oid:pr.baseRefOid}, {oid:pr.headRefOid}] };
+    if (state.result === "wrong base") parents.nodes[0].oid = "e".repeat(40);
+    if (state.result === "wrong head") parents.nodes[1].oid = "f".repeat(40);
+    if (state.result === "wrong count") parents.totalCount++;
+    Object.assign(pr, { state:"MERGED", merged:true, closed:true, mergedBy:state.viewer,
+      mergeCommit:{oid:"c".repeat(40), parents} });
+    if (state.result === "wrong owner") pr.mergedBy = { ...state.viewer, id:"other" };
+  }
   fs.writeFileSync(path, JSON.stringify(state));
   if (state.result === "lost") process.exit(14);
   send({data:{mergePullRequest:{pullRequest:pr}}});
@@ -47,6 +62,8 @@ else if (query.startsWith("query InspectBranch")) {
   if (state.result === "closed") Object.assign(pr, { state:"CLOSED", merged:false });
   if (state.result === "different") pr.mergeCommit.oid = "d".repeat(40);
   if (state.result === "moved") pr.headRefOid = "d".repeat(40);
+  if (state.result === "unverified base") pr.mergeCommit.parents.nodes[0].oid = "a".repeat(40);
+  if (state.result === "unknown owner") pr.mergedBy = null;
   send({data:{repository:{id:repo.id,pullRequest:pr}}});
 } else process.exit(17);
 `;

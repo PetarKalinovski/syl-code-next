@@ -139,17 +139,52 @@ test("unavailable, ambiguous, stale or failed evidence and unverified identities
     assert.equal(requests().filter((r) => r.command === "merge").length, 0);
   }));
 
+test("a changed base, owner, review or check during reviewer verification stops the merge", () =>
+  fixture(async ({ owner, state, save, inspect, merge, requests }) => {
+    owner.allow = true;
+    for (const change of ["base", "viewer", "checks", "review"]) {
+      delete state.duringRights;
+      save();
+      const ready = await inspect();
+      assert.ok(ready.canMerge);
+      owner.intervene = () => { state.duringRights = change; save(); };
+      const result = await merge(ready);
+      assert.equal(requests().filter(({ command }) => command === "merge").length, 0, change);
+      assert.match(result.error, /changed/);
+    }
+  }));
+
+test("partial reviews and duplicate paths cannot authorize a merge", () =>
+  fixture(async ({ owner, state, save, inspect, merge, requests }) => {
+    owner.allow = true;
+    const clean = structuredClone(state);
+    for (const change of [
+      (pr) => pr.latestReviews.nodes.push({}),
+      (pr) => pr.latestReviews.nodes.push({ id: "other", state: "UNKNOWN" }),
+      (pr) => { pr.files.nodes.push({ ...pr.files.nodes[0] }); pr.changedFiles++; },
+    ]) {
+      Object.assign(state, structuredClone(clean));
+      change(state.repository.pullRequests.nodes[0]);
+      save();
+      const view = await inspect();
+      assert.equal(view.canMerge, false);
+      assert.ok((await merge(view)).error);
+    }
+    assert.equal(requests().filter(({ command }) => command === "merge").length, 0);
+  }));
+
 test("merge reads back exactly once even after a refused, non-merged, ambiguous or lost response", () =>
   fixture(async ({ grant, state, save, requests }) => {
     const local = await inspectCheckout(grant);
     const pull = await readPullRequest(local);
-    for (const result of ["denied", "unchanged", "lost", "missing", "open", "closed", "different", "moved"]) {
+    for (const result of ["denied", "unchanged", "lost", "missing", "open", "closed", "different", "moved",
+      "wrong base", "wrong head", "wrong count", "wrong owner", "unverified base", "unknown owner"]) {
       state.result = result;
       save();
       const before = requests().length;
-      const outcome = await mergeReviewed(local, pull);
+      const outcome = await mergeReviewed(local, pull, () => true);
       assert.ok(outcome.unverified && !outcome.merged, result);
-      assert.deepEqual(requests().slice(before).map((r) => r.command), ["merge", "verify"]);
+      assert.deepEqual(requests().slice(before).map((r) => r.command), ["inspect", "merge", "verify"]);
     }
   }));
 

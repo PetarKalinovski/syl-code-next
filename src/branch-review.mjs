@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { gitEnvironment } from "./git-clone.mjs";
 
 const run = promisify(execFile);
@@ -86,9 +86,14 @@ function checkResults(pr, run) {
   return { passed, checks, summary: passed ? checks.length + " passed" : "Incomplete or failed" };
 }
 
-async function independentReview(pr, repository, run) {
+const reviewStates = new Set(["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"]);
+
+function independentReview(pr, repository, run) {
   const latest = pr.latestReviews;
-  if (!complete(latest)) return { summary: "Incomplete reviews" };
+  if (!complete(latest) || !latest.nodes.every((review) =>
+      id(review.id) && reviewStates.has(review.state) && typeof review.isMinimized === "boolean") ||
+      new Set(latest.nodes.map((review) => review.id)).size !== latest.nodes.length)
+    return { summary: "Incomplete reviews" };
   if (![null, "APPROVED"].includes(pr.reviewDecision) ||
       latest.nodes.some((review) => review.state === "CHANGES_REQUESTED")) {
     return { summary: pr.reviewDecision === "REVIEW_REQUIRED" ? "Required on GitHub" : "Changes requested" };
@@ -100,14 +105,8 @@ async function independentReview(pr, repository, run) {
     pr.author?.__typename === "User" && id(pr.author.id) && author.id !== pr.author.id &&
     author.id !== repository.owner.id);
   if (!candidate) return { summary: "No independent approval on this commit" };
-  const reviewer = candidate.author;
-  const rights = await github(`repos/${repository.nameWithOwner}/collaborators/${reviewer.login}/permission`)
-    .catch(() => null);
-  if (rights?.user?.node_id !== reviewer.id || rights.user.login !== reviewer.login ||
-      !["admin", "write", "maintain"].includes(rights.permission)) {
-    return { summary: "Reviewer’s write access unverified" };
-  }
-  return { source: "github", record: candidate.id, summary: "Approved by @" + reviewer.login };
+  const reviewer = { id: candidate.author.id, login: candidate.author.login };
+  return { source: "github", record: candidate.id, reviewer, summary: "Approved by @" + reviewer.login };
 }
 
 function stateOf(pr) {
@@ -120,7 +119,7 @@ function stateOf(pr) {
   return "Unknown";
 }
 
-export async function readPullRequest(local) {
+async function inspectPullRequest(local) {
   if (!local.repository) return { reason: "No single GitHub origin for this checkout." };
   if (!local.branch || !oid(local.head)) return { reason: "Choose a branch with a commit first." };
   try {
@@ -142,7 +141,7 @@ export async function readPullRequest(local) {
     const run = same && local.run?.base === pr.baseRefOid && local.run.target === "origin/" + pr.baseRefName
       ? local.run : null;
     const checks = checkResults(pr, run);
-    const review = await independentReview(pr, repository, run);
+    const review = independentReview(pr, repository, run);
     const state = stateOf(pr);
     const ownerVerified = repository.owner?.__typename === "User" && id(viewer?.id) &&
       viewer.id === repository.owner.id && login(viewer.login) && viewer.login === repository.owner.login &&
@@ -160,6 +159,7 @@ export async function readPullRequest(local) {
       : !review.source ? "A current independent approval is required."
       : !Number.isSafeInteger(pr.changedFiles) || pr.changedFiles < 1 ||
         pr.changedFiles !== files.length || !complete(pr.files) ||
+        new Set(files.map((file) => file.path)).size !== files.length ||
         !files.every((file) => text(file.path) && text(file.changeType)) ? "Review the full file list on GitHub."
       : null;
     return {
@@ -172,7 +172,23 @@ export async function readPullRequest(local) {
   }
 }
 
-const outcome = "id number headRefOid headRefName baseRefName state merged closed mergeCommit { oid }";
+export async function readPullRequest(local) {
+  const pull = await inspectPullRequest(local);
+  const reviewer = pull.review?.reviewer;
+  if (!reviewer) return pull;
+  const rights = await github(`repos/${local.repository}/collaborators/${reviewer.login}/permission`)
+    .catch(() => null);
+  if (rights?.user?.node_id === reviewer.id && rights.user.login === reviewer.login &&
+      ["admin", "write", "maintain"].includes(rights.permission)) return pull;
+  return {
+    ...pull, target: undefined, reason: pull.reason ?? "A current independent approval is required.",
+    review: { summary: "Reviewer’s write access unverified" },
+  };
+}
+
+const outcome = `id number headRefOid headRefName baseRefName state merged closed
+  mergedBy { __typename login ... on User { id } }
+  mergeCommit { oid parents(first:2) { totalCount nodes { oid } } }`;
 const merge = `mutation MergeReviewed($id:ID!, $head:GitObjectID!) {
   mergePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head, mergeMethod:MERGE}) {
     pullRequest { ${outcome} }
@@ -182,12 +198,18 @@ const verify = `query VerifyClosure($owner:String!, $name:String!, $number:Int!)
   repository(owner:$owner, name:$name) { id pullRequest(number:$number) { ${outcome} } }
 }`;
 
-export async function mergeReviewed(local, pull) {
+export async function mergeReviewed(local, pull, active) {
+  // Re-read the PR after the reviewer permission lookup and checkout checks.
+  // Only the head is enforced atomically by the mutation.
+  if (!pull.target || !isDeepStrictEqual(pull, await inspectPullRequest(local)) || !active())
+    return { error: "The pull request or sign-in changed. Refresh before continuing." };
   const { number, target } = pull;
   const [owner, name] = local.repository.split("/");
   const merged = (pr) => pr?.id === target.id && pr.number === number && pr.headRefOid === local.head &&
     pr.headRefName === local.branch && pr.baseRefName === pull.base && stateOf(pr) === "Merged" &&
-    oid(pr.mergeCommit?.oid);
+    pr.mergedBy?.__typename === "User" && pr.mergedBy.id === target.owner && pr.mergedBy.login === target.login &&
+    oid(pr.mergeCommit?.oid) && pr.mergeCommit.parents?.totalCount === 2 &&
+    isDeepStrictEqual(pr.mergeCommit.parents.nodes, [{ oid: pull.baseOid }, { oid: local.head }]);
   // A transport failure may arrive after the server merged. Read back once, never retry the write.
   const response = await github("graphql", {
     query: merge, variables: { id: target.id, head: local.head },

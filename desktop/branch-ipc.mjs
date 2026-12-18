@@ -122,7 +122,7 @@ export function attachBranchReviews({ win, contents, ipcMain, trusted, verifyGra
       // GitHub can be slow. Recheck local state after the network round trip.
       if (!isDeepStrictEqual(local, await inspectCheckout(grant))) return { error: stale };
       await verify();
-      return await mergeReviewed(local, checked);
+      return await mergeReviewed(local, checked, active);
     } catch {
       return { error: action === "inspect" ? "Use Open folder to choose this project again." : stale };
     } finally {
