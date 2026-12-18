@@ -1,13 +1,34 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, readlink, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { headlessDesktop } from "../desktop/headless.mjs";
 import { config, digest, id, name, root } from "./stage.mjs";
 
 const run = (program, args, options = {}) => execFileSync(program, args, { encoding: "utf8", ...options }).trim();
+
+async function dependencies(resources) {
+  const base = join(resources, "node_modules");
+  const files = [];
+  for (const entry of await readdir(base, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory()) continue;
+    const file = relative(base, join(entry.parentPath, entry.name));
+    assert.ok(entry.isFile(), "Expected a regular file at " + file);
+    if (!/^(?:@novnc\/novnc\/(?:core|vendor\/pako\/lib)|diff\/libesm)\/[\w/-]+\.js$/.test(file)) files.push(file);
+  }
+  assert.deepEqual(files.sort(), [
+    "@novnc/novnc/AUTHORS", "@novnc/novnc/LICENSE.txt", "@novnc/novnc/vendor/pako/LICENSE",
+    "@novnc/novnc/docs/LICENSE.BSD-2-Clause", "@novnc/novnc/docs/LICENSE.BSD-3-Clause",
+    "@novnc/novnc/docs/LICENSE.MPL-2.0", "@novnc/novnc/docs/LICENSE.OFL-1.1",
+    "@xterm/addon-fit/LICENSE", "@xterm/addon-fit/lib/addon-fit.mjs",
+    "@xterm/xterm/LICENSE", "@xterm/xterm/lib/xterm.mjs", "@xterm/xterm/css/xterm.css",
+    "diff/LICENSE", "diff/package.json",
+  ].sort());
+  const { lineChanges } = await import(pathToFileURL(join(resources, "src/change-diff.mjs")));
+  assert.deepEqual(lineChanges("old\n", "new\n").rows.map((row) => row.kind), ["remove", "add"]);
+}
 
 async function renderer(resources, revision, temp, target) {
   const metadata = JSON.parse(await readFile(join(resources, "package.json"), "utf8"));
@@ -17,12 +38,13 @@ async function renderer(resources, revision, temp, target) {
     "desktop/change-review.mjs", "src/handoff.mjs", "desktop/transfer-ipc.mjs", "desktop/chat-files.mjs",
     "desktop/agent-accounts.mjs", "desktop/task-ipc.mjs", "desktop/remote-files.mjs", "prototype/attachments.mjs",
     "desktop/feedback.mjs", "desktop/media-viewer.mjs", "desktop/computer-screen.mjs",
-    "node_modules/@novnc/novnc/LICENSE.txt", "node_modules/diff/libesm/index.js",
-    "node_modules/@xterm/xterm/LICENSE", "phone/join.html",
+    "desktop/computer-ipc.mjs", "desktop/computer-view.mjs", "src/computer.mjs",
+    "node_modules/diff/libesm/index.js", "phone/join.html",
   ]) await access(join(resources, asset));
   for (const absent of ["test", ".git", "dist", "desktop/headless.mjs", "desktop/agent-smoke.mjs", "node_modules/playwright"]) {
     await assert.rejects(access(join(resources, absent)), { code: "ENOENT" });
   }
+  await dependencies(resources);
   const platform = target === "mac" ? "darwin" : "linux";
   for (const width of [1170, 681, 390]) {
     const profile = join(temp, target + "-" + width);

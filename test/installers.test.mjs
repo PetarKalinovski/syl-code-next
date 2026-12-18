@@ -24,9 +24,9 @@ async function fixture(t) {
     assert.equal(result.status, success ? 0 : 1, result.stderr);
     return success ? result.stdout : result.stderr;
   }
-  async function release(version) {
+  async function release(version, id = version) {
     const folder = join(dir, version);
-    const revision = version.repeat(40);
+    const revision = id.repeat(40);
     const installer = join(folder, "install.py");
     const cli = join(folder, "app/syl-code-next");
     const icon = join(folder, "app/syl.png");
@@ -41,18 +41,27 @@ echo "${version} $*"
     await writeFile(join(folder, "manifest.json"), JSON.stringify({
       revision, files: { "syl-code-next": [hash(text), true], "syl.png": [hash("icon"), false] },
     }));
-    const interrupt = () => run("/usr/bin/python3", ["-c", `
-import errno, runpy, sys
+    const interrupt = (when = "disk") => {
+      const result = spawnSync("/usr/bin/python3", ["-c", `
+import errno, os, runpy, sys
 from pathlib import Path
+point = sys.argv.pop(1)
 replace = Path.replace
 def fail_current(source, target):
-    if target.name == "current":
+    if target.name != "current":
+        return replace(source, target)
+    if point == "disk":
         raise OSError(errno.ENOSPC, "activation interrupted")
-    return replace(source, target)
+    if point == "after":
+        replace(source, target)
+    os._exit(73)
 Path.replace = fail_current
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name="__main__")
-`, installer], false);
+`, when, installer], { env, encoding: "utf8" });
+      assert.equal(result.status, when === "disk" ? 1 : 73, result.stderr);
+      return result.stderr;
+    };
     return { cli, icon, interrupt, target: "builds/" + revision,
       install: (args = [], success = true) => run("/usr/bin/python3", [installer, ...args], success) };
   }
@@ -98,6 +107,37 @@ test("failed activation keeps the working launcher and the last rollback target"
   assert.equal(await active(), one.target);
   three.install();
   assert.equal(await active(), three.target);
+});
+
+test("a reused build ID cannot select different files or displace a rollback", async (t) => {
+  const { release, installs, active, run, bin } = await fixture(t);
+  const one = await release("a"), two = await release("b");
+  one.install();
+  two.install();
+  for (const other of [await release("c", "a"), await release("d", "b")]) {
+    assert.match(other.install([], false), /different files/);
+    assert.equal(await active(), two.target);
+    assert.equal(await readlink(join(installs, "previous")), one.target);
+    assert.equal(run(bin), "b --class=syl-code-next\n");
+  }
+  two.install(["--rollback"]);
+  assert.equal(run(bin), "a --class=syl-code-next\n");
+});
+
+test("a process exit on either side of activation keeps rollback available", async (t) => {
+  const { release, active, installs } = await fixture(t);
+  const one = await release("a"), two = await release("b"), three = await release("c");
+  one.install();
+  two.install();
+  three.interrupt("before");
+  assert.equal(await active(), two.target);
+  two.install(["--rollback"]);
+  assert.equal(await active(), one.target);
+  three.interrupt("after");
+  assert.equal(await active(), three.target);
+  three.install(["--rollback"]);
+  assert.equal(await active(), one.target);
+  assert.equal(await readlink(join(installs, "previous")), three.target);
 });
 
 test("a conflicting desktop entry leaves no broken launcher on a first install", async (t) => {

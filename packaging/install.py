@@ -45,7 +45,7 @@ def verify(folder):
         check(stat.S_ISREG(mode) and not (mode & 0o6000), "Unexpected link or special file.")
         found[path.relative_to(payload).as_posix()] = [sha256(path), bool(mode & stat.S_IXUSR)]
     check(records == found and records["syl-code-next"][1], "Build contents changed. Download it again.")
-    return revision
+    return revision, found
 
 
 def remove_created(path, identity):
@@ -94,11 +94,23 @@ Categories=Development;
         staging = Path(work)
         active = points_to(current)
         fallback = points_to(previous)
+        # A hard exit bypasses ExitStack. Equal links mean the activation
+        # stopped between replacing previous and switching current.
+        prior = root / ".prior"
+        saved = points_to(prior)
+        if saved:
+            if active and fallback == active:
+                prior.replace(previous)
+                fallback = saved
+            else:
+                prior.unlink()
+        expected = None
         if rollback:
             check(fallback and fallback != active, "No previous build is available.")
             target = fallback
         else:
-            target = "builds/" + verify(source)
+            revision, expected = verify(source)
+            target = "builds/" + revision
         destination = root / target
         check(not destination.is_symlink(), "Unexpected build directory link.")
         if not rollback and not destination.exists():
@@ -106,10 +118,12 @@ Categories=Development;
             staged.mkdir()
             shutil.copytree(source / "app", staged / "app", symlinks=True)
             shutil.copyfile(source / "manifest.json", staged / "manifest.json")
-            check(verify(staged) == destination.name, "Build changed during installation.")
+            check(verify(staged) == (destination.name, expected), "Build changed during installation.")
             staged.rename(destination)
         else:
-            check(verify(destination) == destination.name, "Unexpected installed build.")
+            revision, files = verify(destination)
+            check(revision == destination.name, "Unexpected installed build.")
+            check(rollback or files == expected, "This build ID already has different files.")
         for path, content, mode in shortcuts:
             check(not path.is_symlink(), f"Unexpected link at {path}.")
             if path.exists():
@@ -127,19 +141,18 @@ Categories=Development;
             next_build = staging / "current"
             next_build.symlink_to(target)
             if active:
-                # Reserve the rollback link before switching, even if the disk fills up.
-                prior = staging / "prior"
-                if fallback:
-                    prior.symlink_to(fallback)
                 new_previous = staging / "previous"
                 new_previous.symlink_to(active)
-                new_previous.replace(previous)
                 if fallback:
+                    prior.symlink_to(fallback)
                     undo.callback(prior.replace, previous)
-                else:
+                new_previous.replace(previous)
+                if not fallback:
                     undo.callback(previous.unlink)
             next_build.replace(current)
         undo.pop_all()
+        if active and active != target and fallback:
+            prior.unlink()
     print(f"Syl Code Next {destination.name[:12]} selected. Reopen the app to use it.")
 
 

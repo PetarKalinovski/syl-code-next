@@ -18,10 +18,13 @@ export const config = {
   main: "desktop/main.mjs",
 };
 const vendors = {
-  "@novnc/novnc": ["core", "vendor", "AUTHORS", "LICENSE.txt", "docs"],
-  "@xterm/xterm": ["lib", "css", "LICENSE"],
-  "@xterm/addon-fit": ["lib", "LICENSE"],
-  diff: ["libesm", "libcjs", "LICENSE"],
+  "@novnc/novnc": [
+    "AUTHORS", "LICENSE.txt", "vendor/pako/LICENSE", "docs/LICENSE.MPL-2.0",
+    "docs/LICENSE.OFL-1.1", "docs/LICENSE.BSD-2-Clause", "docs/LICENSE.BSD-3-Clause",
+  ],
+  "@xterm/xterm": ["LICENSE"],
+  "@xterm/addon-fit": ["LICENSE"],
+  diff: ["LICENSE", "package.json"],
 };
 
 export async function digest(path) {
@@ -35,22 +38,24 @@ export async function digest(path) {
 export async function stage(dir, revision) {
   const { metafile } = await build({
     absWorkingDir: root, platform: "node", format: "esm", bundle: true, write: false, metafile: true,
-    outdir: dir, packages: "external", external: ["../node_modules/*"],
+    outdir: dir, external: ["electron"], preserveSymlinks: true,
     entryPoints: ["desktop/main.mjs", "desktop/preload.cjs", "desktop/renderer.mjs", "phone/join.mjs"],
   });
   const paths = new Set(Object.keys(metafile.inputs));
   for (const html of ["desktop/index.html", "phone/join.html"]) {
     paths.add(html);
     for (const [, ref] of (await readFile(join(root, html), "utf8")).matchAll(/href="([^"]+\.css)"/g)) {
-      const file = ref.startsWith("/") ? ref.slice(1) : relative(root, resolve(root, dirname(html), ref));
-      if (!file.startsWith("node_modules/")) paths.add(file);
+      const file = ref.startsWith("/") ? join(root, ref) : resolve(root, dirname(html), ref);
+      paths.add(relative(root, file));
     }
   }
   for (const file of ["change_files.py", "clone_at.py", "mkdir_at.py", "pty_host.py"]) {
     paths.add("src/" + file);
   }
+  const vendorRoots = Object.keys(vendors).map((name) => "node_modules/" + name + "/");
   for (const file of paths) {
-    if (!/^(?:desktop|src|prototype|phone)\/[\w.-]+\.(?:mjs|cjs|py|html|css)$/.test(file)) {
+    const dependency = /\.(?:m?js|css)$/.test(file) && vendorRoots.some((prefix) => file.startsWith(prefix));
+    if (!dependency && !/^(?:desktop|src|prototype|phone)\/[\w.-]+\.(?:mjs|cjs|py|html|css)$/.test(file)) {
       throw new Error("Unexpected resource in app graph: " + file);
     }
     await cp(join(root, file), join(dir, file));
@@ -59,11 +64,7 @@ export async function stage(dir, revision) {
     const base = join("node_modules", vendor);
     const { version } = JSON.parse(await readFile(join(root, base, "package.json")));
     if (version !== manifest.devDependencies[vendor]) throw new Error("Install the locked version of " + vendor);
-    for (const file of ["package.json", ...files]) {
-      await cp(join(root, base, file), join(dir, base, file), {
-        recursive: true, dereference: true, filter: (path) => !path.endsWith(".map"),
-      });
-    }
+    for (const file of files) await cp(join(root, base, file), join(dir, base, file));
   }
   await writeFile(join(dir, "package.json"), JSON.stringify({ ...config, revision }, null, 2) + "\n");
   return [...paths];
