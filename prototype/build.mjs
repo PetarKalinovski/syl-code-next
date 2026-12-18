@@ -39,7 +39,7 @@ try {
   await writeFile(`${staging}/index.html`, html, { mode: github ? 0o600 : 0o644 });
   const target = github ? personal : shared;
   await rename(`${staging}/index.html`, target);
-  console.log(target, Buffer.byteLength(html), "bytes");
+  if (!github) console.log(target, Buffer.byteLength(html), "bytes");
 } finally {
   await rm(staging, { recursive: true, force: true });
 }
