@@ -48,7 +48,7 @@ export function dictation() {
       { capture: true, signal: events.signal });
     on(input, "input", cancel);
     on(window, "pagehide", cancel);
-    on(window, "blur", () => { if (active) cancel(); });
+    on(window, "blur", (event) => { if (event.target === window && active) cancel(); });
     on(document, "visibilitychange", () => { if (document.hidden) cancel(); });
     on(document, "click", (event) => { if (!panel.contains(event.target)) cancel(); });
     on(window, "keydown", (event) => {

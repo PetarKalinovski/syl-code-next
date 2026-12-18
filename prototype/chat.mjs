@@ -103,6 +103,7 @@ const modelFor = (chat) => (models.includes(chat.model) ? chat.model : models[0]
 const periods = { Morning: "sun", Evening: "dusk", Night: "moon" };
 const folded = new Set();
 const drafts = new Set();
+const unverifiedWork = new WeakSet();
 const log = new Map();
 let serial = 0;
 for (const row of restored) {
@@ -110,7 +111,9 @@ for (const row of restored) {
   if (closed && !chat.unsent) session.settle(chat);
   // A cancelled CLI may have recorded more than our last completed answer.
   if (row.inFlight) delete chat.agentSession;
-  session.setDraft(chat, workFor(chat).restore(row));
+  const work = workFor(chat);
+  if (!chat.agent?.profile && (row.draft || row.inFlight || row.queue?.length)) unverifiedWork.add(work);
+  session.setDraft(chat, work.restore(row));
   trackDraft(chat);
 }
 let current;
@@ -707,8 +710,8 @@ function chooseProject(action) {
 }
 
 function needsVerification(chat) {
-  return !chat.agent?.profile && Boolean(chat.agent?.account || workByChat.get(chat)?.items.length ||
-    (chat.unsent && restored.some((row) => row.chat === chat && (row.inFlight || row.draft))));
+  const work = workByChat.get(chat);
+  return !chat.agent?.profile && Boolean(chat.agent?.account || work?.items.length || unverifiedWork.has(work));
 }
 
 function configureAgent(chat) {
@@ -800,7 +803,8 @@ window.sylHost?.onMessage(({ id, length, ticket, text }) => {
   const chat = session.list().active.find((row) => row.id === id && row.machineId === "local");
   // An open picker can replace the chat or reset its session before an answer arrives.
   const configuring = chat === current && $("#project-picker[open], #options[open], #agent-settings[open]");
-  if (!chat || configuring || chat.history.length !== length || workFor(chat).active || workFor(chat).items.length)
+  if (!chat || configuring || needsVerification(chat) || chat.history.length !== length ||
+      workFor(chat).active || workFor(chat).items.length)
     return window.sylHost.finish(ticket, "declined");
   runTurn(chat, text, undefined, ticket);
 });

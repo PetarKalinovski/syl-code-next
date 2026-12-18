@@ -10,23 +10,27 @@ import { headlessDesktop } from "./headless.mjs";
 
 function syntheticSpeech() {
   const runs = window.runs = [];
+  // Let Chromium blur the disabled Start or Stop button before speech responds.
+  const afterPaint = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   window.languageReady = true;
   window.SpeechRecognition = class {
     processLocally = false;
     static async available(options) {
       if (!options.processLocally) throw new Error("Cloud speech requested.");
+      await afterPaint();
       return window.languageReady ? "available" : "downloadable";
     }
     async start() {
       if (!this.processLocally) throw new Error("Remote engine started.");
       runs.push(this);
       if (!await window.allowAudio()) return this.onerror({ error: "not-allowed" });
+      await afterPaint();
       this.onstart();
     }
     words(text, isFinal = true) {
       this.onresult({ results: [{ 0: { transcript: text }, isFinal }] });
     }
-    stop() { this.onend(); }
+    async stop() { await afterPaint(); this.onend(); }
     abort() { this.aborted = true; }
   };
 }
@@ -73,11 +77,11 @@ async function exercise(width) {
       const find = (selector) => page.locator(selector);
       const click = (selector) => find(selector).click();
       const draft = find("#compose textarea");
-      const account = find("#agent-settings [name=account]");
-      const usage = find(".account-usage");
-      const context = find("#agent-settings [name=context]");
-      const remember = find("#agent-settings [name=remember]");
-      const apply = find("#agent-settings .apply");
+      const account = find("#agent-settings[open] [name=account]");
+      const usage = find("#agent-settings[open] .account-usage");
+      const context = find("#agent-settings[open] [name=context]");
+      const remember = find("#agent-settings[open] [name=remember]");
+      const apply = find("#agent-settings[open] .apply");
       const settings = async () => {
         await click("[data-action=models]");
         await click("[data-action=agent-settings]");
@@ -222,6 +226,8 @@ async function exercise(width) {
       assert.equal(await review.inputValue(), "");
       await page.evaluate(() => window.runs[0].words("the window"));
       await click("#dictation [data-listen]");
+      await find("#dictation [role=status]").filter({ hasText: "Check the text" }).waitFor();
+      assert.equal(await review.inputValue(), "the window");
       await review.fill("the release");
       assert.doesNotMatch(JSON.stringify(await snapshot()), /the window|private partial/);
       assert.equal(await draft.inputValue(), "Check details");
@@ -246,6 +252,19 @@ async function exercise(width) {
       await draft.fill("I typed instead");
       await page.evaluate(() => window.runs.at(-1).words("wrong draft"));
       assert.equal(await draft.inputValue(), "I typed instead");
+      await begin();
+      await review.focus();
+      assert.ok(await find("#dictation [data-cancel]").isVisible());
+      await find("#dictation [data-cancel]").focus();
+      assert.ok(await page.evaluate(() => document.hasFocus() && !window.runs.at(-1).aborted));
+      await page.evaluate(() => {
+        window.dispatchEvent(new FocusEvent("blur"));
+        window.runs.at(-1).words("after blur");
+        window.runs.at(-1).onend();
+      });
+      assert.ok(await page.evaluate(() => window.runs.at(-1).aborted));
+      assert.equal(await find("#dictation").count(), 0);
+      assert.equal(await draft.inputValue(), "I typed instead");
       allow = false;
       await dictate();
       await click("#dictation [data-listen]");
@@ -253,12 +272,20 @@ async function exercise(width) {
       assert.equal(await review.inputValue(), "");
       await shot("denied");
       await click("#dictation [data-cancel]");
-      await page.evaluate(() => { window.languageReady = false; });
+      const beforeFallback = await page.evaluate(() => {
+        window.languageReady = false;
+        return window.runs.length;
+      });
       await dictate();
       await click("#dictation [data-listen]");
       await find("#dictation [role=status]").filter({ hasText: "unavailable" }).waitFor();
-      assert.equal(await page.evaluate(() => window.runs.length), 5);
+      assert.equal(await page.evaluate(() => window.runs.length), beforeFallback);
+      assert.equal(await request(), false, "Keyboard fallback must release the unused microphone grant");
+      await review.fill("keyboard fallback");
+      assert.ok(await find("#dictation [data-insert]").isEnabled());
+      assert.doesNotMatch(JSON.stringify(await snapshot()), /keyboard fallback|after blur/);
       await page.keyboard.press("Escape");
+      assert.equal(await draft.inputValue(), "I typed instead");
       assert.equal((await calls()).length, 6);
       await writeFile(join(work, "auth.json"), "a replaced synthetic sign-in");
       await draft.press("Enter");
@@ -277,7 +304,7 @@ async function exercise(width) {
       for (const [field, value] of [["model", "other-model"], ["effort", "high"]]) {
         const previous = (await selected()).chat;
         await settings();
-        const control = find("#agent-settings [name=" + field + "]");
+        const control = find("#agent-settings[open] [name=" + field + "]");
         if (field === "model") await control.fill(value);
         else await control.selectOption(value);
         assert.equal(await apply.innerText(), "Start new chat");
@@ -344,6 +371,55 @@ async function exercise(width) {
         [upgrade.inFlight, ...upgrade.queue]);
       assert.equal(await draft.inputValue(), upgrade.draft);
       console.log(width, "A reassigned profile could not resume an interrupted first send. Verification kept both items paused until Resume.");
+
+
+      const copied = { id: "chat-250", title: "A reviewed copy", project: null, machineId: "local",
+        history: [{ role: "user", text: "Private question" }, { role: "assistant", text: "Private answer" }] };
+      const count = (await calls()).length;
+      process.env.CODEX_HOME = work;
+      await page.evaluate((chat) => {
+        sessionStorage.setItem("syl:workspace", JSON.stringify({ selected: chat.id, projects: [],
+          rows: [{ chat, settled: false, draft: "" }] }));
+      }, copied);
+      await restart();
+      await page.evaluate(() => {
+        window.sylAgents.accounts = () => {
+          document.body.dataset.checkingProfile = "true";
+          return new Promise(() => {});
+        };
+      });
+      const retry = "My first local reply";
+      await send(retry);
+      await find("body[data-checking-profile]").waitFor();
+      const interrupted = await selected();
+      assert.equal(interrupted.inFlight, retry);
+      assert.equal(interrupted.queue, undefined);
+      assert.equal(interrupted.chat.unsent, undefined);
+      assert.equal(interrupted.chat.agent?.profile, undefined);
+      process.env.CODEX_HOME = personal;
+      await restart();
+      assert.equal(await draft.inputValue(), retry);
+      await draft.press("Enter");
+      await find("#agent-settings[open], .working").or(find(".response").filter({ hasText: "Read only" })).first().waitFor();
+      assert.equal(await find("#agent-settings[open]").count(), 1, "verify a recovered copy before sending its history");
+      await apply.filter({ hasText: "Verify sign-in" }).waitFor();
+      await page.keyboard.press("Escape");
+      assert.equal(await draft.inputValue(), retry);
+      assert.equal((await calls()).length, count);
+      process.env.CODEX_HOME = work;
+      await restart();
+      await draft.press("Enter");
+      await apply.filter({ hasText: "Verify sign-in" }).click();
+      assert.equal((await calls()).length, count);
+      assert.equal(await draft.inputValue(), retry);
+      assert.deepEqual((await selected()).chat.history, copied.history);
+      await draft.press("Enter");
+      await reply(2);
+      const final = await calls();
+      assert.equal(final.length, count + 1);
+      assert.equal(final.at(-1).account, work);
+      assert.deepEqual(JSON.parse(final.at(-1).input.split("\n").at(-1)), [...copied.history, { role: "user", text: retry }]);
+      console.log(width, "An interrupted first send on a reviewed copy required verification and a separate Send.");
 
       console.log(width, "Separate sign-ins, saved sessions, paused queue, old draft, usage, restricted history, local machine, explicit dictation, stale events, denied permission and replaced sign-in passed.");
     });
