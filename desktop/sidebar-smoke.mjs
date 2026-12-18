@@ -552,6 +552,19 @@ async function exercise(width) {
       console.log(width, "Unread after visible batch, late catalog revisions and reopening", seen);
       assert.deepEqual(seen, [0, 0, 0, 0]);
 
+      const deferRead = async (button, hidden) => {
+        const started = Promise.withResolvers();
+        const read = Promise.withResolvers();
+        fedora.delayRead = () => { started.resolve(); return read.promise; };
+        await button.click();
+        await started.promise;
+        if (hidden) {
+          await nav();
+          await menu(remote(mac));
+          await rename.fill("Keep editing on Mac");
+        }
+        return () => { read.resolve(); delete fedora.delayRead; };
+      };
       const slowRead = async ({ thread, messages }, change, { hidden = true, retry, first = "thread" }) => {
         const button = on(fedora, "open", thread.id);
         const dots = button.locator(".unread");
@@ -560,16 +573,7 @@ async function exercise(width) {
           fedora.denyRead = 503;
           await button.click();
         }
-        const started = Promise.withResolvers();
-        const read = Promise.withResolvers();
-        fedora.delayRead = () => { started.resolve(); return read.promise; };
-        await (retry ? find("#remote-chat [data-remote=reload]") : button).click();
-        await started.promise;
-        if (hidden) {
-          await nav();
-          await menu(remote(mac));
-          await rename.fill("Keep editing on Mac");
-        }
+        const release = await deferRead(retry ? find("#remote-chat [data-remote=reload]") : button, hidden);
         const text = (hidden ? "Hidden " : "Visible ") + change + " while opening Fedora";
         if (change === "reply") fedora.append(thread.id, "assistant", text);
         if (change === "edit") {
@@ -584,8 +588,7 @@ async function exercise(width) {
         };
         const last = feed.getByText(payload.text, { exact: true });
         const deliver = async () => {
-          read.resolve();
-          delete fedora.delayRead;
+          release();
           await last.waitFor({ state: "attached" });
         };
         const [initial, echo] = first === "catalog" ? [announce, deliver] : [deliver, announce];
@@ -720,6 +723,12 @@ async function exercise(width) {
       await nav();
       source.thread.latestVisibleMessage = partial;
       const search = find("#search");
+      const markAndHide = async () => {
+        await mark("read");
+        assert.equal(await unread.count(), 0);
+        await rowAction(remote(fedora), '[title="Hide here"]');
+        assert.equal(await remote(fedora).count(), 0);
+      };
       for (const [text, status, label] of [
         ["North trail", "running", "Working"],
         ["South trail", "waiting", "Waiting for input"],
@@ -737,9 +746,7 @@ async function exercise(width) {
         fedora.emit(source.thread);
         await unread.waitFor();
         assert.equal(await on(mac, "open").getAttribute("aria-current"), "true");
-        await mark("read");
-        assert.equal(await unread.count(), 0);
-        await rowAction(remote(fedora), '[title="Hide here"]');
+        await markAndHide();
       }
       await search.fill("Fedora route");
       await on(fedora, "open").click();
@@ -758,9 +765,7 @@ async function exercise(width) {
         } else if (kind === "batch") announceRevision(older, latest);
         else announceRevision(latest);
         await unread.waitFor();
-        await mark("read");
-        await rowAction(remote(fedora), '[title="Hide here"]');
-        assert.equal(await remote(fedora).count(), 0);
+        await markAndHide();
         await search.fill("Field notes");
         await on(fedora, "reopen").waitFor();
         assert.equal(await unread.count(), 0);
@@ -775,6 +780,51 @@ async function exercise(width) {
         assert.equal(await remote(fedora).count(), 0);
         assert.equal(commands.length, priorCommands);
       }
+
+      for (const [hidden, status, label] of [[true, "running", "Working"], [false, "waiting", "Waiting for input"]]) {
+        await on(mac, "open").click();
+        await feed.getByText(/MacBook has the latest route/).waitFor();
+        await nav();
+        const edited = source.messages.at(-1);
+        edited.text += " revised";
+        const edit = { sequence: ++fedora.shell.snapshotSequence, payload: edited };
+        const [reply] = revisions("Another reply before " + status);
+        announceRevision(edit, reply);
+        await unread.waitFor();
+        await markAndHide();
+        source.thread.status = status;
+        fedora.emit(source.thread);
+        await search.fill("Field notes");
+        await remote(fedora).filter({ hasText: label }).waitFor();
+        assert.equal(await on(fedora, "reopen").count(), 1);
+        assert.equal(await unread.count(), 0);
+
+        const release = await deferRead(on(fedora, "open"), hidden);
+        release();
+        await feed.getByText(edited.text, { exact: true }).waitFor({ state: "attached" });
+        const last = feed.getByText(reply.payload.text, { exact: true });
+        await last.waitFor({ state: "attached" });
+        if (hidden) {
+          assert.ok(await focused(rename));
+          await esc();
+        } else await checkVisible(last);
+        await nav();
+        await search.fill("Field notes");
+        assert.deepEqual({ unread: await unread.count(), closed: await on(fedora, "reopen").count() },
+          { unread: 0, closed: 1 }, "Opening a mixed batch after a status update must respect Mark read and Hide here");
+        await search.fill("");
+        assert.equal(await remote(fedora).count(), 0);
+        assert.equal(commands.length, priorCommands);
+
+        await menu(remote(mac));
+        edited.text += " again";
+        assert.equal(await transcript({ sequence: ++fedora.shell.snapshotSequence, payload: edited }), 1,
+          "A later edit to the same reply must surface unread");
+        await esc();
+        await markAndHide();
+      }
+
+      console.log(width, "A mixed edit and reply stayed read and hidden after a status update. A later edit resurfaced unread.");
 
       for (const first of ["thread", "catalog", "batch"]) {
         const id = randomUUID();
@@ -797,8 +847,7 @@ async function exercise(width) {
         else catalog(id, "idle");
         await unread.waitFor({ state: "attached" });
         await esc();
-        await mark("read");
-        await rowAction(remote(fedora), '[title="Hide here"]');
+        await markAndHide();
         await find("#search").fill("Fedora route");
         await on(fedora, "reopen").waitFor();
         await menu(remote(fedora));

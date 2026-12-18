@@ -238,6 +238,28 @@ test("Mark read and Hide here cover the whole announced batch and expire indepen
   }
 });
 
+test("a later transcript snapshot cannot re-date a covered edit before the last announced reply", () => {
+  for (const batch of [true, false]) for (const visible of [false, true]) {
+    const state = {};
+    observeRemote(state, { closed: true, messageId: "a", messageRevision: "Draft", snapshotSequence: 10 }, true);
+    observeTranscript(state, [{ id: "a", text: "Draft", snapshotSequence: 10 }], { visible: true });
+    const edit = { messageId: "a", messageRevision: "Edited", messageSequence: 15 };
+    const latest = { closed: true, messageId: "b", messageRevision: "Added" };
+    observeRemote(state, { ...latest, ...(batch ? { earlierMessages: [edit], messageSequence: 16 }
+      : { snapshotSequence: 16 }) }, false);
+    assert.ok(hasUnread(state) && state.surfaced);
+    markRead(state);
+    hideHere(state);
+    observeRemote(state, { ...latest, activity: "running", snapshotSequence: 17 }, false);
+    const snapshot = [{ id: "a", text: "Edited", snapshotSequence: 17 },
+      { id: "b", text: "Added", snapshotSequence: 17 }];
+    observeTranscript(state, snapshot, { visible, opening: true, unreadVersion: state.unreadVersion });
+    assert.ok(!hasUnread(state) && !state.surfaced, "the status update does not make the edit new");
+    observeTranscript(state, [{ id: "a", text: "Later edit", sequence: 18 }, snapshot[1]], { visible: false });
+    assert.ok(hasUnread(state) && state.surfaced, "a genuinely newer edit to the earlier row still counts");
+  }
+});
+
 test("late cross-ID announcements cannot override an explicit choice after a transcript batch", () => {
   const state = {};
   observeRemote(state, { closed: true, messageId: "original" }, false);

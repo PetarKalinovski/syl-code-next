@@ -2,7 +2,7 @@ import { commandReview } from "./phone-approval.mjs";
 import { LiveAccessDenied } from "./phone-pairing.mjs";
 import { openStream } from "./live-stream.mjs";
 import {
-  remoteCatalog, replyRoute, sameDestination, launchPayload, confirmsLaunch, confirmsFirstTurn,
+  catalogMessage, remoteCatalog, replyRoute, sameDestination, launchPayload, confirmsLaunch, confirmsFirstTurn,
 } from "./remote-catalog.mjs";
 
 export class LaunchUnconfirmed extends Error {
@@ -23,22 +23,31 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
   if (!sequence(latest)) throw changed();
   let config, catalog, serialized;
   const revisions = new Map();
+  const batch = new Map();
 
   function publish() {
     if (!config) return;
     const next = remoteCatalog(session, shell, config);
     // remoteCatalog produces JSON records in a fixed key order in both clients.
     const value = JSON.stringify(next);
-    if (serialized !== value) {
-      serialized = value;
-      if (session.messageRevision) {
-        for (const chat of next.chats) {
-          if (!chat.messageId) continue;
-          const at = revisions.get("messages:" + chat.id);
-          if (at === undefined) chat.snapshotSequence = shell.snapshotSequence;
-          else chat.messageSequence = at;
+    let changed = serialized !== value;
+    if (session.messageRevision) {
+      for (const chat of next.chats) {
+        const updates = batch.get(chat.id);
+        updates?.delete(chat.messageId);
+        if (updates?.size) {
+          chat.earlierMessages = [...updates.values()];
+          changed = true;
         }
+        if (!chat.messageId) continue;
+        const at = revisions.get("messages:" + chat.id);
+        if (at === undefined) chat.snapshotSequence = shell.snapshotSequence;
+        else chat.messageSequence = at;
       }
+      batch.clear();
+    }
+    if (changed) {
+      serialized = value;
       catalog = next;
       onCatalog(next);
     }
@@ -78,7 +87,17 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
       const next = record?.latestVisibleMessage;
       const before = shell.threads.find((row) => row?.id === id)?.latestVisibleMessage;
       if (!next) revisions.delete("messages:" + id);
-      else if (next.id !== before?.id || next.text !== before?.text) revisions.set("messages:" + id, at);
+      else if (next.id !== before?.id || next.text !== before?.text) {
+        revisions.set("messages:" + id, at);
+        // A shell chunk publishes once. Keep the final revision of each ID
+        // until then so an edit followed by a new reply isn't lost.
+        const message = catalogMessage(session, next);
+        if (message) {
+          if (!batch.has(id)) batch.set(id, new Map());
+          batch.get(id).set(message.messageId, { ...message, messageSequence: at });
+        }
+      }
+      if (remove) batch.delete(id);
     }
     latest = Math.max(latest, at);
     const rows = shell[collection].filter((row) => row?.id !== id);

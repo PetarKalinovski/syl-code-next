@@ -143,7 +143,8 @@ test("catalog and reader compare the same text without exposing previews, includ
   const selected = await open(ref);
   const previous = selected.view.messages.at(-1);
   assert.ok(previous.revision);
-  assert.equal(previous.sequence, fedora.shell.snapshotSequence);
+  assert.equal(previous.snapshotSequence, fedora.shell.snapshotSequence);
+  assert.equal(previous.sequence, undefined);
   assert.equal(previous.text, last.text);
   await call("leave", selected.selection);
   last.text = "private updated text";
@@ -191,6 +192,32 @@ test("a shell snapshot reports coverage separately from the sequence of a reply"
   assert.equal(current().messageId, "no-text");
   assert.equal(current().snapshotSequence, fedora.shell.snapshotSequence);
   assert.equal(current().messageSequence, undefined, "an ID alone cannot date the text");
+});
+
+test("one catalog update retains each changed reply once without sending earlier text", async (t) => {
+  const { connect, fedora, deliveries } = setup(t);
+  await connect(fedora);
+  const { thread } = fedora.histories.get("chat-1");
+  const shell = [...fedora.sockets].find((socket) => socket.stream === "shell");
+  const edit = (id, text) => ({
+    kind: "thread.updated", location: "active", sequence: ++fedora.shell.snapshotSequence,
+    thread: { ...thread, latestVisibleMessage: { id, role: "assistant", text } },
+  });
+  const partial = edit("a", "private partial");
+  const first = edit("a", "private final");
+  const second = edit("b", "private reply");
+  shell.chunk(partial, first, second);
+  const current = () => deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
+  assert.equal(current().messageSequence, second.sequence);
+  assert.equal(current().earlierMessages.length, 1);
+  const [earlier] = current().earlierMessages;
+  assert.equal(earlier.messageId, "a");
+  assert.equal(earlier.messageSequence, first.sequence);
+  assert.ok(earlier.messageRevision && earlier.messageRevision !== current().messageRevision);
+  thread.latestVisibleMessage = second.thread.latestVisibleMessage;
+  thread.title = "Later title";
+  fedora.emit(thread);
+  assert.equal(current().earlierMessages, undefined, "a later status or title update cannot replay the batch");
 });
 
 test("metadata in the same shell batch does not move a reply past its thread delivery", async (t) => {

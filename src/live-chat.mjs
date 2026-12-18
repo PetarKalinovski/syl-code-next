@@ -46,14 +46,15 @@ function timeline(threadId, route, messageRevision) {
   const messages = new Map();
   const runs = new Map();
 
-  function message(m) {
+  function message(m, snapshot = false) {
     if (m?.threadId !== threadId || !m.id) throw invalid();
     if (m.role !== "user" && m.role !== "assistant") return;
     if (typeof m.text !== "string" || typeof m.id !== "string") throw invalid();
     if (m.notification || m.idleCompaction || m.workflowScript) return;
     const author = m.role === "user" && m.createdBy === "agent" ? "Agent" : undefined;
     const revision = messageRevision?.(m);
-    messages.set(m.id, { id: m.id, role: m.role, text: m.text, author, ...(revision && { revision, sequence }) });
+    const position = revision && (snapshot ? { snapshotSequence: sequence } : { sequence });
+    messages.set(m.id, { id: m.id, role: m.role, text: m.text, author, ...(revision && { revision, ...position }) });
   }
 
   function run(r) {
@@ -90,7 +91,7 @@ function timeline(threadId, route, messageRevision) {
     partial = snapshot.hasMoreHistory === true;
     messages.clear();
     runs.clear();
-    p.messages.forEach(message);
+    for (const m of p.messages) message(m, true);
     p.runs.forEach(run);
   }
 
