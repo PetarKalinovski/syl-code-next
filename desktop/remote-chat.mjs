@@ -104,7 +104,7 @@ function transcript(view, label, unavailable) {
     ${status ? `<small role="status">${escape(status)}</small>` : ""}</article>`;
 }
 
-export function remotePanel(app, { change, edit, send, scroll }) {
+export function remotePanel(app, { change, edit, send, viewportChanged }) {
   const main = document.createElement("main");
   main.id = "remote-chat";
   main.innerHTML = `<header></header>
@@ -123,7 +123,7 @@ export function remotePanel(app, { change, edit, send, scroll }) {
   const feed = find("#remote-feed");
   const replies = feed.getElementsByTagName("p");
   let previous, lastView, wasUnavailable;
-  let renderedTop;
+  let renderedTop, feedWidth, feedHeight;
   let enabled = false;
 
   const update = (el, html) => {
@@ -166,8 +166,20 @@ export function remotePanel(app, { change, edit, send, scroll }) {
   feed.addEventListener("scroll", () => {
     if (renderedTop === feed.scrollTop) return;
     renderedTop = feed.scrollTop;
-    scroll();
+    viewportChanged();
   });
+
+  function measureFeed() {
+    const { clientWidth, clientHeight } = feed;
+    const changed = feedWidth !== clientWidth || feedHeight !== clientHeight;
+    feedWidth = clientWidth;
+    feedHeight = clientHeight;
+    return changed;
+  }
+
+  new ResizeObserver(() => {
+    if (previous && measureFeed()) viewportChanged();
+  }).observe(feed);
 
   function render(target) {
     if (!main.isConnected) {
@@ -186,7 +198,7 @@ export function remotePanel(app, { change, edit, send, scroll }) {
       <button class="square" data-action="show" aria-label="Show chats">${icon("panel", 20)}</button>
       <div class="identity">
         <span class="project-link clip" title="${escape(folder ?? "")}">${escape(projectName(list, projectId))}</span>
-        <h1 class="clip">${escape(title)}</h1>
+        <h1 class="clip"></h1>
         <div class="location"><button class="host" data-remote="machines" title="Show computers">
           <b class="dot ${current ? "" : "off"}"></b>${label}${icon("down", 14)}</button></div>
       </div>
@@ -194,6 +206,8 @@ export function remotePanel(app, { change, edit, send, scroll }) {
         title="Continue here in a separate chat" aria-label="Continue here in a separate chat">${icon("copy", 17)}</button>` : ""}
       <button class="square" data-action="new" aria-label="New chat on ${label}" ${!current ? "disabled" : ""}>
         ${icon("write", 19)}</button>`);
+    const heading = find("h1");
+    if (heading.textContent !== title) heading.textContent = title;
     const unavailable = !current || Boolean(target.error);
     if (fresh || previous !== target || lastView !== view || wasUnavailable !== unavailable)
       update(feed, fresh ? newChat(state, draft, locked || !current, label) : transcript(view, label, unavailable));
@@ -225,6 +239,9 @@ export function remotePanel(app, { change, edit, send, scroll }) {
       feed.scrollTop = feed.scrollHeight;
       renderedTop = feed.scrollTop;
     }
+    // The first resize notification can arrive after a covering dialog closes.
+    // The delivery itself already checks visibility at this size.
+    if (previous !== target || lastView !== view) measureFeed();
     if (previous !== target) {
       if (matchMedia("(max-width: 680px)").matches) find('[data-action="show"]').focus({ preventScroll: true });
       else input.focus();

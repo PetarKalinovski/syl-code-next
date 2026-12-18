@@ -75,21 +75,18 @@ function rememberMessage(state, id, revision, source, eventSequence, snapshotSeq
     if (revision === previous.revision) {
       if (sequence > previous.sequence) previous.sequence = sequence;
       if (previous.source !== source) delete previous.before;
-      if (source !== "thread") return "unchanged";
-      previous.source = source;
-      const firstText = previous.initial && state.loaded;
-      previous.initial = false;
-      return firstText ? "new" : "unchanged";
+      if (source === "thread") previous.source = source;
+      return "unchanged";
     }
   }
   const before = sequence === undefined ? previous?.revision : undefined;
   const since = eventSequence ?? (previous?.sequence ?? -1) + 1;
   messages.set(id, {
     revision, sequence, since, snapshotSequence, source, before,
-    initial: !state.known, baseline: !state.known || previous?.baseline,
+    initialPlaceholder: !state.known && !revision, baseline: !state.known || previous?.baseline,
   });
   // The first text of an ID-only announcement is still the announced message.
-  return !previous || previous.revision || (previous.initial && (state.loaded || source === "catalog"))
+  return !previous || previous.revision || (previous.initialPlaceholder && (state.loaded || source === "catalog"))
     ? "new" : "unchanged";
 }
 
@@ -127,6 +124,8 @@ export function observeTranscript(state, messages, { visible, inView, through, o
   const hasBaseline = state.loaded || lastKnown >= 0;
   const lastBaseline = messages.findLastIndex(({ id }) => state.messages?.get(id)?.baseline);
   const boundary = state.loaded || lastBaseline >= 0 ? lastBaseline : lastKnown;
+  const baseline = state.messages?.get(messages[boundary]?.id);
+  const priorThrough = baseline?.sequence ?? baseline?.snapshotSequence;
   through ??= messages.reduce((max, row) => Math.max(max, row.sequence ?? row.snapshotSequence ?? -1), -1);
   if (through > (state.latestSequence ?? -1)) state.latestSequence = through;
   // A full catalog dates only its last message. It can cover a change to old
@@ -138,20 +137,26 @@ export function observeTranscript(state, messages, { visible, inView, through, o
     const { id, text, revision = text, sequence, snapshotSequence } = messages[index];
     if (!id || !text?.trim()) continue;
     const prior = state.messages?.get(id);
-    const history = !hasBaseline || (index < boundary && !prior);
+    const unknown = !prior || (prior.initialPlaceholder && sequence === undefined);
+    const history = !hasBaseline || (index < boundary && unknown);
     const change = rememberMessage(state, id, revision, "thread", sequence, snapshotSequence);
     if (change === "older") continue;
     const entry = state.messages.get(id);
     entry.baseline = true;
     // Even a run update confirms the text that was still in the transcript.
     if (through > entry.sequence) entry.sequence = through;
-    if (!history && change === "new") {
+    if (history && snapshotSequence > priorThrough) {
+      // A wider page supplies missing history, but a separate event can still
+      // identify a later edit to one of those rows.
+      entry.coveredThrough = priorThrough;
+    } else if (!history && change === "new") {
       let at = sequence ?? snapshotSequence;
       if (index < lastKnown && announced) {
-        // An earlier append shares the last row's read/hide coverage, unless
-        // its own event proves it was edited after that row.
+        // The first snapshot can already include a later edit to an append.
+        // Keep the cutoff until that row's own announcement dates the text.
         if (!prior && (sequence === undefined || sequence <= last.sequence)) {
           const end = anchor.snapshotSequence ?? anchor.sequence ?? anchor.since;
+          if (snapshotSequence > end) entry.coveredThrough = end;
           if (at > end) at = end;
         } else if (prior?.source === "thread" && snapshotSequence > anchor.snapshotSequence &&
                    entry.since < anchor.snapshotSequence) {

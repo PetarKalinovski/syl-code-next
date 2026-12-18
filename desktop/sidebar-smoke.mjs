@@ -575,6 +575,8 @@ async function exercise(width) {
         const text = "Revised earlier route " + mode;
         earlierReply.text = text;
         const edit = { sequence: ++fedora.shell.snapshotSequence, payload: earlierReply };
+        const showChats = find("#remote-chat [data-action=show]");
+        if (compact && mode === "below") await showChats.focus();
         const announce = async () => {
           source.thread.latestVisibleMessage = earlierReply;
           source.thread.title = "Changed route " + mode;
@@ -585,6 +587,7 @@ async function exercise(width) {
         if (mode !== "reopen thread first") {
           await announce();
           assert.equal(await unread.count(), 1, "A snapshot alone cannot mark the edit read");
+          if (compact && mode === "below") assert.ok(await focused(showChats), "Keep the sidebar button focused");
         }
         const row = feed.getByText(text, { exact: true });
         if (reopen) release();
@@ -645,6 +648,35 @@ async function exercise(width) {
         assert.equal(await unread.count(), 0, "Both replies have been seen in " + title);
       }
       console.log(width, "A list with only the last reply kept the first reply unread until scrolled into view.");
+
+      const draftBox = find("#remote-chat textarea");
+      const priorReply = source.messages.at(-2);
+      const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      for (const reason of ["draft", "window"]) {
+        const current = feed.getByText(priorReply.text, { exact: true });
+        const position = await current.evaluate((row) => {
+          const node = row.closest("#remote-feed");
+          return node.scrollTop + row.getBoundingClientRect().bottom - node.getBoundingClientRect().bottom + 18;
+        });
+        if (Math.abs(position - await feed.evaluate((node) => node.scrollTop)) > 1) await scrollUp(feed, position);
+        if (reason === "draft") await draftBox.fill("Line in a long draft.\n".repeat(20));
+        else await page.setViewportSize({ width, height: 430 });
+        await frames();
+        const top = await feed.evaluate((node) => node.scrollTop);
+        priorReply.text = "Revised near the bottom of the " + reason;
+        const dots = await transcript({ sequence: ++fedora.shell.snapshotSequence, payload: priorReply });
+        const row = feed.getByText(priorReply.text, { exact: true });
+        const clip = await feed.boundingBox();
+        assert.ok((await row.boundingBox()).y > clip.y + clip.height);
+        assert.equal(dots, 1);
+        if (reason === "draft") await draftBox.fill("");
+        else await page.setViewportSize({ width, height: 820 });
+        await frames();
+        await checkVisible(row);
+        assert.equal(await feed.evaluate((node) => node.scrollTop), top);
+        assert.equal(await unread.count(), 0, "A " + reason + " resize revealed the edit without scrolling");
+      }
+      console.log(width, "Clearing a draft and enlarging the window revealed the edited reply without scrolling.");
 
       const slowRead = async ({ thread, messages }, change, { hidden = true, retry, first = "thread" }) => {
         const button = on(fedora, "open", thread.id);

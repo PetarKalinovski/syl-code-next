@@ -344,23 +344,30 @@ test("a list naming only the last new reply does not make other appended rows hi
 });
 
 test("an edit event or refreshed list can date an earlier row without undoing a later choice", () => {
-  for (const visible of [false, true]) for (const choice of ["none", "read", "hide", "both"]) {
-    for (const timing of [{ messageSequence: 18 }, { snapshotSequence: 20 }, { snapshotSequence: 22 }]) {
+  for (const known of [false, true]) for (const seen of ["hidden", "visible", "scrolled"]) {
+    for (const choice of ["none", "read", "hide", "both"]) for (const timing of [
+      { messageSequence: 18 }, { snapshotSequence: 20 }, { snapshotSequence: 22 },
+    ]) {
       const state = {};
-      observeRemote(state, { closed: true, messageId: "a", messageRevision: "Draft", snapshotSequence: 10 }, true);
-      observeTranscript(state, [{ id: "a", text: "Draft", snapshotSequence: 10 }], { visible: true });
+      const first = { id: known ? "a" : "start", text: "Draft", snapshotSequence: 10 };
+      observeRemote(state, { closed: true, messageId: first.id, messageRevision: first.text, snapshotSequence: 10 }, true);
+      observeTranscript(state, [first], { visible: true });
       observeRemote(state, { closed: true, messageId: "b", messageRevision: "Next", snapshotSequence: 16 }, false);
       markRead(state);
       hideHere(state);
-      observeTranscript(state, [{ id: "a", text: "Edited", snapshotSequence: 20 },
-        { id: "b", text: "Next", snapshotSequence: 20 }], { visible, opening: true });
+      const rows = [{ id: "a", text: "Edited", snapshotSequence: 20 }, { id: "b", text: "Next", snapshotSequence: 20 }];
+      if (!known) rows.unshift({ ...first, snapshotSequence: 20 });
+      observeTranscript(state, rows, { visible: seen === "visible", opening: true });
       assert.ok(!hasUnread(state) && !state.surfaced, "a full snapshot alone cannot date this edit");
+      if (seen === "scrolled") readVisible(state, (index) => rows[index].id === "a");
       if (choice === "read" || choice === "both") markRead(state);
       if (choice === "hide" || choice === "both") hideHere(state);
       const edit = { closed: true, messageId: "a", messageRevision: "Edited", ...timing };
       observeRemote(state, edit, false);
       assert.equal(Boolean(state.surfaced), choice === "none" || choice === "read", choice);
-      assert.equal(hasUnread(state), !visible && (choice === "none" || choice === "hide"), choice);
+      assert.equal(hasUnread(state), seen === "hidden" && (choice === "none" || choice === "hide"), choice);
+      readVisible(state, (index) => rows[index].id === "a");
+      assert.ok(!hasUnread(state), "a later confirmation still refers to the rendered row");
       markRead(state);
       hideHere(state);
       observeRemote(state, edit, false);
@@ -441,6 +448,47 @@ test("a wider history window on reopen can prepend older messages without surfac
   assert.ok(!hasUnread(state) && !state.surfaced);
   observeTranscript(state, [earlier, { ...last, text: "Changed" }], { opening: true, visible: false });
   assert.ok(hasUnread(state) && state.surfaced);
+});
+
+test("a bounded first read does not turn known text into new activity on a wider reopen", () => {
+  for (const visible of [false, true]) for (const changed of [false, true]) {
+    const state = {};
+    observeRemote(state, { messageId: "a", messageRevision: "Original", snapshotSequence: 10 }, false);
+    const last = { messageId: "b", messageRevision: "Next", messageSequence: 11 };
+    observeRemote(state, last, false);
+    observeTranscript(state, [{ id: "b", text: "Next", snapshotSequence: 11 }], { visible: true });
+    observeRemote(state, { ...last, closed: true }, false);
+    const rows = [{ id: "a", text: changed ? "Edited" : "Original", snapshotSequence: 14 },
+      { id: "b", text: "Next", snapshotSequence: 14 }];
+    observeTranscript(state, rows, { visible, opening: true });
+    assert.equal(Boolean(state.surfaced), changed);
+    assert.equal(hasUnread(state), changed && !visible);
+  }
+});
+
+test("a previously omitted row needs its own later confirmation to count as edited history", () => {
+  for (const idOnly of [false, true]) for (const visible of [false, true]) {
+    for (const order of ["unchanged", "list first", "text first", "read again"]) {
+      const state = {};
+      observeRemote(state, { closed: true, messageId: idOnly ? "a" : undefined, snapshotSequence: 10 }, false);
+      observeRemote(state, { closed: true, messageId: "b", messageRevision: "Last", messageSequence: 11 }, false);
+      const last = { id: "b", text: "Last", snapshotSequence: 12 };
+      observeTranscript(state, [last], { visible: true });
+      markRead(state);
+      hideHere(state);
+      const first = { id: "a", text: "First", snapshotSequence: 16 };
+      const confirm = () => observeRemote(state,
+        { closed: true, messageId: first.id, messageRevision: first.text, messageSequence: 15 }, false);
+      if (order === "list first") confirm();
+      observeTranscript(state, [first, { ...last, snapshotSequence: 16 }], { visible, opening: true });
+      if (order !== "list first") assert.ok(!hasUnread(state) && !state.surfaced, "history alone is not a new reply");
+      if (order === "read again") { markRead(state); hideHere(state); }
+      if (order === "text first" || order === "read again") confirm();
+      const edited = order === "list first" || order === "text first";
+      assert.equal(Boolean(state.surfaced), edited, order);
+      assert.equal(hasUnread(state), edited && !visible, order);
+    }
+  }
 });
 
 test("a hidden continuation counts once, even with an unchanged message ID", () => {

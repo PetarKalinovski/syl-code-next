@@ -37,12 +37,12 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     }
   }
 
-  const panel = remotePanel(app, { change, edit, send, scroll });
+  const panel = remotePanel(app, { change, edit, send, viewportChanged });
   let selected;
   let refreshConnections;
   const links = chatLinks({ app, sidebar: refreshSidebar, notice, enter, back, shareable, leave, copyHere });
 
-  function scroll() {
+  function viewportChanged() {
     if (selected?.view && selected.state.pendingRows?.size && isVisibleChat() && readVisible(selected.state, panel.inView))
       sidebar();
   }
