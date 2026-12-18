@@ -185,6 +185,7 @@ if (agents) {
 }
 
 let saveTimer;
+let saveFailed = false;
 function saveWorkspace(incoming = null) {
   if (!workspace || loaded.error) return;
   clearTimeout(saveTimer);
@@ -202,15 +203,19 @@ function saveWorkspace(incoming = null) {
     selected: incoming?.id ?? current.id,
   };
   const { error } = workspace.save(snapshot);
+  saveFailed = Boolean(error);
   $("#saving").textContent = error ? "Changes aren’t saved. " + error : "";
   return !error;
 }
 
+function flushWorkspace() {
+  if (saveTimer !== undefined || saveFailed) return saveWorkspace();
+  return !loaded.error;
+}
+
 if (workspace) {
   if (loaded.error) $("#saving").textContent = "Saving is paused. " + loaded.error;
-  window.addEventListener("beforeunload", () => {
-    if (saveTimer !== undefined) saveWorkspace();
-  });
+  window.addEventListener("beforeunload", flushWorkspace);
 }
 
 function syncSidebar() {
@@ -688,7 +693,7 @@ function setDraftDestination(machineId, project) {
 async function importChats() {
   const { showImport } = await import("../desktop/legacy-dialog.mjs");
   showImport({
-    flush: () => !loaded.error && (!saveTimer || saveWorkspace()),
+    flush: flushWorkspace,
     add({ projects, rows }) {
       const remember = () => projects.forEach((p) => legacyProjects.set(p.key, p));
       const forget = () => projects.forEach((p) => legacyProjects.delete(p.key));

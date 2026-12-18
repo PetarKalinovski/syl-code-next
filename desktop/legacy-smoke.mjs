@@ -71,7 +71,7 @@ async function exercise(width) {
       const done = () => click("#legacy-import footer [data-dismiss]");
       const backups = () => readdirSync(profile).filter((name) => name.startsWith("workspace-before-import-"));
 
-      await input.fill("My unsent list");
+      await input.fill("Earlier draft");
       await launch(true);
       await shot("choose");
       chosen = null;
@@ -89,9 +89,9 @@ async function exercise(width) {
       assert.match(await popup.innerText(), /4 new chats · 2 closed · 3 new projects/);
       assert.equal(await popup.locator(".legacy-chat").count(), 4);
       assert.deepEqual(backups(), []);
-      const before = await snapshot();
-      assert.equal(before.rows[0].draft, "My unsent list");
-      assert.equal(before.rows.length, 1);
+      const earlier = await snapshot();
+      assert.equal(earlier.rows[0].draft, "Earlier draft");
+      assert.equal(earlier.rows.length, 1);
       await shot("preview");
       const sample = popup.locator("[data-sample]").first();
       await sample.locator("summary").click();
@@ -101,16 +101,31 @@ async function exercise(width) {
       await shot("sample");
       await page.keyboard.press("Escape");
       await popup.waitFor({ state: "detached" });
-      assert.deepEqual(await snapshot(), before);
+      assert.deepEqual(await snapshot(), earlier);
       assert.deepEqual(backups(), []);
 
+      if (width < 680 && await find("aside").isVisible()) await click("aside [data-action=hide]");
+      await page.evaluate(() => {
+        const save = window.sylWorkspace.save;
+        window.sylWorkspace.save = () => {
+          window.sylWorkspace.save = save;
+          return { error: "Disk full" };
+        };
+      });
+      await input.fill("My unsent list");
+      await page.waitForFunction(() => document.querySelector("#saving").textContent.includes("Disk full"));
+      assert.deepEqual(await snapshot(), earlier);
       await launch();
       await choose();
       await find("[data-confirm]").waitFor();
+      const before = await snapshot();
       const recovery = await find(".legacy-recovery code").textContent();
       await confirm();
       assert.deepEqual(backups().map((name) => join(profile, name)), [recovery]);
-      assert.deepEqual(JSON.parse(readFileSync(recovery, "utf8")), { ...before, version: 1, grants: [] });
+      const backup = JSON.parse(readFileSync(recovery, "utf8"));
+      assert.equal(backup.rows[0].draft, await input.inputValue());
+      assert.deepEqual(backup, { ...before, version: 1, grants: [] });
+      console.log(width, "After a failed autosave the recovery copy matched the visible draft.");
       const first = await snapshot();
       assert.equal(first.rows.length, 5);
       assert.equal(first.legacyProjects.length, 3);

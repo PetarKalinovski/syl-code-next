@@ -148,6 +148,30 @@ test("a preview is read-only, bound to the trusted window, and superseded by can
   assert.deepEqual(store.load(), original);
 });
 
+test("scheduled instructions do not appear in the preview or the imported chat", async (t) => {
+  const { path, request } = start(t);
+  update(path, `INSERT INTO orchestration_v2_projection_messages
+    VALUES ('scheduled', 'chat-1', 'user', '2020-01-01', 0,
+      '{"text":"private schedule","createdBy":"user","scheduledTaskId":"task-1"}')`);
+  const { value } = await request("preview");
+  assert.equal(value.skipped, 6);
+  assert.equal(value.chats[0].messages, 2);
+  const excerpt = (await request("sample", "ticket", undefined, 0)).value;
+  assert.equal(excerpt.length, 2);
+  assert.doesNotMatch(JSON.stringify(excerpt), /private schedule/);
+  const { rows } = (await request("prepare")).value;
+  assert.deepEqual(rows[0].chat.history, excerpt);
+});
+
+test("the scan limit includes messages omitted from the import", async (t) => {
+  const { path, request } = start(t);
+  update(path, `WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<200001)
+    INSERT INTO orchestration_v2_projection_messages
+    SELECT 'extra-'||i, 'chat-1', 'system', '2026-02-01', 0, '{}' FROM ids`);
+  assert.match((await request("preview")).error, /200,000 records/);
+  assert.match((await request("prepare")).error, /Preview/);
+});
+
 test("cancel during a scan is silent but a changed database still reports an error", async (t) => {
   const { path, profile, request } = start(t);
   update(path, `WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<1024)

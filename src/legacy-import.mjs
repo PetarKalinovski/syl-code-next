@@ -55,14 +55,19 @@ async function collect(db, signal) {
   let scanned = 0;
   let skipped = 0;
   let attachments = 0;
+  function* records(sql) {
+    for (const row of db.prepare(sql).iterate()) {
+      if (++scanned > 200_000) throw new ImportError("This copy exceeds the limit of 200,000 records.");
+      yield row;
+    }
+  }
   function count(text) {
     size += Buffer.byteLength(text);
-    if (size > 64 * 1024 * 1024 || ++scanned > 200_000)
-      throw new ImportError("This copy is too large. Import supports up to 64 MiB of text and 200,000 records.");
+    if (size > 64 * 1024 * 1024) throw new ImportError("This copy exceeds the limit of 64 MiB of text.");
   }
 
-  for (const row of db.prepare(`SELECT project_id, title, created_at FROM projection_projects
-      WHERE deleted_at IS NULL ORDER BY updated_at DESC, project_id`).iterate()) {
+  for (const row of records(`SELECT project_id, title, created_at FROM projection_projects
+      WHERE deleted_at IS NULL ORDER BY updated_at DESC, project_id`)) {
     const key = identity("project", row.project_id, row.created_at);
     if (projects.has(row.project_id)) throw new Error();
     const name = label(row.title) || "Untitled project";
@@ -70,8 +75,8 @@ async function collect(db, signal) {
     projects.set(row.project_id, { key, name });
   }
 
-  for (const row of db.prepare(`SELECT thread_id, project_id, title, created_at, archived_at, payload_json
-      FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL ORDER BY updated_at DESC, thread_id`).iterate()) {
+  for (const row of records(`SELECT thread_id, project_id, title, created_at, archived_at, payload_json
+      FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL ORDER BY updated_at DESC, thread_id`)) {
     const project = projects.get(row.project_id);
     if (!project) continue;
     const key = identity("chat", row.thread_id, row.created_at);
@@ -89,8 +94,8 @@ async function collect(db, signal) {
   }
 
   let position = 0;
-  for (const row of db.prepare(`SELECT thread_id, role, streaming, payload_json
-      FROM orchestration_v2_projection_messages ORDER BY thread_id, created_at, message_id`).iterate()) {
+  for (const row of records(`SELECT thread_id, role, streaming, payload_json
+      FROM orchestration_v2_projection_messages ORDER BY thread_id, created_at, message_id`)) {
     if (++position % 256 === 0) await setImmediate(undefined, { signal });
     const thread = threads.get(row.thread_id);
     if (!thread) continue;
@@ -104,7 +109,7 @@ async function collect(db, signal) {
         (data.threadId !== undefined && data.threadId !== row.thread_id)) throw new Error();
     if (Array.isArray(data.attachments)) attachments += data.attachments.length;
     const [message] = portableMessages([{ ...data, role: row.role }]);
-    if (!message || data.linkedSender || data.senderThreadId || data.delegatedCompletion ||
+    if (!message || data.scheduledTaskId != null || data.linkedSender || data.senderThreadId || data.delegatedCompletion ||
         data.text.replace(/^Ultrathink:\s*/i, "") === missingText) {
       skipped++;
       continue;
