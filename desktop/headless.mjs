@@ -117,7 +117,7 @@ export async function headlessDesktop({ profile, width, choose, setup }, exercis
       const output = process.env.SYL_SCREENSHOTS;
       if (!output) return;
       await mkdir(output, { recursive: true });
-      await page.screenshot({ path: join(output, width + "-" + name + ".png") });
+      await page.screenshot({ path: join(output, width + "-" + name + ".png"), animations: "disabled" });
     };
     await page.goto(origin + "/desktop/index.html");
     await page.locator("#compose textarea").waitFor();

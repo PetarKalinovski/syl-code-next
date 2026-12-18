@@ -327,6 +327,14 @@ async function exercise(width) {
       await nav();
       await on(mac, "open").click();
       assert.equal(await field.inputValue(), "Mac draft");
+      assert.equal(await remote(fedora).locator(".unread").count(), 0);
+      const afterReopen = commands.length;
+      source.thread.pendingRuntimeRequest.id = "next-request";
+      fedora.emit(source.thread);
+      await remote(fedora).locator(".unread").waitFor({ state: "attached" });
+      assert.equal(await field.inputValue(), "Mac draft");
+      assert.equal(await on(mac, "open").getAttribute("aria-current"), "true");
+      assert.equal(commands.length, afterReopen);
       await nav();
       await on(fedora, "disconnect").click();
       fedora.environment.environmentId = "replacement";
@@ -334,7 +342,7 @@ async function exercise(width) {
       await remote(fedora).filter({ hasText: "Changed title" }).waitFor();
       assert.equal(await remote(fedora).locator(".pinned").count(), 0);
       assert.deepEqual(fixture.errors, []);
-      console.log(width, "Matching IDs on Fedora, Mac and here remained separate. Only explicit user actions changed the host.");
+      console.log(width, "Matching IDs on Fedora, Mac and here remained separate. A replacement approval marked only its chat unread. Only explicit user actions changed the host.");
 
       await click('nav [data-remote=links]');
       await find("#chat-links input[type=password]").fill("test");

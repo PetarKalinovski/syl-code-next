@@ -23,9 +23,10 @@ export function includesChat(filter, state, activity) {
 // or request for approval should bring a closed conversation back.
 export function observeRemote(state, chat, visible) {
   if (!chat.closed) delete state.surfaced;
+  const approvalId = chat.activity === "approval" ? chat.pending?.id : undefined;
   const incoming = state.known && (
     (chat.messageId && chat.messageId !== state.messageId) ||
-    (chat.activity === "approval" && state.activity !== "approval")
+    (approvalId && approvalId !== state.approvalId)
   );
   if (incoming) {
     if (!visible) state.unread = true;
@@ -34,5 +35,5 @@ export function observeRemote(state, chat, visible) {
   state.known = true;
   state.closed = chat.closed;
   if (chat.messageId) state.messageId = chat.messageId;
-  state.activity = chat.activity;
+  state.approvalId = approvalId;
 }

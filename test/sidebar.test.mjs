@@ -80,6 +80,13 @@ test("live metadata carries activity and message identity without previews or co
   thread.pendingRuntimeRequest = { id: "pending", kind: "command", command: "private command" };
   assert.equal(receive().activity, "approval");
   assert.ok(state.surfaced && state.unread);
+  delete state.unread;
+  delete state.surfaced;
+  receive();
+  assert.ok(!state.unread && !state.surfaced);
+  thread.pendingRuntimeRequest.id = "next-request";
+  receive();
+  assert.ok(state.surfaced && state.unread, "A new request can replace the old one without an idle update");
   thread.settledOverride = "active";
   receive();
   assert.ok(!state.surfaced);
