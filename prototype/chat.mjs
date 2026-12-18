@@ -208,14 +208,11 @@ function saveWorkspace(incoming = null) {
   return !error;
 }
 
-function flushWorkspace() {
-  if (saveTimer !== undefined || saveFailed) return saveWorkspace();
-  return !loaded.error;
-}
-
 if (workspace) {
   if (loaded.error) $("#saving").textContent = "Saving is paused. " + loaded.error;
-  window.addEventListener("beforeunload", flushWorkspace);
+  window.addEventListener("beforeunload", () => {
+    if (saveTimer !== undefined) saveWorkspace();
+  });
 }
 
 function syncSidebar() {
@@ -693,7 +690,7 @@ function setDraftDestination(machineId, project) {
 async function importChats() {
   const { showImport } = await import("../desktop/legacy-dialog.mjs");
   showImport({
-    flush: flushWorkspace,
+    flush: () => saveFailed || saveTimer !== undefined ? saveWorkspace() : !loaded.error,
     add({ projects, rows }) {
       const remember = () => projects.forEach((p) => legacyProjects.set(p.key, p));
       const forget = () => projects.forEach((p) => legacyProjects.delete(p.key));
