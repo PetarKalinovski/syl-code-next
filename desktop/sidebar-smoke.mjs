@@ -321,6 +321,7 @@ async function exercise(width) {
           source.runs.push({ threadId: "chat-1", id: "waiting-run", status: "waiting" });
           incoming("Arrived during a delayed open");
           await remote(fedora).filter({ hasText: source.thread.title }).waitFor();
+          assert.equal(await unread.count(), 1, "The announcement is pending while the read is delayed");
         } else {
           if (mode === "success") await mark("read");
           await mark("unread");
@@ -328,7 +329,12 @@ async function exercise(width) {
         read.resolve();
         const result = mode === "failure" ? "#remote-chat [data-remote=reload]" : "#remote-feed article";
         await find(result).waitFor({ state: "attached" });
-        assert.equal(await unread.count(), 1, "Keep newer unread activity after delayed " + mode);
+        const visibleDelivery = mode === "activity" && !compact;
+        if (mode === "activity") {
+          await find("#remote-feed").filter({ hasText: "Arrived during a delayed open" }).waitFor({ state: "attached" });
+          assert.equal(await page.evaluate(() => document.hasFocus() && !document.querySelector(".drawer, dialog[open]")), visibleDelivery);
+        }
+        assert.equal(await unread.count(), visibleDelivery ? 0 : 1, "Newer marks and unseen activity after delayed " + mode);
         if (mode === "failure") {
           delete fedora.delayRead;
           await mark("read");
@@ -416,6 +422,46 @@ async function exercise(width) {
         assert.equal(await unread.count(), 0);
       }
       console.log(width, "Visible messages, dialogs, explicit reads and switching computers respected delivery order.");
+
+      const streaming = [];
+      for (const start of ["", "Partial", "Some text"]) {
+        await hide();
+        const id = randomUUID();
+        const replies = find("#remote-feed .response p");
+        const previousCount = await replies.count();
+        fedora.append("chat-1", "assistant", start, id);
+        await replies.nth(previousCount).waitFor({ state: "attached" });
+        await nav();
+        await menu(remote(mac));
+        await rename.fill("Keep editing");
+        const text = start === "Some text" ? "More text" : (start || "Full") + " text behind a dialog";
+        const payload = source.messages.find((m) => m.id === id);
+        const socket = [...fedora.sockets].find((s) => s.stream === "thread" && s.threadId === "chat-1");
+        payload.text = text;
+        socket.chunk({ kind: "event", sequence: ++fedora.shell.snapshotSequence,
+          event: { threadId: "chat-1", type: "message.updated", payload } });
+        await find("#remote-feed").filter({ hasText: text }).waitFor({ state: "attached" });
+        assert.ok(await focused(rename));
+        streaming.push(await unread.count());
+        await esc();
+        if (await unread.count()) await mark("read");
+      }
+      await menu(remote(mac));
+      const announced = randomUUID();
+      source.thread.latestVisibleMessage = { id: announced, role: "assistant" };
+      source.thread.title = "Announced behind a dialog";
+      fedora.emit(source.thread);
+      await unread.waitFor({ state: "attached" });
+      await esc();
+      await hide();
+      const visibleText = "Delivered after closing the dialog";
+      fedora.append("chat-1", "assistant", visibleText, announced);
+      await find("#remote-feed").filter({ hasText: visibleText }).waitFor();
+      await nav();
+      streaming.push(await unread.count());
+      console.log(width, "Unread dots after empty, partial, edited and visible delivery", streaming);
+      assert.deepEqual(streaming, [1, 1, 1, 0]);
+      await check("streaming");
 
       const remoteDraft = find("#remote-chat textarea");
       await hide();

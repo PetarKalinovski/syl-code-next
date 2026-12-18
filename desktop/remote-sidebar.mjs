@@ -59,10 +59,12 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     if (selected) panel.render(selected);
   }
 
-  function leave() {
+  function leave({ restore = false } = {}) {
     links.hide();
     if (!selected) return;
     if (selected.ref.watchId) api.leave(selected.ref);
+    // Keep reply text only for the displayed chat, including a reconnect of that reader.
+    if (!restore) delete selected.state.texts;
     selected = null;
     panel.remove();
   }
@@ -93,7 +95,7 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     const { catalog } = host;
     const original = catalog.chats.find((row) => row.id === chatId);
     if (chatId !== null && !original) return;
-    leave();
+    leave({ restore });
     const address = ref(host, chatId);
     const id = key(address);
     if (!drafts.has(id)) {

@@ -8,7 +8,7 @@ import test from "node:test";
 import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { chatToHost } from "../src/hosted-chat.mjs";
 import { remoteCatalog } from "../src/remote-catalog.mjs";
-import { includesChat, markRead, markUnread, observeRemote, observeTranscript, pinnedFirst } from "../src/sidebar.mjs";
+import { hasUnread, includesChat, markRead, markUnread, observeRemote, observeTranscript, pinnedFirst } from "../src/sidebar.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 
 test("sidebar choices survive restart without changing the original chat, history or shared title", (t) => {
@@ -80,25 +80,25 @@ test("live metadata carries activity and message identity without previews or co
   thread.title = "Only the title changed";
   thread.status = "idle";
   assert.equal(receive().activity, undefined);
-  assert.ok(!state.unread && !state.surfaced);
+  assert.ok(!hasUnread(state) && !state.surfaced);
   thread.latestVisibleMessage.id = "m2";
   assert.equal(receive().messageId, "m2");
-  assert.ok(state.surfaced && state.unread);
+  assert.ok(state.surfaced && hasUnread(state));
   markRead(state);
   delete state.surfaced;
   receive();
-  assert.ok(!state.unread && !state.surfaced);
+  assert.ok(!hasUnread(state) && !state.surfaced);
   thread.activityRunStatus = "waiting";
   thread.pendingRuntimeRequest = { id: "pending", kind: "command", command: "private command" };
   assert.equal(receive().activity, "approval");
-  assert.ok(state.surfaced && state.unread);
+  assert.ok(state.surfaced && hasUnread(state));
   markRead(state);
   delete state.surfaced;
   receive();
-  assert.ok(!state.unread && !state.surfaced);
+  assert.ok(!hasUnread(state) && !state.surfaced);
   thread.pendingRuntimeRequest.id = "next-request";
   receive();
-  assert.ok(state.surfaced && state.unread, "A new request can replace the old one without an idle update");
+  assert.ok(state.surfaced && hasUnread(state), "A new request can replace the old one without an idle update");
   thread.settledOverride = "active";
   receive();
   assert.ok(!state.surfaced);
@@ -110,25 +110,25 @@ test("a delayed message already seen here cannot undo Mark read or Hide here", (
   receive("original");
   receive("first");
   receive("second");
-  assert.ok(state.unread && state.surfaced);
+  assert.ok(hasUnread(state) && state.surfaced);
   markRead(state);
   delete state.surfaced;
   receive("first");
   receive("second");
-  assert.ok(!state.unread && !state.surfaced);
+  assert.ok(!hasUnread(state) && !state.surfaced);
   const other = {};
   observeRemote(other, { closed: true, messageId: "original" }, false);
   observeRemote(other, { closed: true, messageId: "first" }, false);
-  assert.ok(other.unread && other.surfaced, "Message IDs are local to each source and chat");
+  assert.ok(hasUnread(other) && other.surfaced, "Message IDs are local to each source and chat");
   receive("third");
-  assert.ok(state.unread && state.surfaced);
+  assert.ok(hasUnread(state) && state.surfaced);
 });
 
 test("a catalog announcement stays unread until its text is delivered or explicitly marked read", () => {
   for (const visible of [true, false]) {
     const state = {};
     const catalog = (messageId) => observeRemote(state, { messageId, closed: true }, visible);
-    const receive = (ids, opening = false) => observeTranscript(state, ids.map((id) => ({ id })),
+    const receive = (ids, opening = false) => observeTranscript(state, ids.map((id) => ({ id, text: id })),
       { visible: true, opening, unreadVersion: state.unreadVersion });
     catalog("start");
     receive(["start"], true);
@@ -142,7 +142,7 @@ test("a catalog announcement stays unread until its text is delivered or explici
     catalog("third");
     markRead(state);
     delete state.surfaced;
-    observeTranscript(state, [{ id: "third" }], { visible: false });
+    observeTranscript(state, [{ id: "third", text: "third" }], { visible: false });
     assert.ok(!includesChat("unread", state) && !state.surfaced);
     catalog("fourth");
     markUnread(state);
@@ -157,15 +157,71 @@ test("the initial restored transcript preserves decisions and genuine activity w
     observeRemote(state, { messageId: "last", closed: true }, false);
     if (activity === "manual") markUnread(state);
     if (activity === "message") observeRemote(state, { messageId: "new", closed: true }, false);
-    const view = [{ id: "old" }, { id: "last" }];
-    if (activity === "message") view.push({ id: "new" });
+    const view = [{ id: "old", text: "old" }, { id: "last", text: "last" }];
+    if (activity === "message") view.push({ id: "new", text: "new" });
     observeTranscript(state, view, { visible: false });
     assert.equal(includesChat("unread", state), activity !== "none");
     assert.equal(Boolean(state.surfaced), activity === "message");
     markRead(state);
     delete state.surfaced;
-    observeTranscript(state, [...view, { id: "offline" }], { visible: false });
-    assert.ok(state.unread && state.surfaced);
+    observeTranscript(state, [...view, { id: "offline", text: "offline" }], { visible: false });
+    assert.ok(hasUnread(state) && state.surfaced);
+  }
+});
+
+test("a hidden continuation counts once, even with an unchanged message ID", () => {
+  for (const start of ["", "   ", "Here", "There"]) {
+    const state = {};
+    const catalog = (messageId) => observeRemote(state, { messageId, closed: true }, true);
+    const deliver = (text, visible) => observeTranscript(state, [{ id: "reply", text }], { visible });
+    catalog("old");
+    observeTranscript(state, [], { visible: true, opening: true });
+    catalog("reply");
+    deliver(start, true);
+    assert.equal(hasUnread(state), !start.trim(), "an empty placeholder leaves the announcement pending");
+    delete state.surfaced;
+    deliver("Here!", false);
+    assert.ok(hasUnread(state), "new text behind a dialog must be unread");
+    if (start.trim()) assert.ok(state.surfaced, "new text can bring the chat back");
+    markRead(state);
+    delete state.surfaced;
+    deliver("Here!", false);
+    catalog("reply");
+    assert.ok(!hasUnread(state) && !state.surfaced, "replays respect Mark read and Hide here");
+    markUnread(state);
+    deliver("Here!!", true);
+    assert.ok(hasUnread(state), "a visible update respects Mark unread");
+  }
+});
+
+test("an empty first snapshot does not hide the first real text under its catalog ID", () => {
+  const state = {};
+  const id = "reply";
+  observeRemote(state, { messageId: id }, false);
+  observeTranscript(state, [{ id, text: "" }], { visible: true, opening: true });
+  assert.equal(hasUnread(state), false);
+  observeTranscript(state, [{ id, text: "Finished" }], { visible: false });
+  assert.ok(hasUnread(state));
+});
+
+test("a visible delivery resolves only the matching pending announcement", () => {
+  for (const other of ["none", "mark", "approval", "another"]) {
+    const state = {};
+    const catalog = (messageId, pending) => observeRemote(state, {
+      messageId, closed: false, activity: pending && "approval", pending,
+    }, false);
+    catalog("old");
+    observeTranscript(state, [], { visible: true, opening: true });
+    if (other === "mark") markUnread(state);
+    catalog("reply", other === "approval" ? { id: "request" } : undefined);
+    if (other === "another") catalog("next");
+    assert.ok(hasUnread(state));
+    observeTranscript(state, [{ id: "reply", text: "Visible now" }], { visible: true });
+    assert.equal(hasUnread(state), other !== "none", other);
+    if (other === "another") {
+      observeTranscript(state, [{ id: "next", text: "Also visible" }], { visible: true });
+      assert.ok(!hasUnread(state));
+    }
   }
 });
 

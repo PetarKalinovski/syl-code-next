@@ -46,10 +46,14 @@ function rememberMessage(state, id) {
 
 export function observeTranscript(state, messages, { visible, opening, unreadVersion }) {
   const wasUnread = hasUnread(state);
+  const texts = state.texts ??= new Map();
   let added = false;
-  for (const { id } of messages) {
+  for (const { id, text } of messages) {
+    if (!id || texts.get(id) === text || !text?.trim()) continue;
     if (state.awaitingText?.delete(id) && !visible) markUnread(state);
-    if (rememberMessage(state, id) && state.loaded && !opening) added = true;
+    const changed = texts.has(id);
+    texts.set(id, text);
+    if ((rememberMessage(state, id) || changed) && state.loaded && !opening) added = true;
   }
   // The first successful snapshot establishes history, even after a failed open.
   state.loaded = true;
@@ -65,11 +69,13 @@ export function observeTranscript(state, messages, { visible, opening, unreadVer
 export function observeRemote(state, chat, visible) {
   if (!chat.closed) delete state.surfaced;
   const approvalId = chat.activity === "approval" ? chat.pending?.id : undefined;
-  const message = rememberMessage(state, chat.messageId);
-  const incoming = state.known && (message || (approvalId && approvalId !== state.approvalId));
-  if (incoming) {
-    if (!visible) markUnread(state);
-    // The catalog can arrive before the selected transcript displays the reply.
+  // The initial catalog can name a reply whose first snapshot is still empty.
+  if (!state.known) state.initialMessageId = chat.messageId;
+  const message = chat.messageId !== state.initialMessageId && rememberMessage(state, chat.messageId);
+  const approval = approvalId && approvalId !== state.approvalId;
+  if (state.known && (message || approval)) {
+    if (approval && !visible) markUnread(state);
+    // An announcement is pending until the transcript tells us where its text arrived.
     if (message) (state.awaitingText ??= new Set()).add(chat.messageId);
     if (chat.closed && state.closed) state.surfaced = true;
   }
