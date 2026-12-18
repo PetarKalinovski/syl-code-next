@@ -288,17 +288,19 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
   });
 
   return {
-    saved(snapshot) {
+    saving(snapshot) {
       for (const job of jobs.values()) {
-        if (finished(job.record)) {
-          if (hosting && !job.published && delivered(snapshot, job.record)) {
-            hosting.taskSaved(job.record.parent, job.identity);
-            job.published = true;
-          }
-          continue;
-        }
-        if (job.cancel) continue;
+        if (!canStop(job)) continue;
         try { checkParent(job, snapshot); } catch { stop(job, changed); }
+      }
+    },
+    saved(snapshot) {
+      if (!hosting) return;
+      for (const job of jobs.values()) {
+        if (finished(job.record) && !job.published && delivered(snapshot, job.record)) {
+          hosting.taskSaved(job.record.parent, job.identity);
+          job.published = true;
+        }
       }
     },
     stopAll,

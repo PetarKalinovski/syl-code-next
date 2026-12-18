@@ -163,12 +163,35 @@ test("decline, replaced task folder and lower parent permissions block launches"
   id = await start("Revoked");
   await wait(id, "approval");
   chat.mode = "Read only";
+  controller.saving(snapshot);
   store.save(snapshot);
-  controller.saved(snapshot);
   assert.match((await wait(id, "canceled")).answer, /permissions/);
   assert.equal(runs.length, 0);
   assert.equal(decisions.length, 0);
 });
+
+for (const diskFull of [false, true]) {
+  test("revoking edits interrupts a running task " + (diskFull ? "on disk failure" : "before saving"), async (t) => {
+    const { chat, snapshot, store, controller, runs, start, wait, call } = await setup(t, true);
+    const id = await start("Edit once");
+    const { approval } = await wait(id, "approval");
+    await call("decide", { id, approval, allow: true });
+    await wait(id, "working");
+    chat.mode = "Read only";
+    controller.saving(snapshot);
+    assert.ok(runs[0].signal.aborted);
+    if (diskFull) {
+      t.mock.method(store, "save", () => { throw new Error("Disk full"); });
+      assert.throws(() => store.save(snapshot), /Disk full/);
+      assert.equal(store.load().rows[0].chat.mode, "Ask to edit");
+    } else {
+      store.save(snapshot);
+      controller.saved(snapshot);
+    }
+    runs[0].resolve({ answer: "Late edits" });
+    assert.match((await wait(id, "canceled")).answer, /permissions/);
+  });
+}
 
 test("a restart recovers interrupted work once and retires already delivered results", async (t) => {
   const { chat, snapshot, store, pending, call, runs, options } = await setup(t);

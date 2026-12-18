@@ -112,6 +112,8 @@ else
         }
         if (loadError || !access || action !== "save")
           throw new Error(loadError || "Workspace is not ready.");
+        // Revoke access even when the updated workspace cannot be written.
+        tasks.saving(snapshot);
         const data = { ...snapshot, version: 1, grants: access.remember(snapshot.projects) };
         store.save(data);
         // Check delegated results before waking readers of the shared history.
