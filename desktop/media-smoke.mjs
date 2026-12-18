@@ -9,14 +9,14 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { mediaChunk } from "../src/media-range.mjs";
-import { checkFeedback } from "./feedback-smoke.mjs";
+import { checkFeedback, checkRepeatedAdd } from "./feedback-smoke.mjs";
 import { headlessDesktop } from "./headless.mjs";
-import { remoteFixture } from "./remote-fixture.mjs";
+import { attachmentFixture } from "./attachment-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 
 const profile = await mkdtemp(join(tmpdir(), "syl-media-"));
 const ffmpeg = promisify(execFile);
-const fixture = remoteFixture();
+const fixture = attachmentFixture();
 const { fedora } = fixture;
 const video = "coast.webm", replacement = "replacement.webm", image = "trail.png";
 const projectFiles = new Map([["draft.webm", video], ["draft.png", image]]);
@@ -74,12 +74,7 @@ const server = createServer(async (req, res) => {
 
 async function request(url, options) {
   const path = new URL(url).pathname;
-  if (!path.startsWith("/api/assets/")) {
-    const reply = await fixture.request(url, options);
-    if (path === "/oauth/token" && options.body.get("scope") === "orchestration:read filesystem:read")
-      return Response.json({ ...await reply.json(), scope: options.body.get("scope") });
-    return reply;
-  }
+  if (!path.startsWith("/api/assets/")) return fixture.request(url, options);
   assert.equal(url, fedora.machine.origin + path);
   assert.equal(options.redirect, "error");
   assert.equal(options.credentials, "omit");
@@ -501,8 +496,10 @@ try {
     { id: "movie", type: "file", name: video, mimeType: "video/webm", sizeBytes: files.get(video).length },
     { id: "photo", type: "image", name: image, mimeType: "image/png", sizeBytes: files.get(image).length },
   ];
-  fedora.intercept = ({ tag, payload, exit }) => {
-    assert.equal(tag, "assets.createUrl");
+  const handleChat = fedora.intercept;
+  fedora.intercept = (event) => {
+    const { tag, payload, exit } = event;
+    if (tag !== "assets.createUrl") return handleChat(event);
     const { resource } = payload;
     let name = resource.fileName;
     if (resource._tag === "draft-workspace-file") {
@@ -525,6 +522,10 @@ try {
   origin = "http://127.0.0.1:" + server.address().port;
   await exercise(1170);
   await exercise(390);
+  for (const width of [1170, 390]) {
+    await headlessDesktop({ profile, width, setup, mediaOrigin: origin }, ({ page }) =>
+      checkRepeatedAdd(page, fixture, width));
+  }
 } finally {
   gate?.resolve?.();
   server.closeAllConnections();

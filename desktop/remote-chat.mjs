@@ -120,10 +120,14 @@ function previewRoot(target, state) {
 // Chat IDs can repeat across machines and a reconnect replaces the watch.
 export function feedbackAttachment(event, current, stage) {
   const origin = current();
-  return ({ file, notes, seconds, omit }) => {
-    if (event.signal?.aborted || !origin || current() !== origin || route(origin).block ||
-        !["machineId", "environmentId", "connectionId", "chatId", "watchId"].every((k) =>
-          origin.ref[k] === event.ref[k]) || !origin.view?.messages.some((m) => m.id === event.messageId))
+  return ({ file, notes, seconds, omit, pointer }) => {
+    const sameChat = !event.signal?.aborted && origin && current() === origin &&
+      ["machineId", "environmentId", "connectionId", "chatId", "watchId"].every((k) =>
+        origin.ref[k] === event.ref[k]) && origin.view?.messages.some((m) => m.id === event.messageId);
+    const state = sameChat && route(origin);
+    if (state?.current && state.chat?.closed)
+      return { ok: false, error: "Reopen this chat to add feedback. Canceling discards these notes but keeps your draft." };
+    if (!state || state.block)
       return { ok: false, error: "The chat changed. Open this preview again in its original chat." };
     if (!(file instanceof File) || !["image/png", "image/jpeg"].includes(file.type) ||
         typeof notes !== "string" || (seconds != null && (!Number.isFinite(seconds) || seconds < 0)))
@@ -131,7 +135,7 @@ export function feedbackAttachment(event, current, stage) {
     const feedback = "Feedback on " + event.media.name + (seconds == null ? "" : " at " + frameTime(seconds)) +
       (notes.trim() ? "\n" + notes : "");
     const { text } = origin.draft;
-    return stage(file, text + (text ? "\n\n" : "") + feedback, omit);
+    return stage(file, text + (text ? "\n\n" : "") + feedback, omit, pointer);
   };
 }
 
@@ -141,7 +145,7 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
     dismissPreview?.();
   }
 
-  function stage(file, next, omit) {
+  function stage(file, next, omit, pointer) {
     if (next.length > input.maxLength) return { ok: false, error: "Shorten the notes or existing draft first." };
     const result = tray.stage([file], { omit });
     if (result.ok) {
@@ -150,6 +154,14 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
       const files = find(".file-tray");
       files.scrollTop = files.scrollHeight;
       input.scrollTop = input.scrollHeight;
+      // Closing the dialogs can expose Send under a second tap. Even two
+      // nearby clicks from one gesture can each have a click count of 1.
+      if (pointer) {
+        find(".send").addEventListener("click", (event) => {
+          const nearby = Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) <= 12;
+          if (event.detail > 1 || (event.detail === 1 && nearby)) event.stopPropagation();
+        }, { signal: AbortSignal.timeout(500) });
+      }
     }
     return result;
   }

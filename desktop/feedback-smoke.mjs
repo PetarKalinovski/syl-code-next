@@ -53,9 +53,22 @@ export async function checkFeedback({ page, capture, width, fixture, video, imag
       point: pixel(width / 4, height / 3), area: pixel(width * 0.65, height / 2) };
   });
   const gold = [255, 207, 114, 255];
+  const { thread } = fixture.fedora.histories.get("chat-1");
+  const reopen = page.locator("#remote-chat [data-remote=reopen]");
+  async function setClosed(closed) {
+    thread.settledOverride = closed ? "settled" : null;
+    fixture.fedora.emit(thread);
+    await reopen.waitFor({ state: closed ? "attached" : "detached" });
+  }
+  async function rename(title) {
+    thread.title = title;
+    fixture.fedora.emit(thread);
+    await page.locator("#remote-chat h1").filter({ hasText: title }).waitFor({ state: "attached" });
+  }
+  await rename("See the harbor");
   await annotate();
   assert.equal(await button("Add to draft").isDisabled(), true);
-  assert.match(await editor.innerText(), /Fedora\s+Map the shoreline/);
+  assert.match(await editor.innerText(), /Fedora\s+See the harbor/);
   await check("start");
   await canvas.focus();
   await page.keyboard.press("ArrowRight");
@@ -70,8 +83,16 @@ export async function checkFeedback({ page, capture, width, fixture, video, imag
   assert.equal(await message.inputValue(), original);
   await viewer.getByLabel("Close preview").click();
 
+  await rename("Map the shoreline");
+  await setClosed(true);
   await open(image);
+  await viewer.locator("img").waitFor();
+  assert.equal(await viewer.locator(".annotate").isVisible(), false, "Closed chat offered image annotation");
+  await viewer.getByText("Reopen the chat to annotate.").waitFor();
+  await capture("feedback-closed-image");
+  await setClosed(false);
   await annotate();
+  assert.match(await editor.innerText(), /Fedora\s+Map the shoreline/);
   await point();
   await input.fill("Keep the bend.");
   await area();
@@ -97,19 +118,15 @@ export async function checkFeedback({ page, capture, width, fixture, video, imag
   await editor.getByText(/Couldn’t attach/).waitFor();
   assert.equal(await input.inputValue(), "Keep the bend.");
   assert.equal(await message.inputValue(), original);
-  const thread = fixture.fedora.histories.get("chat-1").thread;
-  thread.settledOverride = "settled";
-  fixture.fedora.emit(thread);
-  const reopen = page.locator("#remote-chat [data-remote=reopen]");
-  await reopen.waitFor({ state: "attached" });
+  await setClosed(true);
   await add();
-  await editor.getByText(/chat changed/).waitFor();
+  await editor.getByRole("alert").filter({ hasText: /chat/ }).waitFor();
+  assert.match(await editor.getByRole("alert").innerText(), /Reopen this chat/);
   assert.equal(await input.inputValue(), "Keep the bend.");
   assert.deepEqual(await attachments(), []);
   assert.equal(await message.inputValue(), original);
-  thread.settledOverride = null;
-  fixture.fedora.emit(thread);
-  await reopen.waitFor({ state: "detached" });
+  await check("closed-editor");
+  await setClosed(false);
   await add();
   await viewer.waitFor({ state: "detached" });
   const draft = await message.inputValue();
@@ -141,6 +158,14 @@ export async function checkFeedback({ page, capture, width, fixture, video, imag
   const player = viewer.locator("video");
   await viewer.locator(".annotate:visible").waitFor();
   await player.evaluate((v) => v.play());
+  await setClosed(true);
+  assert.equal(await viewer.locator(".annotate").isVisible(), false, "Closed chat offered frame annotation");
+  await viewer.getByText("Reopen the chat to annotate.").waitFor();
+  assert.ok(await player.evaluate((v) => !v.paused && v.readyState >= 2));
+  await setClosed(false);
+  assert.equal(await message.inputValue(), draft);
+  assert.deepEqual(await attachments(), [marked.name, ...filler]);
+  console.log(width + "px rename, closed-chat viewing and playback, retained notes and draft after reopening verified.");
   await annotate();
   assert.equal(await player.evaluate((v) => v.paused), true);
   await button("Cancel").click();
@@ -240,4 +265,53 @@ export async function checkFeedback({ page, capture, width, fixture, video, imag
   assert.ok(fixture.commands.every((command) => command.tag === "assets.createUrl"));
   console.log(width + "px marked PNG and 0:03.125 frame verified. Cancel and reconnect kept the draft unsent.");
   return text;
+}
+
+// Both controls can occupy the same spot in a short window.
+export async function checkRepeatedAdd(page, fixture, width) {
+  const touch = width < 680;
+  if (touch) await page.locator("main:visible [data-action=show]").click();
+  await page.locator('[data-machine="fedora-1"][data-remote="connect"]').click();
+  await page.locator('[data-machine="fedora-1"][data-chat="chat-1"][data-remote="open"]').click();
+  const message = page.locator("#remote-chat textarea");
+  const send = page.locator("#remote-chat .send");
+  const original = "Hold this draft at " + width + "px.";
+  await message.fill(original);
+  await page.locator('[data-media-message][title="trail.png"]').click();
+  const viewport = page.viewportSize();
+  await page.setViewportSize(touch ? { width: 390, height: 440 } : { width: 980, height: 720 });
+  await page.getByRole("button", { name: "Annotate" }).click();
+  const editor = page.locator(".feedback[open]");
+  await editor.locator("canvas").press("Enter");
+  await editor.locator("textarea").fill("Check before sending.");
+  const add = editor.locator(".add");
+  const a = await add.boundingBox(), b = await send.boundingBox();
+  const x = Math.round((Math.max(a.x, b.x) + Math.min(a.x + a.width, b.x + b.width)) / 2);
+  const y = Math.round((Math.max(a.y, b.y) + Math.min(a.y + a.height, b.y + b.height)) / 2);
+  const hit = (el, [x, y]) => el.contains(document.elementFromPoint(x, y));
+  assert.ok(await add.evaluate(hit, [x, y]));
+  const press = (x, y) => touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+  const before = fixture.commands.length, uploads = fixture.uploads.length;
+  await press(x, y);
+  await editor.waitFor({ state: "detached" });
+  assert.ok(await send.evaluate(hit, [x + 3, y + 2]));
+  await press(x + 3, y + 2);
+  assert.ok(await message.isEditable(), "The second Add click started sending the draft");
+  const text = await message.inputValue();
+  assert.ok(text.startsWith(original));
+  assert.match(text, /Check before sending\.$/);
+  assert.equal(fixture.uploads.length, uploads);
+  assert.equal(fixture.commands.length, before);
+
+  await page.setViewportSize(viewport);
+  await send.click();
+  await page.locator("#remote-feed .sent").filter({ hasText: original }).waitFor();
+  assert.equal(fixture.uploads.length, uploads + 1);
+  assert.equal(fixture.uploads.at(-1).name, "notes-trail.png");
+  const sends = fixture.commands.slice(before).filter((c) => c.payload.type === "message.dispatch");
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0].machine, fixture.fedora.id);
+  assert.equal(sends[0].payload.text, text);
+  assert.equal(await message.inputValue(), "");
+  console.log((touch ? "390px tap" : "980px click") + " repeated Add stayed local. Only the later Send uploaded and sent once.");
 }

@@ -99,12 +99,17 @@ export function mediaViewer({ api, reconnect, annotate }) {
     <div class="media-stage"></div>
     <div class="media-actions"><span role="status"></span>
       <button class="retry" hidden></button>
-      <button class="annotate" aria-haspopup="dialog" hidden>${icon("write", 16)}Annotate</button>
+      <span class="annotation" hidden>
+        <button class="annotate" aria-haspopup="dialog">${icon("write", 16)}Annotate</button>
+        <span hidden>Reopen the chat to annotate.</span>
+      </span>
     </div>`;
   const find = (selector) => dialog.querySelector(selector);
   const stage = find(".media-stage");
   const retry = find(".retry");
+  const annotation = find(".annotation");
   const mark = find(".annotate");
+  const reopen = find(".annotation > span");
   let target, available, current, loading;
 
   function status(text, action, onClick = load) {
@@ -129,7 +134,7 @@ export function mediaViewer({ api, reconnect, annotate }) {
       element.load();
     }
     stage.replaceChildren();
-    mark.hidden = true;
+    annotation.hidden = true;
     api.releaseMedia(ref, token).catch(() => {});
   }
 
@@ -142,13 +147,13 @@ export function mediaViewer({ api, reconnect, annotate }) {
   find(".square").onclick = close;
   dialog.oncancel = (event) => { event.preventDefault(); close(); };
   mark.onclick = () => {
-    if (!loading?.element || mark.hidden) return;
+    if (!loading?.element || annotation.hidden || mark.hidden) return;
     const { element, ref } = loading;
     if (element instanceof HTMLVideoElement) element.pause();
     try {
       annotate({
         element, ref, media: current.media, messageId: current.messageId,
-        origin: { machine: target.host.label, chat: target.reader.title },
+        origin: { machine: target.host.label, chat: current.chat?.title ?? target.reader.title },
         signal: loading.controller.signal, done: close,
       });
     } catch {
@@ -183,12 +188,12 @@ export function mediaViewer({ api, reconnect, annotate }) {
     });
     on("seeking", () => {
       saved.time = player.currentTime;
-      mark.hidden = true;
+      annotation.hidden = true;
       status("Seeking…", "Retry");
     });
     for (const event of ["loadeddata", "seeked", "canplay"]) on(event, () => {
       if (!player.seeking && player.readyState >= 2) {
-        mark.hidden = !annotate || tag === "audio";
+        annotation.hidden = !annotate || tag === "audio";
         status("");
       }
     });
@@ -197,7 +202,7 @@ export function mediaViewer({ api, reconnect, annotate }) {
       if ((player.seeking || !player.paused) && player.readyState < 3) status("Buffering…", "Retry");
     });
     on("error", () => {
-      mark.hidden = true;
+      annotation.hidden = true;
       status("Playback interrupted at " + elapsed(saved.time) + ". Check the connection or file format.", "Retry");
     });
     player.src = url;
@@ -238,7 +243,7 @@ export function mediaViewer({ api, reconnect, annotate }) {
       if (kind(media) !== "image") return playback(task, reply.url);
       task.element = await loadImage(reply, media, stage, controller.signal, status);
       if (loading !== task) return;
-      mark.hidden = !annotate;
+      annotation.hidden = !annotate;
       status(task.element.naturalWidth + " × " + task.element.naturalHeight);
     } catch {
       if (loading === task) status("Couldn’t load this media.", "Retry");
@@ -258,7 +263,10 @@ export function mediaViewer({ api, reconnect, annotate }) {
     if (!current) return;
     if (target.ref.machineId !== current.ref.machineId || target.ref.chatId !== current.ref.chatId ||
         target.ref.environmentId !== current.ref.environmentId) return close();
-    if (current.media.path && target.host.catalog?.chats.find((chat) => chat.id === current.ref.chatId)?.closed) {
+    current.chat = target.host.catalog?.chats.find((chat) => chat.id === current.ref.chatId);
+    mark.hidden = Boolean(current.chat?.closed);
+    reopen.hidden = !mark.hidden;
+    if (current.media.path && current.chat?.closed) {
       current.invalid = true;
       stop();
       return status("Reopen this chat to preview project files.");
