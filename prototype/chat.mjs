@@ -1,5 +1,7 @@
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { searchSaved } from "./saved-search.mjs";
+import { deliverTask } from "../src/task-data.mjs";
+import { taskList, taskReceipt } from "./tasks.mjs";
 import { TurnQueue } from "../src/turn-queue.mjs";
 import { messageDialog, queueMarkup, runningControls, statusBadge } from "./follow-ups.mjs";
 import { rememberReview, reviewAction, openReview } from "./review.mjs";
@@ -230,6 +232,19 @@ compact.addEventListener("change", () => {
 });
 syncSidebar();
 
+const tasks = window.sylTasks && taskList({
+  api: window.sylTasks, redraw: sidebar, save: saveWorkspace,
+  saveResult(task) {
+    const parent = session.snapshot().find((row) => row.chat.id === task.parent)?.chat;
+    if (!parent) throw new Error("Restore the parent chat before saving this task result.");
+    if (deliverTask(parent, task)) {
+      if (isClosed(parent)) session.reopen(parent);
+      if (parent === current) refreshTurn(parent);
+    }
+    return saveWorkspace();
+  },
+});
+
 function row(chat, closed = false) {
   const id = rows.push(chat) - 1;
   const host = machine(chat);
@@ -255,7 +270,7 @@ function row(chat, closed = false) {
         : `<button class="row-action" data-action="${action}" data-index="${id}"
       title="${label} chat" aria-label="${label} ${escape(title)} on ${host.name}">${icon(action, 17)}</button>`
     }
-  </div>`;
+  </div>${tasks?.rows(chat) ?? ""}`;
 }
 
 function group(project, index, active) {
@@ -332,6 +347,8 @@ function header() {
         <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${icon("down", 14)}
       </button></div>
     </div>
+    ${tasks && current.project && !current.unsent && !isClosed(current) ?
+      button("delegate", "Delegate a task", "branch", 18) : ""}
     ${button("terminal", "Toggle terminal", "terminal", 19)}
     ${button("new", "New chat", "write", 19)}`;
   if (local) updateTerminalTrigger();
@@ -374,6 +391,7 @@ function feed() {
       return `<div class="response">
       <div class="byline"><i>Syl</i>${local ? "<small>" + escape(provider ?? "Assistant") + "</small>" : `<time>${current.age} ago</time>`}</div>
       <p>${escape(text)}</p>
+      ${taskReceipt(current.history[i].task)}
       ${reviewAction(current, i, running)}
       ${same(current, chats[0]) && i === 1 ? preview() : ""}
     </div>`;
@@ -995,6 +1013,12 @@ $("#app").addEventListener("click", (event) => {
       });
       break;
     }
+    case "delegate":
+      tasks?.open({ parent: current, provider: modelFor(current), editable: accessFor(current) === "Ask to edit" });
+      break;
+    case "task":
+      tasks?.open({ id: target.dataset.id });
+      break;
     case "terminal":
       toggleTerminal();
       break;

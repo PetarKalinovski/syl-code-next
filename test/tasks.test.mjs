@@ -1,0 +1,304 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { EventEmitter, once } from "node:events";
+import { cp, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import test from "node:test";
+import { taskFixture, git } from "../desktop/task-fixture.mjs";
+import { projectAccess } from "../desktop/projects.mjs";
+import { attachTasks } from "../desktop/task-ipc.mjs";
+import { deliverTask } from "../src/task-data.mjs";
+import { createTaskStore, createWorkspaceStore } from "../src/workspace.mjs";
+
+async function setup(t, editable = false, approve = () => true) {
+  const { project, profile, cleanup } = await taskFixture();
+  t.after(cleanup);
+  const access = projectAccess();
+  const root = await access.choose(project);
+  await access.perform("open", root, project);
+  const projects = [{ root, path: project }];
+  const chat = { id: "chat-1", machineId: "local", project, title: "Notes",
+    mode: editable ? "Ask to edit" : "Read only", model: "Codex",
+    history: [{ role: "user", text: "Private parent text" }] };
+  const snapshot = { version: 1, projects, selected: chat.id, grants: access.remember(projects),
+    rows: [{ chat, draft: "Preserved", settled: false }] };
+  const store = createWorkspaceStore(profile);
+  const pending = createTaskStore(profile);
+  store.save(snapshot);
+  const contents = new EventEmitter();
+  const event = {};
+  contents.isDestroyed = () => false;
+  let state, invoke;
+  const runs = [], decisions = [];
+  contents.send = (name, view) => {
+    assert.equal(name, "syl:task-state");
+    state = structuredClone(view);
+    contents.emit("update", state);
+  };
+  const options = {
+    contents, profile, load: store.load, store: pending, trusted: (e) => e === event,
+    ipcMain: { handle(name, fn) { assert.equal(name, "syl:tasks"); invoke = fn; } },
+    verifyGrant: access.verifyGrant,
+    accounts: { resolve: async () => undefined },
+    async confirm(review) { decisions.push(review); return approve(review); },
+    async run(input) {
+      input.beforeStart();
+      const control = Promise.withResolvers();
+      runs.push({ ...input, ...control });
+      contents.emit("launch", input);
+      return control.promise;
+    },
+  };
+  const controller = attachTasks(options);
+  const call = (...args) => invoke(event, ...args);
+  async function wait(id, expected) {
+    while (true) {
+      const row = state?.tasks.find((row) => row.id === id);
+      if (row?.stage === expected) return row;
+      if (row?.answer) assert.fail(row.answer);
+      if (row?.stage === "working" && expected === "failed") assert.fail("Unexpected launch");
+      await once(contents, "update");
+    }
+  }
+  const start = async (text) => {
+    const result = await call("start", { parent: chat.id, text, editable: true, provider: "Other", cwd: "/" });
+    assert.ok(result.id, result.error);
+    return result.id;
+  };
+  return { chat, project, snapshot, profile, store, pending, controller, options, runs, decisions, call, wait, start, invoke };
+}
+
+test("parallel tasks inherit the parent, isolate real branches and keep the result exactly once through reload", async (t) => {
+  const { start, wait, runs, project, call, invoke, store, snapshot, chat, decisions, options, profile } = await setup(t);
+  assert.ok((await invoke({}, "start", { parent: chat.id, text: "untrusted" })).error);
+  assert.ok((await call("start", { parent: "chat-9", text: "missing" })).error);
+  const ids = await Promise.all([start("First task"), start("Second task")]);
+  for (const id of ids) {
+    const { folder } = await wait(id, "working");
+    assert.equal(await git(folder.path, "branch", "--show-current"), "syl/task-" + id);
+    assert.equal(await git(folder.path, "rev-parse", "HEAD"), folder.base);
+    assert.equal(await readFile(join(folder.path, "notes.txt"), "utf8"), "Committed material\n");
+  }
+  assert.equal(runs.length, 2);
+  assert.notEqual(runs[0].cwd, runs[1].cwd);
+  assert.equal(decisions.length, 0);
+  for (const run of runs) {
+    assert.equal(run.editable, false);
+    assert.equal(run.provider, "Codex");
+    assert.deepEqual(run.history, []);
+    run.resolve({ answer: run.text + " finished" });
+  }
+  await Promise.all(ids.map((id) => wait(id, "complete")));
+  assert.equal(await git(project, "branch", "--show-current"), "main");
+  assert.equal(await readFile(join(project, "notes.txt"), "utf8"), "Private unsaved work\n");
+  assert.ok((await call("ack", { id: ids[0] })).error);
+  attachTasks(options);
+  const { tasks } = await call("list");
+  assert.equal(tasks.length, 2);
+  for (const task of tasks) {
+    assert.equal(deliverTask(chat, task), true);
+    assert.equal(deliverTask(chat, task), false);
+    store.save(snapshot);
+    assert.deepEqual(await call("ack", { id: task.id }), {});
+  }
+  assert.deepEqual(createTaskStore(profile).load(), []);
+  const [row] = store.load().rows;
+  assert.equal(row.draft, "Preserved");
+  assert.equal(row.chat.history.length, 3);
+});
+
+test("redirect revokes the prior approval and waits for a running task to settle before another attempt", async (t) => {
+  const { start, wait, call, decisions, runs } = await setup(t, true);
+  const id = await start("Initial");
+  const { approval, folder } = await wait(id, "approval");
+  assert.deepEqual(await call("redirect", { id, text: "Revised" }), {});
+  const next = await wait(id, "approval");
+  assert.notEqual(approval, next.approval);
+  assert.ok((await call("decide", { id, approval, allow: true })).error);
+  assert.equal(decisions.length, 0);
+  assert.deepEqual(await call("decide", { id, approval: next.approval, allow: true }), {});
+  await wait(id, "working");
+  assert.equal(runs[0].editable, true);
+  assert.equal(runs[0].text, "Revised");
+  assert.equal(decisions[0].instruction, "Revised");
+  await writeFile(join(folder.path, "child.txt"), "Keep changes");
+  await git(folder.path, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+    "commit", "--allow-empty", "-m", "Agent checkpoint");
+  const checkpoint = await git(folder.path, "rev-parse", "HEAD");
+  await call("redirect", { id, text: "Recheck" });
+  assert.equal(runs[0].signal.aborted, true);
+  assert.equal(runs.length, 1);
+  runs[0].resolve({ answer: "Discard this late answer" });
+  const again = await wait(id, "approval");
+  assert.equal(again.folder.path, folder.path);
+  assert.equal(await git(folder.path, "rev-parse", "HEAD"), checkpoint);
+  assert.equal(again.instruction, "Recheck");
+  await call("decide", { id, approval: again.approval, allow: true });
+  await wait(id, "working");
+  assert.equal(runs.length, 2);
+  runs[0].onExit();
+  await call("cancel", { id });
+  assert.equal(runs[1].signal.aborted, true);
+  runs[1].reject(runs[1].signal.reason);
+  const final = await wait(id, "canceled");
+  assert.match(final.answer, /canceled/);
+  assert.equal(await readFile(join(folder.path, "child.txt"), "utf8"), "Keep changes");
+  assert.equal(decisions.length, 2);
+});
+
+test("decline, replaced task folder and lower parent permissions block launches", async (t) => {
+  const { start, wait, call, chat, snapshot, store, controller, decisions, runs } = await setup(t, true);
+  let id = await start("Decline");
+  const denied = await wait(id, "approval");
+  await call("decide", { id, approval: denied.approval, allow: false });
+  assert.match((await wait(id, "canceled")).answer, /declined/);
+  id = await start("Moved");
+  const { folder, approval } = await wait(id, "approval");
+  await rename(folder.path, folder.path + "-old");
+  await mkdir(folder.path);
+  await call("decide", { id, approval, allow: true });
+  assert.match((await wait(id, "failed")).answer, /changed/);
+  id = await start("Revoked");
+  await wait(id, "approval");
+  chat.mode = "Read only";
+  store.save(snapshot);
+  controller.saved(snapshot);
+  assert.match((await wait(id, "canceled")).answer, /permissions/);
+  assert.equal(runs.length, 0);
+  assert.equal(decisions.length, 0);
+});
+
+test("a restart recovers interrupted work once and retires already delivered results", async (t) => {
+  const { chat, snapshot, store, pending, call, runs, options } = await setup(t);
+  const interrupted = { id: randomUUID(), parent: chat.id, instruction: "Review", provider: "Codex", stage: "approval" };
+  const delivered = { ...interrupted, id: randomUUID(), stage: "working" };
+  pending.save([interrupted, delivered]);
+  assert.ok(deliverTask(chat, { ...delivered, stage: "complete", answer: "Saved before quitting" }));
+  store.save(snapshot);
+  const { tasks } = await call("list");
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].id, interrupted.id);
+  assert.equal(tasks[0].stage, "failed");
+  assert.match(tasks[0].answer, /interrupted/);
+  assert.deepEqual(pending.load(), tasks);
+  assert.ok((await call("decide", { id: interrupted.id, approval: randomUUID(), allow: true })).error);
+  assert.ok(deliverTask(chat, tasks[0]));
+  store.save(snapshot);
+  attachTasks(options);
+  assert.deepEqual((await call("list")).tasks, []);
+  assert.deepEqual(pending.load(), []);
+  assert.equal(store.load().rows[0].chat.history.length, 3);
+  assert.equal(runs.length, 0);
+});
+
+test("each transition saves once and a failed acknowledgement keeps the result retryable", async (t) => {
+  const { pending, start, wait, runs, call, chat, store, snapshot } = await setup(t);
+  const writes = t.mock.method(pending, "save");
+  const id = await start("Save me");
+  await wait(id, "working");
+  assert.equal(writes.mock.callCount(), 3);
+  runs[0].resolve({ answer: "Ready" });
+  const result = await wait(id, "complete");
+  assert.ok(deliverTask(chat, result));
+  chat.history.at(-1).task.instruction = "Another task";
+  store.save(snapshot);
+  assert.ok((await call("ack", { id })).error);
+  chat.history.at(-1).task.instruction = result.instruction;
+  store.save(snapshot);
+  writes.mock.mockImplementationOnce(() => { throw new Error("Disk full"); });
+  assert.match((await call("ack", { id })).error, /Disk full/);
+  assert.deepEqual((await call("list")).tasks, [result]);
+  assert.deepEqual(pending.load(), [result]);
+  assert.deepEqual(await call("ack", { id }), {});
+  assert.deepEqual(pending.load(), []);
+});
+
+test("task setup stops before creating a branch if the pending file cannot be saved", async (t) => {
+  const { pending, start, wait, runs, project } = await setup(t);
+  const save = pending.save;
+  t.mock.method(pending, "save", (records) => {
+    if (records.some((r) => r.folder && r.stage === "starting")) throw new Error("Disk full");
+    save(records);
+  });
+  const id = await start("Remember my folder");
+  assert.match((await wait(id, "failed")).answer, /Disk full/);
+  assert.equal(await git(project, "branch", "--format=%(refname:short)"), "main");
+  assert.equal(runs.length, 0);
+});
+
+test("cancel can withdraw a redirect while the old attempt drains, even after exit", async (t) => {
+  const { start, wait, runs, call } = await setup(t);
+  const id = await start("Initial");
+  await wait(id, "working");
+  assert.deepEqual(await call("redirect", { id, text: "Do not run this" }), {});
+  runs[0].onExit();
+  assert.deepEqual(await call("cancel", { id }), {});
+  runs[0].resolve({ answer: "Late reply" });
+  const result = await wait(id, "canceled");
+  assert.match(result.answer, /canceled/);
+  assert.equal(runs.length, 1);
+});
+
+test("exit without a pending redirect wins over late cancel and redirect requests", async (t) => {
+  const { start, wait, runs, call } = await setup(t);
+  const id = await start("Finish this");
+  await wait(id, "working");
+  runs[0].onExit();
+  assert.ok((await call("cancel", { id })).error);
+  assert.ok((await call("redirect", { id, text: "Too late" })).error);
+  runs[0].resolve({ answer: "Original reply" });
+  assert.equal((await wait(id, "complete")).answer, "Original reply");
+  assert.equal(runs.length, 1);
+});
+
+test("cancel during native review invalidates the approval even if the dialog resolves late", async (t) => {
+  const review = Promise.withResolvers();
+  const opened = Promise.withResolvers();
+  const { start, wait, call, runs } = await setup(t, true, ({ signal }) => {
+    opened.resolve(signal);
+    return review.promise;
+  });
+  const id = await start("Approve once");
+  const { approval } = await wait(id, "approval");
+  assert.deepEqual(await call("decide", { id, approval, allow: true }), {});
+  const signal = await opened.promise;
+  assert.ok((await call("decide", { id, approval, allow: true })).error);
+  assert.deepEqual(await call("cancel", { id }), {});
+  assert.ok(signal.aborted);
+  await wait(id, "canceled");
+  review.resolve(true);
+  assert.equal(runs.length, 0);
+});
+
+test("a changed branch or a replaced checkout cannot use the original approval", async (t) => {
+  const { project, start, wait, call, decisions, runs } = await setup(t, true);
+  for (const change of ["switch branch", "replace checkout"]) {
+    const id = await start(change);
+    const { folder, approval } = await wait(id, "approval");
+    if (change === "switch branch") {
+      await git(folder.path, "switch", "-c", "other");
+    } else {
+      await rename(join(folder.path, ".git"), join(folder.path, ".git-old"));
+      await git(folder.path, "init", "-b", folder.branch);
+      await cp(join(project, ".git", "objects"), join(folder.path, ".git", "objects"), { recursive: true });
+      await git(folder.path, "update-ref", "HEAD", folder.base);
+    }
+    await call("decide", { id, approval, allow: true });
+    assert.match((await wait(id, "failed")).answer, /changed/);
+  }
+  assert.equal(decisions.length, 0);
+  assert.equal(runs.length, 0);
+});
+
+test("a branch tip changed during native review needs a new task", async (t) => {
+  const { start, wait, call, runs } = await setup(t, true, async ({ path }) => {
+    await git(path, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+      "commit", "--allow-empty", "-m", "Changed during review");
+    return true;
+  });
+  const id = await start("Check tip");
+  const { approval } = await wait(id, "approval");
+  await call("decide", { id, approval, allow: true });
+  assert.match((await wait(id, "failed")).answer, /changed/);
+  assert.equal(runs.length, 0);
+});

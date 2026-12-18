@@ -1,3 +1,4 @@
+import { validTask, finished } from "./task-data.mjs";
 import { validOptions, validSession } from "./agent-options.mjs";
 import { computers, connectionName } from "./connection-options.mjs";
 import { isUtf8 } from "node:buffer";
@@ -19,9 +20,12 @@ function decimal(value) {
   return typeof value === "string" && /^\d+$/.test(value);
 }
 
-function validMessage(message) {
+function validMessage(message, parent) {
   return (
-    fields(message, ["role", "text", "provider"]) &&
+    fields(message, ["role", "text", "provider", "task"]) &&
+    (message.task === undefined || (message.role === "assistant" && message.task?.parent === parent &&
+      message.task.provider === message.provider && finished(message.task) && !Object.hasOwn(message.task, "answer") &&
+      validTask({ ...message.task, answer: message.text }))) &&
     (message.provider === undefined || ["Codex", "Claude Code"].includes(message.provider)) &&
     typeof message.text === "string" &&
     (message.role === "user" || message.role === "assistant")
@@ -48,7 +52,7 @@ function validChat(chat, projects) {
     chat.unsent === undefined &&
     /^chat-[1-9]\d*$/.test(chat.id) &&
     chat.history.length > 0 &&
-    chat.history.every(validMessage)
+    chat.history.every((m) => validMessage(m, chat.id))
   );
 }
 
@@ -111,6 +115,12 @@ function validWorkspace(value) {
 export function createWorkspaceStore(profileDirectory) {
   return profileStore(profileDirectory, "workspace", validWorkspace,
     "Cannot save an invalid workspace. Check the chat and project data.");
+}
+
+export function createTaskStore(profileDirectory) {
+  const valid = (rows) => Array.isArray(rows) && rows.every(validTask) &&
+    new Set(rows.map((record) => record.id)).size === rows.length;
+  return profileStore(profileDirectory, "pending-tasks", valid, "Check pending task data.");
 }
 
 export function createComputerNamesStore(profileDirectory) {

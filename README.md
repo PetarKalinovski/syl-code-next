@@ -71,6 +71,14 @@ Keep typing while Codex or Claude Code works. **Enter** or **Queue** adds a foll
 
 Closing a chat pauses queued follow-ups. Switching chats lets them continue. Restarting Syl restores unfinished messages locally with sending paused. Review the queue before resuming, especially if the agent may have finished work just before the interruption.
 
+### Delegate a task
+
+In a saved local chat with a Git project, choose **Delegate a task**, write instructions and choose **Start task**. Each task starts on a new branch in a separate working folder at the current commit. Commit any changes the child needs first. The child receives the task instructions and inherits the parent’s access limits. It starts without the parent’s conversation history.
+
+Select a task beneath its parent in the sidebar. **Redirect** stops the current attempt and keeps the files for the next one. **Review edits** opens the approval for that task. **Cancel task** stops further work and keeps the working folder. Expand the result in the parent chat to see the branch and folder. You decide what to bring back into your project.
+
+If saving fails, restore access to the profile and choose **Retry tasks**. Opening a saved result or restarting Syl won’t run the task again.
+
 ### Review changes from a reply
 
 After an approved edit, choose **3 files changed** under the answer. The count reflects the files Syl could compare. Choose a file to see its changes. Close the review or press **Esc** to return to the answer.

@@ -62,6 +62,9 @@ export async function headlessDesktop({ profile, width, choose, setup }, exercis
         if (!destroyed) errors.push(error.message);
       });
     };
+    bridge.ipcMain.handle("syl:tasks", (_, action) => action === "list"
+      ? { revision: 0, tasks: [], warning: "" }
+      : { error: "Tasks unavailable in this fixture." });
     setup?.(bridge);
     if (bridge.saved) await page.exposeFunction("persist", (snapshot) => {
       const data = { ...snapshot, version: 1, grants: access.remember(snapshot.projects) };

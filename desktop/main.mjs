@@ -10,6 +10,7 @@ import { attachTransfers } from "./transfer-ipc.mjs";
 import { attachTerminals } from "./terminal-ipc.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
+import { attachTasks } from "./task-ipc.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { projectAccess } from "./projects.mjs";
 import { attachHosting } from "./hosting.mjs";
@@ -64,6 +65,22 @@ else
       copy: (link) => clipboard.writeText(link),
     });
     app.once("will-quit", hosting.stop);
+    const tasks = attachTasks({
+      contents, trusted, ipcMain, verifyGrant, profile, accounts, load: store.load,
+      async confirm({ provider, account, path, instruction, signal }) {
+        const { response } = await dialog.showMessageBox(win, {
+          type: "question", signal, defaultId: 0, cancelId: 0,
+          message: "Allow " + provider + " to edit the task folder once?",
+          detail: [path, account || "Current CLI sign-in",
+            provider === "Codex" ? "Codex can change files and run commands in its workspace sandbox." :
+              "Claude Code can read and edit project files.",
+            instruction.slice(0, 1000) + (instruction.length > 1000 ? "…" : "")].join("\n\n"),
+          buttons: ["Decline", "Allow once"],
+        });
+        return response === 1;
+      },
+    });
+    app.once("will-quit", tasks.stopAll);
     app.once("will-quit", attachTransfers({
       contents, ipcMain, trusted, verifyGrant, copyLink: (link) => clipboard.writeText(link),
     }));
@@ -98,6 +115,7 @@ else
         const data = { ...snapshot, version: 1, grants: access.remember(snapshot.projects) };
         store.save(data);
         hosting.saved(data);
+        tasks.saved(data);
         event.returnValue = {};
       } catch (error) {
         hosting.stop();
