@@ -1,0 +1,59 @@
+#branch-review {
+  width: min(490px, calc(100vw - 20px)); max-width: none; max-height: calc(100dvh - 24px);
+  padding: 0; background: #222229; overflow: hidden; font-size: 13px;
+}
+#branch-review[open] { display: flex; flex-direction: column }
+#branch-review::backdrop { background: #09090fa8; backdrop-filter: blur(3px) }
+.branch-heading, .branch-name, .branch-pr, .branch-row, .branch-path, .branch-sides {
+  display: flex; align-items: center; gap: 10px;
+}
+.branch-heading { padding: 12px 14px 10px 20px; border-bottom: 1px solid var(--line); gap: 4px }
+.branch-heading h2 { margin: 0 auto 0 0; font-size: 17px; font-weight: 550; letter-spacing: -.02em }
+.branch-scroll { padding: 18px 20px 20px; overflow: auto; overflow-wrap: anywhere; overscroll-behavior: contain }
+.branch-name { font-size: 16px }
+.branch-name svg, .branch-state, #branch-review summary { color: var(--lilac) }
+#branch-review code { font: 12px ui-monospace, monospace; color: var(--dim); user-select: all }
+.branch-name code { margin-left: auto }
+.branch-meta, #branch-review p { color: var(--dim); margin-top: 5px; line-height: 1.55 }
+.branch-meta { margin-left: 28px }
+.branch-pr { margin-top: 18px; flex-wrap: wrap; gap: 4px 8px }
+.branch-pr span, .branch-row > span { color: var(--dim) }
+.branch-state { margin-left: auto; padding: 2px 8px; border-radius: 6px; background: #b299ff16; font-size: 12px }
+.branch-summary { padding: 10px 0; margin-top: 10px; border-block: 1px solid var(--line) }
+.branch-row, .branch-path { justify-content: space-between; padding-block: 5px; gap: 14px }
+.branch-row > span, .branch-path small { flex: none }
+#branch-review strong { font-weight: 550 }
+.branch-row strong { text-align: right }
+#branch-review .ok, #branch-review [role=status] { color: #9adfbf }
+#branch-review .warn, #branch-review [role=alert] { color: #f1c69c }
+#branch-review :is([role=alert],[role=status]):not(:empty) {
+  padding: 10px 12px; margin-bottom: 14px; white-space: pre-wrap; background: #ffffff07; border-radius: 10px;
+}
+#branch-review details { border-bottom: 1px solid var(--line) }
+#branch-review summary { padding-block: 11px; cursor: pointer }
+#branch-review ul { list-style: none; padding: 0; margin: 0 0 10px; max-height: 28dvh; overflow: auto }
+.branch-path bdi { font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap }
+.branch-path small { text-transform: capitalize; color: var(--dim) }
+.branch-sides { margin: 5px 0 12px; flex-wrap: wrap; gap: 6px }
+.branch-sides button, .branch-merge { padding: 0 10px; min-height: 36px; justify-content: center }
+.branch-sides button { color: var(--lilac); background: #b299ff10; flex: auto }
+.branch-sides button:hover { background: #b299ff20 }
+.branch-merge { margin: 16px 0 0 auto; background: var(--lilac); color: #231e31; padding-inline: 14px }
+.branch-merge:hover { background: #d6cbff; color: #231e31 }
+#branch-review p { margin-top: 14px }
+#branch-review .branch-diff { border: 0 }
+#branch-review .branch-diff summary { padding-block: 7px }
+#branch-review ul:has(.branch-diff[open]) { max-height: none }
+.branch-diff pre { font: 12px/1.6 ui-monospace, monospace; margin-block: 6px 12px; background: #18181e }
+.branch-diff pre span { display: block; padding: 4px 6px; white-space: pre-wrap; unicode-bidi: plaintext }
+.branch-diff .add { color: #aee5cb; background: #65d69818 }
+.branch-diff .remove { color: #f8b7b9; background: #f8818618 }
+@media (max-width: 680px) {
+  #branch-review { margin: auto auto 10px }
+  .branch-scroll { padding: 14px }
+  .branch-heading { padding: 6px 8px 6px 14px }
+  .branch-sides button, .branch-merge { min-height: 42px }
+  .branch-sides button { flex-direction: column; gap: 1px; padding-block: 5px }
+  .branch-row { align-items: baseline }
+  .branch-row > span { max-width: 40% }
+}

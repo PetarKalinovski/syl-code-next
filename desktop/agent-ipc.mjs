@@ -156,4 +156,5 @@ export function attachAgents({
       if (turns.get(id) === turn) turns.delete(id);
     }
   });
+  return { reserveProject: reviews.reserveProject };
 }

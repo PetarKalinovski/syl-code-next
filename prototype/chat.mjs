@@ -4,6 +4,7 @@ import { deliverTask, isTaskParent } from "../src/task-data.mjs";
 import { taskList, taskReceipt } from "./tasks.mjs";
 import { TurnQueue } from "../src/turn-queue.mjs";
 import { messageDialog, queueMarkup, runningControls, statusBadge } from "./follow-ups.mjs";
+import { openBranchReview } from "./branch-review.mjs";
 import { rememberReview, reviewAction, openReview } from "./review.mjs";
 import { showComputers, updateExportAvailability } from "./computers.mjs";
 import { reviewCopy } from "./handoff.mjs";
@@ -349,6 +350,8 @@ function header() {
     </div>
     ${tasks && current.project && !current.unsent && !isClosed(current) ?
       button("delegate", "Delegate a task", "branch", 18) : ""}
+    ${window.sylBranches && projectOf(current) && current.machineId === "local"
+      ? button("branch-review", "Review branch and pull request", "repository", 19) : ""}
     ${button("terminal", "Toggle terminal", "terminal", 19)}
     ${button("new", "New chat", "write", 19)}`;
   if (local) updateTerminalTrigger();
@@ -1021,6 +1024,9 @@ $("#app").addEventListener("click", (event) => {
       break;
     case "task":
       tasks?.open({ id: target.dataset.id });
+      break;
+    case "branch-review":
+      if (!remote?.active) openBranchReview(projectOf(current), target);
       break;
     case "terminal":
       toggleTerminal();

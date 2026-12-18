@@ -8,6 +8,7 @@ import { attachFedora } from "./fedora.mjs";
 import { attachChatFiles } from "./chat-files.mjs";
 import { attachTransfers } from "./transfer-ipc.mjs";
 import { attachTerminals } from "./terminal-ipc.mjs";
+import { attachBranchReviews } from "./branch-ipc.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachTasks } from "./task-ipc.mjs";
@@ -130,7 +131,7 @@ else
     attachLinkedChats({ contents, trusted, ipcMain });
     attachRemotes({ contents, trusted, ipcMain, profile, hostname: gatewayHost(profile) });
     attachChatFiles({ win, trusted, dialog, ipcMain });
-    attachAgents({
+    const { reserveProject } = attachAgents({
       contents, trusted, ipcMain,
       verifyGrant, accounts, hosting,
       previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
@@ -163,6 +164,7 @@ else
         return response === 1;
       },
     });
+    attachBranchReviews({ win, contents, trusted, ipcMain, verifyGrant, reserveProject, dialog });
     attachFolders({ win, trusted, dialog, ipcMain, access: () => access });
     attachTerminals({ contents, trusted, ipcMain, verifyGrant: (root, path) => access.verifyGrant(root, path) });
     app.on("window-all-closed", () => app.quit());
