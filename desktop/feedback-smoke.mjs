@@ -55,6 +55,7 @@ export async function checkFeedback({ page, capture, width, fixture, video, imag
   const gold = [255, 207, 114, 255];
   const { thread } = fixture.fedora.histories.get("chat-1");
   const reopen = page.locator("#remote-chat [data-remote=reopen]");
+  const readOnly = "This chat is read only.";
   async function setClosed(closed) {
     thread.settledOverride = closed ? "settled" : null;
     fixture.fedora.emit(thread);
@@ -90,6 +91,18 @@ export async function checkFeedback({ page, capture, width, fixture, video, imag
   assert.equal(await viewer.locator(".annotate").isVisible(), false, "Closed chat offered image annotation");
   await viewer.getByText("Reopen the chat to annotate.").waitFor();
   await capture("feedback-closed-image");
+  // Replay the open catalog with a permission change on the same live watch.
+  await page.evaluate(() => {
+    const stop = window.sylRemote.onChange((event) => {
+      if (!event.catalog) return;
+      stop();
+      window.restrictChat = () => {
+        const update = structuredClone(event);
+        update.catalog.chats.find((chat) => chat.id === "chat-1").readOnly = true;
+        window.deliver("syl:remote-event", [update]);
+      };
+    });
+  });
   await setClosed(false);
   await annotate();
   assert.match(await editor.innerText(), /Fedora\s+Map the shoreline/);
@@ -118,6 +131,14 @@ export async function checkFeedback({ page, capture, width, fixture, video, imag
   await editor.getByText(/Couldn’t attach/).waitFor();
   assert.equal(await input.inputValue(), "Keep the bend.");
   assert.equal(await message.inputValue(), original);
+  await page.evaluate(() => window.restrictChat());
+  await add();
+  await editor.getByRole("alert").filter({ hasText: /chat/ }).waitFor();
+  assert.equal(await editor.getByRole("alert").innerText(), readOnly);
+  assert.equal(await input.inputValue(), "Keep the bend.");
+  assert.equal(await message.inputValue(), original);
+  assert.deepEqual(await attachments(), []);
+  await check("read-only-editor");
   await setClosed(true);
   await add();
   await editor.getByRole("alert").filter({ hasText: /chat/ }).waitFor();
@@ -254,12 +275,32 @@ export async function checkFeedback({ page, capture, width, fixture, video, imag
     assert.equal(await message.inputValue(), text);
     console.log("Switching to MacBook with the same chat ID canceled the pending Fedora attachment.");
   }
+  async function reconnectWithProvider(enabled) {
+    fixture.fedora.config.providers[0].enabled = enabled;
+    [...fixture.fedora.sockets].find((s) => s.stream === "shell").drop();
+    await editor.waitFor({ state: "detached" });
+    await viewer.getByRole("button", { name: "Reconnect" }).click();
+    await viewer.locator("img").waitFor();
+  }
   await delayedAdd();
-  [...fixture.fedora.sockets].find((s) => s.stream === "shell").drop();
-  await editor.waitFor({ state: "detached" });
-  await viewer.getByRole("button", { name: "Reconnect" }).click();
-  await viewer.locator("img").waitFor();
+  await reconnectWithProvider(false);
+  assert.match(await page.locator("#remote-chat .notice").innerText(), /Read only/);
+  assert.equal(await viewer.locator(".annotate").isVisible(), false, "Read-only chat offered image annotation");
+  await viewer.getByText(readOnly).waitFor();
+  await capture("feedback-read-only-image");
   await page.evaluate(() => window.finishEncoding());
+  await viewer.getByLabel("Close preview").click();
+  await open(video);
+  await player.evaluate((v) => v.play());
+  await viewer.getByText(readOnly).waitFor();
+  assert.equal(await viewer.locator(".annotate").isVisible(), false, "Read-only chat offered frame annotation");
+  assert.ok(await player.evaluate((v) => !v.paused && v.readyState >= 2));
+  await capture("feedback-read-only-video");
+  await viewer.getByLabel("Close preview").click();
+  await open(image);
+  await viewer.locator("img").waitFor();
+  await reconnectWithProvider(true);
+  await viewer.getByRole("button", { name: "Annotate" }).waitFor();
   assert.equal(await message.inputValue(), text);
   assert.deepEqual(await attachments(), [marked.name, frame.name]);
   assert.ok(fixture.commands.every((command) => command.tag === "assets.createUrl"));
@@ -290,13 +331,20 @@ export async function checkRepeatedAdd(page, fixture, width) {
   const y = Math.round((Math.max(a.y, b.y) + Math.min(a.y + a.height, b.y + b.height)) / 2);
   const hit = (el, [x, y]) => el.contains(document.elementFromPoint(x, y));
   assert.ok(await add.evaluate(hit, [x, y]));
-  const press = (x, y) => touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
   const before = fixture.commands.length, uploads = fixture.uploads.length;
-  await press(x, y);
+  if (touch) await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
   await editor.waitFor({ state: "detached" });
   assert.ok(await send.evaluate(hit, [x + 3, y + 2]));
-  await press(x + 3, y + 2);
-  assert.ok(await message.isEditable(), "The second Add click started sending the draft");
+  if (touch) await page.touchscreen.tap(x + 3, y + 2);
+  else {
+    // The second press can start over Send and finish after the duplicate-tap window.
+    await page.mouse.click(x + 3, y + 2, { delay: 600 });
+    assert.ok(await message.isEditable(), "A held second press sent the draft on release");
+    await page.mouse.down({ clickCount: 2 });
+    await page.mouse.up({ clickCount: 2 });
+  }
+  assert.ok(await message.isEditable(), "The repeated Add click started sending the draft");
   const text = await message.inputValue();
   assert.ok(text.startsWith(original));
   assert.match(text, /Check before sending\.$/);

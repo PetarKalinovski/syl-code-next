@@ -256,6 +256,7 @@ export function annotate({ element, media, origin, signal, attach, done }) {
   signal.addEventListener("abort", close, { once: true });
   add.onclick = async (event) => {
     if (busy || drag || !marks.length) return;
+    const addBounds = event.detail ? add.getBoundingClientRect() : null;
     busy = add.disabled = tools.inert = options.inert = true;
     error.textContent = "";
     try {
@@ -269,8 +270,7 @@ export function annotate({ element, media, origin, signal, attach, done }) {
       const file = new File([blob], "notes-" + base + suffix + ".png", { type: "image/png" });
       const omit = files.map((staged, index) =>
         list.children[index].querySelector("input").checked ? staged : null);
-      const pointer = event.detail ? { x: event.clientX, y: event.clientY } : null;
-      const result = attach({ file, seconds, notes: feedbackNotes(marks), omit, pointer });
+      const result = attach({ file, seconds, notes: feedbackNotes(marks), omit, addBounds });
       if (!result.ok) {
         error.textContent = result.error;
         if (result.files) offerRemoval(result.files);

@@ -1,7 +1,7 @@
 import { fileNames, markdown, messageActions, toolDetails } from "../prototype/messages.mjs";
 import { fileTray } from "../prototype/attachments.mjs";
 import { frameTime } from "../src/attachments.mjs";
-import { mediaButtons, mediaViewer } from "./media-viewer.mjs";
+import { mediaButtons, mediaViewer, readOnlyFeedback } from "./media-viewer.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { replyRoute, sameDestination } from "../src/remote-catalog.mjs";
 
@@ -120,13 +120,15 @@ function previewRoot(target, state) {
 // Chat IDs can repeat across machines and a reconnect replaces the watch.
 export function feedbackAttachment(event, current, stage) {
   const origin = current();
-  return ({ file, notes, seconds, omit, pointer }) => {
+  return ({ file, notes, seconds, omit, addBounds }) => {
     const sameChat = !event.signal?.aborted && origin && current() === origin &&
       ["machineId", "environmentId", "connectionId", "chatId", "watchId"].every((k) =>
         origin.ref[k] === event.ref[k]) && origin.view?.messages.some((m) => m.id === event.messageId);
     const state = sameChat && route(origin);
     if (state?.current && state.chat?.closed)
       return { ok: false, error: "Reopen this chat to add feedback. Canceling discards these notes but keeps your draft." };
+    if (state?.current && state.chat?.readOnly)
+      return { ok: false, error: readOnlyFeedback };
     if (!state || state.block)
       return { ok: false, error: "The chat changed. Open this preview again in its original chat." };
     if (!(file instanceof File) || !["image/png", "image/jpeg"].includes(file.type) ||
@@ -135,7 +137,7 @@ export function feedbackAttachment(event, current, stage) {
     const feedback = "Feedback on " + event.media.name + (seconds == null ? "" : " at " + frameTime(seconds)) +
       (notes.trim() ? "\n" + notes : "");
     const { text } = origin.draft;
-    return stage(file, text + (text ? "\n\n" : "") + feedback, omit, pointer);
+    return stage(file, text + (text ? "\n\n" : "") + feedback, omit, addBounds);
   };
 }
 
@@ -145,7 +147,7 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
     dismissPreview?.();
   }
 
-  function stage(file, next, omit, pointer) {
+  function stage(file, next, omit, addBounds) {
     if (next.length > input.maxLength) return { ok: false, error: "Shorten the notes or existing draft first." };
     const result = tray.stage([file], { omit });
     if (result.ok) {
@@ -154,14 +156,7 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
       const files = find(".file-tray");
       files.scrollTop = files.scrollHeight;
       input.scrollTop = input.scrollHeight;
-      // Closing the dialogs can expose Send under a second tap. Even two
-      // nearby clicks from one gesture can each have a click count of 1.
-      if (pointer) {
-        find(".send").addEventListener("click", (event) => {
-          const nearby = Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) <= 12;
-          if (event.detail > 1 || (event.detail === 1 && nearby)) event.stopPropagation();
-        }, { signal: AbortSignal.timeout(500) });
-      }
+      lastAdd = addBounds && { bounds: addBounds, until: performance.now() + 500 };
     }
     return result;
   }
@@ -183,6 +178,20 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
     </div></div>`;
   const find = (selector) => main.querySelector(selector);
   const input = find("textarea");
+  const submit = find(".send");
+  let lastAdd, repeatPress;
+  // Send can appear under Add to draft. Check the press while the old
+  // position is still relevant, even if the user releases much later.
+  submit.addEventListener("pointerdown", (event) => {
+    const bounds = lastAdd?.bounds;
+    repeatPress = bounds && event.timeStamp <= lastAdd.until &&
+      event.clientX >= bounds.left && event.clientX <= bounds.right &&
+      event.clientY >= bounds.top && event.clientY <= bounds.bottom;
+  });
+  submit.addEventListener("click", (event) => {
+    if (event.detail > 1 || (event.detail === 1 && repeatPress)) event.stopPropagation();
+    repeatPress = false;
+  });
   const feed = find("#remote-feed");
   feed.addEventListener("click", (event) => {
     const button = event.target.closest("[data-media-message]");
@@ -234,7 +243,7 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
   function resize() {
     input.style.height = "auto";
     input.style.height = input.scrollHeight + "px";
-    find(".send").disabled = !enabled || !input.value.trim();
+    submit.disabled = !enabled || !input.value.trim();
   }
 
   main.addEventListener("change", ({ target }) => {
@@ -244,7 +253,7 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
   input.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     event.preventDefault();
-    if (!event.repeat && !find(".send").disabled) send();
+    if (!event.repeat && !submit.disabled) send();
   });
 
   function render(target) {
@@ -301,7 +310,7 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
     update(find(".notice"), notice);
     input.readOnly = locked;
     input.placeholder = "Message on " + label + "…";
-    find(".send").title = "Send to " + label;
+    submit.title = "Send to " + label;
     if (input.value !== draft.text) input.value = draft.text;
     enabled = !tray.render() && !locked && !block;
     resize();

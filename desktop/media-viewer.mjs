@@ -4,6 +4,7 @@ import { sameDestination } from "../src/remote-catalog.mjs";
 
 const kind = (media) => media.mimeType.split("/")[0];
 const label = { video: "Play video", audio: "Play audio", image: "View image" };
+export const readOnlyFeedback = "This chat is read only.";
 
 export function mediaButtons(message) {
   if (!message.media?.length) return "";
@@ -101,7 +102,7 @@ export function mediaViewer({ api, reconnect, annotate }) {
       <button class="retry" hidden></button>
       <span class="annotation" hidden>
         <button class="annotate" aria-haspopup="dialog">${icon("write", 16)}Annotate</button>
-        <span hidden>Reopen the chat to annotate.</span>
+        <span hidden></span>
       </span>
     </div>`;
   const find = (selector) => dialog.querySelector(selector);
@@ -109,7 +110,7 @@ export function mediaViewer({ api, reconnect, annotate }) {
   const retry = find(".retry");
   const annotation = find(".annotation");
   const mark = find(".annotate");
-  const reopen = find(".annotation > span");
+  const reason = find(".annotation > span");
   let target, available, current, loading;
 
   function status(text, action, onClick = load) {
@@ -264,8 +265,10 @@ export function mediaViewer({ api, reconnect, annotate }) {
     if (target.ref.machineId !== current.ref.machineId || target.ref.chatId !== current.ref.chatId ||
         target.ref.environmentId !== current.ref.environmentId) return close();
     current.chat = target.host.catalog?.chats.find((chat) => chat.id === current.ref.chatId);
-    mark.hidden = Boolean(current.chat?.closed);
-    reopen.hidden = !mark.hidden;
+    reason.textContent = current.chat?.closed ? "Reopen the chat to annotate." :
+      current.chat?.readOnly ? readOnlyFeedback : "";
+    mark.hidden = Boolean(reason.textContent);
+    reason.hidden = !mark.hidden;
     if (current.media.path && current.chat?.closed) {
       current.invalid = true;
       stop();
