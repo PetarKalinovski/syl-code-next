@@ -2,6 +2,7 @@ import { icon } from "../prototype/icons.mjs";
 
 const watching = "Take over to use the mouse, keyboard or clipboard. This pauses Syl’s desktop controls.";
 const controlling = "Click a field on Pi before pasting. To copy here, copy text on Pi first.";
+const clipboardHint = (text) => text ? "Pi text ready. Choose Copy from Pi to replace this computer’s clipboard." : controlling;
 const offline = "The Pi screen disconnected. Reconnect to view it again.";
 
 export function openComputer(api = window.sylComputer) {
@@ -149,7 +150,7 @@ export function openComputer(api = window.sylComputer) {
       viewer.addEventListener("clipboard", ({ detail }) => {
         if (session !== s || !s.control?.active) return;
         s.control.remote = detail.text;
-        controls(s, detail.text ? "Pi text ready. Choose Copy from Pi to replace this computer’s clipboard." : controlling);
+        if (!s.control.busy) controls(s, clipboardHint(detail.text));
       });
       const result = await api.open(s.id);
       if (result?.error) finish(s, result.error);
@@ -173,15 +174,16 @@ export function openComputer(api = window.sylComputer) {
   async function transfer(s, action) {
     const hold = s.control;
     if (!hold?.active || hold.busy) return;
-    const target = hold.target;
+    const { target, remote } = hold;
     hold.busy = true;
     controls(s, action === "paste" ? "Reading this computer’s clipboard…" : "Copying from Pi…");
     const result = action === "paste"
       ? await api.paste(s.id, hold.key)
-      : await api.copy(s.id, hold.key, hold.remote);
+      : await api.copy(s.id, hold.key, remote);
     if (session !== s || hold !== s.control) return;
     hold.busy = false;
     if (result?.error) return controls(s, result.error);
+    if (action === "copy" && hold.remote !== remote) return controls(s, clipboardHint(hold.remote));
     if (action === "paste" && hold.target !== target)
       return controls(s, "The destination changed. Nothing was sent. Click the field and paste again.");
     hold.remote = "";

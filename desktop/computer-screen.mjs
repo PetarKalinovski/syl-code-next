@@ -25,21 +25,12 @@ export class PiViewer extends RFB {
     return super._handleServerCutText();
   }
 
-  _sendMouse(x, y, mask) {
-    super._sendMouse(x, y, mask);
-    // noVNC's _mousePos can include a throttled move the Pi never saw.
-    this._drag = mask && !this.viewOnly ? { x, y } : null;
-  }
-
   control(on) {
     this._rfbCredentials = {};
     this._clipboardText = null;
     clearTimeout(this._mouseMoveTimer);
     this._mouseMoveTimer = null;
-    if (this._drag) {
-      this._sendMouse(this._drag.x, this._drag.y, 0);
-      releaseCapture();
-    }
+    if (this._mouseButtonMask) releaseCapture();
     this._mouseButtonMask = 0;
     if (!this.viewOnly) this._keyboard.ungrab();
     this.viewOnly = !on;

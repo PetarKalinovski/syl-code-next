@@ -31,6 +31,14 @@ export function attachComputer({ contents, trusted, ipcMain, hostname, clipboard
     session.control = null;
     control.cancel?.();
     clearTimeout(control.timer);
+    try {
+      const releases = session.traffic.release();
+      if (session.socket.readyState === 1) {
+        for (const frame of releases) session.socket.send(frame);
+      }
+    } catch {
+      close(session, lost);
+    }
     if (!control.requested) return;
     return setHolder(session, "syl").then(() => ({}), () => ({
       error: "View only. The Pi couldn’t confirm release. Syl’s pause expires in up to 150 seconds.",
@@ -149,10 +157,10 @@ export function attachComputer({ contents, trusted, ipcMain, hostname, clipboard
     if (control?.id !== key || !active(session, control) || control.busy) return inactive;
 
     control.busy = true;
+    const cancelled = Promise.withResolvers();
+    control.cancel = cancelled.resolve;
     try {
       if (action === "paste") {
-        const cancelled = Promise.withResolvers();
-        control.cancel = cancelled.resolve;
         const text = await Promise.race([clipboard.readText(), cancelled.promise]);
         if (!active(session, control)) return inactive;
         if (!text) return { error: "Copy text on this computer first." };
@@ -163,11 +171,12 @@ export function attachComputer({ contents, trusted, ipcMain, hostname, clipboard
       }
       if (action === "copy" && typeof data === "string" && data && data.isWellFormed() && !data.includes("\0")
           && Buffer.byteLength(data) <= 65536) {
-        clipboard.writeText(data);
-        return {};
+        await Promise.race([clipboard.writeText(data), cancelled.promise]);
+        return active(session, control) ? {} : inactive;
       }
       return { error: "Copy up to 64 KiB of plain text on Pi first." };
     } catch {
+      if (!active(session, control)) return inactive;
       return { error: "Couldn’t access this computer’s clipboard. Check clipboard permissions." };
     } finally {
       control.cancel = null;

@@ -105,7 +105,7 @@ export function computerFixture() {
             else fixture.field += this.remote;
           }
         }
-        if (data[0] === 5) fixture.inputs.push(["pointer", data[1]]);
+        if (data[0] === 5) fixture.inputs.push(["pointer", data[1], data.readUInt16BE(2), data.readUInt16BE(4)]);
         if (data[0] !== 6) return;
         if (data.readInt32BE(4) >= 0) {
           this.remote = data.subarray(8).toString("latin1");

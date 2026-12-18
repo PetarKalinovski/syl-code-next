@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mock } from "node:test";
 import { computerFixture } from "./computer-fixture.mjs";
 import { attachComputer } from "./computer-ipc.mjs";
 import { headlessDesktop } from "./headless.mjs";
@@ -38,6 +39,22 @@ async function framebuffer(page) {
     0, 0, 0, 1, 0, 0, 0, 0, 4, 0, 2, 64, 255, 255, 254, 252, 160,
     128 | n & 127, 128 | (n >> 7) & 127, n >> 14,
   ]), png]);
+}
+
+// Drive just the Pi renewal. Playwright uses its own Node timers while waiting for the UI.
+async function takeWithClock(take) {
+  const timers = mock.method(globalThis, "setTimeout");
+  try { await take(); }
+  finally { timers.mock.restore(); }
+  const renewal = timers.mock.calls.find(({ arguments: [, delay] }) => delay === 60_000);
+  assert.ok(renewal);
+  clearTimeout(renewal.result);
+  return (elapsed) => {
+    const next = Date.now() + elapsed;
+    const clock = mock.method(Date, "now", () => next);
+    try { renewal.arguments[0](); }
+    finally { clock.mock.restore(); }
+  };
 }
 
 for (const width of [1170, 390]) {
@@ -123,9 +140,30 @@ for (const width of [1170, 390]) {
       fixture.socket.copy("From Pi ✓");
       await screen.getByText(/Pi text ready/).waitFor();
       assert.deepEqual(fixture.writes, []);
+      const write = fixture.clipboard.writeText;
+      const denied = Promise.withResolvers();
+      fixture.clipboard.writeText = () => denied.promise;
+      await button("copy").click();
+      assert.equal(await screen.locator("[data-hint]").innerText(), "Copying from Pi…");
+      assert.ok(await button("copy").isDisabled());
+      assert.ok(await button("paste").isDisabled());
+      denied.reject(new Error("denied"));
+      await screen.getByText(/clipboard permissions/).waitFor();
+      assert.deepEqual(fixture.writes, []);
+      const done = Promise.withResolvers();
+      fixture.clipboard.writeText = async (text) => { await done.promise; write(text); };
+      await button("copy").click();
+      fixture.socket.copy("New selection");
+      assert.equal(await screen.locator("[data-hint]").innerText(), "Copying from Pi…");
+      assert.ok(await button("copy").isDisabled());
+      done.resolve();
+      await screen.getByText(/Pi text ready/).waitFor();
+      assert.ok(await button("copy").isEnabled());
+      assert.deepEqual(fixture.writes, ["From Pi ✓"]);
+      fixture.clipboard.writeText = write;
       await button("copy").click();
       await screen.getByText(/Copied text from Pi/).waitFor();
-      assert.deepEqual(fixture.writes, ["From Pi ✓"]);
+      assert.deepEqual(fixture.writes, ["From Pi ✓", "New selection"]);
       const delayed = Promise.withResolvers();
       fixture.local = delayed.promise;
       await button("paste").click();
@@ -139,47 +177,64 @@ for (const width of [1170, 390]) {
       assert.equal(fixture.field, "Hello · Здраво");
       assert.equal(fixture.reads, 2);
       assert.ok(await button("copy").isDisabled());
-      await take();
-      // A TigerVNC clipboard offer can outlive a user gesture. A delayed
-      // server request on this same socket must not retrieve the old text.
+      assert.deepEqual(fixture.holders, ["petar", "syl", "petar", "syl"]);
       fixture.deferRequest = true;
       fixture.local = "Cancelled offer";
-      await button("paste").click();
-      await screen.getByText(/press Ctrl\+V once/).waitFor();
-      // Hide during a drag. Both releases must arrive before Syl resumes.
-      const start = fixture.inputs.length;
-      let released = [];
-      fixture.onHold = (holder) => {
-        if (holder === "syl") released = fixture.inputs.slice(start);
-      };
-      await page.keyboard.down("ShiftLeft");
-      const { x, y } = await canvas.boundingBox();
-      await page.mouse.move(x + 30, y + 30);
-      await page.mouse.down();
-      await page.mouse.move(x + 80, y + 60);
-      await page.evaluate(() => {
-        Object.defineProperty(document, "hidden", { configurable: true, value: true });
-        document.dispatchEvent(new Event("visibilitychange"));
-        delete document.hidden;
-      });
-      await view();
-      await page.mouse.up();
-      await page.keyboard.up("ShiftLeft");
-      await screen.locator("[data-viewer]").click();
-      await page.keyboard.press("A");
-      await take();
-      fixture.onHold = undefined;
-      assert.deepEqual(released.filter(([key]) => key !== "pointer"), [[0xffe1, 1], [0xffe1, 0]]);
-      const pointer = released.filter(([key]) => key === "pointer");
-      assert.ok(pointer.some(([, mask]) => mask === 1));
-      assert.deepEqual(pointer.at(-1), ["pointer", 0]);
-      assert.deepEqual(fixture.inputs.slice(start), released);
-      fixture.socket.requestText();
-      fixture.socket.copy("New session");
-      await screen.getByText(/Pi text ready/).waitFor();
-      assert.equal(fixture.provided, 1);
-      assert.deepEqual(fixture.writes, ["From Pi ✓"]);
-      fixture.socket.close();
+      const socket = fixture.socket;
+      await page.clock.install();
+      let advance = await takeWithClock(take);
+      for (const end of ["hidden", "expired", "renewal denied"]) {
+        await button("paste").click();
+        await screen.getByText(/press Ctrl\+V once/).waitFor();
+        const start = fixture.inputs.length, holds = fixture.holders.length;
+        let released;
+        fixture.onHold = (holder) => {
+          fixture.deny = end === "renewal denied" && holder === "petar";
+          if (holder === "syl") released = fixture.inputs.slice(start);
+        };
+        await page.keyboard.down("ShiftLeft");
+        const { x, y } = await canvas.boundingBox();
+        await page.mouse.move(x + 30, y + 30);
+        await page.mouse.down();
+        await page.mouse.move(x + 80, y + 60);
+        await page.clock.fastForward(50); // Flush noVNC's throttled drag.
+        if (end === "hidden") {
+          await page.evaluate(() => {
+            Object.defineProperty(document, "hidden", { configurable: true, value: true });
+            document.dispatchEvent(new Event("visibilitychange"));
+            delete document.hidden;
+          });
+        } else {
+          // Wake the main process after the lease, or deny its on-time renewal.
+          advance(end === "expired" ? 120_001 : 60_000);
+        }
+        await view();
+        fixture.onHold = undefined;
+        assert.deepEqual(fixture.holders.slice(holds), end === "renewal denied" ? ["petar", "syl"] : ["syl"]);
+        assert.equal(socket.readyState, 1);
+        const keys = released.filter(([key]) => key !== "pointer");
+        const pointer = released.filter(([key]) => key === "pointer");
+        const drag = pointer.findLast(([, mask]) => mask === 1);
+        assert.ok(drag);
+        assert.deepEqual({ keys, last: pointer.at(-1) }, {
+          keys: [[0xffe1, 1], [0xffe1, 0]], last: ["pointer", 0, ...drag.slice(2)],
+        }, end + ": release Shift and the drag before resuming Syl");
+        await page.mouse.up();
+        await page.keyboard.up("ShiftLeft");
+        await screen.locator("[data-viewer]").click();
+        await canvas.focus();
+        await page.keyboard.press("A");
+        advance = await takeWithClock(take);
+        assert.deepEqual(fixture.inputs.slice(start), released);
+        assert.ok(await button("copy").isDisabled());
+        // TigerVNC may request a previous offer after a fresh takeover.
+        socket.requestText();
+        socket.copy("New session");
+        await screen.getByText(/Pi text ready/).waitFor();
+        assert.equal(fixture.provided, 1);
+        assert.deepEqual(fixture.writes, ["From Pi ✓", "New selection"]);
+      }
+      socket.close();
       await button("retry").waitFor();
       fixture.extended = false;
       fixture.local = "Здраво";
@@ -201,9 +256,9 @@ for (const width of [1170, 390]) {
       await screen.waitFor({ state: "detached" });
       assert.equal(await draft.inputValue(), "Keep these local notes");
       assert.doesNotMatch(JSON.stringify(await snapshot()), /sample|Stale text|From Pi|Hello/);
-      assert.equal(fixture.holders.join(","), "petar,syl,petar,syl,petar,syl,petar,syl,petar,syl");
+      assert.deepEqual(fixture.holders.slice(-4), ["petar", "syl", "petar", "syl"]);
       assert.ok(fixture.sockets.every((s) => s.readyState === 3));
-      console.log(width, "password, Pi screen, takeover, UTF-8 paste, copy, held input release, reconnect, fallback and draft passed.");
+      console.log(width, "password, Pi screen, takeover, UTF-8 paste, copy, held input release on hide, expiry and denied renewal, reconnect, fallback and draft passed.");
     });
   } finally {
     await rm(profile, { recursive: true, force: true });

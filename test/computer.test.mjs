@@ -135,7 +135,54 @@ test("takeover needs positive confirmation and release revokes the old control t
   assert.deepEqual(await call("copy", "c", "new"), {});
   assert.equal(pi.reads, 1);
   assert.deepEqual(pi.writes, ["new"]);
-  assert.deepEqual(pi.inputs, [[65, 1]]);
+  assert.deepEqual(pi.inputs, [[65, 1], [65, 0]]);
+});
+
+test("an expired controller releases only held keys and buttons at the last sent position", async (t) => {
+  const { signIn, call, send, pi } = setup(t);
+  await signIn();
+  await call("take", "a");
+  const frames = [];
+  const write = pi.socket.send.bind(pi.socket);
+  pi.socket.send = (frame) => { frames.push([...frame]); write(frame); };
+  const shift = [4, 1, 0, 0, 0, 0, 255, 225];
+  const scan = [255, 0, 0, 1, 0, 0, 0, 65, 0, 0, 0, 30];
+  const released = [4, 0, 0, 0, 0, 0, 0, 66];
+  for (const frame of [shift, shift, scan, [4, 1, ...released.slice(2)], released,
+    [5, 1, 0, 1, 0, 2], [5, 128, 1, 2, 3, 4, 1]]) {
+    assert.deepEqual(await send(frame, "a"), {});
+  }
+  const expected = [
+    [5, 0, 1, 2, 3, 4], [255, 0, 0, 0, ...scan.slice(4)], [4, 0, ...shift.slice(2)],
+  ];
+  frames.length = 0;
+  let beforeHandoff;
+  pi.onHold = () => { beforeHandoff = frames.slice(); };
+  const later = Date.now() + 130000;
+  t.mock.method(Date, "now", () => later);
+  assert.ok((await send([5, 1, 3, 4, 5, 6], "a")).error);
+  await turn();
+  assert.deepEqual(beforeHandoff, expected);
+  assert.deepEqual(pi.holders, ["petar", "syl"]);
+  assert.ok((await send(shift, "a")).error);
+  assert.equal(pi.socket.readyState, 1);
+  assert.deepEqual(await call("take", "b"), {});
+  assert.deepEqual(await call("release", "b"), {});
+  assert.deepEqual(frames, expected);
+});
+
+test("a failed input release closes the screen before handing it back", async (t) => {
+  const { signIn, call, send, pi } = setup(t);
+  await signIn();
+  await call("take", "a");
+  await send([5, 1, 0, 1, 0, 2], "a");
+  pi.socket.send = () => { throw new Error("outgoing socket failed"); };
+  let state;
+  pi.onHold = () => { state = pi.socket.readyState; };
+  await call("release", "a");
+  assert.equal(state, 3);
+  assert.deepEqual(pi.holders, ["petar", "syl"]);
+  assert.ok((await call("take", "b")).error);
 });
 
 test("a late takeover cannot revive released control or race the next takeover", async (t) => {
@@ -201,4 +248,57 @@ test("empty, oversized and denied clipboard operations do not issue a remote key
   assert.match((await call("copy", "a", "x")).error, /permissions/);
   assert.deepEqual(pi.inputs, []);
   assert.deepEqual(pi.writes, []);
+});
+
+test("copy stays busy until the clipboard write completes", async (t) => {
+  const { signIn, call, pi } = setup(t);
+  await signIn();
+  await call("take", "a");
+  const write = Promise.withResolvers();
+  pi.clipboard.writeText = (text) => { pi.writes.push(text); return write.promise; };
+  const pending = call("copy", "a", "first");
+  await turn();
+  assert.ok((await call("paste", "a")).error);
+  assert.ok((await call("copy", "a", "second")).error);
+  assert.deepEqual(pi.writes, ["first"]);
+  assert.equal(pi.reads, 0);
+  write.resolve();
+  assert.deepEqual(await pending, {});
+  assert.deepEqual(await call("paste", "a"), { text: pi.local });
+});
+
+test("a delayed clipboard denial reports a safe error and permits retry", async (t) => {
+  const { signIn, call, pi } = setup(t);
+  await signIn();
+  await call("take", "a");
+  const write = Promise.withResolvers();
+  const original = pi.clipboard.writeText;
+  pi.clipboard.writeText = () => write.promise;
+  const pending = call("copy", "a", "first");
+  await turn();
+  write.reject(new Error("sensitive"));
+  const { error } = await pending;
+  assert.match(error, /permissions/);
+  assert.doesNotMatch(error, /sensitive/);
+  pi.clipboard.writeText = original;
+  assert.deepEqual(await call("copy", "a", "retry"), {});
+  assert.deepEqual(pi.writes, ["retry"]);
+});
+
+test("giving back control invalidates a late clipboard result even after a new takeover", async (t) => {
+  const { signIn, call, pi } = setup(t);
+  await signIn();
+  await call("take", "a");
+  for (const outcome of ["resolve", "reject"]) {
+    const write = Promise.withResolvers();
+    pi.clipboard.writeText = () => write.promise;
+    const pending = call("copy", "a", "old");
+    assert.deepEqual(await call("release", "a"), {});
+    const canceled = await Promise.race([pending, turn().then(() => ({ error: "Still writing" }))]);
+    assert.match(canceled.error, /Take over/);
+    assert.deepEqual(await call("take", "a"), {});
+    write[outcome]();
+    await turn();
+  }
+  assert.deepEqual(await call("paste", "a"), { text: pi.local });
 });
