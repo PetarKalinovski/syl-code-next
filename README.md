@@ -136,7 +136,7 @@ Choose **Open Pi screen** in the desktop chat header. The Pi uses the Syl Connec
 - Click a field on Pi, then choose **Paste on Pi** to send up to 4 KiB of plain text from this computer. On a compatible Pi screen, Syl sends Ctrl+V once. Check the field before trying again. If the text is still on Pi’s clipboard, click the field and use the app’s Paste command, usually Ctrl+Shift+V in a terminal. Older screens support Latin-1 only and require a manual paste.
 - Copy text inside the Pi app, then choose **Copy from Pi** to replace this computer’s clipboard with that text, up to 64 KiB. Some Pi applications also offer selected text. Syl never syncs the two system clipboards automatically.
 
-Giving back control, hiding the window or losing the connection cancels pending clipboard actions. Text already delivered stays on its destination. If the Pi can’t confirm release, its pause expires within 150 seconds of the last successful renewal.
+Giving back control, hiding the window or losing the connection stops input and cancels pending clipboard reads. A clipboard write already submitted to the operating system can still finish. Wait for it to finish before copying or pasting again, even after reconnecting. If the Pi can’t confirm release, its pause expires within 150 seconds of the last successful renewal.
 
 ### Read a saved Fedora conversation
 

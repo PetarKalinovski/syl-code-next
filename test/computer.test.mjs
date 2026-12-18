@@ -285,20 +285,44 @@ test("a delayed clipboard denial reports a safe error and permits retry", async 
   assert.deepEqual(pi.writes, ["retry"]);
 });
 
-test("giving back control invalidates a late clipboard result even after a new takeover", async (t) => {
-  const { signIn, call, pi } = setup(t);
-  await signIn();
-  await call("take", "a");
-  for (const outcome of ["resolve", "reject"]) {
-    const write = Promise.withResolvers();
-    pi.clipboard.writeText = () => write.promise;
-    const pending = call("copy", "a", "old");
-    assert.deepEqual(await call("release", "a"), {});
-    const canceled = await Promise.race([pending, turn().then(() => ({ error: "Still writing" }))]);
-    assert.match(canceled.error, /Take over/);
-    assert.deepEqual(await call("take", "a"), {});
-    write[outcome]();
-    await turn();
-  }
-  assert.deepEqual(await call("paste", "a"), { text: pi.local });
-});
+for (const exit of ["release", "disconnect", "expiry"]) {
+  test(exit + " withdraws control while a submitted clipboard write finishes", async (t) => {
+    const { signIn, call, send, pi } = setup(t);
+    await signIn();
+    await call("take", "a");
+    for (const outcome of ["resolve", "reject"]) {
+      const done = Promise.withResolvers();
+      let clipboard = "Initial";
+      const writes = [];
+      pi.clipboard.writeText = async (text) => {
+        if (text === "Old") await done.promise;
+        clipboard = text;
+        writes.push(text);
+      };
+      const pending = call("copy", "a", "Old");
+      if (exit === "release") await call("release", "a");
+      if (exit === "disconnect") {
+        pi.socket.close();
+        await signIn();
+      }
+      if (exit === "expiry") {
+        const later = Date.now() + 130000;
+        t.mock.method(Date, "now", () => later);
+        assert.ok((await call("paste", "a")).error);
+      }
+      const canceled = await Promise.race([pending, turn().then(() => ({ error: "Still writing" }))]);
+      assert.match(canceled.error, /Take over/);
+      assert.deepEqual(await call("take", "a"), {});
+      assert.deepEqual(await send([5, 0, 0, 7, 0, 3], "a"), {});
+      assert.match((await call("copy", "a", "New")).error ?? "", /try again/i);
+      assert.match((await call("paste", "a")).error ?? "", /try again/i);
+      assert.equal(clipboard, "Initial");
+      assert.equal(pi.reads, 0);
+      done[outcome]();
+      await turn();
+      assert.deepEqual(writes, outcome === "resolve" ? ["Old"] : []);
+      assert.deepEqual(await call("copy", "a", "New"), {});
+      assert.equal(clipboard, "New");
+    }
+  });
+}

@@ -63,13 +63,19 @@ export function openComputer(api = window.sylComputer) {
     hint.textContent = message;
   }
 
-  function release(s, message) {
+  function viewOnly(s, message) {
     const control = s.control;
     if (!control) return;
     s.viewer.control(false);
     control.remote = "";
     s.control = null;
     controls(s, message || watching);
+    return control;
+  }
+
+  function release(s) {
+    const control = viewOnly(s);
+    if (!control) return;
     void api.release(s.id, control.key).then((result) => {
       if (session === s && !s.control && result?.error) hint.textContent = result.error;
     });
@@ -98,7 +104,7 @@ export function openComputer(api = window.sylComputer) {
     if (!s || s.id !== id) return;
     try {
       if (error) return finish(s, error);
-      if (released && released === s.control?.key) return release(s, message);
+      if (released && released === s.control?.key) return viewOnly(s, message);
       if (open) {
         s.channel.readyState = "open";
         s.channel.onopen();
@@ -165,7 +171,7 @@ export function openComputer(api = window.sylComputer) {
     controls(s, "Waiting for the Pi to pause Syl’s desktop controls…");
     const result = await api.take(s.id, hold.key);
     if (session !== s || hold !== s.control) return;
-    if (result?.error) return release(s, result.error);
+    if (result?.error) return viewOnly(s, result.error);
     hold.active = true;
     s.viewer.control(true);
     controls(s, controlling);

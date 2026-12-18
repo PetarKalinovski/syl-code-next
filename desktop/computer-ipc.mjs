@@ -7,6 +7,14 @@ const lost = "Lost the Pi screen connection. Reconnect to view it again.";
 
 export function attachComputer({ contents, trusted, ipcMain, hostname, clipboard, request, Socket }) {
   let current;
+  // Releasing control can retire the IPC request, but a native write can still finish.
+  let writing = false;
+  async function writeClipboard(text) {
+    writing = true;
+    try { await clipboard.writeText(text); }
+    finally { writing = false; }
+  }
+
   // The Pi has one pause flag. A late response or release from an earlier
   // takeover must never race the next one, even across a reconnect.
   let sequence = Promise.resolve();
@@ -154,7 +162,9 @@ export function attachComputer({ contents, trusted, ipcMain, hostname, clipboard
       session.control = { id: key };
       return renew(session, session.control);
     }
-    if (control?.id !== key || !active(session, control) || control.busy) return inactive;
+    if (control?.id !== key || !active(session, control)) return inactive;
+    if (writing) return { error: "The previous copy is still finishing. Try again in a moment." };
+    if (control.busy) return inactive;
 
     control.busy = true;
     const cancelled = Promise.withResolvers();
@@ -171,7 +181,7 @@ export function attachComputer({ contents, trusted, ipcMain, hostname, clipboard
       }
       if (action === "copy" && typeof data === "string" && data && data.isWellFormed() && !data.includes("\0")
           && Buffer.byteLength(data) <= 65536) {
-        await Promise.race([clipboard.writeText(data), cancelled.promise]);
+        await Promise.race([writeClipboard(data), cancelled.promise]);
         return active(session, control) ? {} : inactive;
       }
       return { error: "Copy up to 64 KiB of plain text on Pi first." };

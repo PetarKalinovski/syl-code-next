@@ -126,6 +126,13 @@ for (const width of [1170, 390]) {
       assert.ok((await canvas.boundingBox()).width <= width);
       await page.evaluate(() => document.querySelector("#computer [data-pi=take]").click());
       assert.deepEqual(fixture.holders, []);
+      fixture.onHold = (holder) => { fixture.deny = holder === "petar"; };
+      await button("take").click();
+      await view();
+      await check("pi-denied");
+      assert.match(await screen.locator("[data-hint]").innerText(), /couldn’t confirm control/);
+      assert.deepEqual(fixture.holders, ["petar", "syl"]);
+      fixture.onHold = undefined;
       await take();
       assert.equal(fixture.reads, 0);
       await canvas.click();
@@ -177,7 +184,7 @@ for (const width of [1170, 390]) {
       assert.equal(fixture.field, "Hello · Здраво");
       assert.equal(fixture.reads, 2);
       assert.ok(await button("copy").isDisabled());
-      assert.deepEqual(fixture.holders, ["petar", "syl", "petar", "syl"]);
+      assert.deepEqual(fixture.holders, ["petar", "syl", "petar", "syl", "petar", "syl"]);
       fixture.deferRequest = true;
       fixture.local = "Cancelled offer";
       const socket = fixture.socket;
@@ -212,6 +219,7 @@ for (const width of [1170, 390]) {
         fixture.onHold = undefined;
         assert.deepEqual(fixture.holders.slice(holds), end === "renewal denied" ? ["petar", "syl"] : ["syl"]);
         assert.equal(socket.readyState, 1);
+        if (end !== "hidden") assert.match(await screen.locator("[data-hint]").innerText(), /Control ended/);
         const keys = released.filter(([key]) => key !== "pointer");
         const pointer = released.filter(([key]) => key === "pointer");
         const drag = pointer.findLast(([, mask]) => mask === 1);
