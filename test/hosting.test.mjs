@@ -6,6 +6,10 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, w
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { attachHosting } from "../desktop/hosting.mjs";
+import { taskFixture } from "../desktop/task-fixture.mjs";
+import { attachTasks } from "../desktop/task-ipc.mjs";
+import { deliverTask } from "../src/task-data.mjs";
+import { createWorkspaceStore } from "../src/workspace.mjs";
 import { attachAgents, sessionScope } from "../desktop/agent-ipc.mjs";
 import { installEditFixture } from "../desktop/edit-fixture.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
@@ -44,6 +48,7 @@ function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
   contents.send = (name, message) => {
     if (name === "syl:sharing") states.push(message);
     if (name === "syl:incoming") pending.push(message);
+    if (name === "syl:task-state") contents.emit("tasks", structuredClone(message.tasks));
   };
   const hosting = attachHosting({
     ...bridge, load: () => structuredClone(snapshot), copy: (link) => clipboard.push(link),
@@ -83,7 +88,7 @@ function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
       project: grant, options: chat.agent, editable: true, history: chat.history };
   }
   const run = (request) => handlers["syl:agent"](contents, request);
-  return { contents, states, profile, hosting, invite, join, remote, clipboard, events, run, approvals, manage,
+  return { bridge, handlers, contents, states, profile, hosting, invite, join, remote, clipboard, events, run, approvals, manage,
     approval: approval.promise, snapshot };
 }
 
@@ -493,4 +498,110 @@ test("host teardown and closing a chat invalidate an outstanding ticket", async 
     assert.match((await run(request)).error, /expired/);
     assert.deepEqual(approvals, []);
   }
+});
+
+async function delegated(t, verified) {
+  const { project, profile, cleanup } = await taskFixture();
+  t.after(cleanup);
+  const login = pathJoin(profile, "auth.json");
+  if (verified) writeFileSync(login, "fixture");
+  const access = projectAccess();
+  const root = await access.choose(project);
+  await access.perform("open", root, project);
+  const grant = await access.verifyGrant(root, project);
+  const { bridge, handlers, contents, snapshot, hosting, join, profile: account } =
+    fixture(t, { project: grant, path: profile });
+  const [row] = snapshot.rows;
+  row.chat.mode = "Read only";
+  Object.assign(row, { draft: "", settled: false });
+  Object.assign(snapshot, { version: 1, projects: [{ root, path: project }] });
+  const workspace = createWorkspaceStore(profile);
+  workspace.save(snapshot);
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const completed = Promise.withResolvers();
+  contents.on("tasks", ([task]) => {
+    if (task?.stage === "failed") started.reject(new Error(task.answer));
+    if (task?.answer) completed.resolve(task);
+  });
+  const options = {
+    ...bridge, profile, hosting, load: workspace.load,
+    run(input) {
+      input.beforeStart();
+      started.resolve();
+      return response.promise;
+    },
+  };
+  const controller = attachTasks(options);
+  const call = (...args) => handlers["syl:tasks"](contents, ...args);
+  async function launch() {
+    const result = await call("start", { parent: row.chat.id, text: "Review these notes" });
+    assert.ok(result.id, result.error);
+    await started.promise;
+  }
+  function deliver(task, tasks = controller) {
+    assert.ok(deliverTask(row.chat, task));
+    workspace.save(snapshot);
+    tasks.saved(snapshot);
+    hosting.saved(snapshot);
+    assert.equal(workspace.load().rows[0].chat.history.at(-1).text, "Delegated answer");
+  }
+  async function finish() {
+    response.resolve({ answer: "Delegated answer" });
+    return completed.promise;
+  }
+  return { login, account, join, launch, finish, deliver, call, options };
+}
+
+for (const when of ["before launch", "while running", "before delivery"]) {
+  test("a delegated answer stays local for an unverifiable link opened " + when, async (t) => {
+    const { join, launch, finish, deliver } = await delegated(t, false);
+    let client;
+    if (when === "before launch") client = await join();
+    await launch();
+    const closedAtLaunch = client?.signal.aborted;
+    if (when === "while running") client = await join();
+    const result = await finish();
+    if (when === "before delivery") client = await join();
+    deliver(result);
+    const { host, token, signal } = client;
+    assert.deepEqual(await host.request("view", token, {}, signal), { error: "ended" });
+    if (when === "before launch") assert.ok(closedAtLaunch);
+    assert.equal((await join()).view.messages.at(-1).text, "Delegated answer");
+  });
+}
+
+for (const when of ["before launch", "while running"]) {
+  test("a verified link opened " + when + " receives a matching delegated answer", async (t) => {
+    const { join, launch, finish, deliver } = await delegated(t, true);
+    const client = when === "before launch" && await join();
+    await launch();
+    const { host, token, signal } = client || await join();
+    deliver(await finish());
+    assert.deepEqual((await host.request("view", token, {}, signal)).view.messages.at(-1),
+      { role: "assistant", text: "Delegated answer" });
+  });
+}
+
+for (const change of ["sign-in", "account scope"]) {
+  test("a different verified " + change + " cannot adopt a running delegated task", async (t) => {
+    const { join, launch, finish, deliver, login, account } = await delegated(t, true);
+    await launch();
+    if (change === "sign-in") writeFileSync(login, "new fixture");
+    else account.inode = "46";
+    const { host, token, signal } = await join();
+    deliver(await finish());
+    assert.deepEqual(await host.request("view", token, {}, signal), { error: "ended" });
+  });
+}
+
+test("a restored delegated answer has no live launch identity and stays local", async (t) => {
+  const { join, launch, finish, deliver, options, call } = await delegated(t, true);
+  await launch();
+  await finish();
+  const restored = attachTasks(options);
+  const { host, token, signal } = await join();
+  const { tasks } = await call("list");
+  deliver(tasks[0], restored);
+  assert.deepEqual(await host.request("view", token, {}, signal), { error: "ended" });
 });

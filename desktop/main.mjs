@@ -66,7 +66,7 @@ else
     });
     app.once("will-quit", hosting.stop);
     const tasks = attachTasks({
-      contents, trusted, ipcMain, verifyGrant, profile, accounts, load: store.load,
+      contents, trusted, ipcMain, verifyGrant, profile, accounts, hosting, load: store.load,
       async confirm({ provider, account, path, instruction, signal }) {
         const { response } = await dialog.showMessageBox(win, {
           type: "question", signal, defaultId: 0, cancelId: 0,
@@ -114,8 +114,9 @@ else
           throw new Error(loadError || "Workspace is not ready.");
         const data = { ...snapshot, version: 1, grants: access.remember(snapshot.projects) };
         store.save(data);
-        hosting.saved(data);
+        // Check delegated results before waking readers of the shared history.
         tasks.saved(data);
+        hosting.saved(data);
         event.returnValue = {};
       } catch (error) {
         hosting.stop();

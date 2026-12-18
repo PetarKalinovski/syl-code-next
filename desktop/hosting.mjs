@@ -65,6 +65,14 @@ export function attachHosting({
     host.chat.close();
   }
 
+  function checkScope(id, scope, link, env) {
+    if (owner?.id !== id) return;
+    if (!scope || owner.scope !== scope || (!link && owner.profile.confirmLogin)) return stop();
+    checkLogin(owner, env);
+    // Approval can outlast the share even when the cleanup timer hasn't fired.
+    owner?.chat.expire();
+  }
+
   async function checkIdentity(host, route) {
     const { project, provider, options, editable } = route;
     if (project && !isDeepStrictEqual(await verifyGrant(project.root, project.path), project))
@@ -179,7 +187,7 @@ export function attachHosting({
   contents.on("render-process-gone", stop);
   contents.once("destroyed", stop);
   return {
-    stop, approve,
+    stop, approve, checkScope,
     saved(snapshot) {
       if (!owner) return;
       const next = chatToHost(snapshot, owner.id);
@@ -187,12 +195,23 @@ export function attachHosting({
       checkLogin(owner);
       owner?.chat.update(next);
     },
-    checkScope(id, scope, link, env) {
+    taskStarted(id, project, account, { provider, options, editable }, env) {
+      const scope = sessionScope(project, provider, account, options, editable);
+      let profile;
+      try {
+        profile = linkedProfile(provider, account, env);
+      } catch {
+        checkScope(id, null);
+        return;
+      }
+      checkScope(id, scope, null, env);
+      return { scope, profile };
+    },
+    taskSaved(id, identity) {
       if (owner?.id !== id) return;
-      if (!scope || owner.scope !== scope || (!link && owner.profile.confirmLogin)) return stop();
-      checkLogin(owner, env);
-      // Approval can outlast the share even when the cleanup timer hasn't fired.
-      owner?.chat.expire();
+      // A new link may have opened mid-task. Recovered results have no launch identity.
+      if (!identity || !isDeepStrictEqual(identity.profile, owner.profile)) return stop();
+      checkScope(id, identity.scope);
     },
     claim(ticket, id, text) {
       const host = owner;

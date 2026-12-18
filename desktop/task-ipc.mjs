@@ -33,7 +33,7 @@ function destination(snapshot, id) {
   };
 }
 
-export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, profile, accounts,
+export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, profile, accounts, hosting,
   confirm, run = runAgent, store = createTaskStore(profile) }) {
   const jobs = new Map();
   let ready = false;
@@ -195,7 +195,10 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
             provider, cwd: job.folder.path, projectGrant: job.folder,
             history: [], text: record.instruction, editable, model: options.model, effort: options.effort,
             accountHome: job.account?.path, accountGrant: job.account, signal,
-            beforeStart: () => checkParent(job),
+            beforeStart(env) {
+              checkParent(job);
+              job.identity = hosting?.taskStarted(record.parent, job.grant, job.account, origin, env);
+            },
             onExit() { if (job.attempt.signal === signal) job.exited = true; },
           });
           if (signal.aborted) continue;
@@ -219,7 +222,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
       }
       delete job.approval;
       delete job.release;
-      jobs.set(record.id, { record });
+      jobs.set(record.id, { record, identity: job.identity });
       changedState();
     }
   }
@@ -287,7 +290,14 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
   return {
     saved(snapshot) {
       for (const job of jobs.values()) {
-        if (finished(job.record) || job.cancel) continue;
+        if (finished(job.record)) {
+          if (hosting && !job.published && delivered(snapshot, job.record)) {
+            hosting.taskSaved(job.record.parent, job.identity);
+            job.published = true;
+          }
+          continue;
+        }
+        if (job.cancel) continue;
         try { checkParent(job, snapshot); } catch { stop(job, changed); }
       }
     },
