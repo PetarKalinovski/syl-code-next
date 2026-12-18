@@ -154,6 +154,46 @@ test("a changed base, owner, review or check during reviewer verification stops 
     }
   }));
 
+for (const change of ["project", "branch", "edit"]) {
+  test("the final PR read cannot race a local " + change + " change", () =>
+    fixture(async ({ owner, state, save, inspect, merge, requests, project, git, path }) => {
+      const ready = await inspect();
+      assert.ok(ready.canMerge);
+      owner.allow = true;
+      owner.intervene = () => { state.duringFinalRead = change; save(); };
+      const result = await merge(ready);
+      if (change === "project") assert.ok(statSync(project.path + "-old").isDirectory());
+      if (change === "branch") assert.equal(git("branch", "--show-current"), "main");
+      if (change === "edit") assert.equal(readFileSync(path, "utf8"), "Changed locally");
+      assert.equal(requests().filter(({ command }) => command === "merge").length, 0);
+      assert.match(result.error, /changed/);
+    }));
+}
+
+test("an independent writer can approve alongside a reader in either order", () =>
+  fixture(async ({ owner, pr, state, save, inspect, merge, requests }) => {
+    const writer = pr.latestReviews.nodes[0];
+    const reader = { ...writer, id: "other", author: { __typename: "User", login: "reader", id: "user_reader" } };
+    for (const approvals of [[reader, writer], [writer, reader]]) {
+      pr.latestReviews.nodes = approvals;
+      save();
+      const ready = await inspect();
+      assert.ok(ready.canMerge);
+      assert.equal(ready.pull.review.record, writer.id);
+    }
+    owner.allow = true;
+    pr.latestReviews.nodes = [reader, writer];
+    save();
+    const ready = await inspect();
+    owner.intervene = () => { state.rights.permission = "read"; save(); };
+    assert.match((await merge(ready)).error, /changed/);
+    assert.equal(requests().filter(({ command }) => command === "merge").length, 0);
+    state.rights.permission = "write";
+    owner.intervene = undefined;
+    save();
+    assert.deepEqual(await merge(await inspect()), { merged: 14 });
+  }));
+
 test("partial reviews and duplicate paths cannot authorize a merge", () =>
   fixture(async ({ owner, state, save, inspect, merge, requests }) => {
     owner.allow = true;

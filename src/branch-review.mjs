@@ -88,7 +88,7 @@ function checkResults(pr, run) {
 
 const reviewStates = new Set(["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING"]);
 
-function independentReview(pr, repository, run) {
+async function independentReview(pr, repository, run, verified) {
   const latest = pr.latestReviews;
   if (!complete(latest) || !latest.nodes.every((review) =>
       id(review.id) && reviewStates.has(review.state) && typeof review.isMinimized === "boolean") ||
@@ -99,14 +99,26 @@ function independentReview(pr, repository, run) {
     return { summary: pr.reviewDecision === "REVIEW_REQUIRED" ? "Required on GitHub" : "Changes requested" };
   }
   if (run) return { source: "local", record: run.record, summary: "Local repo-flow approval" };
-  const candidate = latest.nodes.find(({ author, state, isMinimized, commit, id: review }) =>
+  const candidates = latest.nodes.filter(({ author, state, isMinimized, commit, id: review }) =>
     state === "APPROVED" && isMinimized === false && id(review) && commit?.oid === pr.headRefOid &&
     author?.__typename === "User" && login(author.login) && id(author.id) &&
     pr.author?.__typename === "User" && id(pr.author.id) && author.id !== pr.author.id &&
     author.id !== repository.owner.id);
-  if (!candidate) return { summary: "No independent approval on this commit" };
-  const reviewer = { id: candidate.author.id, login: candidate.author.login };
-  return { source: "github", record: candidate.id, reviewer, summary: "Approved by @" + reviewer.login };
+  if (!candidates.length) return { summary: "No independent approval on this commit" };
+  for (const candidate of candidates) {
+    const reviewer = { id: candidate.author.id, login: candidate.author.login };
+    const decision = { source: "github", record: candidate.id, reviewer, summary: "Approved by @" + reviewer.login };
+    if (verified) {
+      if (isDeepStrictEqual(verified, decision)) return decision;
+      continue;
+    }
+    const rights = await github(`repos/${repository.nameWithOwner}/collaborators/${reviewer.login}/permission`)
+      .catch(() => null);
+    if (rights?.user?.node_id !== reviewer.id || rights.user.login !== reviewer.login) break;
+    if (["admin", "write", "maintain"].includes(rights.permission)) return decision;
+    if (!["read", "triage", "none"].includes(rights.permission)) break;
+  }
+  return { summary: "Reviewer’s write access unverified" };
 }
 
 function stateOf(pr) {
@@ -119,7 +131,7 @@ function stateOf(pr) {
   return "Unknown";
 }
 
-async function inspectPullRequest(local) {
+async function inspectPullRequest(local, verified) {
   if (!local.repository) return { reason: "No single GitHub origin for this checkout." };
   if (!local.branch || !oid(local.head)) return { reason: "Choose a branch with a commit first." };
   try {
@@ -141,7 +153,7 @@ async function inspectPullRequest(local) {
     const run = same && local.run?.base === pr.baseRefOid && local.run.target === "origin/" + pr.baseRefName
       ? local.run : null;
     const checks = checkResults(pr, run);
-    const review = independentReview(pr, repository, run);
+    const review = await independentReview(pr, repository, run, verified);
     const state = stateOf(pr);
     const ownerVerified = repository.owner?.__typename === "User" && id(viewer?.id) &&
       viewer.id === repository.owner.id && login(viewer.login) && viewer.login === repository.owner.login &&
@@ -173,17 +185,7 @@ async function inspectPullRequest(local) {
 }
 
 export async function readPullRequest(local) {
-  const pull = await inspectPullRequest(local);
-  const reviewer = pull.review?.reviewer;
-  if (!reviewer) return pull;
-  const rights = await github(`repos/${local.repository}/collaborators/${reviewer.login}/permission`)
-    .catch(() => null);
-  if (rights?.user?.node_id === reviewer.id && rights.user.login === reviewer.login &&
-      ["admin", "write", "maintain"].includes(rights.permission)) return pull;
-  return {
-    ...pull, target: undefined, reason: pull.reason ?? "A current independent approval is required.",
-    review: { summary: "Reviewer’s write access unverified" },
-  };
+  return inspectPullRequest(local);
 }
 
 const outcome = `id number headRefOid headRefName baseRefName state merged closed
@@ -198,11 +200,12 @@ const verify = `query VerifyClosure($owner:String!, $name:String!, $number:Int!)
   repository(owner:$owner, name:$name) { id pullRequest(number:$number) { ${outcome} } }
 }`;
 
-export async function mergeReviewed(local, pull, active) {
-  // Re-read the PR after the reviewer permission lookup and checkout checks.
+export async function mergeReviewed(local, pull, verifyCheckout) {
+  // Pin the verified reviewer through the last PR read, then check local state.
   // Only the head is enforced atomically by the mutation.
-  if (!pull.target || !isDeepStrictEqual(pull, await inspectPullRequest(local)) || !active())
-    return { error: "The pull request or sign-in changed. Refresh before continuing." };
+  if (!pull.target || !isDeepStrictEqual(pull, await inspectPullRequest(local, pull.review)) ||
+      await verifyCheckout() !== true)
+    return { error: "The checkout, pull request or sign-in changed. Refresh before continuing." };
   const { number, target } = pull;
   const [owner, name] = local.repository.split("/");
   const merged = (pr) => pr?.id === target.id && pr.number === number && pr.headRefOid === local.head &&

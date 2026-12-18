@@ -119,10 +119,11 @@ export function attachBranchReviews({ win, contents, ipcMain, trusted, verifyGra
       if (!isDeepStrictEqual(local, await inspectCheckout(grant)) || !active()) return { error: stale };
       const checked = await readPullRequest(local);
       if (!isDeepStrictEqual(pull, checked) || !active()) return { error: stale };
-      // GitHub can be slow. Recheck local state after the network round trip.
-      if (!isDeepStrictEqual(local, await inspectCheckout(grant))) return { error: stale };
-      await verify();
-      return await mergeReviewed(local, checked, active);
+      return await mergeReviewed(local, checked, async () => {
+        if (!active() || !isDeepStrictEqual(local, await inspectCheckout(grant))) return false;
+        await verify();
+        return active();
+      });
     } catch {
       return { error: action === "inspect" ? "Use Open folder to choose this project again." : stale };
     } finally {

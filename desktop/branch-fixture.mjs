@@ -24,6 +24,10 @@ const repo = state.repository;
 const pr = repo.pullRequests.nodes[0];
 if (args[3] === "repos/studio/canvas/collaborators/cora/permission") {
   record("rights");
+  if (state.duringFinalRead) {
+    state.permissionChecked = true;
+    fs.writeFileSync(path, JSON.stringify(state));
+  }
   if (state.duringRights) {
     if (state.duringRights === "base") pr.baseRefOid = "d".repeat(40);
     if (state.duringRights === "viewer") state.viewer.id = "other";
@@ -32,10 +36,23 @@ if (args[3] === "repos/studio/canvas/collaborators/cora/permission") {
     fs.writeFileSync(path, JSON.stringify(state));
   }
   send(state.rights);
+} else if (args[3] === "repos/studio/canvas/collaborators/reader/permission") {
+  record("reader");
+  send({user:{login:"reader", node_id:"user_reader"}, permission:"read"});
 } else if (args[3] !== "graphql" || !args.includes("--input")) process.exit(11);
 else if (query.startsWith("query InspectBranch")) {
   record("inspect");
   if (variables.owner !== "studio" || variables.name !== "canvas") process.exit(12);
+  if (state.permissionChecked) {
+    const cwd = __dirname + "/Canvas";
+    if (state.duringFinalRead === "project") {
+      fs.renameSync(cwd, cwd + "-old");
+      fs.mkdirSync(cwd);
+    }
+    if (state.duringFinalRead === "branch")
+      require("node:child_process").execFileSync("/usr/bin/git", ["switch", "-q", "main"], { cwd });
+    if (state.duringFinalRead === "edit") fs.writeFileSync(cwd + "/src/palette.js", "Changed locally");
+  }
   send({data:{repository:repo,viewer:state.viewer}});
 } else if (query.startsWith("mutation MergeReviewed")) {
   record("merge");
