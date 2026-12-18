@@ -209,6 +209,8 @@ async function exercise(width) {
       assert.equal(await find("dialog[open]").count(), 0);
       assert.doesNotMatch(await find("nav").innerText(), /syl-sidebar-/);
       await check("approval");
+      await filter("waiting");
+      assert.equal((await titles()).length, 1);
       await filter("");
       await hide();
       await click("[data-action=review-turn]");
@@ -276,6 +278,73 @@ async function exercise(width) {
       await esc();
       await find("#chat-options").waitFor({ state: "detached" });
       assert.ok(await focused(remote(mac).locator("[data-action=chat-options]")));
+      const unread = remote(fedora).locator(".unread");
+      const mark = async (action) => {
+        await menu(remote(fedora));
+        await page.getByRole("button", { name: "Mark " + action, exact: true }).click();
+      };
+      const incoming = (text) => {
+        fedora.append("chat-1", "assistant", text);
+        source.thread.latestVisibleMessage = source.messages.at(-1);
+        fedora.emit(source.thread);
+      };
+      await menu(remote(fedora));
+      incoming("Arrived while choosing a chat option");
+      await unread.waitFor({ state: "attached" });
+      await page.getByRole("button", { name: "Mark unread", exact: true }).click();
+      assert.equal(await unread.count(), 1, "Mark unread must keep the new dot");
+      await mark("read");
+
+      for (const mode of ["failure", "success", "activity"]) {
+        const read = Promise.withResolvers();
+        fedora.delayRead = async () => {
+          await read.promise;
+          if (mode === "failure") throw new Error("Delayed read failed");
+        };
+        await on(fedora, "open").click();
+        await nav();
+        if (mode === "activity") {
+          source.thread.title = "New while opening";
+          source.thread.activityRunStatus = "waiting";
+          source.runs.push({ threadId: "chat-1", id: "waiting-run", status: "waiting" });
+          incoming("Arrived during a delayed open");
+          await remote(fedora).filter({ hasText: source.thread.title }).waitFor();
+        } else {
+          if (mode === "success") await mark("read");
+          await mark("unread");
+        }
+        read.resolve();
+        const result = mode === "failure" ? "#remote-chat [data-remote=reload]" : "#remote-feed article";
+        await find(result).waitFor({ state: "attached" });
+        assert.equal(await unread.count(), 1, "Keep newer unread activity after delayed " + mode);
+      }
+      delete fedora.delayRead;
+      await on(fedora, "open").click();
+      await find("#remote-feed article").waitFor();
+      await nav();
+      assert.equal(await unread.count(), 0, "Opening successfully clears the earlier unread dot");
+      console.log(width, "Mark unread kept an incoming message and survived delayed reads, including failure.");
+      assert.equal(await find("#remote-feed [role=status]").textContent(), "Waiting for input on Fedora");
+      assert.deepEqual(await remote(fedora).locator(".turn-status").allTextContents(), ["Waiting for input"]);
+      await filter("waiting");
+      assert.equal(await find("nav .row").count(), 1);
+      assert.equal(await on(fedora, "open").count(), 1);
+      await check("waiting");
+      await filter("approval");
+      assert.equal(await find("nav .row").count(), 0);
+      await filter("");
+      delete source.thread.activityRunStatus;
+      source.runs.length = 0;
+      fedora.emit(source.thread);
+
+      await menu(remote(mac));
+      source.thread.latestVisibleMessage = source.messages[0];
+      source.thread.title = "Late update for previous message";
+      fedora.emit(source.thread);
+      await remote(fedora).filter({ hasText: source.thread.title }).waitFor();
+      assert.equal(await unread.count(), 0, "A delayed catalog entry from the opened history is already read");
+      await esc();
+
       await menu(remote(fedora));
       await find("#chat-options input").fill("Fedora route");
       await click("#chat-options [data-save]");
@@ -288,6 +357,39 @@ async function exercise(width) {
       await filter("");
       await rowAction(remote(fedora), "[data-remote=close]");
       await on(fedora, "open").waitFor({ state: "detached" });
+      for (const first of ["thread", "catalog"]) {
+        const id = randomUUID();
+        const text = "Message first seen in the " + first;
+        const thread = () => fedora.append("chat-1", "assistant", text, id);
+        const catalog = () => {
+          source.thread.latestVisibleMessage = { id, role: "assistant" };
+          source.thread.status = first === "thread" ? "running" : "idle";
+          fedora.emit(source.thread);
+        };
+        await menu(remote(mac));
+        if (first === "thread") thread();
+        else catalog();
+        await unread.waitFor({ state: "attached" });
+        await esc();
+        await mark("read");
+        await rowAction(remote(fedora), '[title="Hide here"]');
+        await find("#search").fill("Fedora route");
+        await on(fedora, "reopen").waitFor();
+        await menu(remote(fedora));
+        if (first === "thread") {
+          catalog();
+          await remote(fedora).filter({ hasText: "Working" }).waitFor();
+        } else {
+          thread();
+          await find("#remote-feed").filter({ hasText: text }).waitFor({ state: "attached" });
+        }
+        await esc();
+        assert.deepEqual({ unread: await unread.count(), closed: await on(fedora, "reopen").count() },
+          { unread: 0, closed: 1 }, first + " echo must respect Mark read and Hide here");
+        await find("#search").fill("");
+        assert.equal(await remote(fedora).count(), 0);
+      }
+      console.log(width, "Matching thread and catalog messages respected Mark read and Hide here in either order.");
       await on(mac, "open").click();
       const field = find("#remote-chat textarea");
       await find("#remote-feed article").waitFor();
@@ -314,6 +416,9 @@ async function exercise(width) {
       fedora.emit(source.thread);
       await remote(fedora).filter({ hasText: "Approval" }).waitFor();
       await check("remote-approval");
+      await filter("waiting");
+      assert.equal(await remote(fedora).locator(".turn-status").innerText(), "Approval on Fedora");
+      console.log(width, "Waiting showed input requests and approvals with distinct labels.");
       assert.equal(commands.length, priorCommands);
       await on(fedora, "open").click();
       await find("#remote-feed").filter({ hasText: reply }).waitFor();

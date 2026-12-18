@@ -1,4 +1,4 @@
-import { includesChat, observeRemote, pinnedFirst } from "../src/sidebar.mjs";
+import { includesChat, markUnread, observeRemote, pinnedFirst, rememberMessage } from "../src/sidebar.mjs";
 import { displayName, entryId, isVisibleChat, markers, menuButton } from "../prototype/sidebar.mjs";
 import { forgetRemoved, matchesChat, rememberLiveText, terms } from "../src/saved-search.mjs";
 import { machineSource } from "../src/phone-labels.mjs";
@@ -10,6 +10,7 @@ import { confirms } from "../src/live-chat.mjs";
 import { replyRoute } from "../src/remote-catalog.mjs";
 import { choices, projectName, remotePanel, route } from "./remote-chat.mjs";
 
+const statuses = { approval: "Approval", waiting: "Waiting", running: "Working" };
 const key = ({ machineId, environmentId, chatId }) => JSON.stringify([machineId, environmentId, chatId]);
 const ref = ({ machineId, connectionId, environmentId }, chatId) =>
   ({ machineId, connectionId, environmentId, chatId });
@@ -75,13 +76,13 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
       draft.attempt = null;
     }
     const first = !target.view;
-    const latest = view.messages.at(-1)?.id;
-    const changed = !first && latest && latest !== target.view.messages.at(-1)?.id;
+    if (first) for (const message of view.messages) rememberMessage(target.state, message.id);
+    const changed = !first && rememberMessage(target.state, view.messages.at(-1)?.id);
     const unread = changed && !target.state.unread && !isVisibleChat();
     const surface = changed && target.state.closed && !target.state.surfaced;
     const visibilityChanged = unread || surface;
-    if (first) delete target.state.unread;
-    else if (unread) target.state.unread = true;
+    if (first && target.state.unreadVersion === target.unreadVersion) delete target.state.unread;
+    else if (unread) markUnread(target.state);
     if (surface) target.state.surfaced = true;
     target.view = view;
     const index = target.host.recentText;
@@ -110,7 +111,8 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     // Reconnecting or reopening can replace the reader, never the destination of an unsent reply.
     if (original && !draft.text && !draft.attempt && !draft.pending)
       draft.destination = replyRoute(catalog, chatId);
-    const target = { host, ref: address, catalog, original, draft, state: stateOf(host, chatId) };
+    const state = stateOf(host, chatId);
+    const target = { host, ref: address, catalog, original, draft, state, unreadVersion: state.unreadVersion };
     selected = target;
     host.folded = false;
     if (catalog.chats.indexOf(original) >= 6) host.expanded = true;
@@ -421,14 +423,16 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
         const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;
         const toggle = settled ? "Reopen" : "Close";
         const destination = state.surfaced ? "here" : "on " + label;
-        const activity = chat.activity === "approval" ? "Approval on " + label : chat.activity === "running" && "Working";
+        const status = statuses[chat.activity];
+        const activity = chat.activity === "approval" ? "Approval on " + label :
+          chat.activity === "waiting" ? "Waiting for input" : status;
         const subtitle = [results && label, project, filter && settled && "Closed"]
           .filter(Boolean).join(" · ");
         rows.push(`<div class="row remote-row" data-key="${entryId(state)}">
           <button data-remote="open" ${attrs} aria-current="${current}" title="${escape(title)} · ${label}">
             <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span><small class="clip">${escape(subtitle)}</small>
               ${state.surfaced ? '<small class="clip">Closed on host</small>' : ""}
-              ${activity ? `<em class="turn-status" data-state="${chat.activity === "approval" ? "Approval" : "Working"}">${escape(activity)}</em>` : ""}</span>
+              ${activity ? `<em class="turn-status" data-state="${status}">${escape(activity)}</em>` : ""}</span>
             ${draft?.text ? `<em>${draft.pending ? "Sending" : "Draft"}</em>` : ""}
           </button>
           ${chat.id === null ? "" : `<button class="row-action" data-remote="${toggle.toLowerCase()}" ${attrs}

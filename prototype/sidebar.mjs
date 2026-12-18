@@ -1,5 +1,5 @@
 import { escape, icon } from "./icons.mjs";
-import { validAlias } from "../src/sidebar.mjs";
+import { markUnread, validAlias } from "../src/sidebar.mjs";
 
 export const filters = `
   <div class="chat-filters">
@@ -9,6 +9,7 @@ export const filters = `
         <option value="pinned">Pinned</option>
         <option value="unread">Unread</option>
         <option value="running">Running</option>
+        <option value="waiting">Waiting</option>
         <option value="approval">Approval</option>
       </select>
     </label>
@@ -57,13 +58,14 @@ export function menuButton(state, title, local = false) {
 
 export function editChat(key, refresh) {
   const { state, title, local } = entries.get(Number(key));
+  const next = { pinned: !state.pinned, unread: !state.unread };
   const dialog = document.createElement("dialog");
   dialog.id = "chat-options";
   dialog.setAttribute("aria-label", "Chat options");
   dialog.innerHTML = `
     <div class="heading">Chat options<button class="square" data-cancel aria-label="Cancel">${icon("close")}</button></div>
-    <button class="option" data-flag="pinned">${icon("pin", 16)}${state.pinned ? "Unpin" : "Pin"} chat</button>
-    <button class="option" data-flag="unread">${icon("chat", 16)}Mark ${state.unread ? "read" : "unread"}</button>
+    <button class="option" data-flag="pinned">${icon("pin", 16)}${next.pinned ? "Pin" : "Unpin"} chat</button>
+    <button class="option" data-flag="unread">${icon("chat", 16)}Mark ${next.unread ? "unread" : "read"}</button>
     <label>Rename chat<input maxlength="100" autocomplete="off" placeholder="Chat name"></label>
     <p>${local ? "Only visible on this computer." : "Only for this session on this computer."}</p>
     <p role="alert"></p>
@@ -95,7 +97,8 @@ export function editChat(key, refresh) {
     if (!button) return;
     const { flag } = button.dataset;
     if (flag) {
-      if (state[flag]) delete state[flag];
+      if (!next[flag]) delete state[flag];
+      else if (flag === "unread") markUnread(state);
       else state[flag] = true;
       commit();
     } else if (button.hasAttribute("data-reset")) {

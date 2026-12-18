@@ -26,7 +26,7 @@ The project picker manages folders on this computer. Local chats, drafts, closed
 
 ### Keep track of background work
 
-Use **…** beside a saved chat to rename it, pin it within its group or mark it unread. Open a chat to clear the unread dot. **All chats** lets you filter by pinned, unread, running or waiting for approval. Combine a filter with search. **Esc** closes the current dialog first, then clears the search and filter before hiding the compact sidebar.
+Use **…** beside a saved chat to rename it, pin it within its group or mark it unread. Open a chat to clear the unread dot. Use **All chats** to filter by pinned, unread or running chats. **Waiting** includes chats that need input or approval. Choose **Approval** to see only permission requests. Combine a filter with search. **Esc** closes the current dialog first, then clears the search and filter before hiding the compact sidebar.
 
 Names are private labels. Copies and linked devices keep the original title. Local labels, pins and unread marks survive a restart. Choices for connected chats last for this desktop session. Closing a joined link hides its row here and keeps the connection and draft. Use **Disconnect** to leave it.
 

@@ -14,9 +14,25 @@ export function includesChat(filter, state, activity) {
     case "pinned": return Boolean(state?.pinned);
     case "unread": return Boolean(state?.unread);
     case "running": return activity === "running";
+    case "waiting": return activity === "waiting" || activity === "approval";
     case "approval": return activity === "approval";
     default: return true;
   }
+}
+
+export function markUnread(state) {
+  state.unread = true;
+  // A successful remote read can clear only marks made before it started.
+  if (state.known) state.unreadVersion = (state.unreadVersion ?? 0) + 1;
+}
+
+// The thread and catalog can report the same message in either order.
+export function rememberMessage(state, id) {
+  if (!id) return false;
+  const seen = state.messageIds ??= new Set();
+  if (seen.has(id)) return false;
+  seen.add(id);
+  return true;
 }
 
 // Shell updates include routing changes and title edits. Only a new message
@@ -24,16 +40,13 @@ export function includesChat(filter, state, activity) {
 export function observeRemote(state, chat, visible) {
   if (!chat.closed) delete state.surfaced;
   const approvalId = chat.activity === "approval" ? chat.pending?.id : undefined;
-  const incoming = state.known && (
-    (chat.messageId && chat.messageId !== state.messageId) ||
-    (approvalId && approvalId !== state.approvalId)
-  );
+  const message = rememberMessage(state, chat.messageId);
+  const incoming = state.known && (message || (approvalId && approvalId !== state.approvalId));
   if (incoming) {
-    if (!visible) state.unread = true;
+    if (!visible) markUnread(state);
     if (chat.closed && state.closed) state.surfaced = true;
   }
   state.known = true;
   state.closed = chat.closed;
-  if (chat.messageId) state.messageId = chat.messageId;
   state.approvalId = approvalId;
 }

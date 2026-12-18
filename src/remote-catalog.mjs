@@ -110,7 +110,8 @@ export function remoteCatalog(session, shell, config) {
     const approval = validChatId(t.pendingRuntimeRequest?.id) &&
       ["command", "permission", "file-read", "file-change", "mcp-elicitation"].includes(t.pendingRuntimeRequest.kind);
     const running = ["queued", "preparing", "starting", "running"];
-    const activity = approval ? "approval" : running.includes(t.activityRunStatus ?? t.status) ? "running" : null;
+    const status = t.activityRunStatus ?? t.status;
+    const activity = approval ? "approval" : status === "waiting" ? "waiting" : running.includes(status) ? "running" : null;
     const { id, title, projectId, modelSelection: { instanceId, model } } = t;
     const runtimeMode = modes.includes(t.runtimeMode) ? t.runtimeMode : null;
     const interactionMode = ["default", "plan"].includes(t.interactionMode) ? t.interactionMode : null;

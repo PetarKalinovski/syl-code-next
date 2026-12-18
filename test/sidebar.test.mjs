@@ -44,6 +44,12 @@ test("pinning is stable within a group and filters distinguish working from bloc
   }
   assert.equal(includesChat("running", {}, "approval"), false);
   assert.equal(includesChat("approval", {}, "running"), false);
+  assert.equal(includesChat("approval", {}, "waiting"), false);
+  assert.equal(includesChat("running", {}, "waiting"), false);
+  assert.ok(includesChat("waiting", {}, "waiting"));
+  assert.ok(includesChat("waiting", {}, "approval"));
+  assert.equal(includesChat("waiting", {}, "running"), false);
+  assert.equal(includesChat("waiting", {}, null), false);
 });
 
 test("live metadata carries activity and message identity without previews or command text", () => {
@@ -66,6 +72,11 @@ test("live metadata carries activity and message identity without previews or co
     return item;
   };
   assert.equal(receive().activity, "running");
+  thread.activityRunStatus = "waiting";
+  assert.equal(receive().activity, "waiting");
+  delete thread.activityRunStatus;
+  thread.status = "waiting";
+  assert.equal(receive().activity, "waiting");
   thread.title = "Only the title changed";
   thread.status = "idle";
   assert.equal(receive().activity, undefined);
@@ -77,6 +88,7 @@ test("live metadata carries activity and message identity without previews or co
   delete state.surfaced;
   receive();
   assert.ok(!state.unread && !state.surfaced);
+  thread.activityRunStatus = "waiting";
   thread.pendingRuntimeRequest = { id: "pending", kind: "command", command: "private command" };
   assert.equal(receive().activity, "approval");
   assert.ok(state.surfaced && state.unread);
@@ -90,6 +102,26 @@ test("live metadata carries activity and message identity without previews or co
   thread.settledOverride = "active";
   receive();
   assert.ok(!state.surfaced);
+});
+
+test("a delayed message already seen here cannot undo Mark read or Hide here", () => {
+  const state = {};
+  const receive = (messageId) => observeRemote(state, { closed: true, messageId }, false);
+  receive("original");
+  receive("first");
+  receive("second");
+  assert.ok(state.unread && state.surfaced);
+  delete state.unread;
+  delete state.surfaced;
+  receive("first");
+  receive("second");
+  assert.ok(!state.unread && !state.surfaced);
+  const other = {};
+  observeRemote(other, { closed: true, messageId: "original" }, false);
+  observeRemote(other, { closed: true, messageId: "first" }, false);
+  assert.ok(other.unread && other.surfaced, "Message IDs are local to each source and chat");
+  receive("third");
+  assert.ok(state.unread && state.surfaced);
 });
 
 test("quiet local approvals need an explicit review for this turn and still require native consent", async () => {
