@@ -210,7 +210,9 @@ export async function openChat(
         failure: (exit) => dispatchFailure(exit, id),
         confirmed: (view) => view.messages.some((m) => confirms(m, { id, text, files: attachments })),
       });
-      if (result !== echoed && !(Number.isSafeInteger(result?.sequence) && result.sequence >= 0))
+      if (result === echoed) return;
+      // A sequence confirms dispatch but can't tell us which files reached the message.
+      if (attachments.length || !Number.isSafeInteger(result?.sequence) || result.sequence < 0)
         throw new Error("Delivery unconfirmed. Check the chat before retrying.");
     } finally {
       sending = false;

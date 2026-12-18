@@ -1,4 +1,4 @@
-import { checkFiles, picked } from "../src/attachments.mjs";
+import { checkFiles, limits, picked } from "../src/attachments.mjs";
 import { escape, icon } from "./icons.mjs";
 
 const bytes = (n) => n < 1024 ? n + " B" : n < 1024 ** 2 ? Math.ceil(n / 1024) + " KiB" :
@@ -134,7 +134,7 @@ export function fileTray({ box, state, changed, retry, phone = false }) {
   };
 
   function render() {
-    const { draft, target, allow, locked, busy } = state();
+    const { draft, target, allow, locked, busy, localProvider } = state();
     const mismatch = draft.fileTarget && draft.fileTarget.key !== target;
     add.disabled = locked || !allow || Boolean(mismatch);
     if (add.disabled) choose.hidden = true;
@@ -151,12 +151,15 @@ export function fileTray({ box, state, changed, retry, phone = false }) {
         <button type="button" data-remove-file="${index}" aria-label="Remove ${escape(file.name)}" ${disabled}>${icon("close", 15)}</button>
       </div>`).join("");
     const destination = list ? draft.fileTarget.label.map((item) => "<bdi>" + escape(item) + "</bdi>").join(" · ") : "";
+    const maximum = `Up to ${limits.files} files · ${limits.totalMiB} MiB total · ${limits.imageMiB} MiB per image` +
+      (localProvider === "Claude Code" ? ` · ${limits.textKiB} KiB of UTF-8 text in total` : "");
     const markup = (list ? '<div class="file-target">On send · ' + destination + '</div>' : "") +
       (error ? `<div class="file-error" role="alert">${escape(error)}
         ${draft.fileError && !draft.invalidSelection && list && !mismatch && allow ? '<button data-retry-file ' + disabled + '>Retry send</button>' : ""}
         ${mismatch || checkDelivery ? "" : '<button data-dismiss-file ' + disabled + '>' + (!draft.invalidSelection && draft.missingFiles ? "Continue without files" : "Dismiss") + '</button>'}
       </div>` : "") +
-      (busy && draft.fileProgress ? '<div role="status">' + escape(draft.fileProgress) + '</div>' : "") + list;
+      (busy && draft.fileProgress ? '<div role="status">' + escape(draft.fileProgress) + '</div>' : "") +
+      (list && !busy ? '<div class="file-limits">' + maximum + '</div>' : "") + list;
     if (tray.markup !== markup) {
       tray.innerHTML = markup;
       tray.markup = markup;

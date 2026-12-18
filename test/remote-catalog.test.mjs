@@ -27,7 +27,7 @@ const config = {
 };
 const input = {
   ...selection, threadId: "thread:2", commandId: "command:2", messageId: "message:2",
-  projectId: project.id, text: "  Check\nthis code.  ",
+  projectId: project.id, workspaceRoot: project.workspaceRoot, scratchRoot: "/scratch", text: "  Check\nthis code.  ",
 };
 
 test("only a verified session, host and protocol can supply a catalog", () => {
@@ -147,6 +147,7 @@ test("a launch uses the selected project, model and message with fixed permissio
   });
   for (const patch of [
     { projectId: undefined }, { projectId: "gone" }, { projectId: "scratch" }, { model: "missing" },
+    { workspaceRoot: "/moved" }, { projectId: null, scratchRoot: "/moved" },
     { text: " " }, { commandId: null }, { threadId: thread.id }, { messageId: [] },
   ]) assert.throws(() => launchPayload(catalog, { ...input, ...patch }, scratch.id));
   for (const id of [undefined, project.id, "changed"])

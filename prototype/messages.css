@@ -60,6 +60,7 @@
 .file-row, .sent-files, .sent-files > span { display: flex; align-items: center; gap: 7px }
 .file-row > bdi { flex: 1; min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
 .file-row span { color: #a7a3b3; flex: none }
+.file-limits { color: #bab5c8; font-size: 12px; margin-bottom: 2px }
 .file-row button { flex: none; min-width: 34px }
 .file-error { display: flex; flex-wrap: wrap; align-items: center; color: #ffcfaa }
 .file-error button { font-weight: 550 }

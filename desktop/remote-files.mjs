@@ -1,5 +1,5 @@
 import { computers } from "../src/connection-options.mjs";
-import { fileReference, projectText } from "../src/file-links.mjs";
+import { fileReference, previewUnavailable, projectText } from "../src/file-links.mjs";
 import { openStream } from "../src/live-stream.mjs";
 import { phonePairing } from "../src/phone-pairing.mjs";
 import { replyRoute, sameDestination } from "../src/remote-catalog.mjs";
@@ -57,6 +57,7 @@ export function remoteFiles({ origin, request, Socket, approveFile }) {
     const root = watch.route.worktreePath ?? watch.route.workspaceRoot;
     const parsed = fileReference(input.path + ":" + input.line, root);
     if (!parsed || parsed.path !== input.path || parsed.line !== input.line) return stale;
+    if (!host.live.filePreviewMethod) return previewUnavailable;
     const label = computers.find(([id]) => id === host.machineId)[1];
     const access = watch.files ?? open(host, watch, { label, title: watch.route.title, root, path: parsed.path });
     try {
@@ -71,8 +72,11 @@ export function remoteFiles({ origin, request, Socket, approveFile }) {
         return stale;
       }
       grant.check(access.signal);
-      const result = await grant.call("projects.readFile", { cwd: root, relativePath: parsed.path });
+      const method = host.live.filePreviewMethod;
+      if (!method || !current(watch, host.live.catalog)) return stale;
+      const result = await grant.call(method, { cwd: root, relativePath: parsed.path });
       grant.check(access.signal);
+      if (!current(watch, host.live.catalog)) return stale;
       return projectText(result, parsed.path, label + " · " + root);
     } catch {
       access.close();

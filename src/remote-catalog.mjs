@@ -144,8 +144,8 @@ export function launchPayload(catalog, input, ensuredId, attachments = []) {
   const { projectId, instanceId, model, text, threadId, commandId, messageId } = input;
   const target = projectId === null ? ensuredId : projectId;
   if (!validChatId(target) || (projectId === null
-    ? target !== catalog.scratchId
-    : !catalog.projects.some((p) => p.id === target))) {
+    ? target !== catalog.scratchId || input.scratchRoot !== catalog.scratchRoot
+    : !catalog.projects.some((p) => p.id === target && p.workspaceRoot === input.workspaceRoot))) {
     throw new Error("Refresh this computer and choose a project or No project again.");
   }
   if (!allows(catalog.models, target, instanceId, model))

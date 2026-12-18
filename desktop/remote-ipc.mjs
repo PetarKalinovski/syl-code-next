@@ -317,6 +317,8 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
         return (host.watch === watch && !checkDeadline(host) && tool) || stale;
       }
       if (action === "leave") {
+        if (ref.chatId === null && host.launching && host.launching.watchId === ref.watchId)
+          host.launching.left = true;
         if (host.watch?.watchId === ref.watchId && host.watch?.route.id === ref.chatId) leave(host);
         return {};
       }
@@ -327,18 +329,19 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
       if (typeof input?.text !== "string" || !input.text.trim() || input.text.length > 100000) return stale;
       if (action === "reply") return await reply(host, ref, input);
       if (action !== "launch" || ref.chatId !== null || host.launching ||
+          (input.files && !uuid(ref.watchId)) ||
           ![input.threadId, input.commandId, input.messageId].every(uuid)) return stale;
-      host.launching = true;
+      const launch = host.launching = { watchId: ref.watchId };
       try {
         const chatId = await host.live.launch(input, {
-          current: () => !host.controller.signal.aborted,
+          current: () => !host.controller.signal.aborted && !launch.left,
           progress: progress(host, input.messageId),
         });
         // A confirmed launch keeps its receipt, even if access ended during refresh.
         if (checkDeadline(host) || host.controller.signal.aborted) return { chatId };
         return { chatId, catalog: host.live.catalog };
       } finally {
-        host.launching = false;
+        host.launching = null;
       }
     } catch (error) {
       if (accessDenied(host, error)) return expired(host);

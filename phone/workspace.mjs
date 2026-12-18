@@ -2,7 +2,7 @@ import { forgetRemoved, matchesChat, terms } from "../src/saved-search.mjs";
 import { clearFiles, fileTray, readFiles, uploadProgress } from "../prototype/attachments.mjs";
 import { UploadFailed } from "../src/attachments.mjs";
 import { openStream } from "../src/live-stream.mjs";
-import { fileReference, projectText } from "../src/file-links.mjs";
+import { fileReference, previewUnavailable, projectText } from "../src/file-links.mjs";
 import { sameDestination } from "../src/remote-catalog.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { LiveAccessDenied, phonePairing } from "../src/phone-pairing.mjs";
@@ -42,6 +42,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
     if (!parsed || parsed.path !== input.path || parsed.line !== input.line ||
         destination.projectId === host.catalog.scratchId || signal.aborted ||
         !sameDestination(destination, host.route(destination.id))) return;
+    if (!host.filePreviewMethod) return previewUnavailable;
     const label = machine.label + " · " + root;
     if (!confirm("Allow file read access to preview this file?\n\n" + label + "\n" + parsed.path))
       return { error: "Project preview canceled." };
@@ -57,7 +58,10 @@ export function phoneWorkspace(screen, source, drafts, read) {
         signal: reading, onClose() { controller.abort(); },
       });
       if (!await host.checkPreview(destination)) return;
-      const result = await call("projects.readFile", { cwd: root, relativePath: parsed.path });
+      const method = host.filePreviewMethod;
+      if (!method || !sameDestination(destination, host.route(destination.id))) return;
+      access.checkAccess(reading);
+      const result = await call(method, { cwd: root, relativePath: parsed.path });
       access.checkAccess(reading);
       if (!sameDestination(destination, host.route(destination.id))) return;
       return projectText(result, parsed.path, label);

@@ -96,6 +96,8 @@ async function exercise(width) {
       assert.equal(await field.inputValue(), "Review this change");
       assert.equal(await find(".file-row").count(), 2);
       assert.match(await find(".file-target").innerText(), /project · Codex/);
+      assert.match(await find(".file-tray").innerText(), /8 files · 20 MiB total · 10 MiB per image/);
+      assert.doesNotMatch(await find(".file-tray").innerText(), /128 KiB/);
       await check("local");
       await page.evaluate(() => {
         const read = File.prototype.arrayBuffer;
@@ -166,6 +168,9 @@ async function exercise(width) {
       await field.fill("Check the next image");
       const [picker] = await Promise.all([page.waitForEvent("filechooser"), button("Attach files").click()]);
       await picker.setFiles({ name: "next.png", mimeType: "image/png", buffer: photo });
+      await button("Remove next.png").waitFor();
+      assert.match(await find(".file-tray").innerText(), /128 KiB of UTF-8 text/);
+      await check("claude-limits");
       await field.press("Enter");
       await find(".response").nth(1).waitFor();
       const second = await request();
@@ -192,6 +197,7 @@ async function exercise(width) {
       const remote = find("#remote-chat textarea");
       await remote.fill("Only on Fedora");
       await give(find("#remote-feed"), "drop", "attachment.txt");
+      assert.match(await find("#remote-chat .file-tray").innerText(), /8 files · 20 MiB total · 10 MiB per image/);
       await open(mac);
       assert.equal(await find("#remote-chat .file-row").count(), 0);
       assert.equal(await remote.inputValue(), "");
@@ -232,6 +238,46 @@ async function exercise(width) {
       await button("Use updated chat").click();
       await find("#remote-chat .send:enabled").waitFor();
       assert.equal(uploads.length, 2);
+
+      const fresh = '[data-machine="fedora-1"][data-remote="open"][data-chat=""]';
+      const reopen = async () => { await sidebar(); await click(fresh); };
+      const launches = () => commands.filter(({ tag }) => tag === "orchestration.launchThread");
+      await sidebar();
+      await click('[data-machine="fedora-1"][data-remote="new"]');
+      await find('[name="project"]').selectOption("side");
+      await remote.fill("Check the garden plan");
+      await give(remote, "drop", "garden.txt");
+      for (const reenter of [false, true]) {
+        const started = Promise.withResolvers(), resume = Promise.withResolvers();
+        fedora.hold = () => { started.resolve(); return resume.promise; };
+        await remote.press("Enter");
+        await started.promise;
+        await open(fedora);
+        assert.equal(await remote.inputValue(), "Keep the text and file");
+        assert.equal(await find("#remote-chat .file-row").count(), 0);
+        if (reenter) await reopen();
+        resume.resolve();
+        await find(fresh + " em").filter({ hasText: "Sending" }).waitFor({ state: "detached" });
+        assert.equal(launches().length, 0, "leaving a new chat during upload must cancel its launch");
+        assert.equal(commands.filter((c) => c.payload.type === "message.dispatch").length, 1);
+        assert.equal(fixture.pending.size, 0);
+        if (!reenter) {
+          assert.equal(await remote.inputValue(), "Keep the text and file");
+          await reopen();
+        }
+        await button("Retry send").waitFor();
+        assert.equal(await remote.inputValue(), "Check the garden plan");
+        assert.equal(await find('[name="project"]').inputValue(), "side");
+        assert.ok(await button("Remove garden.txt").isEnabled());
+      }
+      delete fedora.hold;
+      await button("Retry send").click();
+      await find("#remote-feed .sent-files").filter({ hasText: "garden.txt" }).waitFor();
+      assert.equal(launches().length, 1);
+      assert.equal(launches()[0].payload.projectId, "side");
+      assert.equal(launches()[0].payload.initialMessage.text, "Check the garden plan");
+      assert.deepEqual(fixture.errors, []);
+      console.log(width, "Leaving and re-entering a new chat during upload kept the draft until one explicit retry.");
       console.log(width, "Local Codex and Claude stubs, Markdown, copy, file line, symlink refusal, tool output, upload failure, retry, changed host route and same-ID isolation passed.");
     });
   } finally {

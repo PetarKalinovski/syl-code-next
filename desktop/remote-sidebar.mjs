@@ -45,7 +45,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
   function leave() {
     links.hide();
     if (!selected) return;
-    if (selected.ref.watchId) api.leave(selected.ref);
+    api.leave(selected.ref);
     selected = null;
     panel.remove();
   }
@@ -74,7 +74,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     const original = catalog.chats.find((row) => row.id === chatId);
     if (chatId !== null && !original) return;
     leave();
-    const address = ref(host, chatId);
+    const address = { ...ref(host, chatId), watchId: crypto.randomUUID() };
     const id = key(address);
     if (!drafts.has(id)) {
       const draft = { text: "", projectId: null, scratchId: catalog.scratchId, scratchRoot: catalog.scratchRoot };
@@ -93,7 +93,6 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     enter();
     redraw();
     if (!original) return;
-    address.watchId = crypto.randomUUID();
     const result = await api.open(address);
     if (selected !== target || !route(target).current) return;
     if (result.error) {

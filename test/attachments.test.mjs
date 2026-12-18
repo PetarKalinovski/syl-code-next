@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdir, readFile, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import test from "node:test";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { previewFile } from "../src/change-files.mjs";
 import { attachRemotes } from "../desktop/remote-ipc.mjs";
 import { attachmentFixture, photo } from "../desktop/attachment-fixture.mjs";
 import { withAgentFiles } from "../src/agent-files.mjs";
@@ -56,8 +58,7 @@ test("phone recovery restores text and a missing-file warning without file names
   assert.equal(recovered.get("pi", "same"), undefined);
 });
 
-async function setup(t) {
-  const fixture = attachmentFixture();
+async function setup(t, fixture = attachmentFixture()) {
   const contents = new EventEmitter();
   const updates = [];
   contents.isDestroyed = () => false;
@@ -134,6 +135,45 @@ for (const cause of ["project", "leave", "disconnect"]) {
   });
 }
 
+test("hosts without a no-follow reader never receive a file request", async (t) => {
+  const fixture = attachmentFixture();
+  delete fixture.fedora.config.projectFileNoFollow;
+  const { call, ref, commands } = await setup(t, fixture);
+  const result = await call("file", ref, { path: "src/parse.js", line: 2 });
+  assert.match(result.error, /without following links/);
+  assert.equal(commands.length, 0);
+});
+
+test("remote previews use only the no-follow method for regular files, linked files and linked folders", async (t) => {
+  const folder = await realpath(await mkdtemp(join(tmpdir(), "syl-remote-read-")));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const { dev, ino } = await stat(folder, { bigint: true });
+  const grant = { root: folder, path: folder, device: String(dev), inode: String(ino) };
+  await mkdir(join(folder, "src"));
+  await writeFile(join(folder, "src/main.txt"), "First\nSecond");
+  await symlink("src/main.txt", join(folder, "link.txt"));
+  await symlink("src", join(folder, "other"));
+  const { fedora, call, ref, commands } = await setup(t);
+  fedora.intercept = ({ tag, payload, exit }) => {
+    if (tag !== "projects.readFileNoFollow") return false;
+    assert.equal(payload.cwd, "/work/notes");
+    const { relativePath } = payload;
+    void previewFile(grant, relativePath).then(
+      ({ contents }) => exit({ relativePath, contents, truncated: false }),
+      () => exit({ relativePath, exists: false }),
+    );
+    return true;
+  };
+  const read = (path) => call("file", ref, { path, line: 2 });
+  assert.equal((await read("src/main.txt")).contents, "First\nSecond");
+  for (const path of ["link.txt", "other/main.txt"]) {
+    const result = await read(path);
+    assert.ok(result.error);
+    assert.equal(result.contents, undefined);
+  }
+  assert.deepEqual(commands.map(({ tag }) => tag), Array(3).fill("projects.readFileNoFollow"));
+});
+
 test("project previews reject private paths, stale watches, forged hosts and roots", async (t) => {
   const { call, invoke, ref, commands, fedora } = await setup(t);
   const valid = { path: "src/parse.js", line: 2 };
@@ -145,7 +185,7 @@ test("project previews reject private paths, stale watches, forged hosts and roo
   assert.match((await call("file", ref, valid)).contents, /return n/);
   fedora.shell.projects[0].workspaceRoot = "/moved";
   assert.ok((await call("file", ref, valid)).error);
-  assert.equal(commands.filter(({ tag }) => tag === "projects.readFile").length, 1);
+  assert.equal(commands.filter(({ tag }) => tag === "projects.readFileNoFollow").length, 1);
 });
 
 test("cleanup never removes an unrelated directory at a replaced temporary path", async (t) => {
@@ -179,6 +219,37 @@ test("a new chat with a file never starts after its project folder changes durin
   assert.equal(pending.size, 0);
   assert.equal(commands.filter((item) => item.tag === "orchestration.launchThread").length, 0);
 });
+
+for (const move of ["newer project event", "delayed shell response"]) test(
+  "a folder move in the " + move + " blocks a file launch",
+  async (t) => {
+    const { ref, call, fedora, commands, uploads, pending, updates } = await setup(t);
+    const { projectId, workspaceRoot, instanceId, model } = ref.destination;
+    const project = fedora.shell.projects[0];
+    const captured = Promise.withResolvers(), release = Promise.withResolvers();
+    fedora.hold = () => {
+      if (move === "delayed shell response") project.workspaceRoot = "/moved";
+      fedora.delayShell = () => { captured.resolve(); return release.promise; };
+    };
+    const launch = call("launch", { ...ref, chatId: null, watchId: crypto.randomUUID() }, {
+      projectId, workspaceRoot, instanceId, model, files: [image], text: "Review",
+      threadId: crypto.randomUUID(), messageId: crypto.randomUUID(), commandId: crypto.randomUUID(),
+    });
+    await captured.promise;
+    project.workspaceRoot = move === "newer project event" ? "/moved" : workspaceRoot;
+    project.title = "Updated notes";
+    const shell = [...fedora.sockets].find((socket) => socket.stream === "shell");
+    shell.chunk({ kind: "project.updated", sequence: ++fedora.shell.snapshotSequence, project });
+    release.resolve();
+    const result = await launch;
+    const latest = updates.findLast((row) => row.catalog).catalog;
+    assert.equal(latest.projects.find((p) => p.id === projectId).workspaceRoot, project.workspaceRoot);
+    assert.equal(commands.filter((item) => item.tag === "orchestration.launchThread").length, 0);
+    assert.ok(result.error);
+    assert.equal(uploads.length, 1);
+    assert.equal(pending.size, 0);
+  },
+);
 
 test("the provider becoming unavailable during upload prevents the remaining uploads and dispatch", async (t) => {
   const { fedora, reply, sent, uploads, pending } = await setup(t);

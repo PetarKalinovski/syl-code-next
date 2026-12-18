@@ -230,6 +230,32 @@ test("a matching echo resolves delivery even if the receipt fails, is late or ne
   await assert.rejects(next, /unconfirmed/);
 });
 
+test("a dispatch sequence cannot confirm a reply without its matching files", async (t) => {
+  const { opened, channel, sent } = setup(t);
+  const ws = await opened;
+  ws.onopen();
+  ws.receive(chunk(sync));
+  const live = await channel;
+  const attempt = { id: "with-files", text };
+  const file = { name: "note.txt", type: "file", sizeBytes: 3, mimeType: "text/plain" };
+  const upload = [{ ...file, id: "pending" }];
+  let sequence = 10;
+  for (const attachments of [[], [{ ...file, sizeBytes: 4 }], undefined]) {
+    const pending = live.send(attempt, upload);
+    const receipt = success(sent.at(-1).id);
+    if (attachments) ws.receive(chunk(event(++sequence, "message.updated", {
+      ...message, ...attempt, attachments,
+    })));
+    ws.receive(receipt);
+    await assert.rejects(pending, /Delivery unconfirmed/);
+  }
+  const retry = live.send(attempt, [{ ...file, id: "new-upload" }]);
+  ws.receive(chunk(event(++sequence, "message.updated", {
+    ...message, ...attempt, attachments: [{ ...file, id: "stored" }],
+  })), success(sent.at(-1).id));
+  await retry;
+});
+
 test("only an explicit rejection of this exact command is conclusive", async (t) => {
   const { opened, channel, sent } = setup(t);
   const ws = await opened;

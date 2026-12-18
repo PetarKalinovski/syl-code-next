@@ -99,7 +99,7 @@ export function fileNames(files) {
     '<span>' + icon("file", 14) + '<bdi>' + escape(name) + '</bdi></span>').join("") + '</span>';
 }
 
-function preview(ref, read) {
+function preview(ref, read, onPreview) {
   const dialog = document.createElement("dialog");
   dialog.className = "file-preview";
   dialog.setAttribute("aria-label", "File preview");
@@ -109,12 +109,19 @@ function preview(ref, read) {
   const note = dialog.querySelector("p");
   const code = dialog.querySelector("pre");
   name.textContent = ref.path + ":" + ref.line;
-  dialog.querySelector("button").onclick = () => dialog.close();
-  dialog.onclose = () => dialog.remove();
+  const controller = new AbortController();
+  const close = () => {
+    controller.abort();
+    dialog.close();
+    dialog.remove();
+  };
+  dialog.querySelector("button").onclick = dialog.oncancel = close;
+  dialog.addEventListener("close", close, { signal: controller.signal });
   document.body.append(dialog);
   dialog.showModal();
+  onPreview?.(close, controller.signal);
   note.textContent = "Reading this project’s file…";
-  Promise.resolve(read(ref)).then((result) => {
+  Promise.resolve(read(ref, controller.signal)).then((result) => {
     if (!dialog.open) return;
     if (result?.error || typeof result?.contents !== "string") {
       note.textContent = result?.error || "Open this file on its original computer.";
@@ -132,10 +139,12 @@ function preview(ref, read) {
       code.append(line);
     }
     code.querySelector("mark").scrollIntoView({ block: "center" });
-  }).catch(() => { note.textContent = "Couldn’t read the file. Check the project and try again."; });
+  }).catch(() => {
+    if (dialog.open) note.textContent = "Couldn’t read the file. Check the project and try again.";
+  });
 }
 
-export function messageActions(root, { read, output } = {}) {
+export function messageActions(root, { read, output, onPreview } = {}) {
   root.addEventListener("click", async (event) => {
     const button = event.target.closest("button");
     if (!button) return;
@@ -149,7 +158,7 @@ export function messageActions(root, { read, output } = {}) {
         button.textContent = "Select and copy";
       }
     } else if (read && button.dataset.file) {
-      preview({ path: button.dataset.file, line: Number(button.dataset.line) }, read);
+      preview({ path: button.dataset.file, line: Number(button.dataset.line) }, read, onPreview);
     }
   });
   root.addEventListener("toggle", async ({ target }) => {

@@ -13,6 +13,7 @@ export function attachmentFixture() {
   const { request } = fixture;
   const pending = new Map(), uploads = [];
   for (const host of [fixture.fedora, fixture.mac, fixture.pi]) {
+    host.config.projectFileNoFollow = true;
     const history = host.histories.get("chat-1");
     history.messages.at(-1).text = example;
     history.turnItems = [{
@@ -32,7 +33,7 @@ export function attachmentFixture() {
       } else if (tag === "orchestration.getTurnItem") {
         assert.deepEqual(payload, { threadId: "chat-1", itemId: "command-1" });
         exit({ item: { ...history.turnItems[0], output: "2 tests passed\n0 failed" } });
-      } else if (tag === "projects.readFile") {
+      } else if (tag === "projects.readFileNoFollow") {
         assert.deepEqual(payload, { cwd: "/work/notes", relativePath: "src/parse.js" });
         exit({ relativePath: payload.relativePath, contents: "function parse(n) {\n  return n > 1;\n}", truncated: false });
       } else {

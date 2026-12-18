@@ -2,7 +2,7 @@ import { lstatSync, rmdirSync, unlinkSync } from "node:fs";
 import { mkdtemp, open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkedBytes } from "./attachments.mjs";
+import { checkedBytes, limits } from "./attachments.mjs";
 
 function unchanged(path, initial) {
   const info = lstatSync(path, { bigint: true, throwIfNoEntry: false });
@@ -27,7 +27,7 @@ export async function withAgentFiles(provider, files, input, signal, execute) {
         references.push({ name, image: images.length });
         continue;
       }
-      if (type === "file" && inline + bytes.length <= 128 * 1024 && !bytes.includes(0)) {
+      if (type === "file" && inline + bytes.length <= limits.textKiB * 1024 && !bytes.includes(0)) {
         const text = new TextDecoder("utf-8", { fatal: true });
         let contents;
         try { contents = text.decode(bytes); } catch { /* Binary file */ }

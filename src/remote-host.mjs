@@ -209,32 +209,21 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
       ensured = (await call("projects.ensureScratch", {}))?.projectId;
       if (!ensured || (input.scratchId && input.scratchId !== ensured)) throw changed();
     }
-    await refreshConfig();
-    // A folder can move without a new project ID, ahead of its sidebar event.
-    const snapshot = await refresh();
-    publish();
-    const current = scratch ? ensured : input.projectId;
-    const matches = snapshot.projects.filter((p) => p?.id === current);
-    if (matches.length !== 1 || matches[0].archivedAt || matches[0].deletedAt) throw changed();
-    if (scratch && catalog.scratchRoot !== input.scratchRoot) throw changed();
-    if (!scratch && (matches[0].workspaceRoot !== input.workspaceRoot ||
-        !catalog.projects.some((p) => p.id === current && p.workspaceRoot === input.workspaceRoot)))
-      throw changed();
     const check = async ({ issued } = {}) => {
       if (controls.current && !controls.current()) throw changed();
       if (!issued) await refreshConfig();
-      const latest = await refresh();
+      const snapshot = await refresh();
       if (controls.current && !controls.current()) throw changed();
-      const list = remoteCatalog(session, latest, config);
-      const project = list.projects.find((row) => row.id === current);
-      if (scratch ? list.scratchRoot !== input.scratchRoot || list.scratchId !== ensured :
-          !project || project.workspaceRoot !== input.workspaceRoot) throw changed();
-      launchPayload(list, input, ensured);
+      // A move can reach either the shell stream or the HTTP snapshot first.
+      if (snapshot !== shell) launchPayload(remoteCatalog(session, snapshot, config), input, ensured);
+      launchPayload(catalog, input, ensured);
     };
+    await check();
     const payload = await withUploads(session, call, input.files, {
       signal, ...controls, check,
     }, async (attachments) => {
       if (attachments.length) await check();
+      if (controls.current && !controls.current()) throw changed();
       const payload = launchPayload(catalog, input, ensured, attachments);
       signal.throwIfAborted();
       controls.beforeDispatch?.(payload.projectId);
@@ -259,5 +248,8 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     route, launch, replyFiles, setClosed, reviewCommand, respond, get catalog() { return catalog; },
     checkReply: (destination) => checkRoute(destination, false),
     checkPreview: (destination) => checkRoute(destination, true),
+    // The older projects.readFile follows links within a workspace. A distinct
+    // method prevents older hosts from silently ignoring a no-follow option.
+    get filePreviewMethod() { return config.projectFileNoFollow === true ? "projects.readFileNoFollow" : null; },
   };
 }

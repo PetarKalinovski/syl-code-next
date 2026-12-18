@@ -409,7 +409,7 @@ window.addEventListener("popstate", (e) => {
   const dialog = find("dialog[open]");
   if (!e.state.action && dismissDialog) dismissDialog();
   else if (!e.state.action) dialog?.close();
-  else if (!dialog && e.state.action === "approval") history.back();
+  else if (!dialog && (e.state.action === "approval" || e.state.action === "preview")) history.back();
   else if (!dialog && e.state.action === "details") showDetails();
   else if (!dialog && e.state.action === "download") {
     const download = find("#download");

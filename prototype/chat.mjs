@@ -483,7 +483,7 @@ function composer() {
         const draft = workFor(current);
         const target = localTarget(current);
         return {
-          draft, target: JSON.stringify(target), locked: Boolean(draft.active),
+          draft, target: JSON.stringify(target), localProvider: target.provider, locked: Boolean(draft.active),
           allow: !draft.active && !draft.items.length, busy: draft.active?.withFiles,
           label: [machine(current).name, current.title, current.project ?? "No project", modelFor(current),
             current.agent?.account, current.agent?.model, accessFor(current)].filter(Boolean),

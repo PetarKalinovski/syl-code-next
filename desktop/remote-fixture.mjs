@@ -114,7 +114,9 @@ export function remoteFixture() {
     }
     if (path === "/api/orchestration/shell") {
       if (host.blockShell) return new Response("", { status: host.blockShell });
-      return Response.json(host.shell);
+      const response = Response.json(host.shell);
+      await host.delayShell?.();
+      return response;
     }
     if (host.denyRead) {
       const status = host.denyRead;

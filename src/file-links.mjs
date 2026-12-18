@@ -21,6 +21,10 @@ export function fileReference(raw, root) {
   return { path, line: Number(match?.[1] ?? match?.[2] ?? 1) };
 }
 
+export const previewUnavailable = {
+  error: "This host can’t preview files without following links. Open the file on its computer.",
+};
+
 export function projectText(result, path, label) {
   if (result?.relativePath !== path || result.truncated !== false || result.exists === false ||
       typeof result.contents !== "string" || result.contents.length > 256 * 1024 ||

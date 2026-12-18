@@ -116,10 +116,21 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
   const routeInfo = document.querySelector("#route-info");
   const modes = { "approval-required": "Ask first", "auto-accept-edits": "Auto edits", auto: "Auto", "full-access": "Full access" };
   const policy = find("#policy");
-  let active;
+  let active, closePreview;
   messageActions(article, {
     output: (id) => active?.output(id),
-    read: (file) => active?.file(file),
+    read: (file, signal) => active?.file(file, signal),
+    onPreview(close, signal) {
+      closePreview = close;
+      // Release the history entry on dismissal, before the queued native close event.
+      const closed = new Promise((resolve) => {
+        signal.addEventListener("abort", () => {
+          if (closePreview === close) closePreview = null;
+          resolve();
+        }, { once: true });
+      });
+      trackDialog("preview", closed, close);
+    },
   });
 
   function open(machine, chat, title, identity, workspaceLink) {
@@ -131,7 +142,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
     const current = () => link && replyRoute(link.host.catalog, chat.id);
     active = {
       output: (id) => live?.output(id),
-      file: (ref) => live && workspace.file(link, route, ref, operation.signal),
+      file: (ref, signal) => live && workspace.file(link, route, ref, AbortSignal.any([operation.signal, signal])),
     };
     function blocked() {
       if (!link) return "";
@@ -259,6 +270,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
       connect.textContent = connecting ? "Cancel" : refreshed ? "Reconnect" : "Connect";
       send.hidden = !live;
       const active = current();
+      if (closePreview && (active?.closed || !sameDestination(route, active))) closePreview();
       if (live) identify(active);
       send.disabled = Boolean(tray && tray.render()) || sending || changing || !draft.text.trim() || Boolean(blocked());
       policy.hidden = !active || !live;
@@ -312,6 +324,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
     }
 
     function detach() {
+      closePreview?.();
       if (link) link.updateReader = link.lost = null;
       link = route = null;
       changing = false;
