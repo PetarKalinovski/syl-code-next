@@ -88,6 +88,18 @@ test("report only the completed agent’s input and output counts and explicitly
   }
 });
 
+test("Claude limit percentages keep exact hundredths and fractional amounts", () => {
+  const remaining = (utilization) => decode("Claude Code", [
+    { type: "rate_limit_event", rate_limit_info: { rateLimitType: "five_hour", utilization, resetsAt: 2_000_000_000 } },
+    { type: "result", subtype: "success", is_error: false, result: "OK" },
+  ]).usage.limits[0].remaining;
+  for (let used = 0; used <= 100; used++) {
+    assert.equal(remaining(used / 100), 100 - used, "Used " + used + "%");
+  }
+  assert.equal(remaining(0.5525), 44.75);
+  assert.equal(remaining(0.9975), 0.25);
+});
+
 test("environment-backed sign-ins cannot carry remembered history across desktop launches", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "syl-synthetic-sign-in-"));
   t.after(() => rm(root, { recursive: true, force: true }));

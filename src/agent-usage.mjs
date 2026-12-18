@@ -16,7 +16,11 @@ export function readLimit(provider, data) {
     five_hour: 300, seven_day: 10080,
   })[data.rateLimitType];
   if (!count(window) || !window || window > 60 * 24 * 365) return;
-  return { minutes: window, remaining: 100 - used * (100 / scale), reset: reset * 1000 };
+  const percent = used * (100 / scale);
+  // 0.55 * 100 is slightly above 55. Keep exact hundredths without rounding fractional usage.
+  const whole = Math.round(percent);
+  const remaining = 100 - (!codex && whole / 100 === used ? whole : percent);
+  return { minutes: window, remaining, reset: reset * 1000 };
 }
 
 export function readUsage(provider, event, limit) {
