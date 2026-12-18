@@ -5,6 +5,8 @@ import { isNextOrigin } from "./next-link.mjs";
 import { maxHandoffBytes } from "./handoff.mjs";
 
 const assets = new Map([
+  ["/prototype/messages.mjs", "/prototype/messages.mjs"], ["/prototype/messages.css", "/prototype/messages.css"],
+  ["/src/file-links.mjs", "/src/file-links.mjs"],
   ["/prototype/icons.mjs", "/prototype/icons.mjs"],
   ["/", "/phone/join.html"], ["/phone/join.css", "/phone/join.css"],
   ["/phone/join.mjs", "/phone/join.mjs"], ["/src/shared-chat.mjs", "/src/shared-chat.mjs"],

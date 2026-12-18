@@ -1,9 +1,10 @@
+import { toolOutput } from "./tools.mjs";
 import { validSessionId } from "./agent-options.mjs";
 
-// CLI output also contains tool arguments, stderr, thinking and other private fields.
-// Only forward top-level visible text and labels chosen here.
-export function agentOutput({ provider, persist, sessionId, onProgress, onFileEdit, signal }) {
+// Keep provider tool arguments, raw commands, stderr and thinking out of progress.
+export function agentOutput({ provider, persist, sessionId, onProgress, onFileEdit, onTool, signal }) {
   const edits = new Map();
+  const tools = new Map();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let pending = "";
   let id;
@@ -39,6 +40,11 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
       if (item?.type === "file_change") progress({ action: "Editing files" });
       if (item?.type === "web_search") progress({ action: "Searching the web" });
     }
+    if (type === "item.completed" && item?.type === "command_execution" && typeof item.id === "string") {
+      const status = Number.isSafeInteger(item.exit_code) ? " · exit " + item.exit_code : "";
+      const output = toolOutput("Command output" + status, item.aggregated_output);
+      if (output) onTool?.(output);
+    }
     if (type === "item.completed" && item?.type === "file_change" && item.status === "completed") {
       if (Array.isArray(item.changes)) {
         for (const change of item.changes) onFileEdit?.(change?.path, change?.kind === "delete");
@@ -56,11 +62,17 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (event.session_id !== undefined) identify(event.session_id);
     // Match a completed tool result to its original path. Stream previews can
     // be partial, fail or be cancelled before any write.
-    if (onFileEdit && Array.isArray(event.message?.content)) {
+    if ((onTool || onFileEdit) && Array.isArray(event.message?.content)) {
       for (const block of event.message.content) {
         if (event.type === "assistant" && block?.type === "tool_use" &&
-            ["Write", "Edit"].includes(block.name) && typeof block.id === "string" && block.id) {
-          edits.set(block.id, block.input?.file_path);
+            ["Read", "Glob", "Grep", "Write", "Edit"].includes(block.name) && typeof block.id === "string" && block.id) {
+          tools.set(block.id, block.name);
+          if (onFileEdit && ["Write", "Edit"].includes(block.name)) edits.set(block.id, block.input?.file_path);
+        }
+        if (event.type === "user" && block?.type === "tool_result" && tools.has(block.tool_use_id)) {
+          const output = toolOutput(tools.get(block.tool_use_id) + " output", block.content);
+          if (output) onTool?.(output);
+          tools.delete(block.tool_use_id);
         }
         if (event.type === "user" && block?.type === "tool_result" && edits.has(block.tool_use_id)) {
           if (!block.is_error) onFileEdit(edits.get(block.tool_use_id));

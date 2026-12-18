@@ -1,3 +1,5 @@
+import { fileNames, markdown, messageActions, toolDetails } from "../prototype/messages.mjs";
+import { fileTray } from "../prototype/attachments.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { replyRoute, sameDestination } from "../src/remote-catalog.mjs";
 
@@ -58,7 +60,7 @@ export function route(target) {
     const details = [host.label, destination.worktreePath ?? destination.workspaceRoot,
       chat.instanceId, chat.model, accessLabel(chat.runtimeMode, chat.interactionMode)].join(" · ");
     block = "This chat changed. " + escape(details) + " " + (draft.attempt
-      ? "Check delivery before editing." : action("accept", "Use updated chat"));
+      ? "Check delivery before editing." : draft.files ? "Remove attachments to use the updated chat." : action("accept", "Use updated chat"));
   } else if (target.error) {
     block = escape(target.error) + " " + action("reload", "Try again");
   } else if (!target.reader) block = "Connecting…";
@@ -87,23 +89,31 @@ function newChat({ list, projectId }, draft, locked, label) {
     <small>${escape(draft.workspaceRoot || "A new workspace")} on ${label} · Created on send</small></div>`;
 }
 
-function transcript(view, label, unavailable) {
+function transcript(view, label, unavailable, root) {
   if (!view) return `<div class="empty"><small>${unavailable ? "Chat unavailable" : "Opening on " + label + "…"}</small></div>`;
-  const rows = view.messages.map(({ role, text, author }) => {
-    if (role === "user" && author !== "Agent") return `<p class="sent">${escape(text)}</p>`;
+  const rows = view.messages.map(({ role, text, author, files }) => {
+    const previews = fileNames(files);
+    if (role === "user" && author !== "Agent") return `<div class="sent">${markdown(text, root)}${previews}</div>`;
     return `<div class="response"><div class="byline"><i>${author === "Agent" ? "Agent" : "Syl"}</i>
-      <small>${label}</small></div><p>${escape(text)}</p></div>`;
+      <small>${label}</small></div>${markdown(text, root)}${previews}</div>`;
   });
   const status = unavailable ? "Showing the last messages received from " + label : {
     preparing: "Preparing…", starting: "Starting…", queued: "Queued",
     running: "Working…", waiting: "Waiting for input on " + label, failed: "Reply failed" }[view.status];
   return `<article class="column">
     ${view.partial ? '<small class="recent">Most recent messages</small>' : ""}
-    ${rows.join("") || "<small>No messages yet</small>"}
+    ${rows.join("") || "<small>No messages yet</small>"}${toolDetails(view.tools)}
     ${status ? `<small role="status">${escape(status)}</small>` : ""}</article>`;
 }
 
-export function remotePanel(app, { change, edit, send }) {
+function previewRoot(target, state) {
+  if (state.current && !target.error && state.projectId && sameDestination(target.reader, state.destination))
+    return state.destination.worktreePath ?? state.destination.workspaceRoot;
+  return null;
+}
+
+export function remotePanel(app, { change, edit, send, api, changed }) {
+  let shown;
   const main = document.createElement("main");
   main.id = "remote-chat";
   main.innerHTML = `<header></header>
@@ -120,7 +130,34 @@ export function remotePanel(app, { change, edit, send }) {
   const find = (selector) => main.querySelector(selector);
   const input = find("textarea");
   const feed = find("#remote-feed");
-  let previous, lastView, wasUnavailable;
+  const tray = fileTray({
+    box: find(".composer"), changed, retry: () => send(),
+    state() {
+      const { host, ref, draft } = shown;
+      const { fresh, chat, destination, projectId, block } = route(shown);
+      const address = fresh ? draft : destination ?? draft.destination;
+      const root = projectId === null ? "No project" : address?.worktreePath ?? address?.workspaceRoot;
+      return {
+        draft, locked: Boolean(draft.pending || draft.attempt), busy: draft.pending, allow: !block,
+        target: JSON.stringify([ref.machineId, ref.environmentId, ref.chatId,
+          address?.projectId, address?.workspaceRoot, address?.scratchRoot, address?.worktreePath,
+          address?.instanceId, address?.model, address?.runtimeMode, address?.interactionMode]),
+        label: [host.label, chat?.title ?? "New chat", root, address?.instanceId, address?.model],
+      };
+    },
+  });
+  messageActions(feed, {
+    output: (id) => api.tool(shown.ref, id),
+    read: async (file) => {
+      const target = shown;
+      if (!target || !previewRoot(target, route(target))) return { error: "Open this file in its original project." };
+      const result = await api.file(target.ref, file);
+      if (target !== shown || !previewRoot(target, route(target)))
+        return { error: "The chat changed. Open this file again." };
+      return result;
+    },
+  });
+  let previous, lastView, wasUnavailable, lastRoot;
   let enabled = false;
 
   const update = (el, html) => {
@@ -146,6 +183,7 @@ export function remotePanel(app, { change, edit, send }) {
   });
 
   function render(target) {
+    shown = target;
     if (!main.isConnected) {
       main.inert = false;
       app.append(main);
@@ -155,6 +193,7 @@ export function remotePanel(app, { change, edit, send }) {
     const state = route(target);
     const { list, chat, fresh, projectId, models, selected, current, block } = state;
     const locked = Boolean(draft.pending || draft.attempt);
+    const fixed = locked || Boolean(draft.files?.length);
     const jump = previous !== target || feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 64;
     const title = fresh ? "New chat" : chat?.title ?? original.title;
     const folder = fresh ? draft.workspaceRoot : state.destination?.worktreePath ?? state.destination?.workspaceRoot;
@@ -171,8 +210,9 @@ export function remotePanel(app, { change, edit, send }) {
       <button class="square" data-action="new" aria-label="New chat on ${label}" ${!current ? "disabled" : ""}>
         ${icon("write", 19)}</button>`);
     const unavailable = !current || Boolean(target.error);
-    if (fresh || previous !== target || lastView !== view || wasUnavailable !== unavailable)
-      update(feed, fresh ? newChat(state, draft, locked || !current, label) : transcript(view, label, unavailable));
+    const root = previewRoot(target, state);
+    if (fresh || previous !== target || lastView !== view || wasUnavailable !== unavailable || lastRoot !== root)
+      update(feed, fresh ? newChat(state, draft, fixed || !current, label) : transcript(view, label, unavailable, root));
     const agent = chat ?? original;
     const access = fresh ? "approval-required" : agent.runtimeMode;
     const labelForModel = !fresh && list.models.find((m) =>
@@ -180,7 +220,7 @@ export function remotePanel(app, { change, edit, send }) {
     const model = fresh ? picker("model", "Remote model", "model", models[selected]?.label ?? "Choose model",
       (selected < 0 ? '<option value="" disabled selected>Choose model</option>' : "") +
       models.map((m, i) => `<option value="${i}" ${i === selected ? "selected" : ""}>${escape(m.label)}</option>`).join(""),
-      !models.length || locked || !current)
+      !models.length || fixed || !current)
       : `<span class="clip" title="${escape(agent.instanceId)}">${escape(labelForModel || agent.model)}</span>`;
     update(find(".routing"), `${model}<small class="access" data-mode="${access}">
       ${icon("shield", 15)}${accessLabel(access, agent?.interactionMode)}</small>`);
@@ -195,7 +235,7 @@ export function remotePanel(app, { change, edit, send }) {
     input.placeholder = "Message on " + label + "…";
     find(".send").title = "Send to " + label;
     if (input.value !== draft.text) input.value = draft.text;
-    enabled = !locked && !block;
+    enabled = !tray.render() && !locked && !block;
     resize();
     if (jump) feed.scrollTop = feed.scrollHeight;
     if (previous !== target) {
@@ -203,9 +243,10 @@ export function remotePanel(app, { change, edit, send }) {
       else input.focus();
     }
     lastView = view;
+    lastRoot = root;
     wasUnavailable = unavailable;
     previous = target;
   }
 
-  return { render, remove() { main.remove(); previous = null; } };
+  return { render, blocked: tray.render, remove() { main.remove(); previous = shown = null; } };
 }

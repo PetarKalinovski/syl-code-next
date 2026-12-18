@@ -106,7 +106,12 @@ export async function openStream(
     socket.onopen = () => {
       if (closed) return;
       try {
-        request("1", tag, payload);
+        if (tag) request("1", tag, payload);
+        else {
+          clearTimeout(timeout);
+          ready = true;
+          resolve(call);
+        }
         heartbeat = setInterval(() => {
           if (Date.now() - lastFrame > 50000) return finish(lost());
           try {

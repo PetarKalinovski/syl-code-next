@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { remoteFixture } from "../desktop/remote-fixture.mjs";
+import { mount } from "./workspace-fixture.mjs";
 import { browser, errors, noOverflow, phone, snap } from "./touch.mjs";
 
-const html = await readFile("dist/phone-workspace.html", "utf8");
 const approval = (host, id, threadId = "chat-1") => {
   const projection = host.histories.get(threadId);
   const providerThreadId = "provider-" + threadId, providerTurnId = "turn-" + id;
@@ -33,63 +31,6 @@ const approval = (host, id, threadId = "chat-1") => {
   return projection;
 };
 
-// Adapt the existing offline host to real browser fetch and WebSocket frames.
-async function mount(page, fedoraLabel) {
-  const fixture = remoteFixture();
-  const { fedora, mac, pi, hostname, Socket } = fixture;
-  if (fedoraLabel) fedora.machine.label = fedoraLabel;
-  const gateway = "https://" + hostname + ":8894";
-  const address = gateway + "/syl-phone/phone-workspace.html";
-  for (const host of [fedora, mac, pi]) {
-    host.machine.chats = [{ id: "chat-1", title: "Map the shoreline", project: "Field notes" }];
-    host.intercept = ({ payload, exit }) => {
-      if (payload.type !== "runtime-request.respond") return false;
-      const projection = host.histories.get(payload.threadId);
-      assert.equal(projection.thread.pendingRuntimeRequest.id, payload.requestId);
-      projection.thread.pendingRuntimeRequest = null;
-      projection.runtimeRequests[0].status = "resolved";
-      host.emit(projection.thread);
-      exit({ sequence: host.shell.snapshotSequence });
-      return true;
-    };
-  }
-  await page.route("**/*", async (route) => {
-    const req = route.request(), url = new URL(req.url());
-    if (req.url() === address) return route.fulfill({ contentType: "text/html", body: html });
-    assert.ok(fixture.machines.some((m) => m.origin === url.origin));
-    assert.ok(!req.headers().referer && !req.url().includes("secret-"));
-    assert.ok(!["/", "/sw.js"].includes(url.pathname));
-    const headers = {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "authorization, content-type, dpop, x-t3-orchestration-protocol",
-    };
-    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
-    if (url.pathname === "/syl-phone/api/chat")
-      return route.fulfill({ json: { messages: [{ role: "assistant", text: "A saved record" }] } });
-    const reply = await fixture.request(req.url(), {
-      method: req.method(), body: req.postData(), redirect: "error", credentials: "omit",
-      headers: { ...req.headers(), DPoP: req.headers().dpop, Authorization: req.headers().authorization },
-    });
-    return route.fulfill({ status: reply.status, headers, body: await reply.text() });
-  });
-  await page.routeWebSocket("**/*", (ws) => {
-    const socket = new Socket(ws.url());
-    socket.onopen = () => {};
-    socket.onmessage = ({ data }) => ws.send(data);
-    socket.onclose = () => { socket.close(); ws.close(); };
-    ws.onMessage((message) => socket.send(message));
-    ws.onClose(() => socket.close());
-  });
-  await page.addInitScript((height) => {
-    Object.defineProperty(window, "visualViewport", {
-      value: Object.assign(new EventTarget(), { height, offsetTop: 0, scale: 1 }),
-    });
-  }, page.viewportSize().height);
-  await page.goto(address);
-  return fixture;
-}
-
 async function keyboard(page, height, header, button) {
   const bounds = await page.evaluate(([height, header, button]) => {
     Object.assign(visualViewport, { height, offsetTop: 18 });
@@ -101,6 +42,76 @@ async function keyboard(page, height, header, button) {
   assert.ok(bounds[0] >= 18 && bounds[1] <= height + 18, "keyboard covers controls " + bounds);
   assert.match(await page.locator(header).innerText(), /Fedora/);
   await noOverflow(page);
+}
+
+async function draftSearch(width, height) {
+  const page = await phone(width, height);
+  try {
+    const { fedora, commands } = await mount(page);
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    const search = page.locator("#inbox input"), project = page.locator("#project select");
+    const row = page.locator("#results .chat"), progress = page.locator("#text-search small");
+    await page.locator("#dock").waitFor();
+    for (let i = 0; i < 15; i++)
+      fedora.machine.chats.push({ id: "other-" + i, title: "Other " + i, project: "Field notes" });
+    fedora.machine.chats.push({ id: "outside", title: "Other project", project: "Garden" });
+    await button("Refresh chats").tap();
+    await button("Fedora").tap();
+    await project.selectOption({ label: "Field notes" });
+    const reads = [];
+    await page.route("**/syl-phone/api/chat?*", (route) => {
+      const id = new URL(route.request().url()).searchParams.get("chat");
+      reads.push(id);
+      return id === "chat-1" ? route.fallback() : route.fulfill({ json: { messages: [] } });
+    });
+    const check = async (draft) => {
+      await page.locator("#inbox").waitFor();
+      assert.equal(await search.inputValue(), "record");
+      assert.equal(await project.inputValue(), "Field notes");
+      assert.equal(await button("Fedora").getAttribute("aria-pressed"), "true");
+      assert.equal(await progress.innerText(), "12 checked · 4 unchecked");
+      assert.equal(await row.count(), 1);
+      assert.match(await row.innerText(), /Map the shoreline[\s\S]*Text match/i);
+      assert.equal(await row.evaluate((el) => el.classList.contains("draft")), draft);
+      assert.equal(reads.length, 13, "Back should not re-read saved chats");
+    };
+    await search.fill("record");
+    await button("Search message text (12)").tap();
+    await row.tap();
+    await page.getByText("A saved record").waitFor();
+    await page.locator("#compose textarea").fill("Unsent note");
+    await button("Back to chats").tap();
+    await check(true);
+    await button("Drafts").tap();
+    await page.locator("#recovered summary").tap();
+    await button("Delete draft").tap();
+    await button("Confirm deletion").tap();
+    await button("Go back").tap();
+    await check(false);
+
+    await button("Live chats").tap();
+    await button("Connect to Fedora").tap();
+    await page.locator("#live-rows .chat").filter({ hasText: "Map the shoreline" }).tap();
+    await page.locator("#send").waitFor();
+    await page.locator("#compose").evaluate((box) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File(["sample"], "notes.txt", { type: "text/plain" }));
+      box.dispatchEvent(new ClipboardEvent("paste", { clipboardData }));
+    });
+    await button("Remove notes.txt").waitFor();
+    await button("Back to chats").tap();
+    await page.locator("#live-rows").waitFor();
+    await page.goBack();
+    await check(true);
+    await button("Search message text (4)").tap();
+    await progress.filter({ hasText: "16 checked" }).waitFor();
+    assert.equal(reads.length, 17);
+    assert.equal(new Set(reads).size, 16);
+    assert.deepEqual(commands, []);
+    console.log(width, "Draft deletion and an attachment-only draft updated badges without losing saved matches.");
+  } finally {
+    await page.close();
+  }
 }
 
 async function gatewayDenial(saved, endpoint, status) {
@@ -395,7 +406,7 @@ async function searchLive() {
   const page = await phone(390, 812);
   try {
     const label = "Big Sur Production Host";
-    const { fedora, commands, calls } = await mount(page, label);
+    const { fedora, commands, calls } = await mount(page, { fedoraLabel: label });
     await page.locator("#inbox input").fill("production");
     assert.equal(await page.locator("#results .chat").count(), 1);
     fedora.add("garden", "Plan the garden", "side");
@@ -826,6 +837,7 @@ async function exercise(width, height) {
 
 try {
   const checks = await Promise.allSettled([
+    draftSearch(320, 640), draftSearch(640, 320),
     denial(), lostLaunch(), unavailableStorage(), forwardDuringLaunch(),
     gatewayDenial(true, "machines", 403), gatewayDenial(false, "machines", 401),
     gatewayDenial(true, "pair-machine", 403),

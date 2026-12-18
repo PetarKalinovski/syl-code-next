@@ -128,7 +128,20 @@ else
 
     attachFedora(win, trusted, profile);
     attachLinkedChats({ contents, trusted, ipcMain });
-    attachRemotes({ contents, trusted, ipcMain, profile, hostname: gatewayHost(profile) });
+    attachRemotes({
+      contents, trusted, ipcMain, profile, hostname: gatewayHost(profile),
+      async approveFile({ label, title, root, path }, signal) {
+        const { response } = await dialog.showMessageBox(win, {
+          type: "question", signal,
+          message: "Allow file previews on " + label + "?",
+          detail: [title, root, path,
+            "Syl will request read access to preview text files you open in this project. Leaving this chat or disconnecting ends access.",
+          ].join("\n\n"),
+          buttons: ["Cancel", "Allow previews"], defaultId: 0, cancelId: 0,
+        });
+        return response === 1;
+      },
+    });
     attachChatFiles({ win, trusted, dialog, ipcMain });
     attachAgents({
       contents, trusted, ipcMain,

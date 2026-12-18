@@ -1,3 +1,5 @@
+import { UploadFailed } from "../src/attachments.mjs";
+import { remoteFiles } from "./remote-files.mjs";
 import { gatewayOrigin } from "../src/fedora.mjs";
 import { computers, connectionName, durations, snapshotTime } from "../src/connection-options.mjs";
 import { createComputerNamesStore } from "../src/workspace.mjs";
@@ -14,7 +16,7 @@ const disconnected = "Connection lost.";
 const timedOut = "Connection time expired.";
 const uncertain = { error: "Delivery unconfirmed. Check the chat before retrying.", uncertain: true };
 
-export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, request = fetch, Socket }) {
+export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, request = fetch, Socket, approveFile }) {
   const hosts = new Map();
   const nicknames = profile && createComputerNamesStore(profile);
   let origin;
@@ -30,9 +32,12 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     signal: AbortSignal.any([options.signal, AbortSignal.timeout(25000)]),
   });
 
+  const files = remoteFiles({ origin, request: fetchHost, Socket, approveFile });
+
   function leave(host) {
     const watch = host.watch;
     host.watch = null;
+    watch?.files?.close();
     if (watch && !watch.sending) watch.controller.abort();
   }
 
@@ -113,6 +118,12 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     return { error };
   }
 
+  function accessDenied(host, error) {
+    // Revocation cancels in-flight reads before they can throw LiveAccessDenied.
+    return error instanceof LiveAccessDenied ||
+      (error?.name === "AbortError" && host.session.revoked.aborted);
+  }
+
   // After sleep, network callbacks can run before the expiry timer.
   function checkDeadline(host) {
     if (host.expiresAt && Date.now() >= host.expiresAt) return expired(host, timedOut);
@@ -162,12 +173,15 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
         disconnect(host);
         return { error: "Open Syl Code and connect Syl Connect on this computer, then try again." };
       }
-      host.session = { ...await pairing.connect(machine, signal), checkAccess };
+      host.machine = machine;
+      host.session = await pairing.connect(machine, signal);
       signal.throwIfAborted();
       host.live = await remoteHost(host.session, {
         signal,
         onCatalog(catalog) {
-          if (host.live && !checkDeadline(host)) notify(host, { catalog });
+          if (!host.live || checkDeadline(host)) return;
+          files.update(host.watch, catalog);
+          notify(host, { catalog });
         },
         onClose(error) {
           if (checkDeadline(host)) return;
@@ -177,6 +191,7 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
         },
       }, Socket);
       signal.throwIfAborted();
+      host.session.revoked.addEventListener("abort", () => expired(host), { signal, once: true });
       if (minutes) {
         host.expiresAt = Date.now() + minutes * 60_000;
         host.timer = setTimeout(() => expired(host, timedOut), minutes * 60_000);
@@ -216,10 +231,14 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
       if (host.watch !== watch || checkDeadline(host)) return stale;
       return { view: watch.view, destination: route };
     } catch (error) {
-      if (error instanceof LiveAccessDenied) return expired(host);
+      if (accessDenied(host, error)) return expired(host);
       if (host.watch === watch) leave(host);
       return { error: "Couldn’t open this live chat. Reconnect to its computer and try again." };
     }
+  }
+
+  function progress(host, id) {
+    return (done, total) => notify(host, { upload: { id, done, total } });
   }
 
   async function reply(host, { chatId, watchId, destination }, input) {
@@ -230,14 +249,23 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     watch.sending = true;
     let dispatched = false;
     try {
-      if (!await host.live.checkReply(watch.route) || host.watch !== watch) return stale;
-      const route = host.live.route(chatId);
-      if (route.closed || route.readOnly || !sameDestination(route, watch.route)) return stale;
-      dispatched = true;
-      await watch.chat.send(input);
+      const current = () => {
+        const route = host.live.route(chatId);
+        return host.watch === watch && !route.closed && !route.readOnly && sameDestination(route, watch.route);
+      };
+      await host.live.replyFiles(input.files, watch.route, {
+        signal: AbortSignal.any([watch.controller.signal, host.controller.signal]),
+        current, progress: progress(host, input.id),
+      }, (attachments) => {
+        if (!current()) throw new Error();
+        dispatched = true;
+        return watch.chat.send(input, attachments);
+      });
       return {};
     } catch (error) {
-      if (error instanceof LiveAccessDenied) return expired(host);
+      if (accessDenied(host, error)) return expired(host);
+      if (error instanceof UploadFailed) return { error: error.message };
+      if (!dispatched && !host.controller.signal.aborted && host.watch !== watch) return stale;
       if (!dispatched) return { error: "Couldn’t check this chat’s project. Select the chat again." };
       return error instanceof MessageDeclined ? { error: error.message, declined: true } : uncertain;
     } finally {
@@ -281,6 +309,13 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     if (ended) return ended;
     try {
       if (action === "open") return await open(host, ref);
+      if (action === "file") return await files.read(host, ref, input);
+      if (action === "tool") {
+        const watch = host.watch;
+        if (!watch?.chat || watch.watchId !== ref.watchId || watch.route.id !== ref.chatId) return stale;
+        const tool = await watch.chat.output(input);
+        return (host.watch === watch && !checkDeadline(host) && tool) || stale;
+      }
       if (action === "leave") {
         if (host.watch?.watchId === ref.watchId && host.watch?.route.id === ref.chatId) leave(host);
         return {};
@@ -295,7 +330,10 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
           ![input.threadId, input.commandId, input.messageId].every(uuid)) return stale;
       host.launching = true;
       try {
-        const chatId = await host.live.launch(input);
+        const chatId = await host.live.launch(input, {
+          current: () => !host.controller.signal.aborted,
+          progress: progress(host, input.messageId),
+        });
         // A confirmed launch keeps its receipt, even if access ended during refresh.
         if (checkDeadline(host) || host.controller.signal.aborted) return { chatId };
         return { chatId, catalog: host.live.catalog };
@@ -303,7 +341,8 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
         host.launching = false;
       }
     } catch (error) {
-      if (error instanceof LiveAccessDenied) return expired(host);
+      if (accessDenied(host, error)) return expired(host);
+      if (error instanceof UploadFailed) return { error: error.message };
       if (error instanceof LaunchUnconfirmed)
         return { error: error.message, uncertain: true, scratchId: error.scratchId };
       if (action === "setClosed")

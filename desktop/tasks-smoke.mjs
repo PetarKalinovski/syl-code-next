@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { attachAgents } from "./agent-ipc.mjs";
 import { headlessDesktop } from "./headless.mjs";
 import { taskFixture, git } from "./task-fixture.mjs";
 import { attachTasks } from "./task-ipc.mjs";
@@ -16,6 +17,7 @@ async function exercise(width) {
     await headlessDesktop({
       profile, width, choose: () => project,
       setup(bridge) {
+        attachAgents(bridge);
         const controller = attachTasks({
           ...bridge, profile, accounts: { resolve: async () => undefined },
           async confirm(review) { confirmed.push(review); return true; },
@@ -29,7 +31,7 @@ async function exercise(width) {
         });
         bridge.saved = controller.saving;
         bridge.ipcMain.handle("syl:agent", (_, request) => request.text === "One more question"
-          ? reply.promise : { answer: "Reply to " + request.text });
+          ? reply.promise : { answer: "Reply to " + request.text + " [notes](notes.txt)" });
       },
     }, async ({ page, capture, snapshot, restart }) => {
       const find = (s) => page.locator(s);
@@ -139,7 +141,7 @@ async function exercise(width) {
       await writeFile(join(jobs[3].cwd, "notes.txt"), "Edited in a task");
       const previous = await readFile(pending);
       await writeFile(pending, "incomplete");
-      jobs[3].resolve({ answer: "Added map notes" });
+      jobs[3].resolve({ answer: "Added map notes\n\n[notes](notes.txt) at `notes.txt:1`" });
       await notice.filter({ hasText: "save tasks" }).waitFor({ state: "attached" });
       await task("Improve the map").filter({ hasText: "Save result" }).waitFor();
       await hide();
@@ -150,6 +152,10 @@ async function exercise(width) {
       await notice.waitFor({ state: "hidden" });
       await task("Improve the map").waitFor({ state: "detached" });
       await find("#feed").getByText("Added map notes", { exact: true }).waitFor();
+      const child = find("#feed .response").filter({ hasText: "Added map notes" });
+      assert.equal(await child.locator("[data-file]").count(), 0, "Task links must not preview the parent checkout");
+      assert.match(await child.locator(".markdown").innerText(), /\[notes\]\(notes\.txt\)/);
+      assert.equal(await child.locator(".markdown code").innerText(), "notes.txt:1");
       await restart();
       const selected = (await snapshot()).rows.find((r) => r.chat.title === "Review the trail");
       assert.equal(selected.chat.history.filter((m) => m.task).length, 3);
@@ -157,6 +163,12 @@ async function exercise(width) {
       assert.equal(selected.draft, "Unsent parent note");
       assert.equal(await readFile(join(project, "notes.txt"), "utf8"), "Private unsaved work\n");
       assert.equal(await readFile(join(jobs[3].cwd, "notes.txt"), "utf8"), "Edited in a task");
+      await child.waitFor();
+      assert.equal(await child.locator("[data-file]").count(), 0);
+      const parent = find("#feed .response").filter({ hasText: "Reply to Review the trail" });
+      await parent.getByRole("button", { name: "Open notes.txt:1" }).click();
+      await find(".file-preview mark").filter({ hasText: "Private unsaved work" }).waitFor();
+      await click(".file-preview button");
       await find(".task-receipt summary").last().click();
       await find(".task-receipt[open]").last().scrollIntoViewIfNeeded();
       await check("result");

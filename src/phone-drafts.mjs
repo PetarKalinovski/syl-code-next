@@ -10,6 +10,7 @@ const selection = ["projectId", "workspaceRoot", "instanceId", "model"];
 function record(machine, chat, draft) {
   const { text, environment, destination, attempt } = draft;
   const value = { text, environment };
+  if (draft.files?.length || draft.missingFiles === true) value.missingFiles = true;
   if (destination) value.destination = fields(destination, chat === null
     ? [...selection, "scratchId", "scratchRoot"]
     : [...selection, "id", "runtimeMode", "interactionMode", "worktreePath"]);
@@ -60,7 +61,7 @@ export function phoneDrafts(storage, warn) {
         warn("Drafts changed in another tab. Copy unsaved text before reloading.");
         return false;
       }
-      const data = enabled ? JSON.stringify([...drafts].map(([id, draft]) =>
+      const data = enabled ? JSON.stringify([...drafts].filter(([, draft]) => draft.text).map(([id, draft]) =>
         record(...JSON.parse(id), draft))) : null;
       if (enabled) storage.setItem(slot, data);
       else storage.removeItem(slot);
@@ -86,7 +87,7 @@ export function phoneDrafts(storage, warn) {
     get(machine, chat) { return drafts.get(key(machine, chat)); },
     save(machine, chat, draft) {
       const id = key(machine, chat);
-      if (draft.text) drafts.set(id, draft);
+      if (draft.text || draft.files?.length) drafts.set(id, draft);
       else drafts.delete(id);
       return previous === null || (!conflict && !damaged && write(true));
     },

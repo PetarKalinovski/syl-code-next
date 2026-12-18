@@ -143,6 +143,14 @@ Click the computer name above a local chat to open **Computers**. Search by titl
 
 When Fedora is online, **Show live chats** brings its chat list into the sidebar. From a saved copy, **Open live here** opens the corresponding live chat. The separate-window icon opens the previous Fedora client in its own isolated session.
 
+## Send files and read code
+
+Paste a screenshot, drop files over the chat or use **Attach files**. On a phone, choose **Photos** or **Files** in a live chat or a new message. Check the destination and remove any files you don’t need. Add a message and send when ready. If an upload fails, check the destination before retrying. Reconnecting keeps the draft unsent. Reselect files after a reload. Phone draft recovery saves text and a reminder about missing files. If delivery was unconfirmed before a reload, check the chat for both your message and its files. Delete the recovered draft if it arrived. Otherwise, edit the draft and attach the files again before sending a new message.
+
+Choose up to eight files totaling 20 MiB. PNG, JPEG, GIF and WebP images can be up to 10 MiB each. Wait for the local queue to finish before attaching files. For local Claude Code, use supported images or UTF-8 text files totaling up to 128 KiB. Guest links and chat copies carry text only.
+
+Copy code from a fenced block or expand tool output below a response. Select a file reference to read the surrounding lines in the chosen project. Remote files require separate read access. File previews support UTF-8 text up to 256 KiB. External links and image references in Markdown remain plain text. Local tool details and attachment names disappear on reload.
+
 ## Continue on another computer
 
 Click the computer name above a local chat to open **Computers**.

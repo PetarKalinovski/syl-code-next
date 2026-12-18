@@ -55,8 +55,9 @@ async function fixture(t, previous = () => { throw new Error("Unexpected resume"
   };
   const send = (patch, sender = trusted) =>
     handlers["syl:agent"](sender, { ...request, turnId: randomUUID(), ...patch });
+  const select = (patch, sender = trusted) => handlers["syl:file-scope"](sender, { ...request, ...patch });
   const stop = (turnId, id = request.id, sender = trusted) => handlers["syl:stop"](sender, id, turnId);
-  return { root, path, accounts, handlers, trusted, approvals, events, waiting, send, stop, contents,
+  return { root, path, accounts, handlers, trusted, approvals, events, waiting, send, select, stop, contents,
     reopen: () => access.perform("open", root, path), grant: () => access.verifyGrant(root, path) };
 }
 
@@ -69,6 +70,119 @@ printf '%s\\n' '{"type":"thread.started","thread_id":"${sessionId}"}' \
   '{"type":"item.completed","item":{"type":"agent_message","text":"Ready"}}' '{"type":"turn.completed"}'
 `, { mode: 0o700 });
   return async () => (await readFile(record, "utf8")).trim().split("\n");
+}
+
+const files = [{ name: "note.txt", type: "file", mimeType: "text/plain", sizeBytes: 3, bytes: Buffer.from("abc") }];
+
+test("staged files require a trusted local chat or draft and its own selection scope", async (t) => {
+  const { select, send, root, contents, approvals } = await fixture(t);
+  const bin = await installEditFixture(root);
+  process.env.PATH = bin;
+  const target = { editable: false, id: "draft-2" };
+  const { scope } = await select(target);
+  assert.match(scope, /^[a-f0-9]{64}$/);
+  contents.on("approval", ({ decide }) => decide(false));
+  for (const patch of [
+    { id: "chat-2" }, { id: "draft-1" }, { machineId: "pi" }, { project: null },
+    { provider: "Claude Code" }, { editable: true }, { options: { ...agentDefaults, model: "other" } },
+    { options: { ...agentDefaults, effort: "medium" } }, { options: { ...agentDefaults, remember: true } },
+    { expectedScope: undefined }, { expectedScope: "" }, { linkTicket: "unrelated" },
+  ]) assert.ok((await send({ ...target, files, expectedScope: scope, ...patch })).error, JSON.stringify(patch));
+  assert.deepEqual(approvals, []);
+  await assert.rejects(access(join(bin, "calls")), { code: "ENOENT" });
+  assert.deepEqual(await select(target, {}), {});
+  for (const patch of [{ id: undefined }, { id: "other" }, { machineId: "pi" }])
+    assert.deepEqual(await select({ ...target, ...patch }), {});
+  const result = await send({ ...target, files, expectedScope: scope });
+  assert.equal(result.answer, "Read only");
+  assert.match(JSON.parse(await readFile(join(bin, "calls"), "utf8")).input, /"contents":"abc"/);
+});
+
+test("staged files cannot use or replace the normal saved session scope", async (t) => {
+  let prior;
+  const { select, send, root } = await fixture(t, () => prior);
+  process.env.PATH = await installEditFixture(root);
+  const target = { editable: false, options: { ...agentDefaults, remember: true } };
+  const first = await send(target);
+  prior = first.session;
+  assert.ok(prior);
+  const { scope } = await select(target);
+  assert.ok((await send({ ...target, files, expectedScope: first.scope })).error);
+  assert.ok((await send({ ...target, expectedScope: scope })).error);
+  const result = await send({ ...target, files, expectedScope: scope });
+  assert.equal(result.answer, "Read only");
+  assert.deepEqual(result.session, first.session);
+  assert.equal(result.scope, first.scope);
+});
+
+test("read-only staged files recheck the account, reopened folder and profile settings before launch", async (t) => {
+  const { select, send, root, path, reopen, accounts } = await fixture(t);
+  const bin = await installEditFixture(root);
+  process.env.PATH = bin;
+  const profile = join(root, "profile");
+  await mkdir(profile);
+  await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ Codex: { Work: profile, Other: profile } }));
+  const target = { editable: false, options: { ...agentDefaults, account: "Work" } };
+  const { scope } = await select(target);
+  const request = { ...target, files, expectedScope: scope };
+  assert.ok((await send({ ...request, options: { ...target.options, account: "Other" } })).error);
+  await rename(path, path + "-old");
+  await mkdir(path);
+  await reopen();
+  assert.ok((await send(request)).error);
+  const next = await select(target);
+  const resolve = accounts.resolve;
+  accounts.resolve = async (provider, label, expected) => {
+    const result = await resolve(provider, label, expected);
+    if (expected) await writeFile(join(profile, "config.toml"), "fixture");
+    return result;
+  };
+  assert.match((await send({ ...request, expectedScope: next.scope })).error, /select the files again/i);
+  await assert.rejects(access(join(bin, "calls")), { code: "ENOENT" });
+  accounts.resolve = resolve;
+  const fresh = await select(target);
+  assert.equal((await send({ ...request, expectedScope: fresh.scope })).answer, "Read only");
+  assert.equal(JSON.parse(await readFile(join(bin, "calls"), "utf8")).account, profile);
+});
+
+for (const [provider, account, directory, cache] of [
+  ["Codex", "", ".codex", "auth.json"], ["Claude Code", "Work", "profile", ".credentials.json"],
+]) {
+  for (const timing of ["after selection", "during approval"]) {
+    for (const change of ["changed", "removed"]) {
+      test(provider + " blocks staged files when the login is " + change + " " + timing, async (t) => {
+        const { root, path, select, send, waiting, approvals, contents } = await fixture(t);
+        const bin = await installEditFixture(root);
+        process.env.PATH = bin;
+        await writeFile(join(path, ".fixture"), bin);
+        const profile = join(root, directory);
+        const login = join(profile, cache);
+        await mkdir(profile);
+        if (account) await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ [provider]: { [account]: profile } }));
+        await writeFile(login, "fixture");
+        const target = { provider, options: { ...agentDefaults, account } };
+        const selection = await select(target);
+        assert.deepEqual(Object.keys(selection), ["scope"]);
+        assert.match(selection.scope, /^[a-f0-9]{64}$/);
+        const update = () => change === "removed" ? rm(login) : writeFile(login, "different fixture");
+        if (timing === "after selection") {
+          await update();
+          contents.on("approval", ({ decide }) => decide(true));
+        }
+        const pending = send({ ...target, files, expectedScope: selection.scope });
+        if (timing === "during approval") {
+          const [{ decide }] = await waiting;
+          await update();
+          decide(true);
+        }
+        const result = await pending;
+        await assert.rejects(access(join(bin, "calls")), { code: "ENOENT" });
+        assert.equal(approvals.length, timing === "during approval" ? 1 : 0);
+        assert.match(result.error, /select the files again/i);
+        assert.equal(result.interrupted, false);
+      });
+    }
+  }
 }
 
 test("untrusted, remote, ungranted and projectless edit requests cannot reach approval", async (t) => {

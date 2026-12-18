@@ -154,6 +154,9 @@ function results() {
   const machines = catalog.machines.filter((m) => machineId === null || m.id === machineId);
   finder.filter(machines, search.value, projectFilter);
 }
+function updateDraftBadge(row) {
+  row.classList.toggle("draft", conversation.hasDraft(row.dataset.machineId, row.dataset.chatId));
+}
 function renderResults(rows) {
   const machine = catalog.machines.find((m) => m.id === machineId);
   find("#clear").hidden = !search.value;
@@ -180,7 +183,10 @@ function renderResults(rows) {
     );
   for (const { m, chat, listed } of rows) {
     const row = document.createElement("button");
-    row.className = conversation.hasDraft(m.id, chat.id) ? "chat draft" : "chat";
+    row.className = "chat";
+    row.dataset.machineId = m.id;
+    row.dataset.chatId = chat.id;
+    updateDraftBadge(row);
     row.innerHTML = `${badge(m)}<span class="text"><strong dir="auto">${escape(chat.label)}</strong>
       <small><bdi>${label(m)}</bdi>${m.connected ? "" : "<span>·</span>Offline"}<span>·</span><bdi>${escape(projectName(chat))}</bdi></small>${listed ? "" : '<small class="text-hit">Text match</small>'}</span>${icon("right", 16)}`;
     row.onclick = () => {
@@ -369,15 +375,12 @@ function showInbox() {
     workspace.stop();
     work.hidden = true;
     inbox.hidden = false;
-    if (!search.disabled) results();
+    if (!search.disabled) list.querySelectorAll(".chat").forEach(updateDraftBadge);
     return;
   }
   if (reader.hidden) return;
   leaveReader();
-  currentRead.row.classList.toggle(
-    "draft",
-    conversation.hasDraft(currentRead.m.id, currentRead.chat.id),
-  );
+  updateDraftBadge(currentRead.row);
   inbox.hidden = false;
   if (currentRead.browse) {
     machineId = currentRead.m.id;

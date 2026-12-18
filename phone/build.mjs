@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 
 const css =
-  (await readFile("phone/styles.css", "utf8")) + (await readFile("prototype/handoff.css", "utf8"));
+  (await readFile("phone/styles.css", "utf8")) + (await readFile("prototype/handoff.css", "utf8")) +
+  (await readFile("prototype/messages.css", "utf8"));
 const hash = (text) => "'sha256-" + createHash("sha256").update(text).digest("base64") + "'";
 await mkdir("dist", { recursive: true });
 if (!(await lstat("dist")).isDirectory()) throw new Error("Expected a local dist directory.");

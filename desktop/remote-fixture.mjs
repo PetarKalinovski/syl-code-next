@@ -51,10 +51,10 @@ function computer(id, label, port) {
         : { kind: "thread.updated", location: "active", sequence, thread });
     }
   }
-  function append(threadId, role, text, id = crypto.randomUUID()) {
+  function append(threadId, role, text, id = crypto.randomUUID(), attachments) {
     const history = histories.get(threadId);
     if (history.messages.some((m) => m.id === id)) return;
-    const payload = { threadId, role, id, text, createdBy: role };
+    const payload = { threadId, role, id, text, createdBy: role, ...(attachments?.length && { attachments }) };
     history.messages.push(payload);
     const sequence = ++shell.snapshotSequence;
     for (const socket of sockets) {
@@ -186,7 +186,7 @@ export function remoteFixture() {
           const runId = crypto.randomUUID();
           projection.messages.push({
             id: initialMessage.messageId, threadId, runId, role: "user",
-            text: initialMessage.text, createdBy: "user",
+            text: initialMessage.text, createdBy: "user", attachments: initialMessage.attachments,
           });
           projection.runs.push({ id: runId, threadId, userMessageId: initialMessage.messageId,
             providerInstanceId: modelSelection.instanceId, modelSelection, status: "running" });
@@ -199,7 +199,7 @@ export function remoteFixture() {
       assert.equal(tag, "orchestration.dispatchCommand");
       if (type === "message.dispatch") {
         assert.equal(this.threadId, threadId);
-        host.append(threadId, "user", payload.text, payload.messageId);
+        host.append(threadId, "user", payload.text, payload.messageId, payload.attachments);
       } else {
         const { thread } = host.histories.get(threadId);
         assert.ok(type === "thread.settle" || type === "thread.unsettle");

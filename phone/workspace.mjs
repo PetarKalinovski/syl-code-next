@@ -1,4 +1,9 @@
 import { forgetRemoved, matchesChat, terms } from "../src/saved-search.mjs";
+import { clearFiles, fileTray, readFiles, uploadProgress } from "../prototype/attachments.mjs";
+import { UploadFailed } from "../src/attachments.mjs";
+import { openStream } from "../src/live-stream.mjs";
+import { fileReference, projectText } from "../src/file-links.mjs";
+import { sameDestination } from "../src/remote-catalog.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { LiveAccessDenied, phonePairing } from "../src/phone-pairing.mjs";
 import { LaunchUnconfirmed, remoteHost } from "../src/remote-host.mjs";
@@ -28,6 +33,37 @@ export function phoneWorkspace(screen, source, drafts, read) {
     });
     signal.throwIfAborted();
     return link;
+  }
+
+  async function file(link, destination, input, signal) {
+    const { host, machine, session } = link;
+    const root = destination.worktreePath ?? destination.workspaceRoot;
+    const parsed = fileReference(input.path + ":" + input.line, root);
+    if (!parsed || parsed.path !== input.path || parsed.line !== input.line ||
+        destination.projectId === host.catalog.scratchId || signal.aborted ||
+        !sameDestination(destination, host.route(destination.id))) return;
+    const label = machine.label + " · " + root;
+    if (!confirm("Allow file read access to preview this file?\n\n" + label + "\n" + parsed.path))
+      return { error: "Project preview canceled." };
+    const controller = new AbortController();
+    const reading = AbortSignal.any([controller.signal, signal, link.signal]);
+    try {
+      if (!await host.checkPreview(destination)) return;
+      const target = await source.machine(machine.id, reading);
+      const grant = phonePairing(location.origin, request, "Syl Code Next", session.checkAccess,
+        { filesFor: session.environmentId });
+      const access = await grant.connect(target, reading);
+      const call = await openStream(access, {
+        signal: reading, onClose() { controller.abort(); },
+      });
+      if (!await host.checkPreview(destination)) return;
+      const result = await call("projects.readFile", { cwd: root, relativePath: parsed.path });
+      access.checkAccess(reading);
+      if (!sameDestination(destination, host.route(destination.id))) return;
+      return projectText(result, parsed.path, label);
+    } finally {
+      controller.abort();
+    }
   }
 
   function stop(reason) {
@@ -61,7 +97,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
     body.innerHTML = `<div class="padded">
       <h2>${drafts.enabled ? "Recovery is on" : "Keep drafts after reload?"}</h2>
       <p>On a private phone you can save unsent text, its destination and retry IDs in this browser. These are unencrypted and accessible to this site. Avoid secrets on shared devices.</p>
-      <p>Pairing keys and messages you receive stay out of recovery. Reconnecting never sends a draft.</p>
+      <p>Files, pairing keys and messages you receive stay out of recovery. Reattach files after reload. Reconnecting never sends a draft.</p>
       <p>${drafts.size} draft${drafts.size === 1 ? "" : "s"} in this tab</p>
       <div id="recovered"></div>
       ${drafts.enabled ? "" : '<button class="primary" id="enable-drafts">Enable recovery</button>'}
@@ -287,6 +323,18 @@ export function phoneWorkspace(screen, source, drafts, read) {
     const save = () => drafts.save(machine.id, null, draft);
     const active = () => link === connection && !link.signal.aborted && creating &&
       !screen.hidden && send.isConnected;
+    const tray = fileTray({
+      box: find(".new-compose"), phone: true, changed() { save(); controls(); }, retry: () => send.click(),
+      state() {
+        return {
+          draft, allow: link === connection && project.selectedIndex >= 0 && model.selectedIndex > 0,
+          locked: Boolean(sending || draft.attempt), busy: sending,
+          target: JSON.stringify([machine.id, draft.environment, target.projectId, target.workspaceRoot,
+            target.scratchRoot, target.instanceId, target.model]),
+          label: [machine.label, "New chat", target.workspaceRoot ?? "No project", target.instanceId, target.model],
+        };
+      },
+    });
     const projects = [{ id: null, title: "No project", workspaceRoot: undefined }, ...catalog.projects];
     for (const p of projects) project.add(new Option(p.title + (p.workspaceRoot ? " · " + p.workspaceRoot : "")));
     project.selectedIndex = projects.findIndex((p) => p.id === target.projectId &&
@@ -295,10 +343,11 @@ export function phoneWorkspace(screen, source, drafts, read) {
         (target.scratchId ? target.scratchId === catalog.scratchId : !draft.attempt)));
     function controls() {
       const locked = Boolean(draft.attempt);
-      field.readOnly = model.disabled = project.disabled = sending || locked;
+      field.readOnly = sending || locked;
+      model.disabled = project.disabled = sending || locked || Boolean(draft.files);
       edit.hidden = !locked || sending;
       back.disabled = sending;
-      send.disabled = sending || !draft.text.trim() || project.selectedIndex < 0 ||
+      send.disabled = tray.render() || sending || !draft.text.trim() || project.selectedIndex < 0 ||
         (target.projectId === null && !target.scratchRoot) || model.selectedIndex <= 0;
       const action = locked ? "Retry on " : "Send to ";
       send.setAttribute("aria-label", action + machine.label);
@@ -344,13 +393,21 @@ export function phoneWorkspace(screen, source, drafts, read) {
       if (new TextEncoder().encode(draft.text).length > 128 * 1024)
         return notice("Shorten your message to 128 KiB or less.");
       sending = true;
+      delete draft.fileError;
       const retry = draft.attempt;
       const attempt = retry ?? { threadId: crypto.randomUUID(), commandId: crypto.randomUUID(), messageId: crypto.randomUUID() };
       let storageFailed = false;
       notice("Starting on " + machine.label + "…");
       controls();
       try {
-        const id = await host.launch({ ...target, ...attempt, text: draft.text }, {
+        const files = draft.files && await readFiles(draft, controls);
+        if (!active()) return;
+        if (tray.render()) throw new Error("Check the file destination.");
+        const id = await host.launch({ ...target, ...attempt, text: draft.text, files }, {
+          current: () => active() && !tray.render(),
+          progress(done, total) {
+            if (active()) { uploadProgress(draft, done, total); controls(); }
+          },
           beforeDispatch(projectId) {
             if (!active() || drafts.get(machine.id, null) !== draft) throw new Error();
             // A dropped socket can retire this screen before the launch promise settles.
@@ -363,6 +420,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
           },
         });
         if (!active()) return;
+        clearFiles(draft);
         draft.text = "";
         drafts.save(machine.id, null, draft);
         filter = "recent";
@@ -375,6 +433,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
         sending = false;
         if (error instanceof LaunchUnconfirmed) target.scratchId ??= error.scratchId;
         else if (!retry) draft.attempt = null;
+        if (error instanceof UploadFailed) draft.fileError = error.message;
         save();
         controls();
         notice(storageFailed ? "Couldn’t save retry details. Check Drafts before sending." :
@@ -389,7 +448,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
     if (operation) choose(false, "Reconnect to check the latest chats.");
   });
   return {
-    connect, stop, disconnect: () => choose(false, "Disconnected."),
+    connect, stop, file, disconnect: () => choose(false, "Disconnected."),
     canResume: (link) => link === connection && !link.signal.aborted && !creating && !screen.hidden,
     show(catalog, goal) {
       machines = catalog.machines;

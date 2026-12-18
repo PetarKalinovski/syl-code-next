@@ -307,6 +307,15 @@ def main():
     action = sys.argv[1]
     request = json.loads(sys.stdin.buffer.readline())
     grant = request["grant"]
+    if action == "preview":
+        parts = components(request["path"])
+        with folder(grant, parts[:-1]) as (fd, parents):
+            info = lookup(fd, parts[-1])
+            check(info)
+            contents = read_text(fd, parts[-1], info)
+            with folder(grant, parts[:-1]) as (_, current):
+                check(parents == current)
+            return {"contents": contents}
     if action == "capture":
         with folder(grant, []) as (fd, _):
             return {"grant": grant, "tree": Snapshot().scan(fd)}

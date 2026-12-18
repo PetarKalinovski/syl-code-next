@@ -62,6 +62,8 @@ contextBridge.exposeInMainWorld("sylRemote", {
   connect: (ref) => ipcRenderer.invoke("syl:remote", "connect", ref),
   disconnect: (ref) => ipcRenderer.invoke("syl:remote", "disconnect", ref),
   open: (ref) => ipcRenderer.invoke("syl:remote", "open", ref),
+  file: (ref, input) => ipcRenderer.invoke("syl:remote", "file", ref, input),
+  tool: (ref, id) => ipcRenderer.invoke("syl:remote", "tool", ref, id),
   leave: (ref) => ipcRenderer.invoke("syl:remote", "leave", ref),
   reply: (ref, input) => ipcRenderer.invoke("syl:remote", "reply", ref, input),
   launch: (ref, input) => ipcRenderer.invoke("syl:remote", "launch", ref, input),
@@ -80,6 +82,8 @@ contextBridge.exposeInMainWorld("sylFedora", {
 });
 
 contextBridge.exposeInMainWorld("sylAgents", {
+  file: (project, ref) => ipcRenderer.invoke("syl:project-file", project, ref),
+  fileScope: (input) => ipcRenderer.invoke("syl:file-scope", input),
   accounts: (provider) => ipcRenderer.invoke("syl:accounts", provider),
   review: (token, index, project) => ipcRenderer.invoke("syl:review", "read", token, index, project),
   undo: (token, index, project) => ipcRenderer.invoke("syl:review", "undo", token, index, project),

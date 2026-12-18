@@ -1,5 +1,8 @@
 import { machineSource } from "../src/phone-labels.mjs";
 import { rememberLiveText, savedCoverage } from "../src/saved-search.mjs";
+import { clearFiles, fileTray, readFiles, uploadProgress } from "../prototype/attachments.mjs";
+import { fileNames, markdown, messageActions, toolDetails } from "../prototype/messages.mjs";
+import { picked, UploadFailed } from "../src/attachments.mjs";
 import { reviewCopy } from "../prototype/handoff.mjs";
 import { encodeHandoff } from "../src/handoff.mjs";
 import { icon } from "../prototype/icons.mjs";
@@ -57,7 +60,7 @@ function nearEnd(el) {
 }
 
 // Keep the rows the reader is looking at in place while a reply streams.
-function render(article, { title, label = title, messages, partial }, { reset, saved = false }) {
+function render(article, { title, label = title, messages, partial, tools }, { reset, saved = false, root }) {
   const follow = reset || nearEnd(article);
   if (reset) article.innerHTML = '<h1 dir="auto"></h1><small hidden>Recent messages</small>';
   if (article.firstChild.textContent !== label) article.firstChild.textContent = label;
@@ -69,17 +72,28 @@ function render(article, { title, label = title, messages, partial }, { reset, s
     const row = rows[index++] ?? article.appendChild(document.createElement("div"));
     if (row.className !== m.role) {
       row.className = m.role;
-      row.innerHTML = '<small></small><p dir="auto"></p>';
+      row.innerHTML = '<small></small><div class="message-body"></div>';
+      row.source = row.markup = null;
     }
     const author = m.author ?? (m.role === "user" ? "You" : "Syl");
     if (row.firstChild.textContent !== author) row.firstChild.textContent = author;
     const text = m.text || "…";
-    if (row.lastChild.textContent !== text) row.lastChild.textContent = text;
+    const source = JSON.stringify([text, root, m.files]);
+    if (row.source !== source) {
+      row.lastChild.innerHTML = markdown(text, root) + fileNames(m.files);
+      row.source = source;
+    }
   }
   if (!messages.length) {
     const empty = rows[index++] ?? article.appendChild(document.createElement("div"));
     empty.className = "empty";
     empty.textContent = saved ? "No saved messages yet." : "No messages yet.";
+  }
+  if (tools?.length) {
+    const group = rows[index++] ?? article.appendChild(document.createElement("div"));
+    group.className = "tool-group";
+    const markup = toolDetails(tools);
+    if (group.markup !== markup) group.innerHTML = group.markup = markup;
   }
   while (rows.length > index) article.lastChild.remove();
   if (follow) article.scrollTop = article.scrollHeight;
@@ -102,6 +116,11 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
   const routeInfo = document.querySelector("#route-info");
   const modes = { "approval-required": "Ask first", "auto-accept-edits": "Auto edits", auto: "Auto", "full-access": "Full access" };
   const policy = find("#policy");
+  let active;
+  messageActions(article, {
+    output: (id) => active?.output(id),
+    read: (file) => active?.file(file),
+  });
 
   function open(machine, chat, title, identity, workspaceLink) {
     const ref = { machineId: machine.id, chatId: chat.id };
@@ -110,6 +129,10 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
     const save = () => drafts.save(machine.id, chat.id, draft);
     let link, route, changing = false;
     const current = () => link && replyRoute(link.host.catalog, chat.id);
+    active = {
+      output: (id) => live?.output(id),
+      file: (ref) => live && workspace.file(link, route, ref, operation.signal),
+    };
     function blocked() {
       if (!link) return "";
       const active = current();
@@ -159,6 +182,22 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
 
     const position = positions.get(id) ?? {};
     let showing, displayed;
+    const tray = !__DEMO__ && fileTray({
+      box: find("#compose"), phone: true, changed() { save(); controls(); }, retry: submit,
+      state() {
+        const address = current() ?? draft.destination;
+        return {
+          draft, allow: Boolean(live && link && !blocked()), busy: sending,
+          locked: Boolean(sending || changing || draft.attempt),
+          target: JSON.stringify([machine.id, draft.environment, chat.id, address?.projectId,
+            address?.workspaceRoot, address?.worktreePath, address?.instanceId, address?.model,
+            address?.runtimeMode, address?.interactionMode]),
+          label: [machine.label, title,
+            address?.projectId === link?.host.catalog.scratchId ? "No project" :
+              address?.worktreePath ?? address?.workspaceRoot, address?.instanceId, address?.model],
+        };
+      },
+    });
     download.hidden = true;
     download.onclick = () => {
       if (!displayed || closed) return;
@@ -186,7 +225,9 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
       showing = type;
       displayed = view;
       download.hidden = !view.messages.length;
-      render(article, view, { reset, saved: type === "saved" });
+      const root = route && route.projectId !== link.host.catalog.scratchId &&
+        (route.worktreePath ?? route.workspaceRoot);
+      render(article, view, { reset, saved: type === "saved", root });
       if (reset && position[type] != null) article.scrollTop = position[type];
       pinTitle();
     }
@@ -219,7 +260,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
       send.hidden = !live;
       const active = current();
       if (live) identify(active);
-      send.disabled = sending || changing || !draft.text.trim() || Boolean(blocked());
+      send.disabled = Boolean(tray && tray.render()) || sending || changing || !draft.text.trim() || Boolean(blocked());
       policy.hidden = !active || !live;
       policy.textContent = active ?
         (active.readOnly ? "Read only" : modes[active.runtimeMode]) + " · " + active.model : "";
@@ -229,7 +270,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
       settle.textContent = active?.closed ? "Reopen" : "Close chat";
       settle.disabled = review.disabled = changing || sending;
       review.hidden = !live || active?.pending?.kind !== "command" || Boolean(blocked());
-      useUpdated.hidden = !live || !active || active.readOnly || active.closed || draft.attempt ||
+      useUpdated.hidden = !live || !active || active.readOnly || active.closed || draft.attempt || draft.files ||
         (sameDestination(route, active) && sameDestination(draft.destination, active));
       edit.hidden = !draft.attempt || sending;
       send.setAttribute("aria-label", (retry ? "Retry on " : "Send to ") + machine.label);
@@ -264,6 +305,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
     function delivered() {
       notice = "";
       draft.attempt = null;
+      clearFiles(draft);
       draft.text = field.value = "";
       save();
       size();
@@ -331,7 +373,8 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
         },
         onChange: (view) => {
           if (!onScreen(task)) return;
-          if (draft.attempt && view.messages.some((m) => confirms(m, draft.attempt))) {
+          // After a reload we have no file metadata to compare with the host receipt.
+          if (draft.attempt && !draft.missingFiles && view.messages.some((m) => confirms(m, draft.attempt))) {
             if (draft.text === draft.attempt.text) delivered();
             else { draft.attempt = null; save(); }
           }
@@ -356,7 +399,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
           if ((draft.environment && draft.environment !== environment) ||
               (workspaceLink && workspaceLink.session.environmentId !== environment))
             throw new Error("The computer changed. Check the original chat before retrying.");
-          if (!draft.destination || !draft.text) {
+          if (!draft.destination || (!draft.text && !draft.files)) {
             draft.environment = environment;
             draft.destination = route;
             if (draft.text) save();
@@ -379,7 +422,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
     }
 
     async function submit() {
-      if (!live || sending || changing || !draft.text.trim() || closed || blocked()) return;
+      if (!live || sending || changing || !draft.text.trim() || closed || blocked() || (tray && tray.render())) return;
       if (new TextEncoder().encode(draft.text).length > 128 * 1024) {
         notice = "Shorten your message to 128 KiB or less.";
         controls();
@@ -391,28 +434,43 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
           ? draft.attempt
           : { id: crypto.randomUUID(), text: draft.text, environment: live.environmentId };
       notice = "";
+      delete draft.fileError;
+      let storageFailed = false;
       sending = true;
       controls();
       article.scrollTop = article.scrollHeight;
       try {
-        if (link && (!await link.host.checkReply(route) || !onScreen(task) || blocked())) {
-          if (onScreen(task)) notice = "This chat changed. Check the destination before sending.";
-          return;
-        }
-        if (!onScreen(task) || draft.text !== attempt.text) return;
-        const previous = draft.attempt;
-        draft.attempt = attempt;
-        if (!save()) {
-          draft.attempt = previous;
-          notice = "Couldn’t save retry details. Check Drafts before sending.";
-          return;
-        }
-        await live.send(attempt);
+        if (draft.files) attempt.files = draft.files.map(picked);
+        const files = draft.files && await readFiles(draft, () => { if (onScreen(task)) controls(); });
+        const current = () => onScreen(task) && !blocked() && draft.text === attempt.text;
+        if (!current()) return;
+        const dispatch = (attachments) => {
+          if (!current()) return;
+          const previous = draft.attempt;
+          draft.attempt = attempt;
+          if (!save()) {
+            draft.attempt = previous;
+            storageFailed = true;
+            throw new Error("Couldn’t save retry details. Check Drafts before sending.");
+          }
+          return live.send(attempt, attachments);
+        };
+        if (link) {
+          await link.host.replyFiles(files, route, {
+            signal: task.signal, current,
+            progress(done, total) {
+              if (onScreen(task)) { uploadProgress(draft, done, total); controls(); }
+            },
+          }, dispatch);
+        } else await dispatch();
         if (onScreen(task) && draft.attempt === attempt) delivered();
       } catch (error) {
-        if (onScreen(task) && draft.attempt === attempt) {
+        if (onScreen(task) && storageFailed) notice = error.message;
+        else if (onScreen(task) && draft.attempt === attempt) {
           if (error instanceof MessageDeclined) { draft.attempt = null; save(); }
           notice = error.message;
+        } else if (onScreen(task) && draft.files) {
+          draft.fileError = error instanceof UploadFailed ? error.message : "Check the files and destination before retrying.";
         } else if (onScreen(task) && draft.text) {
           notice = "Couldn’t verify the chat. Reconnect before sending.";
         }
@@ -435,7 +493,7 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
       controls();
     };
     useUpdated.onclick = () => {
-      if (draft.attempt || !current() || sending || changing) return;
+      if (draft.attempt || !current() || sending || changing || draft.files) return;
       draft.destination = current();
       save();
       stop();
@@ -486,6 +544,8 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
       window.removeEventListener("pagehide", pause);
       remember();
       closed = true;
+      active = null;
+      if (tray) tray.dispose();
       detach();
       document.querySelector("dialog.handoff[open]")?.close();
       download.onclick = null;

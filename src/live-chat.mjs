@@ -1,3 +1,5 @@
+import { remoteTool } from "./tools.mjs";
+import { confirmsFiles, messageFiles } from "./attachments.mjs";
 import { validChatId } from "./catalog.mjs";
 import { echoed, openStream } from "./live-stream.mjs";
 
@@ -35,7 +37,8 @@ function dispatchFailure(exit, id) {
 }
 
 export function confirms(message, attempt) {
-  return message?.role === "user" && message.id === attempt.id && message.text === attempt.text;
+  return message?.role === "user" && message.id === attempt.id && message.text === attempt.text &&
+    confirmsFiles(message.files, attempt.files);
 }
 
 function timeline(threadId, route) {
@@ -45,6 +48,15 @@ function timeline(threadId, route) {
   let partial;
   const messages = new Map();
   const runs = new Map();
+  const tools = new Map();
+
+  function tool(item) {
+    const entry = remoteTool(item, threadId);
+    if (!entry) return false;
+    tools.set(entry.id, entry);
+    if (tools.size > 16) tools.delete(tools.keys().next().value);
+    return true;
+  }
 
   function message(m) {
     if (m?.threadId !== threadId || !m.id) throw invalid();
@@ -52,7 +64,9 @@ function timeline(threadId, route) {
     if (typeof m.text !== "string" || typeof m.id !== "string") throw invalid();
     if (m.notification || m.idleCompaction || m.workflowScript) return;
     const author = m.role === "user" && m.createdBy === "agent" ? "Agent" : undefined;
-    messages.set(m.id, { id: m.id, role: m.role, text: m.text, author });
+    const files = messageFiles(m);
+    messages.set(m.id, { id: m.id, role: m.role, text: m.text, author,
+      ...(files.length && { files }) });
   }
 
   function run(r) {
@@ -89,6 +103,8 @@ function timeline(threadId, route) {
     partial = snapshot.hasMoreHistory === true;
     messages.clear();
     runs.clear();
+    tools.clear();
+    if (Array.isArray(p.turnItems)) p.turnItems.forEach(tool);
     p.messages.forEach(message);
     p.runs.forEach(run);
   }
@@ -104,6 +120,8 @@ function timeline(threadId, route) {
     if (item.sequence <= sequence) return false;
     sequence = item.sequence;
     switch (e.type) {
+      case "turn-item.updated":
+        return tool(e.payload);
       case "message.updated":
         message(e.payload);
         break;
@@ -132,10 +150,11 @@ function timeline(threadId, route) {
     const status =
       states.find((s) => ["waiting", "preparing", "starting", "running", "queued"].includes(s)) ??
       states.at(-1);
-    return { title, partial, messages: Array.from(messages.values()), status };
+    return { title, partial, messages: Array.from(messages.values()), status,
+      ...(tools.size && { tools: Array.from(tools.values()) }) };
   }
 
-  return { reset, apply, view, selection: () => selection };
+  return { reset, apply, view, selection: () => selection, tool: (id) => tools.get(id) };
 }
 
 // A bounded HTTP read followed by the host's protocol-2 thread stream avoids
@@ -171,7 +190,7 @@ export async function openChat(
   }, Socket);
 
   let sending = false;
-  async function send({ id, text }) {
+  async function send({ id, text }, attachments = []) {
     if (sending || !id || typeof text !== "string" || !text.trim())
       throw new Error("This message isn’t ready to send.");
     sending = true;
@@ -185,11 +204,11 @@ export async function openChat(
         createdBy: "user",
         creationSource: route ? "web" : "mobile",
         ...(route && { modelSelection: model.selection() }),
-        attachments: [],
+        attachments,
         dispatchMode: { type: "queue_after_active" },
       }, {
         failure: (exit) => dispatchFailure(exit, id),
-        confirmed: (view) => view.messages.some((m) => confirms(m, { id, text })),
+        confirmed: (view) => view.messages.some((m) => confirms(m, { id, text, files: attachments })),
       });
       if (result !== echoed && !(Number.isSafeInteger(result?.sequence) && result.sequence >= 0))
         throw new Error("Delivery unconfirmed. Check the chat before retrying.");
@@ -197,5 +216,14 @@ export async function openChat(
       sending = false;
     }
   }
-  return { send, environmentId: session.environmentId };
+  return {
+    send, environmentId: session.environmentId,
+    async output(id) {
+      const requested = model.tool(id);
+      if (!requested || requested.output || signal.aborted) return;
+      const result = await call("orchestration.getTurnItem", { threadId: chatId, itemId: id });
+      if (signal.aborted || model.tool(id) !== requested || result?.item?.id !== id) return;
+      return remoteTool(result.item, chatId);
+    },
+  };
 }

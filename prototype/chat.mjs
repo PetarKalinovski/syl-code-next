@@ -1,5 +1,8 @@
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { searchSaved } from "./saved-search.mjs";
+import { clearFiles, fileTray, readFiles } from "./attachments.mjs";
+import { fileNames, markdown, messageActions, toolDetails } from "./messages.mjs";
+import { picked } from "../src/attachments.mjs";
 import { deliverTask, isTaskParent } from "../src/task-data.mjs";
 import { taskList, taskReceipt } from "./tasks.mjs";
 import { TurnQueue } from "../src/turn-queue.mjs";
@@ -60,6 +63,12 @@ const compact = matchMedia("(max-width: 680px)");
 const agents = window.sylAgents;
 const workByChat = new WeakMap();
 const activeChats = new Map();
+const results = new Map();
+function rememberResult(message, extra) {
+  if (results.size >= 64) results.delete(results.keys().next().value);
+  results.set(message, extra);
+}
+let tray;
 function workFor(chat) {
   if (!workByChat.has(chat)) workByChat.set(chat, new TurnQueue());
   return workByChat.get(chat);
@@ -68,7 +77,7 @@ function workFor(chat) {
 function trackDraft(chat) {
   if (!chat.unsent) return;
   const work = workByChat.get(chat);
-  if (session.draft(chat) || work?.active || work?.items.length) drafts.add(chat);
+  if (session.draft(chat) || work?.active || work?.items.length || work?.files) drafts.add(chat);
   else drafts.delete(chat);
 }
 
@@ -168,6 +177,16 @@ $("#app").innerHTML = `
   <dialog id="zoom" aria-label="Welcome screen preview"></dialog>`;
 
 const messages = $("#feed");
+messageActions(messages, {
+  async read(ref) {
+    const chat = current;
+    const project = projectOf(chat);
+    if (!project || !agents) return;
+    const result = await agents.file({ path: project.path, root: project.root }, ref);
+    if (current !== chat || remote?.active) return;
+    return { ...result, label: local.machine + " · " + project.path };
+  },
+});
 let followLatest = true;
 function goToLatest() {
   followLatest = true;
@@ -189,6 +208,11 @@ function saveWorkspace(incoming = null) {
   saveTimer = undefined;
   const unsent = new Set(drafts);
   if (current.unsent && !incoming) unsent.add(current);
+  for (const chat of unsent) {
+    const work = workByChat.get(chat);
+    if ((chat !== current || incoming) && !session.draft(chat) && !work?.active && !work?.items.length)
+      unsent.delete(chat);
+  }
   const snapshot = {
     projects: projects.map(({ path, root }) => ({ path, root })),
     rows: [
@@ -250,7 +274,7 @@ function row(chat, closed = false) {
   const host = machine(chat);
   const reference = host.name + (host.online ? "" : " · Offline");
   const work = workByChat.get(chat);
-  const prompt = work?.active?.text || session.draft(chat) || work?.items[0]?.text || "";
+  const prompt = work?.active?.text || session.draft(chat) || work?.items[0]?.text || work?.files?.[0]?.name || "";
   const title = chat.unsent ? prompt.trim().slice(0, 72) || "New chat" : chat.title;
   const badge = statusBadge(work, session.draft(chat));
   const subtitle = [reference, (query || showClosed) && chat.project, closed && !showClosed && "Closed"]
@@ -262,7 +286,7 @@ function row(chat, closed = false) {
     <button data-action="open" data-index="${id}" aria-current="${!remote?.active && same(current, chat)}"
         title="${escape(title)} · ${reference}">
       <span><span class="clip">${escape(title)}</span><small>${escape(subtitle)}</small>${badge}</span>
-      ${badge ? "" : session.draft(chat) ? "<em>Draft</em>" : `<time>${chat.age ?? "Now"}</time>`}
+      ${badge ? "" : session.draft(chat) || work?.files ? "<em>Draft</em>" : `<time>${chat.age ?? "Now"}</time>`}
     </button>
     ${
       chat.unsent
@@ -386,12 +410,15 @@ function feed() {
     return;
   }
   $("#feed").innerHTML = `<article class="column">${current.history
-    .map(({ role, text, provider }, i) => {
-      if (role === "user") return `<p class="sent">${escape(text)}</p>`;
+    .map(({ role, text, provider, task }, i) => {
+      const extra = results.get(current.history[i]);
+      // Task answers refer to a separate checkout outside the parent project's grant.
+      const root = agents && !task ? current.project : null;
+      if (role === "user") return `<div class="sent">${markdown(text, root)}${fileNames(extra?.files)}</div>`;
       return `<div class="response">
       <div class="byline"><i>Syl</i>${local ? "<small>" + escape(provider ?? "Assistant") + "</small>" : `<time>${current.age} ago</time>`}</div>
-      <p>${escape(text)}</p>
-      ${taskReceipt(current.history[i].task)}
+      ${markdown(text, root)}${toolDetails(extra?.tools)}
+      ${taskReceipt(task)}
       ${reviewAction(current, i, running)}
       ${same(current, chats[0]) && i === 1 ? preview() : ""}
     </div>`;
@@ -408,7 +435,7 @@ function resizeComposer() {
   if (input.scrollHeight) input.style.height = input.scrollHeight + "px";
   const turn = workByChat.get(current)?.active;
   const send = $(".send");
-  send.disabled = Boolean(turn?.stopping) || !input.value.trim();
+  send.disabled = Boolean(tray?.render() || turn?.stopping || turn?.withFiles) || !input.value.trim();
   if (turn) {
     $('#compose [data-action="replace"]').hidden = send.disabled;
     $(".run-agent").hidden = !send.disabled;
@@ -421,7 +448,9 @@ function notice(error) {
   const status = $("#compose .notice");
   let message = closed ? "Reply to reopen this chat." : "";
   if (!host.online) message = `${host.name} is offline. Your draft stays here.`;
-  status.textContent = (closed ? "Closed · " : "") + (error ?? (workByChat.get(current)?.error || message));
+  const work = workByChat.get(current);
+  if (work?.error && work.error !== work.fileError) message = work.error;
+  status.textContent = (closed ? "Closed · " : "") + (error ?? message);
   if (!host.online) {
     status.insertAdjacentHTML("beforeend", ' <button data-action="machines">Connection</button>');
   }
@@ -447,6 +476,27 @@ function composer() {
       <textarea rows="1" aria-label="Message Syl"></textarea>
       <div class="controls"></div>
     </div>`;
+  if (agents && !tray) {
+    tray = fileTray({
+      box: root.querySelector(".composer"), retry: send,
+      state() {
+        const draft = workFor(current);
+        const target = localTarget(current);
+        return {
+          draft, target: JSON.stringify(target), locked: Boolean(draft.active),
+          allow: !draft.active && !draft.items.length, busy: draft.active?.withFiles,
+          label: [machine(current).name, current.title, current.project ?? "No project", modelFor(current),
+            current.agent?.account, current.agent?.model, accessFor(current)].filter(Boolean),
+        };
+      },
+      changed() {
+        const draft = workFor(current);
+        if (draft.files && !draft.fileTarget.scope)
+          draft.fileTarget.scope = agents.fileScope(localTarget(current)).catch(() => ({}));
+        updateQueue();
+      },
+    });
+  }
   notice();
   $(".outbox").innerHTML = queueMarkup(work);
   const controls = $("#compose .controls");
@@ -455,7 +505,8 @@ function composer() {
     ? runningControls(modelFor(current), accessFor(current), turn.stopping)
     : idleControls();
   const input = $("#compose textarea");
-  input.placeholder = turn ? "Write a follow-up…" : "Message Syl…";
+  input.readOnly = Boolean(turn?.withFiles);
+  input.placeholder = turn?.withFiles ? "Sending files…" : turn ? "Write a follow-up…" : "Message Syl…";
   if (input.value !== session.draft(current)) input.value = session.draft(current);
   resizeComposer();
 }
@@ -589,6 +640,8 @@ function openChat(chat, persist = true) {
   header();
   feed();
   terminal();
+  tray?.dispose();
+  tray = null;
   $("#compose").replaceChildren();
   composer();
   goToLatest();
@@ -650,6 +703,12 @@ function setDraftDestination(machineId, project) {
 function chooseProject(action) {
   const locked = action === "attach";
   const fresh = !locked && (remote?.active || !current.unsent);
+  if (!fresh && workByChat.get(current)?.files) {
+    if ($("#app").classList.contains("drawer")) toggleNav(false);
+    return notice("Remove attachments before changing projects.");
+  }
+  if (!fresh && workByChat.get(current)?.items.length)
+    return notice("Finish or remove queued messages before changing projects.");
   if (!fresh && workByChat.get(current)?.active) return notice("Stop the reply before changing projects.");
   pickProject({
     machines: session.machines(),
@@ -726,7 +785,9 @@ function recordAnswer(chat, text, project, model, response) {
   if (!result.ok) return result;
   const next = result.chat;
   if (response) {
+    if (response.files) rememberResult(next.history.at(-1), { files: response.files });
     next.history.push({ role: "assistant", text: response.answer, provider: model });
+    if (response.tools) rememberResult(next.history.at(-1), { tools: response.tools });
     if (response.review) rememberReview(next, response.review);
     next.agent = chat.agent;
     next.agentSession = response.session;
@@ -759,35 +820,63 @@ window.sylHost?.onMessage(({ id, length, ticket, text }) => {
   const chat = session.list().active.find((row) => row.id === id && row.machineId === "local");
   // An open picker can replace the chat or reset its session before an answer arrives.
   const configuring = chat === current && $("#project-picker[open], #options[open], #agent-settings[open]");
-  if (!chat || configuring || chat.history.length !== length || workFor(chat).active || workFor(chat).items.length)
+  if (!chat || configuring || chat.history.length !== length || workFor(chat).active || workFor(chat).items.length || workFor(chat).files)
     return window.sylHost.finish(ticket, "declined");
   runTurn(chat, text, undefined, ticket);
 });
 
-async function runTurn(chat, text, expectedScope, linkTicket) {
+function localTarget(chat) {
+  const project = projectOf(chat);
+  return {
+    machineId: chat.machineId, provider: modelFor(chat), editable: accessFor(chat) === "Ask to edit",
+    id: chat.id, options: chat.agent, project: project && { path: project.path, root: project.root },
+  };
+}
+
+async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false) {
   const work = workFor(chat);
   const turn = work.begin(text, Boolean(linkTicket));
   if (!turn) return;
+  turn.withFiles = withFiles;
   activeChats.set(turn.turnId, chat);
   const project = projectOf(chat);
   const model = modelFor(chat);
   refreshTurn(chat, !expectedScope);
   let response;
   let requested = false;
+  // File reads can't be aborted. Race each preparation step so a late read
+  // cannot start the next file or update a retry's progress.
+  if (withFiles) turn.fileStop = Promise.withResolvers();
+  const prepare = (task) => turn.fileStop ? Promise.race([task, turn.fileStop.promise]) : task;
   try {
     if (chat.project && !project) throw new Error("Choose this project again.");
     if (!saveWorkspace()) throw new Error("Restore saving before sending.");
+    let files;
+    const target = localTarget(chat);
+    if (withFiles) {
+      delete work.fileError;
+      const { scope } = await prepare(work.fileTarget.scope);
+      if (!scope || work.fileTarget.key !== JSON.stringify(target))
+        throw new Error("Check the project and account, then select the files again.");
+      expectedScope = scope;
+      files = await readFiles(work, () => { if (current === chat) tray.render(); },
+        (file) => prepare(file.arrayBuffer()));
+      if (turn.stopping || work.active !== turn || JSON.stringify(localTarget(chat)) !== work.fileTarget.key)
+        throw new Error("Stopped before sending. Check your destination.");
+      work.fileProgress = "Sending to " + model + "…";
+      if (current === chat) tray.render();
+      delete turn.fileStop;
+    }
     requested = true;
     response = await agents.run({
-      id: chat.id, turnId: turn.turnId, expectedScope, linkTicket,
-      machineId: chat.machineId, provider: model,
-      editable: accessFor(chat) === "Ask to edit",
-      options: chat.agent,
-      project: project && { path: project.path, root: project.root },
+      ...target, turnId: turn.turnId, expectedScope, linkTicket, files,
       history: chat.history, text,
     });
+    if (withFiles && response.answer) response.files = work.files.map(picked);
   } catch (error) {
-    response = { error: error.message, interrupted: requested };
+    response = turn.fileStop && turn.stopping
+      ? { stopped: true, error: "Stopped before sending." }
+      : { error: error.message, interrupted: requested };
   } finally {
     activeChats.delete(turn.turnId);
   }
@@ -803,6 +892,10 @@ async function runTurn(chat, text, expectedScope, linkTicket) {
     } else {
       response = { error: result.error };
     }
+  }
+  if (withFiles) {
+    if (response.answer) clearFiles(work);
+    else work.fileError = response.error || "The files weren’t sent.";
   }
   const result = work.finish(turn, response, draft);
   session.setDraft(chat, result.draft);
@@ -833,17 +926,17 @@ function updateQueue() {
 function send() {
   const chat = current;
   const text = session.draft(chat);
-  if (!text.trim()) return;
+  if (!text.trim() || tray?.render()) return;
   if (!agents) {
     const result = recordAnswer(chat, text, projectOf(chat), modelFor(chat));
     if (!result.ok) return notice(result.error);
     openChat(result.chat);
   } else {
     const work = workFor(chat);
-    if (work.active && !work.enqueue(text)) return;
+    if (work.active && (work.files || !work.enqueue(text))) return;
     session.setDraft(chat, "");
     if (work.active) updateQueue();
-    else runTurn(chat, text);
+    else runTurn(chat, text, undefined, undefined, Boolean(work.files));
   }
   if (!terminalOpen) $("#compose textarea").focus();
 }
@@ -852,6 +945,7 @@ function stopTurn(chat, turn, replacement) {
   const work = workFor(chat);
   if (current !== chat || !work.stop(turn, replacement)) return;
   if (replacement) session.setDraft(chat, "");
+  if (turn.fileStop) return turn.fileStop.reject(new Error("Stopped before sending."));
   refreshTurn(chat);
   saveWorkspace();
   agents.stop(chat.id, turn.turnId).catch(() => {
@@ -944,6 +1038,8 @@ $("#app").addEventListener("click", (event) => {
   }
   const { action, index, name } = target.dataset;
   if (target.closest("#options")) $("#options").close();
+  if (workByChat.get(current)?.files && ["models", "mode", "agent-settings", "select"].includes(action))
+    return notice("Remove attachments before changing the agent or permissions.");
   if (action === "add-project" || action === "attach" || action === "projects")
     return chooseProject(action);
   if (action.startsWith("add-")) {

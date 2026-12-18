@@ -95,6 +95,7 @@ for (const machine of [fedora, mac, pi]) {
           socketUrl: client.socketUrl,
           checkAccess: client.checkAccess,
           revoked: client.revoked,
+          upload: client.upload,
         },
       );
       assert.deepEqual(await client.snapshot(snapshot.thread.id, signal), snapshot);

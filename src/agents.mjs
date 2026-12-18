@@ -4,9 +4,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { agentDefaults, validOptions, validSessionId } from "./agent-options.mjs";
+import { withAgentFiles } from "./agent-files.mjs";
 import { agentOutput } from "./agent-output.mjs";
 
-function commandLine({ provider, editable, model, effort, persist, sessionId }) {
+function commandLine({ provider, editable, model, effort, persist, sessionId, imagePaths, streamInput }) {
   const selection = model ? ["--model", model] : [];
   if (provider === "Codex") {
     // --sandbox belongs to exec, including when the subcommand is resume.
@@ -15,14 +16,14 @@ function commandLine({ provider, editable, model, effort, persist, sessionId }) 
       "--ignore-user-config", "--ignore-rules", "--sandbox", editable ? "workspace-write" : "read-only",
       "--skip-git-repo-check", "--json", ...selection,
       ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
-      ...(sessionId ? ["resume", sessionId] : []), "-",
+      ...(sessionId ? ["resume", sessionId] : []), ...imagePaths.flatMap((path) => ["--image", path]), "-",
     ];
   }
   return [
     "claude", "--restricted", "--strict-mcp-config",
     "--tools", editable ? "Read,Glob,Grep,Edit,Write" : "Read,Glob,Grep",
     "--permission-mode", editable ? "acceptEdits" : "dontAsk", "--permission-prompts", "none",
-    "--print", ...(!persist ? ["--no-session-persistence"] : []),
+    "--print", ...(streamInput ? ["--input-format", "stream-json"] : []), ...(!persist ? ["--no-session-persistence"] : []),
     "--verbose", "--output-format", "stream-json", "--include-partial-messages",
     "--disable-slash-commands", ...selection, ...(effort ? ["--effort", effort] : []),
     ...(sessionId ? ["--resume", sessionId] : []),
@@ -195,7 +196,7 @@ function execute(options, cwd, input, env) {
 
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
-  accountHome, persist = false, sessionId, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart,
+  accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart,
 }) {
   if (provider !== "Codex" && provider !== "Claude Code") {
     throw new Error("Choose Codex or Claude Code.");
@@ -209,20 +210,22 @@ export async function runAgent({
   if (sessionId !== undefined && (!persist || !validSessionId(sessionId))) {
     throw new Error("Choose a valid saved session or start a new one.");
   }
-  const options = { provider, editable, model, effort, persist, sessionId, signal, onProgress,
+  const options = { provider, editable, model, effort, persist, sessionId, signal, onTool, onProgress,
     accountHome, accountGrant, projectGrant, beforeStart, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
   const env = environment(provider, accountHome);
   const input = prompt(sessionId ? [] : history, text, editable);
+  const run = (directory) => withAgentFiles(provider, files, input, signal, (stdin, imagePaths, streamInput) =>
+    execute({ ...options, imagePaths, streamInput }, directory, stdin, env));
   if (cwd !== null) {
     if (typeof cwd !== "string" || !isAbsolute(cwd)) throw new Error("Choose the project folder again.");
-    return execute(options, cwd, input, env);
+    return run(cwd);
   }
 
   const scratch = await mkdtemp(join(tmpdir(), "syl-chat-")).catch(() => {
     throw new Error("Cannot create a temporary chat folder. Check free space and permissions.");
   });
   try {
-    return await execute(options, scratch, input, env);
+    return await run(scratch);
   } finally {
     await rm(scratch, { recursive: true, force: true }).catch(() => {
       throw new Error("Cannot remove the temporary chat folder. Check folder permissions.");

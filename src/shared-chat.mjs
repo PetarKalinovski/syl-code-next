@@ -1,3 +1,4 @@
+import { markdown, messageActions } from "../prototype/messages.mjs";
 import { icon } from "../prototype/icons.mjs";
 
 const feedback = {
@@ -55,6 +56,15 @@ export function sharedChat(root, client, { desktop, disconnect, changed, copyHer
   const send = get("[data-submit]");
   const scroll = get(".link-scroll");
   const history = get(".link-history");
+  messageActions(history);
+  for (const type of ["paste", "drop", "dragover"]) root.addEventListener(type, (event) => {
+    const transfer = event.clipboardData ?? event.dataTransfer;
+    if (!transfer?.types.includes("Files")) return;
+    event.preventDefault();
+    if (type === "dragover") return;
+    note = "This link accepts text only. Attach files on the host.";
+    render();
+  });
   const reconnect = get("[data-reconnect]");
   const retry = get("[data-retry]");
   get(".link-identity strong").textContent = client.label;
@@ -81,7 +91,10 @@ export function sharedChat(root, client, { desktop, disconnect, changed, copyHer
     if (view.earlier) line("small", "Earlier messages are on " + client.label, "link-earlier");
     for (const { role, text } of view.messages) {
       if (role === "assistant") line("i", "Syl", "link-author");
-      line("p", text, "link-" + role);
+      const body = document.createElement("div");
+      body.className = "link-" + role;
+      body.innerHTML = markdown(text);
+      fragment.append(body);
     }
     history.replaceChildren(fragment);
     if (follow) scroll.scrollTop = scroll.scrollHeight;

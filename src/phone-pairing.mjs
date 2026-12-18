@@ -2,7 +2,8 @@ import { validChatId } from "./catalog.mjs";
 
 const gateway = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net:8894$/;
 const validToken = (value) => typeof value === "string" && /^[a-zA-Z0-9._-]+$/.test(value);
-const scopes = "orchestration:read orchestration:operate";
+const chatScopes = "orchestration:read orchestration:operate";
+const fileScopes = "orchestration:read filesystem:read";
 const accessType = "urn:ietf:params:oauth:token-type:access_token";
 export class LiveAccessDenied extends Error {}
 const denied = "Live access was denied. Check Syl Connect and reconnect.";
@@ -60,7 +61,8 @@ function checkSignal(signal) {
   if (signal?.aborted) throw new DOMException("Request canceled.", "AbortError");
 }
 
-export function phonePairing(gatewayOrigin, request = fetch, label, checkAccess) {
+export function phonePairing(gatewayOrigin, request = fetch, label, checkAccess, { filesFor } = {}) {
+  const scopes = filesFor ? fileScopes : chatScopes;
   const sessions = new Map();
   const connecting = new Map();
 
@@ -152,7 +154,7 @@ export function phonePairing(gatewayOrigin, request = fetch, label, checkAccess)
       !validToken(token.access_token) ||
       !Number.isSafeInteger(token.expires_in) ||
       token.expires_in <= 0 ||
-      (token.scope !== scopes && token.scope !== "orchestration:operate orchestration:read")
+      (token.scope !== scopes && token.scope !== scopes.split(" ").reverse().join(" "))
     ) {
       throw new Error("Syl Code didn’t grant the requested live chat access.");
     }
@@ -187,6 +189,21 @@ export function phonePairing(gatewayOrigin, request = fetch, label, checkAccess)
       check(signal);
       return data;
     }
+    async function upload(path, bytes, signal) {
+      check(signal);
+      if (filesFor || typeof path !== "string" || path.length > 4096 ||
+          !/^\/api\/attachments\/upload\/[\w-]+\.[\w-]+$/.test(path))
+        throw new Error("Invalid upload link.");
+      const url = origin + path;
+      const result = await request(url, {
+        method: "POST", body: bytes, redirect: "error", cache: "no-store", credentials: "omit",
+        mode: origin === gatewayOrigin ? "same-origin" : "cors", referrerPolicy: "no-referrer",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+      });
+      check(signal);
+      if (result.status !== 204 || result.redirected || (result.url && result.url !== url))
+        throw new Error("The host didn’t confirm the upload.");
+    }
     async function snapshot(threadId, signal) {
       if (!validChatId(threadId)) throw new Error("Choose a chat from the latest list.");
       const path =
@@ -220,7 +237,7 @@ export function phonePairing(gatewayOrigin, request = fetch, label, checkAccess)
       return origin.replace("https:", "wss:") + "/ws?" + query;
     }
     const client = Object.freeze({
-      machineId: id, environmentId, snapshot, shell, projects, socketUrl,
+      machineId: id, environmentId, snapshot, shell, projects, socketUrl, upload,
       checkAccess: check, revoked: controller.signal,
     });
     sessions.set(origin, { client, expires, controller });
@@ -243,6 +260,7 @@ export function phonePairing(gatewayOrigin, request = fetch, label, checkAccess)
       if (sessions.get(origin) !== saved) throw new LiveAccessDenied(denied);
       const environmentId = info?.environmentId;
       if (
+        (filesFor && environmentId !== filesFor) ||
         info?.platform?.os !== os ||
         info.orchestrationProtocolVersion !== 2 ||
         typeof environmentId !== "string" ||

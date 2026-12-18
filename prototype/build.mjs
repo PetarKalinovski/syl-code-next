@@ -20,7 +20,8 @@ const { outputFiles } = await build({
   format: "iife",
   target: "es2023",
 });
-const css = await readFile("prototype/styles.css", "utf8");
+const css = (await readFile("prototype/styles.css", "utf8")) +
+  (await readFile("prototype/messages.css", "utf8"));
 const html = `<!doctype html>
 <html lang="en">
 <head>

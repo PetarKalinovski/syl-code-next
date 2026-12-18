@@ -1,5 +1,8 @@
+import { previewFile } from "../src/change-files.mjs";
+import { fileReference } from "../src/file-links.mjs";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { linkedProfile } from "./agent-accounts.mjs";
 import { attachReviews } from "./change-review.mjs";
 import { runAgent } from "../src/agents.mjs";
 import { agentDefaults, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
@@ -10,6 +13,17 @@ export function sessionScope(project, provider, account, options, editable) {
   // Keep the existing hash for saved sessions while distinguishing ephemeral turns.
   if (!options.remember) fields.push(false);
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+}
+
+function localChat(input) {
+  return input?.machineId === "local" && typeof input.id === "string" && /^(chat|draft)-[1-9][0-9]*$/.test(input.id);
+}
+
+function fileScope({ machineId, id, provider }, grant, account, session, env) {
+  const profile = linkedProfile(provider, account, env);
+  const fields = [machineId, id, grant?.root, session, profile];
+  return createHash("sha256").update(JSON.stringify(fields, (_, value) =>
+    typeof value === "bigint" ? String(value) : value)).digest("hex");
 }
 
 export function attachAgents({
@@ -49,17 +63,45 @@ export function attachAgents({
       return { error: error.message };
     }
   });
+  ipcMain.handle("syl:project-file", async (event, project, ref) => {
+    const blocked = { error: "Choose a UTF-8 file up to 256 KiB inside the current project. Links and private files are skipped." };
+    if (!trusted(event) || typeof ref?.path !== "string" || !Number.isSafeInteger(ref.line)) return blocked;
+    const parsed = fileReference(ref.path + ":" + ref.line, project?.path);
+    if (!parsed || parsed.path !== ref.path || parsed.line !== ref.line) return blocked;
+    try {
+      const grant = await verifyGrant(project.root, project.path);
+      return await previewFile(grant, parsed.path);
+    } catch {
+      return blocked;
+    }
+  });
+
+  ipcMain.handle("syl:file-scope", async (event, input) => {
+    if (!trusted(event) || !localChat(input)) return {};
+    const { provider, options = agentDefaults, project, editable } = input;
+    if (!["Codex", "Claude Code"].includes(provider) || !validOptions(options) || typeof editable !== "boolean") return {};
+    if (!project && (editable || options.remember)) return {};
+    try {
+      const grant = project === null ? null : await verifyGrant(project.root, project.path);
+      const account = await accounts.resolve(provider, options.account);
+      const current = sessionScope(grant, provider, account, options, editable);
+      return { scope: fileScope(input, grant, account, current) };
+    } catch {
+      return {};
+    }
+  });
   ipcMain.handle("syl:agent", async (event, request) => {
-    if (!trusted(event) || request?.machineId !== "local" ||
-        typeof request.id !== "string" || !/^(chat|draft)-[1-9][0-9]*$/.test(request.id)) {
+    if (!trusted(event) || !localChat(request)) {
       return { error: "Choose a chat on this computer." };
     }
-    const { id, turnId, expectedScope, provider, project, history, text,
+    const { id, turnId, expectedScope, provider, project, history, text, files,
       options = agentDefaults, editable = false } = request;
     if (!validSessionId(turnId)) return { error: "Start a new turn and try again." };
     if (!["Codex", "Claude Code"].includes(provider) || !validOptions(options) ||
         typeof editable !== "boolean") return { error: "Check the agent settings." };
     if (!project && (editable || options.remember)) return { error: "Choose a project first." };
+    if (files !== undefined && (!Array.isArray(files) || !files.length || !expectedScope || request.linkTicket !== undefined))
+      return { error: "Select these files in a local chat." };
     if (turns.has(id)) return { error: "Wait for the current reply or stop it." };
     const link = request.linkTicket && hosting?.claim(request.linkTicket, id, text);
     if (request.linkTicket !== undefined && !link) return { error: "This shared request expired." };
@@ -71,8 +113,10 @@ export function attachAgents({
     turns.set(id, turn);
     let runSignal = signal;
     let scope;
+    let fileError;
     let started = false;
     let capture;
+    const tools = [];
     const onProgress = (update) => {
       if (turns.get(id) === turn && !signal.aborted && !turn.agent?.signal.aborted) {
         contents.send("syl:progress", { id, turnId, ...update });
@@ -84,10 +128,21 @@ export function attachAgents({
       const account = await accounts.resolve(provider, options.account);
       const current = sessionScope(grant, provider, account, options, editable);
       hosting?.checkScope(id, current, link);
-      if (expectedScope !== undefined && expectedScope !== current) {
+      if (!files && expectedScope !== undefined && expectedScope !== current) {
         throw new Error("The project, sign-in or agent settings changed. Check them before sending.");
       }
       scope = current;
+      function checkFiles(env) {
+        if (!files) return;
+        try {
+          if (expectedScope === fileScope(request, grant, account, current, env)) return;
+        } catch {
+          // Never pass profile paths from a failed metadata check to the renderer.
+        }
+        fileError = new Error("The chat, project, sign-in or agent settings changed. Select the files again.");
+        throw fileError;
+      }
+      checkFiles();
       signal.throwIfAborted();
       if (editable || link?.confirmLogin) {
         onProgress({ action: "Waiting for approval" });
@@ -112,18 +167,25 @@ export function attachAgents({
         signal.throwIfAborted();
         capture = await reviews.begin(grant, signal);
       }
-      if (account && (editable || link)) await accounts.resolve(provider, options.account, account);
+      if (account && (editable || link || files)) await accounts.resolve(provider, options.account, account);
       signal.throwIfAborted();
       // Stop targets the CLI once dispatched. If it finishes first, the
       // original signal must still allow file review. Navigation cancels both.
       turn.agent = new AbortController();
       runSignal = AbortSignal.any([signal, turn.agent.signal]);
       const { answer, sessionId } = await runAgent({
-        provider, cwd, history, text, editable, accountHome: account?.path, onProgress,
+        provider, cwd, history, text, editable, accountHome: account?.path, onProgress, files,
+        onTool(result) {
+          if (tools.length >= 16) tools.shift();
+          tools.push(result);
+        },
         signal: runSignal,
         projectGrant: grant, accountGrant: account, onFileEdit: capture?.report,
         // Local and queued replies also become visible to linked devices.
-        beforeStart: (env) => hosting?.checkScope(id, current, link, env),
+        beforeStart(env) {
+          hosting?.checkScope(id, current, link, env);
+          checkFiles(env);
+        },
         // Once the process exits, cleanup and file review still own the chat.
         // A late stop must not discard that result or dispatch a replacement.
         onExit() { turn.exited = true; },
@@ -140,11 +202,11 @@ export function attachAgents({
       const session = { id: sessionId, scope };
       const review = await capture?.finish();
       signal.throwIfAborted();
-      return { answer, scope, session: validSession(session) ? session : undefined, review };
+      return { answer, scope, ...(tools.length && { tools }), session: validSession(session) ? session : undefined, review };
     } catch (error) {
       if (!scope) hosting?.checkScope(id, null);
       const stopped = runSignal.aborted && error === runSignal.reason;
-      const message = stopped || turn.abandoned ? "Stopped." : error.message;
+      const message = stopped || turn.abandoned ? "Stopped." : (fileError ?? error).message;
       return {
         error: message + (editable && started ? " Check the project for edits before retrying." : ""),
         interrupted: started,

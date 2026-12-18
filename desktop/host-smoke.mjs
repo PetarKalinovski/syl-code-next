@@ -204,6 +204,14 @@ try {
         await fit(page);
         await narrow("linked-chat");
         await writeFile(hold, "");
+        await phoneInput.fill("Unsent guest note");
+        assert.equal(await phoneInput.evaluate((input) => {
+          const data = new DataTransfer();
+          data.items.add(new File(["guest note"], "note.txt", { type: "text/plain" }));
+          return input.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+        }), false);
+        await status(phone, "This link accepts text only");
+        assert.equal(await phoneInput.inputValue(), "Unsent guest note");
         await phoneInput.fill(second);
         await click(phone, "[data-submit]");
         await status(page, "busy");

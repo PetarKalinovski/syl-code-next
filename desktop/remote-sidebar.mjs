@@ -1,5 +1,7 @@
 import { forgetRemoved, matchesChat, rememberLiveText, terms } from "../src/saved-search.mjs";
 import { machineSource } from "../src/phone-labels.mjs";
+import { clearFiles, readFiles, uploadProgress } from "../prototype/attachments.mjs";
+import { picked } from "../src/attachments.mjs";
 import { chatLinks } from "./links.mjs";
 import { manageConnections } from "./connections.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
@@ -18,7 +20,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
   const computers = hosts.map(([machineId, label, image]) =>
     ({ machineId, label, image, nickname: names[machineId] ?? "" }));
   const drafts = new Map();
-  const panel = remotePanel(app, { change, edit, send });
+  const panel = remotePanel(app, { change, edit, send, api, changed: redraw });
   let selected;
   let refreshConnections;
   const links = chatLinks({ app, sidebar: refreshSidebar, enter, back, shareable, leave, copyHere });
@@ -53,6 +55,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     const attempt = draft.attempt;
     const confirmed = attempt && view.messages.some((m) => confirms(m, attempt));
     if (confirmed) {
+      clearFiles(draft);
       draft.text = draft.error = "";
       draft.attempt = null;
     }
@@ -81,7 +84,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     }
     const draft = drafts.get(id);
     // Reconnecting or reopening can replace the reader, never the destination of an unsent reply.
-    if (original && !draft.text && !draft.attempt && !draft.pending)
+    if (original && !draft.text && !draft.files && !draft.attempt && !draft.pending)
       draft.destination = replyRoute(catalog, chatId);
     const target = { host, ref: address, catalog, original, draft };
     selected = target;
@@ -148,6 +151,15 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     if (!host || host.connectionId !== event.connectionId) return;
     if (event.error && !event.watchId) return disconnected(host, event.error);
     if (!host.live || host.environmentId !== event.environmentId) return;
+    if (event.upload) {
+      const { id, done, total } = event.upload;
+      const draft = selected?.draft;
+      if (selected?.host === host && draft.pending && id === (draft.attempt?.id ?? draft.attempt?.messageId)) {
+        uploadProgress(draft, done, total);
+        panel.render(selected);
+      }
+      return;
+    }
     if (event.catalog) {
       host.catalog = event.catalog;
       forgetRemoved(host.recentText, host.catalog);
@@ -176,7 +188,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
   function change(name, value) {
     const { draft } = selected;
     const { current, list, models, fresh } = route(selected);
-    if (!fresh || !current || draft.pending || draft.attempt) return;
+    if (!fresh || !current || draft.pending || draft.attempt || draft.files) return;
     if (name === "project") {
       const project = list.projects.find((p) => p.id === value);
       if (value && !project) return;
@@ -193,8 +205,9 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
   }
 
   async function send(retry = false) {
-    const { ref: address, draft, host } = selected;
-    if (draft.pending || Boolean(draft.attempt) !== retry || !draft.text.trim() || route(selected).block)
+    const target = selected;
+    const { ref: address, draft, host } = target;
+    if (draft.pending || Boolean(draft.attempt) !== retry || !draft.text.trim() || route(selected).block || panel.blocked())
       return;
     const fresh = address.chatId === null;
     const { projectId, workspaceRoot, scratchId, scratchRoot, model, instanceId, text } = draft;
@@ -202,10 +215,22 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       text, projectId, workspaceRoot, scratchId, scratchRoot, model, instanceId, threadId: crypto.randomUUID(),
       commandId: crypto.randomUUID(), messageId: crypto.randomUUID(),
     } : { id: crypto.randomUUID(), text });
-    Object.assign(draft, { pending: true, attempt, error: "" });
+    if (draft.files) attempt.files = draft.files.map(picked);
+    Object.assign(draft, { pending: true, attempt, error: "", fileError: "" });
     redraw();
-    const result = await (fresh ? api.launch(address, attempt) :
-      api.reply({ ...address, destination: draft.destination }, attempt))
+    let result, input = attempt;
+    if (draft.files) {
+      try {
+        const files = await readFiles(draft, redraw);
+        if (target !== selected || route(target).block || panel.blocked() || draft.attempt !== attempt)
+          result = { error: "Destination changed. Check this chat before retrying." };
+        else input = { ...attempt, files };
+      } catch (error) {
+        result = { error: error.message };
+      }
+    }
+    result ??= await (fresh ? api.launch(address, input) :
+      api.reply({ ...address, destination: draft.destination }, input))
       .catch(() => ({ error: "Delivery unconfirmed. Check the chat before retrying.", uncertain: true }));
     draft.pending = false;
     if (draft.attempt !== attempt) return redraw();
@@ -215,7 +240,12 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       if (fresh && projectId === null && !scratchId && result.scratchId)
         draft.scratchId = attempt.scratchId = result.scratchId;
       if (result.declined || (!retry && !result.uncertain)) draft.attempt = null;
+      if (draft.files && !draft.attempt) {
+        draft.fileError = result.error;
+        draft.error = "";
+      }
     } else {
+      clearFiles(draft);
       draft.attempt = null;
       draft.text = "";
       if (fresh) {
@@ -301,7 +331,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       case "accept": {
         const { destination, current } = route(selected);
         const { draft } = selected;
-        if (!current || draft.pending || draft.attempt || !destination || destination.closed || destination.readOnly)
+        if (!current || draft.pending || draft.attempt || draft.files || !destination || destination.closed || destination.readOnly)
           return;
         draft.destination = destination;
         return select(host, chatId);
@@ -353,7 +383,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       }
       const rows = [];
       const fresh = drafts.get(key(ref(host, null)));
-      const entries = fresh?.text ? [{ id: null, title: fresh.text.slice(0, 72), projectId: fresh.projectId },
+      const entries = fresh?.text || fresh?.files ? [{ id: null, title: fresh.text.slice(0, 72) || "New chat", projectId: fresh.projectId },
         ...catalog.chats] : catalog.chats;
       for (const chat of entries) {
         if (chat.closed) hidden++;
@@ -379,7 +409,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
         rows.push(`<div class="row remote-row">
           <button data-remote="open" ${attrs} aria-current="${current}" title="${escape(chat.title)} · ${label}">
             <span><span class="clip">${escape(chat.title)}</span><small class="clip">${escape(subtitle)}</small></span>
-            ${draft?.text ? `<em>${draft.pending ? "Sending" : "Draft"}</em>` : ""}
+            ${draft?.text || draft?.files ? `<em>${draft.pending ? "Sending" : "Draft"}</em>` : ""}
           </button>
           ${chat.id === null ? "" : `<button class="row-action" data-remote="${toggle.toLowerCase()}" ${attrs}
             ${host.closing ? "disabled" : ""} title="${toggle} chat" aria-label="${toggle} ${escape(chat.title)} on ${label}">

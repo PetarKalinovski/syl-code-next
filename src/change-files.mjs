@@ -63,6 +63,10 @@ export function pinEdit(grant, name, deleted) {
   }
 }
 
+export async function previewFile(grant, path) {
+  return request("preview", { grant, path });
+}
+
 export async function captureFiles(grant, signal) {
   return request("capture", { grant }, signal);
 }

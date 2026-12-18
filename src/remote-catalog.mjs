@@ -1,3 +1,4 @@
+import { confirmsFiles, messageFiles } from "./attachments.mjs";
 import { validChatId } from "./catalog.mjs";
 
 const modes = ["approval-required", "auto-accept-edits", "auto", "full-access"];
@@ -139,7 +140,7 @@ export function sameDestination(a, b) {
   ].every((key) => a[key] === b[key]));
 }
 
-export function launchPayload(catalog, input, ensuredId) {
+export function launchPayload(catalog, input, ensuredId, attachments = []) {
   const { projectId, instanceId, model, text, threadId, commandId, messageId } = input;
   const target = projectId === null ? ensuredId : projectId;
   if (!validChatId(target) || (projectId === null
@@ -157,7 +158,7 @@ export function launchPayload(catalog, input, ensuredId) {
     title: text.trim().replace(/\s+/g, " ").slice(0, 80).trimEnd().toWellFormed(),
     modelSelection: { instanceId, model },
     runtimeMode: "approval-required", interactionMode: "default", workspaceStrategy: { type: "root" },
-    initialMessage: { messageId, text, attachments: [] },
+    initialMessage: { messageId, text, attachments },
   };
 }
 
@@ -183,7 +184,8 @@ export function confirmsFirstTurn(payload, projection) {
   const found = messages.filter((m) => m?.id === initialMessage.messageId);
   const [message] = found;
   if (found.length !== 1 || message.threadId !== threadId || message.role !== "user" ||
-      message.createdBy !== "user" || message.text !== initialMessage.text || !validChatId(message.runId))
+      message.createdBy !== "user" || !confirmsFiles(messageFiles(message), initialMessage.attachments) ||
+      message.text !== initialMessage.text || !validChatId(message.runId))
     return false;
   const linked = runs.filter((r) => r?.id === message.runId);
   return linked.length === 1 && linked[0].threadId === threadId &&

@@ -24,6 +24,7 @@ function fixture(t) {
   mkdirSync(path("prototype"));
   writeFileSync(path("prototype/chat.mjs"), "window.repositories = __GITHUB_REPOS__;");
   writeFileSync(path("prototype/styles.css"), "");
+  writeFileSync(path("prototype/messages.css"), "");
   writeFileSync(path("gh"), `#!/bin/sh
 printf '%s\\n' "$@" > args
 printf '%s' "$RESPONSE"

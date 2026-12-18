@@ -1,3 +1,4 @@
+import { withUploads } from "./attachments.mjs";
 import { commandReview } from "./phone-approval.mjs";
 import { LiveAccessDenied } from "./phone-pairing.mjs";
 import { openStream } from "./live-stream.mjs";
@@ -77,10 +78,14 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     tag: "orchestration.subscribeShell",
     payload: { afterSequence: latest, requestCompletionMarker: true },
   }, Socket);
-  config = await call("server.getConfig", {});
-  signal.throwIfAborted();
-  if (!config) throw changed();
-  publish();
+  async function refreshConfig() {
+    const updated = await call("server.getConfig", {});
+    signal.throwIfAborted();
+    if (!updated) throw changed();
+    config = updated;
+    publish();
+  }
+  await refreshConfig();
 
   async function refresh() {
     const next = await session.shell(signal);
@@ -103,7 +108,7 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     return destination;
   }
 
-  async function checkReply(destination) {
+  async function checkRoute(destination, preview) {
     // Both streams can lag a move. Fetch current metadata without reloading
     // message history. Older hosts only offer the full sidebar snapshot.
     const families = config.shellThreadFamilies === true;
@@ -119,7 +124,7 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     }
     signal.throwIfAborted();
     const current = replyRoute(remoteCatalog(session, snapshot, config), destination.id);
-    if (sameDestination(destination, current) && !current.closed && !current.readOnly) return true;
+    if (sameDestination(destination, current) && !current.closed && (preview || !current.readOnly)) return true;
     if (families) await refresh();
     return false;
   }
@@ -172,6 +177,18 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     if (chat(id).closed !== closed) throw changed();
   }
 
+  async function replyFiles(files, destination, controls, dispatch) {
+    const check = async ({ issued } = {}) => {
+      if (files?.length && !issued && controls.current()) await refreshConfig();
+      if (!controls.current() || !await checkRoute(destination, false) ||
+          !controls.current() || !sameDestination(route(destination.id), destination)) throw changed();
+    };
+    return withUploads(session, call, files, { ...controls, check }, async (attachments) => {
+      await check();
+      return dispatch(attachments);
+    });
+  }
+
   async function launch(input, controls = {}) {
     const found = catalog.chats.find((row) => row.id === input.threadId);
     if (found) {
@@ -180,7 +197,7 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
       if (!confirmsFirstTurn({
         threadId: input.threadId, projectId: input.projectId ?? input.scratchId ?? catalog.scratchId,
         modelSelection: { instanceId: input.instanceId, model: input.model },
-        initialMessage: { messageId: input.messageId, text: input.text },
+        initialMessage: { messageId: input.messageId, text: input.text, attachments: input.files },
         runtimeMode: "approval-required", interactionMode: "default",
       }, snapshot?.projection)) throw new LaunchUnconfirmed(input.scratchId);
       return found.id;
@@ -192,9 +209,7 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
       ensured = (await call("projects.ensureScratch", {}))?.projectId;
       if (!ensured || (input.scratchId && input.scratchId !== ensured)) throw changed();
     }
-    const updated = await call("server.getConfig", {});
-    if (!updated) throw changed();
-    config = updated;
+    await refreshConfig();
     // A folder can move without a new project ID, ahead of its sidebar event.
     const snapshot = await refresh();
     publish();
@@ -205,15 +220,32 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     if (!scratch && (matches[0].workspaceRoot !== input.workspaceRoot ||
         !catalog.projects.some((p) => p.id === current && p.workspaceRoot === input.workspaceRoot)))
       throw changed();
-    const payload = launchPayload(catalog, input, ensured);
-    signal.throwIfAborted();
-    controls.beforeDispatch?.(payload.projectId);
-    try {
-      const receipt = await call("orchestration.launchThread", payload);
-      if (!confirmsLaunch(payload, receipt)) throw changed();
-    } catch {
-      throw new LaunchUnconfirmed(ensured);
-    }
+    const check = async ({ issued } = {}) => {
+      if (controls.current && !controls.current()) throw changed();
+      if (!issued) await refreshConfig();
+      const latest = await refresh();
+      if (controls.current && !controls.current()) throw changed();
+      const list = remoteCatalog(session, latest, config);
+      const project = list.projects.find((row) => row.id === current);
+      if (scratch ? list.scratchRoot !== input.scratchRoot || list.scratchId !== ensured :
+          !project || project.workspaceRoot !== input.workspaceRoot) throw changed();
+      launchPayload(list, input, ensured);
+    };
+    const payload = await withUploads(session, call, input.files, {
+      signal, ...controls, check,
+    }, async (attachments) => {
+      if (attachments.length) await check();
+      const payload = launchPayload(catalog, input, ensured, attachments);
+      signal.throwIfAborted();
+      controls.beforeDispatch?.(payload.projectId);
+      try {
+        const receipt = await call("orchestration.launchThread", payload);
+        if (!confirmsLaunch(payload, receipt)) throw changed();
+        return payload;
+      } catch {
+        throw new LaunchUnconfirmed(ensured);
+      }
+    });
     // A receipt can arrive ahead of the shell event. A failed read after this
     // point cannot turn the committed first message into a new attempt.
     if (!catalog.chats.some((row) => row.id === payload.threadId))
@@ -223,5 +255,9 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     return payload.threadId;
   }
 
-  return { route, checkReply, launch, setClosed, reviewCommand, respond, get catalog() { return catalog; } };
+  return {
+    route, launch, replyFiles, setClosed, reviewCommand, respond, get catalog() { return catalog; },
+    checkReply: (destination) => checkRoute(destination, false),
+    checkPreview: (destination) => checkRoute(destination, true),
+  };
 }
