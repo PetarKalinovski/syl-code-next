@@ -861,6 +861,7 @@ async function runTurn(chat, text, expectedScope, linkTicket) {
     }
   }
   const result = work.finish(turn, response, draft);
+  if (!chat.agent?.profile && (result.draft || work.items.length)) unverifiedWork.add(work);
   session.setDraft(chat, result.draft);
   if (linkTicket) {
     const saved = saveWorkspace();

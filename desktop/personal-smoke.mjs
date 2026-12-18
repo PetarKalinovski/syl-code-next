@@ -375,52 +375,81 @@ async function exercise(width) {
 
       const copied = { id: "chat-250", title: "A reviewed copy", project: null, machineId: "local",
         history: [{ role: "user", text: "Private question" }, { role: "assistant", text: "Private answer" }] };
-      const count = (await calls()).length;
-      process.env.CODEX_HOME = work;
-      await page.evaluate((chat) => {
-        sessionStorage.setItem("syl:workspace", JSON.stringify({ selected: chat.id, projects: [],
-          rows: [{ chat, settled: false, draft: "" }] }));
-      }, copied);
-      await restart();
-      await page.evaluate(() => {
-        window.sylAgents.accounts = () => {
-          document.body.dataset.checkingProfile = "true";
-          return new Promise(() => {});
-        };
-      });
-      const retry = "My first local reply";
-      await send(retry);
-      await find("body[data-checking-profile]").waitFor();
-      const interrupted = await selected();
-      assert.equal(interrupted.inFlight, retry);
-      assert.equal(interrupted.queue, undefined);
-      assert.equal(interrupted.chat.unsent, undefined);
-      assert.equal(interrupted.chat.agent?.profile, undefined);
-      process.env.CODEX_HOME = personal;
-      await restart();
-      assert.equal(await draft.inputValue(), retry);
-      await draft.press("Enter");
-      await find("#agent-settings[open], .working").or(find(".response").filter({ hasText: "Read only" })).first().waitFor();
-      assert.equal(await find("#agent-settings[open]").count(), 1, "verify a recovered copy before sending its history");
-      await apply.filter({ hasText: "Verify sign-in" }).waitFor();
-      await page.keyboard.press("Escape");
-      assert.equal(await draft.inputValue(), retry);
-      assert.equal((await calls()).length, count);
-      process.env.CODEX_HOME = work;
-      await restart();
-      await draft.press("Enter");
-      await apply.filter({ hasText: "Verify sign-in" }).click();
-      assert.equal((await calls()).length, count);
-      assert.equal(await draft.inputValue(), retry);
-      assert.deepEqual((await selected()).chat.history, copied.history);
-      await draft.press("Enter");
-      await reply(2);
-      const final = await calls();
-      assert.equal(final.length, count + 1);
-      assert.equal(final.at(-1).account, work);
-      assert.deepEqual(JSON.parse(final.at(-1).input.split("\n").at(-1)), [...copied.history, { role: "user", text: retry }]);
-      console.log(width, "An interrupted first send on a reviewed copy required verification and a separate Send.");
-
+      for (const interruption of ["reload", "stop", "failed lookup", "failed save"]) {
+        const count = (await calls()).length;
+        process.env.CODEX_HOME = work;
+        await page.evaluate((chat) => {
+          sessionStorage.setItem("syl:workspace", JSON.stringify({ selected: chat.id, projects: [],
+            rows: [{ chat, settled: false, draft: "" }] }));
+        }, copied);
+        await restart();
+        if (interruption === "failed lookup") {
+          await mkdir(join(work, "config.toml"));
+        } else if (interruption === "failed save") {
+          await page.evaluate(() => {
+            const save = window.sylWorkspace.save;
+            window.sylWorkspace.save = (snapshot) => {
+              if (!snapshot.rows.some((row) => row.inFlight)) return save(snapshot);
+              window.sylWorkspace.save = save;
+              return { error: "Disk full" };
+            };
+          });
+        } else {
+          await page.evaluate(() => {
+            const accounts = window.sylAgents.accounts;
+            window.sylAgents.accounts = async (...args) => {
+              const result = await accounts(...args);
+              window.sylAgents.accounts = accounts;
+              await new Promise((resolve) => { window.resumeCheck = resolve; });
+              return result;
+            };
+          });
+        }
+        const retry = "My first local reply";
+        await send(retry);
+        if (interruption === "failed lookup" || interruption === "failed save") {
+          const reason = interruption === "failed lookup" ? "Check the CLI profile folder and sign-in." : "Restore saving before sending.";
+          await find("#compose .notice").filter({ hasText: reason }).waitFor();
+          if (interruption === "failed lookup") await rm(join(work, "config.toml"), { recursive: true });
+        } else {
+          await page.waitForFunction(() => Boolean(window.resumeCheck));
+          const interrupted = await selected();
+          assert.equal(interrupted.inFlight, retry);
+          assert.equal(interrupted.queue, undefined);
+          assert.equal(interrupted.chat.unsent, undefined);
+          assert.equal(interrupted.chat.agent?.profile, undefined);
+          if (interruption === "stop") {
+            await click("[data-action=stop]");
+            await page.evaluate(() => window.resumeCheck());
+            await find("#compose .notice").filter({ hasText: "Stopped before sending." }).waitFor();
+          }
+        }
+        process.env.CODEX_HOME = personal;
+        if (interruption === "reload") await restart();
+        assert.equal(await draft.inputValue(), retry);
+        await draft.press("Enter");
+        await find("#agent-settings[open], .working").or(find(".response").filter({ hasText: "Read only" })).first().waitFor();
+        assert.equal(await find("#agent-settings[open]").count(), 1, "verify before retry after " + interruption);
+        await apply.filter({ hasText: "Verify sign-in" }).waitFor();
+        await page.keyboard.press("Escape");
+        assert.equal(await draft.inputValue(), retry);
+        assert.equal((await selected()).chat.agent?.profile, undefined);
+        assert.equal((await calls()).length, count);
+        process.env.CODEX_HOME = work;
+        if (interruption === "reload") await restart();
+        await draft.press("Enter");
+        await apply.filter({ hasText: "Verify sign-in" }).click();
+        assert.equal((await calls()).length, count);
+        assert.equal(await draft.inputValue(), retry);
+        assert.deepEqual((await selected()).chat.history, copied.history);
+        await draft.press("Enter");
+        await reply(2);
+        const final = await calls();
+        assert.equal(final.length, count + 1);
+        assert.equal(final.at(-1).account, work);
+        assert.deepEqual(JSON.parse(final.at(-1).input.split("\n").at(-1)), [...copied.history, { role: "user", text: retry }]);
+        console.log(width, "First send after", interruption, "required verification and a separate Send. Only Work received the copy.");
+      }
       console.log(width, "Separate sign-ins, saved sessions, paused queue, old draft, usage, restricted history, local machine, explicit dictation, stale events, denied permission and replaced sign-in passed.");
     });
   } finally {
