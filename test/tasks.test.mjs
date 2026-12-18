@@ -5,6 +5,7 @@ import { cp, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { agentAccounts, profileKey } from "../desktop/agent-accounts.mjs";
+import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 import { taskFixture, git } from "../desktop/task-fixture.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
@@ -417,6 +418,71 @@ test("the registered folder and branch must belong to the same worktree during r
   await call("decide", { id, approval, allow: true });
   assert.match((await wait(id, "failed")).answer, /changed/);
   assert.equal(runs.length, 0);
+});
+
+test("only completed task attempts replace the last reply's usage for the same sign-in", async (t) => {
+  const { chat, snapshot, store, start, call, wait, runs, profile, options } = await setup(t);
+  const work = join(profile, "work"), personal = join(profile, "personal");
+  await mkdir(work);
+  await mkdir(personal);
+  await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ Codex: { Work: work, Personal: personal } }));
+  const handlers = {};
+  const contents = new EventEmitter();
+  contents.send = () => {};
+  attachAgents({
+    contents, accounts: options.accounts, trusted: (event) => event === contents,
+    ipcMain: { handle(name, fn) { handlers[name] = fn; } },
+  });
+  const details = (label = "Work") => handlers["syl:accounts"](contents, "Codex", label);
+  chat.agent = { ...agentDefaults, account: "Work", profile: (await details()).profile };
+  store.save(snapshot);
+
+  await writeFile(join(profile, "codex"), `#!${process.execPath}
+require("node:fs").readFileSync(0);
+console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Ready" } }));
+console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 6, output_tokens: 2 },
+  rate_limits: { primary: { used_percent: 12, window_minutes: 300, resets_at: 2000000000 } } }));
+`, { mode: 0o700 });
+  const env = process.env;
+  try {
+    process.env = { HOME: profile, PATH: profile, TMPDIR: profile };
+    const reply = await handlers["syl:agent"](contents, {
+      id: chat.id, machineId: "local", provider: "Codex", turnId: randomUUID(),
+      options: chat.agent, project: null, history: [], text: "Check",
+    });
+    assert.equal(reply.answer, "Ready", reply.error);
+  } finally {
+    process.env = env;
+  }
+  const usage = (input, remaining) => ({ input, output: 2, limits: [{ minutes: 300, remaining, reset: 2_000_000_000_000 }] });
+  const initial = (await details()).report;
+  assert.deepEqual(initial, { ...usage(6, 88), time: initial.time });
+
+  const id = await start("Check again");
+  await wait(id, "working");
+  assert.deepEqual(await call("redirect", { id, text: "Check instead" }), {});
+  runs[0].resolve({ answer: "Discarded", usage: usage(12, 40) });
+  await wait(id, "working");
+  assert.deepEqual((await details()).report, initial);
+  runs[1].resolve({ answer: "Done", usage: usage(17, 10) });
+  const task = await wait(id, "complete");
+  assert.equal(task.usage, undefined);
+  const report = (await details()).report;
+  assert.deepEqual(report, { ...usage(17, 10), time: report.time });
+  assert.equal((await details("Personal")).report, undefined);
+
+  const canceled = await start("Cancel me");
+  await wait(canceled, "working");
+  assert.deepEqual(await call("cancel", { id: canceled }), {});
+  runs[2].resolve({ answer: "Late", usage: usage(20, 5) });
+  await wait(canceled, "canceled");
+  assert.deepEqual((await details()).report, report);
+
+  const missing = await start("No counts");
+  await wait(missing, "working");
+  runs[3].resolve({ answer: "Done" });
+  await wait(missing, "complete");
+  assert.equal((await details()).report, undefined);
 });
 
 test("a named task stays on its saved profile across redirects and refuses a changed login in the same folder", async (t) => {

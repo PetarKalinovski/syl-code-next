@@ -215,6 +215,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
           });
           if (signal.aborted) continue;
           if (!result?.answer) throw new Error("The agent didn’t return a result.");
+          accounts.recordUsage?.(job.signIn, result.usage);
           record.answer = result.answer;
           record.stage = "complete";
           return;

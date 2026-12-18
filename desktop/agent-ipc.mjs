@@ -23,7 +23,6 @@ export function attachAgents({
 }) {
   const reviews = attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo });
   const turns = new Map();
-  const reports = new Map();
   const stop = () => {
     // A reloaded renderer must wait for the exiting CLI to release its chat.
     for (const turn of turns.values()) {
@@ -55,7 +54,7 @@ export function attachAgents({
       if (!validOptions({ ...agentDefaults, account: label })) return { error: "Choose a CLI account." };
       const account = await accounts.resolve(provider, label);
       const profile = profileKey(provider, label, account);
-      return { profile, report: reports.get(profile) };
+      return { profile, report: accounts.report?.(profile) };
     } catch (error) {
       return { error: error.message };
     }
@@ -152,11 +151,7 @@ export function attachAgents({
         sessionId: prior?.id,
       });
       signal.throwIfAborted();
-      reports.delete(profile);
-      if (usage) {
-        reports.set(profile, { ...usage, time: Date.now() });
-        if (reports.size > 64) reports.delete(reports.keys().next().value);
-      }
+      accounts.recordUsage?.(profile, usage);
       const session = { id: sessionId, scope };
       const review = await capture?.finish();
       signal.throwIfAborted();

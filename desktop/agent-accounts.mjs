@@ -55,6 +55,8 @@ export function profileKey(provider, label, account, env) {
 }
 
 export function agentAccounts(directory) {
+  const reports = new Map();
+
   async function profiles(provider) {
     let data;
     try {
@@ -77,6 +79,15 @@ export function agentAccounts(directory) {
   }
 
   return {
+    report(profile) {
+      return reports.get(profile);
+    },
+    recordUsage(profile, usage) {
+      reports.delete(profile);
+      if (!usage) return;
+      reports.set(profile, { ...usage, time: Date.now() });
+      if (reports.size > 64) reports.delete(reports.keys().next().value);
+    },
     async list(provider) {
       return Object.keys(await profiles(provider));
     },
