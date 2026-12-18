@@ -40,7 +40,7 @@ const github = (path, body) => json("gh", ["api", "--hostname", "github.com", pa
 const inspect = `query InspectBranch($owner:String!, $name:String!, $branch:String!) {
   viewer { id login }
   repository(owner:$owner, name:$name) {
-    id nameWithOwner owner { __typename id login } viewerPermission mergeCommitAllowed
+    id nameWithOwner owner { __typename id login } viewerPermission mergeCommitAllowed deleteBranchOnMerge
     pullRequests(headRefName:$branch, first:5, orderBy:{field:UPDATED_AT, direction:DESC}) {
       pageInfo { hasNextPage }
       nodes {
@@ -166,6 +166,8 @@ async function inspectPullRequest(local, verified) {
       : local.total || local.conflicts || local.operations.length ? "Finish local changes before merging."
       : pr.mergeable !== "MERGEABLE" || pr.mergeStateStatus !== "CLEAN" || pr.autoMergeRequest !== null ||
         repository.mergeCommitAllowed !== true ? "GitHub hasn’t confirmed a clean, direct merge."
+      : repository.deleteBranchOnMerge === true ? "Automatic branch deletion is on for this repository. Syl won’t merge this branch."
+      : repository.deleteBranchOnMerge !== false ? "Syl couldn’t verify that automatic branch deletion is off on GitHub."
       : !ownerVerified ? "Only the signed-in personal repository owner can authorize a merge."
       : !checks.passed ? "Passing checks are required."
       : !review.source ? "A current independent approval is required."

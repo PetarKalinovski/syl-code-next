@@ -97,6 +97,7 @@ test("unavailable, ambiguous, stale or failed evidence and unverified identities
     for (const [name, change] of Object.entries({
       "offline": () => state.offline = true,
       "multiple PRs": (pr) => state.repository.pullRequests.nodes.push(pr),
+      "wrong origin": () => state.repository.nameWithOwner = "studio/other",
       "another repo": (pr) => pr.headRepository.id = "elsewhere",
       "head moved": (pr) => pr.headRefOid = "f".repeat(40),
       "wrong check head": (pr) => pr.commits.nodes[0].commit.oid = "e".repeat(40),
@@ -139,10 +140,40 @@ test("unavailable, ambiguous, stale or failed evidence and unverified identities
     assert.equal(requests().filter((r) => r.command === "merge").length, 0);
   }));
 
-test("a changed base, owner, review or check during reviewer verification stops the merge", () =>
+test("automatic branch deletion must be explicitly off before offering a merge", () =>
+  fixture(async ({ owner, prompts, inspect, merge, state, save, requests }) => {
+    owner.allow = true;
+    for (const setting of [true, undefined, null, "false", 0]) {
+      state.repository.deleteBranchOnMerge = setting;
+      save();
+      const view = await inspect();
+      assert.equal(view.canMerge, false, String(setting));
+      assert.match(view.pull.reason, setting === true ? /Automatic branch deletion is on/ : /verify.*branch deletion/);
+      assert.ok((await merge(view)).error);
+    }
+    assert.equal(prompts.length, 0);
+    assert.equal(requests().filter(({ command }) => command === "merge").length, 0);
+  }));
+
+test("enabling or losing the branch deletion setting during owner confirmation stops the merge", () =>
+  fixture(async ({ owner, inspect, merge, state, save, requests }) => {
+    owner.allow = true;
+    for (const setting of [true, undefined]) {
+      state.repository.deleteBranchOnMerge = false;
+      save();
+      const view = await inspect();
+      assert.ok(view.canMerge);
+      owner.intervene = () => { state.repository.deleteBranchOnMerge = setting; save(); };
+      const result = await merge(view);
+      assert.equal(requests().filter(({ command }) => command === "merge").length, 0);
+      assert.match(result.error, /changed/);
+    }
+  }));
+
+test("a changed base, owner, review, check or branch deletion setting during reviewer verification stops the merge", () =>
   fixture(async ({ owner, state, save, inspect, merge, requests }) => {
     owner.allow = true;
-    for (const change of ["base", "viewer", "checks", "review"]) {
+    for (const change of ["base", "viewer", "checks", "review", "deletion", "unknown deletion"]) {
       delete state.duringRights;
       save();
       const ready = await inspect();

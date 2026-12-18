@@ -63,6 +63,24 @@ for (const width of [1170, 390]) {
       assert.match(approvals[0].detail, new RegExp(head));
       assert.ok(approvals[0].checkboxLabel);
       allow = true;
+      intervene = () => { state.repository.deleteBranchOnMerge = true; save(); };
+      await click("[data-merge]");
+      await ready();
+      assert.equal(requests().filter((r) => r.command === "merge").length, 0);
+      assert.match(await panel.innerText(), /Automatic branch deletion is on/);
+      assert.equal(await panel.locator("[data-merge]").count(), 0);
+      await fits();
+      await capture("branch-deletion-enabled");
+      delete state.repository.deleteBranchOnMerge;
+      save();
+      await refresh();
+      assert.match(await panel.innerText(), /verify.*branch deletion/);
+      assert.equal(await panel.locator("[data-merge]").count(), 0);
+      await fits();
+      await capture("branch-deletion-unknown");
+      state.repository.deleteBranchOnMerge = false;
+      save();
+      await refresh();
       intervene = () => { checks.nodes[0].conclusion = "FAILURE"; save(); };
       await click("[data-merge]");
       await content("Incomplete or failed");
@@ -128,7 +146,7 @@ for (const width of [1170, 390]) {
       await panel.waitFor({ state: "detached" });
       assert.equal(await draft.inputValue(), "Keep the warm colors, too.");
       assert.doesNotMatch(JSON.stringify(await snapshot()), /palette.js|syl-recovery|approval1/);
-      console.log(width, "Opened a real local branch. Cancelled, rejected a stale check, distinguished closed from merged, confirmed the pinned merge via fake gh. Cancelled a conflict choice, preserved a newer edit, staged one side and verified three recovery files. Draft retained.");
+      console.log(width, "Opened a real local branch. Cancelled, blocked enabled or unknown automatic branch deletion, rejected a stale check, distinguished closed from merged, confirmed the pinned merge via fake gh. Cancelled a conflict choice, preserved a newer edit, staged one side and verified three recovery files. Draft retained.");
     });
   });
 }

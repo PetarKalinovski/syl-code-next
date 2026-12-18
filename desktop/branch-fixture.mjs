@@ -33,6 +33,8 @@ if (args[3] === "repos/studio/canvas/collaborators/cora/permission") {
     if (state.duringRights === "viewer") state.viewer.id = "other";
     if (state.duringRights === "checks") pr.commits.nodes[0].commit.statusCheckRollup.state = "FAILURE";
     if (state.duringRights === "review") pr.latestReviews.nodes[0].state = "CHANGES_REQUESTED";
+    if (state.duringRights === "deletion") repo.deleteBranchOnMerge = true;
+    if (state.duringRights === "unknown deletion") delete repo.deleteBranchOnMerge;
     fs.writeFileSync(path, JSON.stringify(state));
   }
   send(state.rights);
@@ -53,6 +55,7 @@ else if (query.startsWith("query InspectBranch")) {
       require("node:child_process").execFileSync("/usr/bin/git", ["switch", "-q", "main"], { cwd });
     if (state.duringFinalRead === "edit") fs.writeFileSync(cwd + "/src/palette.js", "Changed locally");
   }
+  if (!query.includes("deleteBranchOnMerge")) delete repo.deleteBranchOnMerge;
   send({data:{repository:repo,viewer:state.viewer}});
 } else if (query.startsWith("mutation MergeReviewed")) {
   record("merge");
@@ -134,7 +137,7 @@ export async function withBranchFixture(exercise) {
     const state = {
       viewer: owner, rights: { user: { login: reviewer.login, node_id: reviewer.id }, permission: "write" },
       repository: { id: "studio_canvas", nameWithOwner: "studio/canvas", owner, viewerPermission: "ADMIN",
-        mergeCommitAllowed: true, pullRequests: list(pr) },
+        mergeCommitAllowed: true, deleteBranchOnMerge: false, pullRequests: list(pr) },
     };
     const save = () => writeFileSync(join(dir, "state.json"), JSON.stringify(state));
     const requests = () => readFileSync(join(dir, "requests"), "utf8").split("\n").filter(Boolean).map(JSON.parse);
