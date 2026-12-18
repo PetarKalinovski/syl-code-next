@@ -270,6 +270,92 @@ test("a real edit back to earlier text is new after both feeds have caught up", 
   assert.ok(hasUnread(state));
 });
 
+test("a partial delivery cannot consume a later revision or undo a newer choice", () => {
+  for (const read of [false, true]) {
+    const state = {};
+    const catalog = (messageSequence, messageRevision) =>
+      observeRemote(state, { closed: true, messageId: "a", messageSequence, messageRevision }, false);
+    const receive = (sequence, revision, visible) => observeTranscript(state,
+      [{ id: "a", text: revision, revision, sequence }], { visible });
+    catalog(17, "North");
+    receive(17, "North", true);
+    catalog(19, "North trail");
+    assert.ok(hasUnread(state) && state.surfaced);
+    if (read) {
+      markRead(state);
+      delete state.surfaced;
+    }
+    receive(18, "North tr", !read);
+    assert.equal(hasUnread(state), !read);
+    assert.equal(Boolean(state.surfaced), !read);
+    receive(19, "North trail", false);
+    assert.equal(hasUnread(state), !read);
+    assert.equal(Boolean(state.surfaced), !read);
+    receive(20, "North trail ahead", false);
+    assert.ok(hasUnread(state) && state.surfaced);
+  }
+});
+
+test("a refreshed catalog cannot move an unchanged announcement past its matching text", () => {
+  const state = {};
+  observeRemote(state, { messageId: "old" }, true);
+  observeTranscript(state, [], { visible: true, opening: true });
+  for (const messageSequence of [19, 22]) {
+    observeRemote(state, { messageId: "m", messageRevision: "final", messageSequence }, true);
+    assert.ok(hasUnread(state));
+  }
+  const deliver = (sequence, revision) => observeTranscript(state,
+    [{ id: "m", sequence, text: revision, revision }], { visible: true });
+  deliver(18, "part");
+  assert.ok(hasUnread(state));
+  deliver(19, "final");
+  assert.ok(!hasUnread(state));
+});
+
+test("a visible batch covers intervening announcements and does not clear other activity", () => {
+  for (const other of ["none", "manual", "approval"]) {
+    const state = {};
+    const catalog = (messageSequence, messageRevision) => observeRemote(state, {
+      closed: true, messageId: "same", messageRevision, messageSequence,
+      ...(other === "approval" && messageSequence >= 18 && { activity: "approval", pending: { id: "new" } }),
+    }, false);
+    observeRemote(state, { closed: true, messageId: "older" }, true);
+    observeTranscript(state, [], { visible: true, opening: true });
+    if (other === "manual") markUnread(state);
+    const deliver = (sequence, text) => observeTranscript(state, [{ id: "same", text, revision: text, sequence }], { visible: true });
+    deliver(19, "North trail");
+    delete state.surfaced;
+    catalog(18, "North");
+    assert.equal(hasUnread(state), other !== "none");
+    assert.equal(Boolean(state.surfaced), other === "approval");
+    catalog(19, "North trail");
+    assert.equal(hasUnread(state), other !== "none");
+    markRead(state);
+    catalog(20, "South");
+    assert.ok(hasUnread(state));
+    deliver(21, "South trail");
+    assert.ok(!hasUnread(state), "a newer delivery supersedes the pending announcement");
+    catalog(21, "South trail");
+    assert.ok(!hasUnread(state));
+  }
+});
+
+test("a long stream keeps only bounded revision state when the catalog has IDs alone", () => {
+  const state = {};
+  observeRemote(state, { messageId: "m" }, true);
+  for (let sequence = 1; sequence <= 5000; sequence++) {
+    observeTranscript(state, [{ id: "m", text: "Line " + sequence, revision: String(sequence), sequence }], { visible: true });
+  }
+  markRead(state);
+  observeRemote(state, { messageId: "next" }, true);
+  assert.ok(hasUnread(state));
+  assert.equal(state.messages.size, 2);
+  const last = state.messages.get("m");
+  assert.equal(last.sequence, 5000);
+  assert.equal(last.revision, "5000");
+  assert.ok(Object.values(last).every((value) => typeof value !== "object"));
+});
+
 test("a visible delivery resolves only the matching pending announcement", () => {
   for (const other of ["none", "mark", "approval", "another"]) {
     const state = {};

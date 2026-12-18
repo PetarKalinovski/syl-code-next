@@ -459,6 +459,64 @@ async function exercise(width) {
       }
       console.log(width, "Visible and offscreen messages, dialogs, explicit reads and switching computers respected delivery order.");
 
+      const socket = (stream) => [...fedora.sockets].find((s) => s.stream === stream &&
+        (stream === "shell" || s.threadId === "chat-1"));
+      const revisions = (...texts) => {
+        const id = randomUUID();
+        const updates = texts.map((text) => ({
+          sequence: ++fedora.shell.snapshotSequence,
+          payload: { id, threadId: "chat-1", role: "assistant", createdBy: "assistant", text },
+        }));
+        source.messages.push(updates.at(-1).payload);
+        return updates;
+      };
+      const transcript = async (...updates) => {
+        socket("thread").chunk(...updates.map(({ sequence, payload }) => ({
+          kind: "event", sequence, event: { threadId: payload.threadId, type: "message.updated", payload },
+        })));
+        await feed.getByText(updates.at(-1).payload.text, { exact: true }).waitFor({ state: "attached" });
+        return unread.count();
+      };
+      const announceRevision = ({ sequence, payload }) => {
+        source.thread.latestVisibleMessage = payload;
+        source.thread.title = "Trail progress " + sequence;
+        socket("shell").chunk({ kind: "thread.updated", location: "active", sequence, thread: source.thread });
+      };
+
+      await hide();
+      const [initial, delayed, complete] = revisions("West", "West tr", "West trail");
+      assert.equal(await transcript(initial), 0);
+      announceRevision(complete);
+      await unread.waitFor({ state: "attached" });
+      const pending = [await unread.count(), await transcript(delayed)];
+      await nav();
+      await menu(remote(mac));
+      pending.push(await transcript(complete));
+      await esc();
+      console.log(width, "Unread after announcement, older visible text and hidden final text", pending);
+      assert.deepEqual(pending, [1, 1, 1]);
+      await mark("read");
+
+      await hide();
+      const [visible] = revisions("Trail marker");
+      announceRevision(visible);
+      await unread.waitFor({ state: "attached" });
+      assert.equal(await transcript(visible), 0, "A matching visible delivery clears the announcement");
+
+      const batch = revisions("East", "East trail");
+      const seen = [await transcript(...batch)];
+      for (const update of batch) {
+        announceRevision(update);
+        await remote(fedora).filter({ hasText: source.thread.title }).waitFor({ state: "attached" });
+        seen.push(await unread.count());
+      }
+      await nav();
+      await on(fedora, "open").click();
+      await feed.getByText("East trail", { exact: true }).waitFor();
+      seen.push(await unread.count());
+      console.log(width, "Unread after visible batch, late catalog revisions and reopening", seen);
+      assert.deepEqual(seen, [0, 0, 0, 0]);
+
       const streaming = [];
       for (const start of ["", "Partial", "Some text"]) {
         await hide();
@@ -472,13 +530,9 @@ async function exercise(width) {
         await rename.fill("Keep editing");
         const text = start === "Some text" ? "More text" : (start || "Full") + " text behind a dialog";
         const payload = source.messages.find((m) => m.id === id);
-        const socket = [...fedora.sockets].find((s) => s.stream === "thread" && s.threadId === "chat-1");
         payload.text = text;
-        socket.chunk({ kind: "event", sequence: ++fedora.shell.snapshotSequence,
-          event: { threadId: "chat-1", type: "message.updated", payload } });
-        await find("#remote-feed").filter({ hasText: text }).waitFor({ state: "attached" });
+        streaming.push(await transcript({ sequence: ++fedora.shell.snapshotSequence, payload }));
         assert.ok(await focused(rename));
-        streaming.push(await unread.count());
         await esc();
         if (await unread.count()) await mark("read");
       }
@@ -577,6 +631,26 @@ async function exercise(width) {
       assert.equal(await remote(fedora).count(), 0);
       assert.equal(commands.length, priorCommands);
       console.log(width, "Closed Fedora chat stayed hidden on echoes and resurfaced unread on longer and equal-length edits from the catalog.");
+
+      const [older, latest] = revisions("Lake tr", "Lake trail");
+      announceRevision(latest);
+      await unread.waitFor();
+      await mark("read");
+      await rowAction(remote(fedora), '[title="Hide here"]');
+      await search.fill("Fedora route");
+      await on(fedora, "reopen").waitFor();
+      assert.equal(await unread.count(), 0);
+      await menu(remote(fedora));
+      for (const update of [older, latest]) {
+        const dots = await transcript(update);
+        assert.deepEqual([dots, await on(fedora, "reopen").count()], [0, 1],
+          "Mark read and Hide here cover " + update.payload.text);
+      }
+      await esc();
+      await search.fill("");
+      assert.equal(await remote(fedora).count(), 0);
+      assert.equal(commands.length, priorCommands);
+
       for (const first of ["thread", "catalog", "batch"]) {
         const id = randomUUID();
         const text = "Message first seen in the " + first;
@@ -589,14 +663,11 @@ async function exercise(width) {
         await menu(remote(mac));
         const earlier = randomUUID();
         if (first === "batch") {
-          const socket = [...fedora.sockets].find((s) => s.stream === "thread" && s.threadId === "chat-1");
-          socket.chunk(...[earlier, id].map((key) => {
+          await transcript(...[earlier, id].map((key) => {
             const payload = { id: key, threadId: "chat-1", role: "assistant", createdBy: "assistant", text: text + key };
             source.messages.push(payload);
-            return { kind: "event", sequence: ++fedora.shell.snapshotSequence,
-              event: { threadId: "chat-1", type: "message.updated", payload } };
+            return { sequence: ++fedora.shell.snapshotSequence, payload };
           }));
-          await find("#remote-feed").filter({ hasText: text + id }).waitFor({ state: "attached" });
         } else if (first === "thread") thread();
         else catalog(id, "idle");
         await unread.waitFor({ state: "attached" });

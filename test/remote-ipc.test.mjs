@@ -143,6 +143,7 @@ test("catalog and reader compare the same text without exposing previews, includ
   const selected = await open(ref);
   const previous = selected.view.messages.at(-1);
   assert.ok(previous.revision);
+  assert.equal(previous.sequence, fedora.shell.snapshotSequence);
   assert.equal(previous.text, last.text);
   await call("leave", selected.selection);
   last.text = "private updated text";
@@ -150,11 +151,34 @@ test("catalog and reader compare the same text without exposing previews, includ
   const next = deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
   assert.ok(next.messageRevision);
   assert.notEqual(next.messageRevision, previous.revision);
+  assert.equal(next.messageSequence, fedora.shell.snapshotSequence);
   assert.doesNotMatch(JSON.stringify(next), /private/);
+  source.thread.title = "Updated title";
+  fedora.emit(source.thread);
+  const renamed = deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
+  assert.equal(renamed.title, source.thread.title);
+  assert.equal(renamed.messageSequence, next.messageSequence);
   await call("disconnect", ref);
   const reopened = await open(await connect(fedora));
   assert.equal(reopened.view.messages.at(-1).revision, next.messageRevision);
   assert.equal(reopened.view.messages.at(-1).text, last.text);
+});
+
+test("metadata in the same shell batch does not move a reply past its thread delivery", async (t) => {
+  const { connect, open, fedora, deliveries } = setup(t);
+  await open(await connect(fedora));
+  const { thread } = fedora.histories.get("chat-1");
+  const shell = [...fedora.sockets].find((socket) => socket.stream === "shell");
+  const latestVisibleMessage = { id: "same", role: "assistant", text: "The next part" };
+  const event = (title) => ({
+    kind: "thread.updated", location: "active", sequence: ++fedora.shell.snapshotSequence,
+    thread: { ...thread, title, latestVisibleMessage },
+  });
+  const update = event("Original");
+  shell.chunk(update, event("Renamed"));
+  const chat = deliveries.at(-1).catalog.chats.find((c) => c.id === thread.id);
+  assert.equal(chat.title, "Renamed");
+  assert.equal(chat.messageSequence, update.sequence);
 });
 
 test("a timed session rejects the first socket event after sleep even before timers run", async (t) => {

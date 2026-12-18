@@ -31,6 +31,12 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     const value = JSON.stringify(next);
     if (serialized !== value) {
       serialized = value;
+      if (session.messageRevision) {
+        for (const chat of next.chats) {
+          if (chat.messageId)
+            chat.messageSequence = revisions.get("messages:" + chat.id) ?? shell.snapshotSequence;
+        }
+      }
       catalog = next;
       onCatalog(next);
     }
@@ -65,6 +71,13 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     const key = collection + ":" + id;
     if (at <= shell.snapshotSequence || at < revisions.get(key)) return false;
     revisions.set(key, at);
+    if (!project && session.messageRevision) {
+      // A later title or status change in the same batch is not a new reply.
+      const next = record?.latestVisibleMessage;
+      const before = shell.threads.find((row) => row?.id === id)?.latestVisibleMessage;
+      if (!next) revisions.delete("messages:" + id);
+      else if (next.id !== before?.id || next.text !== before?.text) revisions.set("messages:" + id, at);
+    }
     latest = Math.max(latest, at);
     const rows = shell[collection].filter((row) => row?.id !== id);
     if (!remove) rows.push(record);

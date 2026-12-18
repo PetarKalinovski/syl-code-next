@@ -53,7 +53,7 @@ function timeline(threadId, route, messageRevision) {
     if (m.notification || m.idleCompaction || m.workflowScript) return;
     const author = m.role === "user" && m.createdBy === "agent" ? "Agent" : undefined;
     const revision = messageRevision?.(m);
-    messages.set(m.id, { id: m.id, role: m.role, text: m.text, author, ...(revision && { revision }) });
+    messages.set(m.id, { id: m.id, role: m.role, text: m.text, author, ...(revision && { revision, sequence }) });
   }
 
   function run(r) {
