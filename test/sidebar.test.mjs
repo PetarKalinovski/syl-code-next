@@ -8,7 +8,7 @@ import test from "node:test";
 import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { chatToHost } from "../src/hosted-chat.mjs";
 import { remoteCatalog } from "../src/remote-catalog.mjs";
-import { includesChat, observeRemote, pinnedFirst } from "../src/sidebar.mjs";
+import { includesChat, markRead, markUnread, observeRemote, observeTranscript, pinnedFirst } from "../src/sidebar.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 
 test("sidebar choices survive restart without changing the original chat, history or shared title", (t) => {
@@ -84,7 +84,7 @@ test("live metadata carries activity and message identity without previews or co
   thread.latestVisibleMessage.id = "m2";
   assert.equal(receive().messageId, "m2");
   assert.ok(state.surfaced && state.unread);
-  delete state.unread;
+  markRead(state);
   delete state.surfaced;
   receive();
   assert.ok(!state.unread && !state.surfaced);
@@ -92,7 +92,7 @@ test("live metadata carries activity and message identity without previews or co
   thread.pendingRuntimeRequest = { id: "pending", kind: "command", command: "private command" };
   assert.equal(receive().activity, "approval");
   assert.ok(state.surfaced && state.unread);
-  delete state.unread;
+  markRead(state);
   delete state.surfaced;
   receive();
   assert.ok(!state.unread && !state.surfaced);
@@ -111,7 +111,7 @@ test("a delayed message already seen here cannot undo Mark read or Hide here", (
   receive("first");
   receive("second");
   assert.ok(state.unread && state.surfaced);
-  delete state.unread;
+  markRead(state);
   delete state.surfaced;
   receive("first");
   receive("second");
@@ -122,6 +122,51 @@ test("a delayed message already seen here cannot undo Mark read or Hide here", (
   assert.ok(other.unread && other.surfaced, "Message IDs are local to each source and chat");
   receive("third");
   assert.ok(state.unread && state.surfaced);
+});
+
+test("a catalog announcement stays unread until its text is delivered or explicitly marked read", () => {
+  for (const visible of [true, false]) {
+    const state = {};
+    const catalog = (messageId) => observeRemote(state, { messageId, closed: true }, visible);
+    const receive = (ids, opening = false) => observeTranscript(state, ids.map((id) => ({ id })),
+      { visible: true, opening, unreadVersion: state.unreadVersion });
+    catalog("start");
+    receive(["start"], true);
+    catalog("first");
+    catalog("second");
+    assert.ok(includesChat("unread", state));
+    receive(["start", "first"], true);
+    assert.ok(includesChat("unread", state), "a stale snapshot missed the second message");
+    receive(["start", "first", "second"]);
+    assert.equal(includesChat("unread", state), false);
+    catalog("third");
+    markRead(state);
+    delete state.surfaced;
+    observeTranscript(state, [{ id: "third" }], { visible: false });
+    assert.ok(!includesChat("unread", state) && !state.surfaced);
+    catalog("fourth");
+    markUnread(state);
+    receive(["third", "fourth"]);
+    assert.ok(includesChat("unread", state), "an explicit mark survives delivery and batch repeats");
+  }
+});
+
+test("the initial restored transcript preserves decisions and genuine activity without reclassifying history", () => {
+  for (const activity of ["none", "manual", "message"]) {
+    const state = {};
+    observeRemote(state, { messageId: "last", closed: true }, false);
+    if (activity === "manual") markUnread(state);
+    if (activity === "message") observeRemote(state, { messageId: "new", closed: true }, false);
+    const view = [{ id: "old" }, { id: "last" }];
+    if (activity === "message") view.push({ id: "new" });
+    observeTranscript(state, view, { visible: false });
+    assert.equal(includesChat("unread", state), activity !== "none");
+    assert.equal(Boolean(state.surfaced), activity === "message");
+    markRead(state);
+    delete state.surfaced;
+    observeTranscript(state, [...view, { id: "offline" }], { visible: false });
+    assert.ok(state.unread && state.surfaced);
+  }
 });
 
 test("quiet local approvals need an explicit review for this turn and still require native consent", async () => {

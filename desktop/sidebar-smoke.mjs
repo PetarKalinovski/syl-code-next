@@ -295,6 +295,18 @@ async function exercise(width) {
       assert.equal(await unread.count(), 1, "Mark unread must keep the new dot");
       await mark("read");
 
+      const manager = find("#connections");
+      const toggle = manager.locator('[data-host="' + fedora.id + '"] [data-connect]');
+      const reconnectBehindManager = async (offline) => {
+        await click("nav [data-remote=connections]");
+        await manager.getByText(/Gateway reachable/).waitFor();
+        await toggle.click();
+        await toggle.filter({ hasText: "Reconnect" }).waitFor();
+        offline?.();
+        await toggle.click();
+        await toggle.filter({ hasText: "Disconnect" }).waitFor();
+        await find("#remote-feed article").waitFor({ state: "attached" });
+      };
       for (const mode of ["failure", "success", "activity"]) {
         const read = Promise.withResolvers();
         fedora.delayRead = async () => {
@@ -317,6 +329,23 @@ async function exercise(width) {
         const result = mode === "failure" ? "#remote-chat [data-remote=reload]" : "#remote-feed article";
         await find(result).waitFor({ state: "attached" });
         assert.equal(await unread.count(), 1, "Keep newer unread activity after delayed " + mode);
+        if (mode === "failure") {
+          delete fedora.delayRead;
+          await mark("read");
+          await rowAction(remote(fedora), "[data-remote=close]");
+          await on(fedora, "open").waitFor({ state: "detached" });
+          await reconnectBehindManager();
+          await manager.locator("[data-close]").click();
+          await nav();
+          assert.equal(await remote(fedora).count(), 0, "Loading old history must not resurface a closed chat");
+          await find("#search").fill(source.thread.title);
+          await on(fedora, "reopen").waitFor();
+          assert.equal(await unread.count(), 0, "Old history on first successful load remains read");
+          await rowAction(remote(fedora), "[data-remote=reopen]");
+          await on(fedora, "close").waitFor();
+          await find("#search").fill("");
+          await mark("unread");
+        }
       }
       delete fedora.delayRead;
       await on(fedora, "open").click();
@@ -345,22 +374,58 @@ async function exercise(width) {
       assert.equal(await unread.count(), 0, "A delayed catalog entry from the opened history is already read");
       await esc();
 
-      const manager = find("#connections");
-      const toggle = manager.locator('[data-host="' + fedora.id + '"] [data-connect]');
+      for (const mode of ["dialog", "switch", "visible", "thread", "explicit"]) {
+        const id = randomUUID();
+        const text = "Delivery order " + mode;
+        const deliver = async () => {
+          fedora.append("chat-1", "assistant", text, id);
+          await find("#remote-feed").filter({ hasText: text }).waitFor({ state: "attached" });
+        };
+        const announce = async () => {
+          source.thread.latestVisibleMessage = { id, role: "assistant" };
+          source.thread.title = "New reply " + mode;
+          fedora.emit(source.thread);
+          await remote(fedora).filter({ hasText: source.thread.title }).waitFor({ state: "attached" });
+        };
+        await hide();
+        if (mode === "thread") await deliver();
+        else await announce();
+        if (mode === "visible") {
+          await deliver();
+        } else {
+          await nav();
+          if (mode === "switch") {
+            await on(mac, "open").click();
+            await find("#remote-feed article").waitFor();
+            fedora.append("chat-1", "assistant", text, id);
+            await nav();
+          } else {
+            if (mode === "explicit") await mark("read");
+            await menu(remote(mac));
+            if (mode === "thread") await announce();
+            else await deliver();
+            await esc();
+          }
+        }
+        assert.equal(await unread.count(), ["dialog", "switch"].includes(mode) ? 1 : 0,
+          "Only a visible transcript or explicit action reads the reply: " + mode);
+        await nav();
+        await on(fedora, "open").click();
+        await find("#remote-feed").filter({ hasText: text }).waitFor();
+        await nav();
+        assert.equal(await unread.count(), 0);
+      }
+      console.log(width, "Visible messages, dialogs, explicit reads and switching computers respected delivery order.");
+
       const remoteDraft = find("#remote-chat textarea");
       await hide();
       await remoteDraft.fill("Keep through reconnection");
       await nav();
       for (const activity of ["manual", "offline", "both"]) {
         if (activity !== "offline") await mark("unread");
-        await click("nav [data-remote=connections]");
-        await manager.getByText(/Gateway reachable/).waitFor();
-        await toggle.click();
-        await toggle.filter({ hasText: "Reconnect" }).waitFor();
-        if (activity !== "manual") incoming("Message while offline " + activity);
-        await toggle.click();
-        await toggle.filter({ hasText: "Disconnect" }).waitFor();
-        await find("#remote-feed article").waitFor({ state: "attached" });
+        await reconnectBehindManager(() => {
+          if (activity !== "manual") incoming("Message while offline " + activity);
+        });
         if (activity !== "manual")
           await find("#remote-feed").filter({ hasText: "Message while offline " + activity }).waitFor({ state: "attached" });
         assert.equal(await unread.count(), 1, "Keep unread on automatic restoration: " + activity);
@@ -385,7 +450,8 @@ async function exercise(width) {
       await filter("pinned");
       assert.equal(await find("nav .row").count(), 1);
       assert.match(await remote(fedora).innerText(), /Fedora route/);
-      assert.deepEqual(commands, []);
+      assert.deepEqual(commands.map(({ machine, payload }) => [machine, payload.type]),
+        [[fedora.id, "thread.settle"], [fedora.id, "thread.unsettle"]]);
       await filter("");
       await rowAction(remote(fedora), "[data-remote=close]");
       await on(fedora, "open").waitFor({ state: "detached" });

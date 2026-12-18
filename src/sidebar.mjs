@@ -12,12 +12,21 @@ export function pinnedFirst(rows, state) {
 export function includesChat(filter, state, activity) {
   switch (filter) {
     case "pinned": return Boolean(state?.pinned);
-    case "unread": return Boolean(state?.unread);
+    case "unread": return hasUnread(state);
     case "running": return activity === "running";
     case "waiting": return activity === "waiting" || activity === "approval";
     case "approval": return activity === "approval";
     default: return true;
   }
+}
+
+export function hasUnread(state) {
+  return Boolean(state?.unread || state?.awaitingText?.size);
+}
+
+export function markRead(state) {
+  delete state.unread;
+  delete state.awaitingText;
 }
 
 export function markUnread(state) {
@@ -27,12 +36,28 @@ export function markUnread(state) {
 }
 
 // The thread and catalog can report the same message in either order.
-export function rememberMessage(state, id) {
+function rememberMessage(state, id) {
   if (!id) return false;
   const seen = state.messageIds ??= new Set();
   if (seen.has(id)) return false;
   seen.add(id);
   return true;
+}
+
+export function observeTranscript(state, messages, { visible, opening, unreadVersion }) {
+  const wasUnread = hasUnread(state);
+  let added = false;
+  for (const { id } of messages) {
+    if (state.awaitingText?.delete(id) && !visible) markUnread(state);
+    if (rememberMessage(state, id) && state.loaded && !opening) added = true;
+  }
+  // The first successful snapshot establishes history, even after a failed open.
+  state.loaded = true;
+  if (opening && state.unreadVersion === unreadVersion) delete state.unread;
+  if (added && !visible) markUnread(state);
+  const surface = added && state.closed && !state.surfaced;
+  if (surface) state.surfaced = true;
+  return surface || wasUnread !== hasUnread(state);
 }
 
 // Shell updates include routing changes and title edits. Only a new message
@@ -44,6 +69,8 @@ export function observeRemote(state, chat, visible) {
   const incoming = state.known && (message || (approvalId && approvalId !== state.approvalId));
   if (incoming) {
     if (!visible) markUnread(state);
+    // The catalog can arrive before the selected transcript displays the reply.
+    if (message) (state.awaitingText ??= new Set()).add(chat.messageId);
     if (chat.closed && state.closed) state.surfaced = true;
   }
   state.known = true;

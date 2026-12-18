@@ -1,5 +1,5 @@
 import { escape, icon } from "./icons.mjs";
-import { markUnread, validAlias } from "../src/sidebar.mjs";
+import { hasUnread, markRead, markUnread, validAlias } from "../src/sidebar.mjs";
 
 export const filters = `
   <div class="chat-filters">
@@ -39,7 +39,7 @@ export function displayName(state, title, draft = false) {
 }
 
 export function markers(state) {
-  return (state.unread ? '<b class="unread" role="img" aria-label="Unread"></b>' : "") +
+  return (hasUnread(state) ? '<b class="unread" role="img" aria-label="Unread"></b>' : "") +
     (state.pinned ? `<b class="pinned" role="img" aria-label="Pinned">${icon("pin", 13)}</b>` : "");
 }
 
@@ -58,7 +58,7 @@ export function menuButton(state, title, local = false) {
 
 export function editChat(key, refresh) {
   const { state, title, local } = entries.get(Number(key));
-  const next = { pinned: !state.pinned, unread: !state.unread };
+  const next = { pinned: !state.pinned, unread: !hasUnread(state) };
   const dialog = document.createElement("dialog");
   dialog.id = "chat-options";
   dialog.setAttribute("aria-label", "Chat options");
@@ -97,9 +97,11 @@ export function editChat(key, refresh) {
     if (!button) return;
     const { flag } = button.dataset;
     if (flag) {
-      if (!next[flag]) delete state[flag];
-      else if (flag === "unread") markUnread(state);
-      else state[flag] = true;
+      if (flag === "unread") {
+        if (next.unread) markUnread(state);
+        else markRead(state);
+      } else if (next[flag]) state[flag] = true;
+      else delete state[flag];
       commit();
     } else if (button.hasAttribute("data-reset")) {
       delete state.alias;

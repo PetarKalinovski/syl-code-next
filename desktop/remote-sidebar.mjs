@@ -1,4 +1,4 @@
-import { includesChat, markUnread, observeRemote, pinnedFirst, rememberMessage } from "../src/sidebar.mjs";
+import { includesChat, observeRemote, observeTranscript, pinnedFirst } from "../src/sidebar.mjs";
 import { displayName, entryId, isVisibleChat, markers, menuButton } from "../prototype/sidebar.mjs";
 import { forgetRemoved, matchesChat, rememberLiveText, terms } from "../src/saved-search.mjs";
 import { machineSource } from "../src/phone-labels.mjs";
@@ -76,18 +76,9 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
       draft.attempt = null;
     }
     const first = !target.view;
-    // A single view can contain several new messages with separate catalog updates.
-    let added = false;
-    for (const message of view.messages) {
-      if (rememberMessage(target.state, message.id)) added = true;
-    }
-    const changed = added && (!first || target.restore);
-    const unread = changed && !target.state.unread && !isVisibleChat();
-    const surface = changed && target.state.closed && !target.state.surfaced;
-    const visibilityChanged = unread || surface;
-    if (first && !target.restore && target.state.unreadVersion === target.unreadVersion) delete target.state.unread;
-    else if (unread) markUnread(target.state);
-    if (surface) target.state.surfaced = true;
+    const visibilityChanged = observeTranscript(target.state, view.messages, {
+      visible: isVisibleChat(), opening: first && !target.restore, unreadVersion: target.unreadVersion,
+    });
     target.view = view;
     const index = target.host.recentText;
     if (index && target.ref.connectionId === target.host.connectionId) {
