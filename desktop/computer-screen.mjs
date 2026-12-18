@@ -36,7 +36,8 @@ export class PiViewer extends RFB {
     this._clipboardText = null;
     clearTimeout(this._mouseMoveTimer);
     this._mouseMoveTimer = null;
-    if (this._mouseButtonMask) releaseCapture();
+    // A modal canvas can receive mouseup before noVNC’s capture overlay sees it.
+    if (document.captureElement === this._canvas) releaseCapture();
     this._mouseButtonMask = 0;
     if (!this.viewOnly) this._keyboard.ungrab();
     this.viewOnly = !on;

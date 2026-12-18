@@ -280,13 +280,20 @@ for (const width of [1170, 390]) {
       await check("pi-manual-paste");
       assert.equal(fixture.socket.remote, "Clipboard only");
       assert.equal(fixture.field, "Hello · Здраво");
+      await canvas.click();
       await page.keyboard.press("Escape");
       await screen.waitFor({ state: "detached" });
+      const overlay = await page.locator("#noVNC_mouse_capture_elem").isVisible();
+      const box = await draft.boundingBox();
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      assert.deepEqual({ overlay, focused: await draft.evaluate((el) => document.activeElement === el) },
+        { overlay: false, focused: true }, "Escape after a Pi click must let the first click focus the draft");
+      await capture("pi-closed");
       assert.equal(await draft.inputValue(), "Keep these local notes");
       assert.doesNotMatch(JSON.stringify(await snapshot()), /sample|Stale text|From Pi|Hello/);
       assert.deepEqual(fixture.holders.slice(-4), ["petar", "syl", "petar", "syl"]);
       assert.ok(fixture.sockets.every((s) => s.readyState === 3));
-      console.log(width, "password, Pi screen, takeover, one UTF-8 paste across toolbar focus, copy, held input release on hide, expiry and denied renewal, reconnect, fallback and draft passed.");
+      console.log(width, "password, Pi screen, takeover, one UTF-8 paste across toolbar focus, copy, held input release on hide, expiry and denied renewal, reconnect, fallback and first click after Escape passed.");
     });
   } finally {
     await rm(profile, { recursive: true, force: true });
