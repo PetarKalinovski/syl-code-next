@@ -144,6 +144,24 @@ test("hosts without a no-follow reader never receive a file request", async (t) 
   assert.equal(commands.length, 0);
 });
 
+test("losing only the file connection retires its preview without disturbing the chat", async (t) => {
+  const { call, ref, fedora, updates, reply, sent } = await setup(t);
+  const read = () => call("file", ref, { path: "src/parse.js", line: 2 });
+  assert.match((await read()).contents, /return n/);
+  const file = [...fedora.sockets].find((socket) => !socket.stream);
+  file.drop();
+  assert.deepEqual(updates.filter((event) => event.previewRevoked), [{
+    machineId: ref.machineId, environmentId: ref.environmentId, connectionId: ref.connectionId,
+    watchId: ref.watchId, chatId: ref.chatId, previewRevoked: true,
+  }]);
+  assert.equal(fedora.sockets.size, 2);
+  assert.deepEqual(await reply(), {});
+  assert.equal(sent().length, 1);
+  assert.match((await read()).contents, /return n/);
+  await call("leave", ref);
+  assert.equal(updates.filter((event) => event.previewRevoked).length, 1);
+});
+
 test("remote previews use only the no-follow method for regular files, linked files and linked folders", async (t) => {
   const folder = await realpath(await mkdtemp(join(tmpdir(), "syl-remote-read-")));
   t.after(() => rm(folder, { recursive: true, force: true }));

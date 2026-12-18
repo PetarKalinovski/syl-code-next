@@ -107,13 +107,18 @@ function transcript(view, label, unavailable, root) {
 }
 
 function previewRoot(target, state) {
-  if (state.current && !target.error && state.projectId && sameDestination(target.reader, state.destination))
+  if (state.current && !target.error && state.projectId && !state.chat?.closed &&
+      sameDestination(target.reader, state.destination))
     return state.destination.worktreePath ?? state.destination.workspaceRoot;
   return null;
 }
 
 export function remotePanel(app, { change, edit, send, api, changed }) {
-  let shown;
+  let shown, dismissPreview;
+  function closePreview() {
+    dismissPreview?.();
+  }
+
   const main = document.createElement("main");
   main.id = "remote-chat";
   main.innerHTML = `<header></header>
@@ -148,6 +153,13 @@ export function remotePanel(app, { change, edit, send, api, changed }) {
   });
   messageActions(feed, {
     output: (id) => api.tool(shown.ref, id),
+    onPreview(close, signal) {
+      closePreview();
+      dismissPreview = close;
+      signal.addEventListener("abort", () => {
+        if (dismissPreview === close) dismissPreview = null;
+      }, { once: true });
+    },
     read: async (file) => {
       const target = shown;
       if (!target || !previewRoot(target, route(target))) return { error: "Open this file in its original project." };
@@ -211,6 +223,7 @@ export function remotePanel(app, { change, edit, send, api, changed }) {
         ${icon("write", 19)}</button>`);
     const unavailable = !current || Boolean(target.error);
     const root = previewRoot(target, state);
+    if (previous !== target || !root || lastRoot !== root) closePreview();
     if (fresh || previous !== target || lastView !== view || wasUnavailable !== unavailable || lastRoot !== root)
       update(feed, fresh ? newChat(state, draft, fixed || !current, label) : transcript(view, label, unavailable, root));
     const agent = chat ?? original;
@@ -248,5 +261,5 @@ export function remotePanel(app, { change, edit, send, api, changed }) {
     previous = target;
   }
 
-  return { render, blocked: tray.render, remove() { main.remove(); previous = shown = null; } };
+  return { render, blocked: tray.render, closePreview, remove() { closePreview(); main.remove(); previous = shown = null; } };
 }

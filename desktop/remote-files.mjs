@@ -11,7 +11,7 @@ function current(watch, catalog) {
   return sameDestination(route, watch.route) && !route.closed && route.projectId !== catalog.scratchId;
 }
 
-export function remoteFiles({ origin, request, Socket, approveFile }) {
+export function remoteFiles({ origin, request, Socket, approveFile, notify }) {
   function update(watch, catalog) {
     if (watch?.files && !current(watch, catalog)) watch.files.close();
   }
@@ -23,6 +23,12 @@ export function remoteFiles({ origin, request, Socket, approveFile }) {
     function close() {
       if (watch.files === access) watch.files = null;
       controller.abort();
+    }
+
+    function revoke() {
+      if (watch.files !== access) return;
+      close();
+      notify(host, { watchId: watch.watchId, chatId: watch.route.id, previewRevoked: true });
     }
 
     async function authorize() {
@@ -38,8 +44,8 @@ export function remoteFiles({ origin, request, Socket, approveFile }) {
         { filesFor: host.session.environmentId });
       const session = await pairing.connect(host.machine, signal);
       session.checkAccess(signal);
-      session.revoked.addEventListener("abort", close, { signal, once: true });
-      const call = await openStream(session, { signal, onClose: close }, Socket);
+      session.revoked.addEventListener("abort", revoke, { signal, once: true });
+      const call = await openStream(session, { signal, onClose: revoke }, Socket);
       return { call, check: session.checkAccess };
     }
 

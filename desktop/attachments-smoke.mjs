@@ -130,6 +130,69 @@ async function exercise(width) {
       assert.equal(await field.inputValue(), "Review this change");
       await assert.rejects(request(), { code: "ENOENT" });
 
+      const original = (await snapshot()).selected;
+      const other = "A separate draft";
+      const select = async (text) => {
+        await sidebar();
+        await find("nav [data-action=open]").filter({ hasText: text }).click();
+      };
+      await page.evaluate(() => {
+        const run = window.sylAgents.run;
+        window.dispatches = [];
+        window.sylAgents.run = async (input) => {
+          window.dispatches.push(input.id);
+          const result = await run(input);
+          await window.holdReply?.promise;
+          return result;
+        };
+      });
+      for (const route of ["new", "switch", "return", "remote"]) {
+        const expected = route === "return" ? ["clipboard.png", "notes.txt"] : ["clipboard.png"];
+        await page.evaluate((pauseAt) => {
+          const read = File.prototype.arrayBuffer;
+          window.readNames = [];
+          window.restoreReads = () => { File.prototype.arrayBuffer = read; };
+          File.prototype.arrayBuffer = function () {
+            window.readNames.push(this.name);
+            if (this.name !== pauseAt) return read.call(this);
+            const gate = Promise.withResolvers();
+            window.releaseRead = () => gate.resolve(read.call(this));
+            return gate.promise;
+          };
+        }, expected.at(-1));
+        if (route === "new") await field.press("Enter");
+        else await button("Retry send").click();
+        await page.waitForFunction(() => window.releaseRead !== undefined);
+        if (route === "remote") await open(fedora);
+        else {
+          if (route === "new") {
+            await sidebar();
+            await click("#new");
+            await field.fill(other);
+          } else await select(other);
+          assert.notEqual((await snapshot()).selected, original);
+          if (route === "return") await select("Review this change");
+        }
+        await page.evaluate(() => { window.releaseRead(); delete window.releaseRead; });
+        await find('.turn-status[data-state="Working"]').waitFor({ state: "detached" });
+        assert.deepEqual(await page.evaluate(() => window.dispatches), [], route + " must cancel before dispatch");
+        assert.deepEqual(await page.evaluate(() => { window.restoreReads(); return window.readNames; }),
+          expected, route + " must not read another file");
+        if (route !== "return") {
+          if (route === "remote") assert.equal(await find("#remote-chat textarea").inputValue(), "");
+          else assert.equal(await field.inputValue(), other);
+          await select("Review this change");
+        }
+        assert.equal((await snapshot()).selected, original);
+        assert.match(await find(".file-error").innerText(), /Stopped before sending/);
+        assert.equal(await field.inputValue(), "Review this change");
+        assert.ok(await field.isEditable());
+        assert.ok(await button("Remove clipboard.png").isEnabled());
+        assert.ok(await button("Remove notes.txt").isEnabled());
+        assert.ok(await button("Retry send").isEnabled());
+      }
+      await check("local-retry");
+
       await writeFile(fail, "");
       await field.press("Enter");
       await button("Retry send").waitFor();
@@ -137,8 +200,19 @@ async function exercise(width) {
       assert.equal(await find(".file-row").count(), 2);
       assert.doesNotMatch(JSON.stringify(await snapshot()), /png|Unpublished note|notes\.txt|iVBOR/);
       await rm(fail);
-      await button("Retry send").click();
+      assert.deepEqual(await page.evaluate(() => window.dispatches), [original]);
+      await page.evaluate(() => { window.holdReply = Promise.withResolvers(); });
+      await button("Retry send").press("Enter");
+      await page.waitForFunction(() => window.dispatches.length === 2);
+      await field.press("Control+Shift+o");
+      assert.notEqual((await snapshot()).selected, original);
+      await page.evaluate(() => window.holdReply.resolve());
+      await find('.turn-status[data-state="Working"]').waitFor({ state: "detached" });
+      assert.equal(await field.inputValue(), "");
+      await select("Review this change");
       await find("#feed .response").waitFor();
+      assert.deepEqual(await page.evaluate(() => window.dispatches), [original, original]);
+      console.log(width, "Navigation cancelled pending file reads and preserved an already dispatched retry.");
       const sent = await request();
       assert.equal(sent.cwd, project);
       assert.match(sent.stdin, /Unpublished note/);
@@ -190,10 +264,91 @@ async function exercise(width) {
       await open(fedora);
       await click("#remote-feed .tool-output summary");
       await find("#remote-feed .tool-output pre").filter({ hasText: "2 tests passed" }).waitFor();
-      await click("#remote-feed .file-link");
-      await find(".file-preview mark").waitFor();
-      assert.match(await find(".file-preview p").innerText(), /Fedora/);
+      const link = find("#remote-feed .file-link");
+      const preview = find(".file-preview");
+      const socket = (stream) => [...fedora.sockets].find((s) => s.stream === stream);
+      async function previewFile() {
+        await link.click();
+        await preview.locator("mark").waitFor();
+        assert.match(await preview.locator("p").innerText(), /Fedora/);
+      }
+      async function retired(reason) {
+        assert.equal(await preview.count(), 0, "File preview survived " + reason);
+        assert.equal(await link.count(), 0, "File link survived " + reason);
+      }
+
+      await previewFile();
+      fedora.append("chat-1", "assistant", "More notes arrived");
+      await find("#remote-feed").getByText("More notes arrived").waitFor();
+      assert.match(await preview.locator("mark").innerText(), /2\s+return n/);
+      socket("shell").drop();
+      await find("#remote-chat [data-remote=connect]").waitFor();
+      await retired("disconnect");
+      await button("Reconnect").click();
+
+      await previewFile();
+      function move(workspaceRoot) {
+        const project = fedora.shell.projects[0];
+        project.workspaceRoot = workspaceRoot;
+        socket("shell").chunk({ kind: "project.updated", sequence: ++fedora.shell.snapshotSequence, project });
+      }
+      move("/work/replacement");
+      await find("#remote-chat .notice").filter({ hasText: "/work/replacement" }).waitFor();
+      await retired("a project move");
+      move("/work/notes");
+
+      await previewFile();
+      const { thread } = fedora.histories.get("chat-1");
+      thread.runtimeMode = "unsupported";
+      fedora.emit(thread);
+      await find("#remote-chat .notice").filter({ hasText: "Read only" }).waitFor();
+      await retired("a permission change");
+      thread.runtimeMode = "approval-required";
+      fedora.emit(thread);
+
+      await previewFile();
+      thread.settledOverride = "settled";
+      fedora.emit(thread);
+      await find("#remote-chat [data-remote=reopen]").waitFor();
+      await retired("chat closure");
+      thread.settledOverride = null;
+      fedora.emit(thread);
+
+      await previewFile();
+      socket(undefined).drop();
+      await preview.waitFor({ state: "detached" });
+      assert.equal(fedora.sockets.size, 2);
+      assert.equal(await link.count(), 1);
+      console.log(width, "Losing only file access closed the preview and kept the chat available.");
+
+      // Hold a successful IPC response until a new watch has opened the same chat.
+      await page.evaluate(() => {
+        const read = window.sylRemote.file;
+        window.sylRemote.file = async (...args) => {
+          window.sylRemote.file = read;
+          const result = await read(...args);
+          return new Promise((resolve) => { window.releasePreview = () => resolve(result); });
+        };
+      });
+      await link.click();
+      await page.waitForFunction(() => Boolean(window.releasePreview));
+      assert.match(await preview.locator("p").innerText(), /Reading/);
+      socket("thread").drop();
+      await find("#remote-chat [data-remote=reload]").waitFor();
+      await retired("watch loss while reading");
+      await button("Try again").click();
+      await link.waitFor();
+      await page.evaluate(() => window.releasePreview());
+      assert.equal(await preview.count(), 0, "A late file read reopened a stale preview");
+      await previewFile();
+      await find("[data-remote=home]").dispatchEvent("click");
+      await find("#remote-chat").waitFor({ state: "detached" });
+      assert.equal(await preview.count(), 0, "File preview survived panel removal");
+      await open(fedora);
+      await previewFile();
       await page.keyboard.press("Escape");
+      await preview.waitFor({ state: "detached" });
+      console.log(width, "Remote previews survived new messages and closed on disconnect, project or permission change, chat closure, watch loss and panel removal.");
       const remote = find("#remote-chat textarea");
       await remote.fill("Only on Fedora");
       await give(find("#remote-feed"), "drop", "attachment.txt");

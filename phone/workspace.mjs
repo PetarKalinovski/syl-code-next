@@ -404,7 +404,7 @@ export function phoneWorkspace(screen, source, drafts, read) {
       notice("Starting on " + machine.label + "…");
       controls();
       try {
-        const files = draft.files && await readFiles(draft, controls);
+        const files = draft.files && await readFiles(draft, { current: active, update: controls });
         if (!active()) return;
         if (tray.render()) throw new Error("Check the file destination.");
         const id = await host.launch({ ...target, ...attempt, text: draft.text, files }, {

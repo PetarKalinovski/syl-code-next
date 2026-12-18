@@ -165,6 +165,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
       redraw();
     } else if (selected?.host === host && selected.ref.watchId === event.watchId &&
         selected.ref.chatId === event.chatId && selected.ref.connectionId === event.connectionId) {
+      if (event.previewRevoked) return panel.closePreview();
       if (event.error) {
         selected.error = event.error;
         panel.render(selected);
@@ -220,8 +221,9 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     let result, input = attempt;
     if (draft.files) {
       try {
-        const files = await readFiles(draft, redraw);
-        if (target !== selected || route(target).block || panel.blocked() || draft.attempt !== attempt)
+        const current = () => target === selected && !route(target).block && !panel.blocked() && draft.attempt === attempt;
+        const files = await readFiles(draft, { current, update: redraw });
+        if (!current())
           result = { error: "Destination changed. Check this chat before retrying." };
         else input = { ...attempt, files };
       } catch (error) {

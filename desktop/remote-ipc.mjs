@@ -32,7 +32,7 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     signal: AbortSignal.any([options.signal, AbortSignal.timeout(25000)]),
   });
 
-  const files = remoteFiles({ origin, request: fetchHost, Socket, approveFile });
+  const files = remoteFiles({ origin, request: fetchHost, Socket, approveFile, notify });
 
   function leave(host) {
     const watch = host.watch;

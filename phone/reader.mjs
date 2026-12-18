@@ -454,8 +454,8 @@ export function phoneReader(reader, source, trackDialog, drafts, workspace) {
       article.scrollTop = article.scrollHeight;
       try {
         if (draft.files) attempt.files = draft.files.map(picked);
-        const files = draft.files && await readFiles(draft, () => { if (onScreen(task)) controls(); });
         const current = () => onScreen(task) && !blocked() && draft.text === attempt.text;
+        const files = draft.files && await readFiles(draft, { current, update: controls });
         if (!current()) return;
         const dispatch = (attachments) => {
           if (!current()) return;

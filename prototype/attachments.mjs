@@ -8,9 +8,10 @@ export function clearFiles(draft) {
   for (const key of ["files", "fileTarget", "missingFiles", "fileError", "fileProgress", "invalidSelection"]) delete draft[key];
 }
 
-export async function readFiles(draft, update, read = (file) => file.arrayBuffer()) {
+export async function readFiles(draft, { current, update, read = (file) => file.arrayBuffer() }) {
   const files = [];
   for (const file of draft.files) {
+    if (!current()) throw new Error("Stopped before sending. Check your destination.");
     draft.fileProgress = "Reading file " + (files.length + 1) + " of " + draft.files.length + "…";
     update();
     try {

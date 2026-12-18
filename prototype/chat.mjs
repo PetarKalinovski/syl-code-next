@@ -854,15 +854,18 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
     let files;
     const target = localTarget(chat);
     if (withFiles) {
+      const prior = navigation;
       delete work.fileError;
       const { scope } = await prepare(work.fileTarget.scope);
       if (!scope || work.fileTarget.key !== JSON.stringify(target))
         throw new Error("Check the project and account, then select the files again.");
       expectedScope = scope;
-      files = await readFiles(work, () => { if (current === chat) tray.render(); },
-        (file) => prepare(file.arrayBuffer()));
-      if (turn.stopping || work.active !== turn || JSON.stringify(localTarget(chat)) !== work.fileTarget.key)
-        throw new Error("Stopped before sending. Check your destination.");
+      const selected = () => navigation === prior && current === chat && !remote?.active &&
+        !turn.stopping && work.active === turn && JSON.stringify(localTarget(chat)) === work.fileTarget.key;
+      files = await readFiles(work, {
+        current: selected, update: tray.render, read: (file) => prepare(file.arrayBuffer()),
+      });
+      if (!selected()) throw new Error("Stopped before sending. Check your destination.");
       work.fileProgress = "Sending to " + model + "…";
       if (current === chat) tray.render();
       delete turn.fileStop;
