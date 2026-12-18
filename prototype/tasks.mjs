@@ -86,6 +86,8 @@ export function taskList({ api, redraw, saveResult, save }) {
   function open({ parent, id, provider, editable }) {
     let task = id && list.find((t) => t.id === id);
     if (id && !task) return;
+    // A reply can replace the parent object while the user is typing.
+    if (!id) parent.taskKey ??= crypto.randomUUID();
     const dialog = document.createElement("dialog");
     dialog.className = "task-panel";
     dialog.setAttribute("aria-labelledby", "task-title");
@@ -151,11 +153,8 @@ export function taskList({ api, redraw, saveResult, save }) {
       }
     }
     field.oninput = () => { go.disabled = busy || !field.value.trim(); };
-    go.onclick = () => {
-      if (task) return act("redirect", { id, text: field.value });
-      parent.taskKey ??= crypto.randomUUID();
-      return act("start", { parent: parent.id, parentKey: parent.taskKey, text: field.value });
-    };
+    go.onclick = () => task ? act("redirect", { id, text: field.value }) :
+      act("start", { parent: parent.id, parentKey: parent.taskKey, text: field.value });
     get("[data-confirm]").onclick = () => act("decide", { id, approval: task.approval, allow: true });
     get("[data-decline]").onclick = () => act("decide", { id, approval: task.approval, allow: false });
     get("[data-retry]").onclick = () => deliver(task);

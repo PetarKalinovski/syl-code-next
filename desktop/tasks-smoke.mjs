@@ -9,6 +9,7 @@ async function exercise(width) {
   const { profile, project, cleanup } = await taskFixture();
   const pending = join(profile, "pending-tasks.json");
   const jobs = [], confirmed = [];
+  const reply = Promise.withResolvers();
   const compact = width < 680;
   try {
     await writeFile(pending, "incomplete");
@@ -27,7 +28,8 @@ async function exercise(width) {
           },
         });
         bridge.saved = controller.saving;
-        bridge.ipcMain.handle("syl:agent", (_, request) => ({ answer: "Reply to " + request.text }));
+        bridge.ipcMain.handle("syl:agent", (_, request) => request.text === "One more question"
+          ? reply.promise : { answer: "Reply to " + request.text });
       },
     }, async ({ page, capture, snapshot, restart }) => {
       const find = (s) => page.locator(s);
@@ -43,12 +45,17 @@ async function exercise(width) {
           .map((e) => e.className || e.nodeName)), []);
         await capture("task-" + name);
       };
-      async function spawn(text) {
+      async function spawn(text, whileTyping) {
         await hide();
         await click("header [data-action=delegate]");
-        await find(".task-panel textarea").fill(text);
+        const field = find(".task-panel textarea");
+        await field.fill(text);
+        await whileTyping?.();
+        assert.equal(await field.inputValue(), text);
         await click(".task-panel [data-go]");
-        await find(".task-panel").waitFor({ state: "detached" });
+        await page.waitForFunction(() => !document.querySelector(".task-panel") ||
+          document.querySelector(".task-note")?.textContent);
+        assert.deepEqual(await find(".task-note").allTextContents(), []);
         await nav();
         await task(text).waitFor();
       }
@@ -65,9 +72,17 @@ async function exercise(width) {
       await input.fill("Review the trail");
       await input.press("Enter");
       await find("#feed .response").waitFor();
-      await input.fill("Unsent parent note");
-      await spawn("Review old notes");
+      await input.fill("One more question");
+      await input.press("Enter");
+      await find(".working").waitFor();
+      await spawn("Review old notes", async () => {
+        reply.resolve({ answer: "The parent has finished." });
+        await find("#feed").getByText("The parent has finished.", { exact: true }).waitFor();
+      });
       await task("Review old notes").filter({ hasText: "Working" }).waitFor();
+      assert.equal(jobs.length, 1);
+      await hide();
+      await input.fill("Unsent parent note");
       await spawn("Verify distances");
       await task("Verify distances").filter({ hasText: "Working" }).waitFor();
       assert.equal(jobs.length, 2);
