@@ -18,7 +18,7 @@ test("context limits stay independent of permissions and cannot resume a larger 
   assert.deepEqual(chatContext(prior, "none"), []);
   assert.deepEqual(chatContext(prior, "last"), prior.slice(-2));
   assert.deepEqual(chatContext(prior), prior.slice(-20));
-  assert.equal(settingsFor({ legacy: {} }).context, "none");
+  assert.equal(settingsFor({}), agentDefaults);
   for (const context of ["none", "last", "recent"]) {
     assert.ok(validOptions({ ...agentDefaults, context }));
     assert.equal(validOptions({ ...agentDefaults, context, remember: true }), context === "recent");
@@ -31,11 +31,11 @@ test("reviewed text can choose its first provider, while old local replies requi
   const chat = {
     id: "chat-1", machineId: "local", title: "Older notes", project: null,
     history: [{ role: "user", text: "Question" }, { role: "assistant", text: "Answer" }],
-    legacy: { key: "local" }, model: "Claude Code",
+    model: "Claude Code",
   };
   assert.equal(hasAgentHistory(chat), false);
   const current = () => chatToHost({ rows: [{ chat }] }, chat.id);
-  assert.equal(current().route.options.context, "none");
+  assert.deepEqual(current().route.options, agentDefaults);
   const host = hostedChat(current(), { dispatch() {}, changed() {}, stop() {} });
   t.after(host.close);
   const signal = new AbortController().signal;
@@ -44,7 +44,7 @@ test("reviewed text can choose its first provider, while old local replies requi
   host.update(current());
   const view = await host.request("view", device.token, {}, signal);
   assert.equal(view.view.messages.length, 2);
-  assert.doesNotMatch(JSON.stringify(view), /aaaaaa|profile|context|legacy/);
+  assert.doesNotMatch(JSON.stringify(view), /aaaaaa|profile|context/);
   chat.agent.profile = "b".repeat(64);
   host.update(current());
   assert.deepEqual(await host.request("view", device.token, {}, signal), { error: "ended" });

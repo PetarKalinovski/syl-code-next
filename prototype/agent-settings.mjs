@@ -18,7 +18,7 @@ function describeUsage(report) {
     ...(!details.length ? ["Remaining limit unknown"] : details)].filter(Boolean).join("\n");
 }
 
-export function editAgentSettings({ agents, provider, chat, hasContent, queued, save }) {
+export function editAgentSettings({ agents, provider, chat, hasContent, queued, verify, save }) {
   const dialog = document.createElement("dialog");
   dialog.id = "agent-settings";
   dialog.setAttribute("aria-labelledby", "agent-title");
@@ -66,6 +66,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
   let sequence = 0;
   let refresh;
   const separate = () => hasContent && (account.value !== options.account ||
+    model.value.trim() !== options.model || effort.value !== options.effort ||
     (options.profile ? options.profile !== profile : !chat.unsent && hasAgentHistory(chat)));
 
   function update() {
@@ -73,6 +74,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     const limited = context.value !== "recent";
     dialog.querySelector(".separate").textContent = branch
       ? "Your history, drafts and queue stay in the original chat. The new chat has read-only access on this computer."
+      : verify ? "Check the current CLI sign-in for this recovered work. Verifying keeps your draft and queue here without sending."
       : queued ? "Finish or remove queued messages before changing this chat’s settings." : "";
     dialog.querySelector(".context-hint").textContent = context.value === "none"
       ? "Syl leaves out earlier messages. The agent still has its selected project access."
@@ -85,8 +87,8 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
         : "A resumed session keeps its own history in the CLI, including older messages.";
     }
     if (fresh) fresh.hidden = branch || limited || !remember.checked;
-    apply.disabled = !profile || (queued && !branch);
-    apply.textContent = branch ? "Start new chat" : "Save settings";
+    apply.disabled = !profile || (queued && !branch && !verify);
+    apply.textContent = branch ? "Start new chat" : verify ? "Verify sign-in" : "Save settings";
   }
 
   function display(report) {
@@ -132,6 +134,8 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     if (remember) remember.checked = false;
     inspect();
   };
+  model.oninput = update;
+  effort.onchange = update;
   context.onchange = update;
   if (remember) remember.onchange = update;
   form.addEventListener("submit", (event) => {

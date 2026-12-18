@@ -6,7 +6,7 @@ export const agentDefaults = Object.freeze({
 });
 
 export function settingsFor(chat) {
-  return chat.agent ?? (chat.legacy ? { ...agentDefaults, context: "none" } : agentDefaults);
+  return chat.agent ?? agentDefaults;
 }
 
 // A reviewed copy contains only roles and text, even after the user chooses

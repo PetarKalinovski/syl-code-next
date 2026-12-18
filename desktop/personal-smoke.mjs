@@ -270,6 +270,81 @@ async function exercise(width) {
       await apply.click();
       assert.equal(await draft.inputValue(), "");
       assert.equal((await calls()).length, 6);
+
+      // Changing either setting starts with a new prompt and no CLI session.
+      await send("Private model context");
+      await reply(1);
+      for (const [field, value] of [["model", "other-model"], ["effort", "high"]]) {
+        const previous = (await selected()).chat;
+        await settings();
+        const control = find("#agent-settings [name=" + field + "]");
+        if (field === "model") await control.fill(value);
+        else await control.selectOption(value);
+        assert.equal(await apply.innerText(), "Start new chat");
+        await apply.click();
+        assert.equal(await draft.inputValue(), "");
+        assert.equal(await find(".response").count(), 0);
+        const next = "New " + field + " only";
+        await send(next);
+        await reply(1);
+        const active = (await selected()).chat;
+        assert.notEqual(active.id, previous.id);
+        assert.equal(active.project, previous.project);
+        assert.equal(active.machineId, previous.machineId);
+        assert.equal(active.agent[field], value);
+        const last = (await calls()).at(-1);
+        assert.equal(last.account, work);
+        assert.deepEqual(JSON.parse(last.input.split("\n")[1]), [{ role: "user", text: next }]);
+        assert.ok(!last.args.includes("resume"));
+        assert.deepEqual((await snapshot()).rows.find((row) => row.chat.id === previous.id).chat, previous);
+      }
+      console.log(width, "Model and effort switches each sent only the new prompt and kept the original conversation.");
+
+
+      const before = (await calls()).length;
+      const prior = await snapshot();
+      const upgrade = {
+        chat: { id: "draft-900", title: "New chat", machineId: "local", unsent: true, model: "Codex",
+          project, history: [], agent: { model: "", effort: "", account: "Work", remember: false } },
+        draft: "Unsent note", inFlight: "Interrupted work", queue: ["Another work item"], settled: false,
+      };
+      await page.evaluate(({ rows, selected, projects }) => {
+        sessionStorage.setItem("syl:workspace", JSON.stringify({ rows, selected, projects }));
+      }, { rows: [upgrade], selected: upgrade.chat.id, projects: prior.projects });
+      await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ Codex: { Work: personal } }));
+      await restart();
+      assert.equal(await draft.inputValue(), upgrade.draft);
+      const resume = () => click("[data-action=queue-toggle]");
+      await resume();
+      await find("#agent-settings[open], .working, .response").first().waitFor();
+      assert.equal(await find("#agent-settings[open]").count(), 1, "verify the sign-in before resuming");
+      await apply.filter({ hasText: "Verify sign-in" }).waitFor();
+      assert.equal(await account.inputValue(), "Work");
+      await shot("verify-sign-in");
+      await page.keyboard.press("Escape");
+      assert.deepEqual((await selected()).queue, [upgrade.inFlight, ...upgrade.queue]);
+      await draft.press("Enter");
+      await apply.filter({ hasText: "Verify sign-in" }).waitFor();
+      assert.equal(await draft.inputValue(), upgrade.draft);
+      await page.keyboard.press("Escape");
+      assert.equal((await calls()).length, before);
+      await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ Codex: { Work: work, Personal: personal } }));
+      await resume();
+      await apply.filter({ hasText: "Verify sign-in" }).click();
+      assert.equal((await calls()).length, before);
+      assert.equal(await draft.inputValue(), upgrade.draft);
+      assert.deepEqual((await selected()).queue, [upgrade.inFlight, ...upgrade.queue]);
+      await restart();
+      await resume();
+      await reply(2);
+      const sent = (await calls()).slice(before);
+      assert.equal(sent.length, 2);
+      assert.deepEqual(sent.map((call) => call.account), [work, work]);
+      assert.deepEqual(sent.map((call) => JSON.parse(call.input.split("\n")[1]).at(-1).text),
+        [upgrade.inFlight, ...upgrade.queue]);
+      assert.equal(await draft.inputValue(), upgrade.draft);
+      console.log(width, "A reassigned profile could not resume an interrupted first send. Verification kept both items paused until Resume.");
+
       console.log(width, "Separate sign-ins, saved sessions, paused queue, old draft, usage, restricted history, local machine, explicit dictation, stale events, denied permission and replaced sign-in passed.");
     });
   } finally {

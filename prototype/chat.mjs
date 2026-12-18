@@ -706,6 +706,28 @@ function chooseProject(action) {
   });
 }
 
+function needsVerification(chat) {
+  return !chat.agent?.profile && Boolean(chat.agent?.account || workByChat.get(chat)?.items.length ||
+    (chat.unsent && restored.some((row) => row.chat === chat && (row.inFlight || row.draft))));
+}
+
+function configureAgent(chat) {
+  const provider = modelFor(chat);
+  editAgentSettings({
+    agents, provider, chat, hasContent: hasContent(chat), verify: needsVerification(chat),
+    queued: Boolean(workByChat.get(chat)?.items.length),
+    save(options, separate, forget) {
+      if (current !== chat || remote?.active || workByChat.get(chat)?.active) return;
+      if (separate) return start(chat.machineId, chat.project, provider, options);
+      if (forget) delete chat.agentSession;
+      chat.agent = options;
+      saveWorkspace();
+      composer();
+      $("#compose textarea").focus();
+    },
+  });
+}
+
 function hasContent(chat) {
   return Boolean((!chat.unsent && hasAgentHistory(chat)) ||
     session.draft(chat) || workByChat.get(chat)?.items.length);
@@ -870,6 +892,7 @@ function send() {
     openChat(result.chat);
   } else {
     const work = workFor(chat);
+    if (!work.active && needsVerification(chat)) return configureAgent(chat);
     if (work.active && !work.enqueue(text)) return;
     session.setDraft(chat, "");
     if (work.active) updateQueue();
@@ -910,6 +933,7 @@ function queueAction(action, index) {
   if (action === "queue-toggle") {
     if (turn?.stopping) return;
     if (work.paused) {
+      if (!turn && needsVerification(chat)) return configureAgent(chat);
       work.paused = false;
       if (!turn) return runTurn(chat, work.items.shift().text);
     } else work.pause();
@@ -1067,23 +1091,9 @@ $("#app").addEventListener("click", (event) => {
       speech.start(input, () => chat === current && !remote?.active && !workByChat.get(chat)?.active);
       break;
     }
-    case "agent-settings": {
-      const chat = current;
-      const provider = modelFor(chat);
-      editAgentSettings({
-        agents, provider, chat, hasContent: hasContent(chat), queued: Boolean(workByChat.get(chat)?.items.length),
-        save(options, separate, forget) {
-          if (current !== chat || remote?.active || workByChat.get(chat)?.active) return;
-          if (separate) return start(chat.machineId, chat.project, provider, options);
-          if (forget) delete chat.agentSession;
-          chat.agent = options;
-          saveWorkspace();
-          composer();
-          $("#compose textarea").focus();
-        },
-      });
+    case "agent-settings":
+      configureAgent(current);
       break;
-    }
     case "mode":
     case "models":
     case "machines":
