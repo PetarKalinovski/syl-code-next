@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import test from "node:test";
 import { remoteFixture } from "../desktop/remote-fixture.mjs";
 import { attachRemotes } from "../desktop/remote-ipc.mjs";
+import { mediaChunk } from "../src/media-range.mjs";
 
 const attachment = {
   type: "file", id: "movie", mimeType: "video/mp4", name: "clip.mp4", sizeBytes: 1024,
@@ -27,12 +28,12 @@ async function setup(t) {
   contents.send = (_, update) => events.push(update);
   const local = {};
   const call = (...args) => handle(local, ...args);
-  const state = { allow: false, grant: true };
+  const state = { allow: false, grant: true, revision: "version" };
   fedora.intercept = ({ tag, exit }) => {
     assert.equal(tag, "assets.createUrl");
     exit({
       relativeUrl: "/api/assets/private.sig/clip.mp4", expiresAt: Date.now() + 60000,
-      fileRevision: "version", sourcePath: "/private/media",
+      fileRevision: state.revision, sourcePath: "/private/media",
     });
     return true;
   };
@@ -48,9 +49,13 @@ async function setup(t) {
       if (path.startsWith("/api/assets/")) {
         reads.push({ url, options });
         await state.hold?.(options.signal);
-        return new Response("ab", {
-          status: 206, headers: { "content-type": "video/mp4", "content-range": "bytes 10-11/1024" },
-        });
+        const full = options.headers.Range === "bytes=0-" + (mediaChunk - 1);
+        const headers = {
+          "content-type": "video/mp4", "content-range": full ? "bytes 0-1023/1024" : "bytes 10-11/1024",
+        };
+        if (state.etag !== undefined) headers.etag = state.etag;
+        const body = state.body?.() ?? (full ? new Uint8Array(1024) : "ab");
+        return new Response(body, { status: 206, headers });
       }
       const reply = await fixture.request(url, options);
       if (path === "/api/auth/websocket-ticket/rpc" && state.denyTicket)
@@ -86,7 +91,7 @@ async function setup(t) {
   const item = (index = 0) => ({
     messageId: last.id, index, asset: index === 0 ? attachment.id : file, token: crypto.randomUUID(),
   });
-  const read = (url) => serve(new Request(url, { headers: { range: "bytes=10-11" } }));
+  const read = (url, range = "10-11") => serve(new Request(url, { headers: { range: "bytes=" + range } }));
   return { ...fixture, state, handle, connect, call, ref, item, approvals, scopes, reads, read, events };
 }
 
@@ -117,6 +122,143 @@ test("an authenticated attachment gives only the active chat a temporary local m
   assert.equal(reads[0].options.headers.Range, "bytes=10-11");
   await call("releaseMedia", ref, input.token);
   assert.equal((await read(result.url)).status, 404);
+});
+
+test("recovery stays with the original message and file even if two resources share a revision", async (t) => {
+  const { ref, call, item, state, read, approvals, commands, fedora, connect } = await setup(t);
+  state.allow = true;
+  const input = item();
+  const first = await call("media", ref, input);
+  assert.equal(await (await read(first.url)).text(), "ab");
+  const other = await call("media", ref, { ...item(1), previewId: input.token });
+  assert.equal(other.url, undefined);
+  assert.ok(other.error);
+  assert.equal(approvals.length, 0);
+  assert.equal(commands.length, 1);
+  assert.equal(await (await read(first.url)).text(), "ab");
+
+  await call("disconnect", ref);
+  const last = fedora.histories.get("chat-1").messages.at(-1);
+  last.attachments = [{ ...attachment, id: "other-clip" }];
+  const next = await connect();
+  const replacement = { ...item(), asset: "other-clip" };
+  const retry = await call("media", next, { ...replacement, previewId: input.token });
+  assert.equal(retry.url, undefined);
+  assert.ok(retry.error);
+  assert.equal(commands.length, 1);
+  assert.ok((await call("media", next, replacement)).url);
+});
+
+for (const mode of ["Retry", "Reconnect"]) {
+  test(mode + " preserves the original attachment ETag across fresh URLs until closed", async (t) => {
+    const { ref, item, call, connect, state, read, reads } = await setup(t);
+    state.revision = undefined;
+    state.etag = '"original"';
+    let address = ref;
+    let input = item();
+    const previewId = input.token;
+    const first = await call("media", address, input);
+    assert.equal(await (await read(first.url)).text(), "ab");
+    async function recover() {
+      if (mode === "Reconnect") {
+        await call("disconnect", address);
+        address = await connect();
+      } else await call("releaseMedia", address, input.token);
+      input = { ...item(), previewId };
+      const reply = await call("media", address, input);
+      assert.doesNotMatch(JSON.stringify(reply), /original|replacement|private/);
+      return reply;
+    }
+    let pulled = 0;
+    state.body = () => new ReadableStream({
+      pull(controller) {
+        pulled++;
+        controller.enqueue(new Uint8Array(attachment.sizeBytes).fill(99));
+        controller.close();
+      },
+    }, { highWaterMark: 0 });
+    for (const tag of ['"replacement"', undefined, 'W/"original"', '"replacement"']) {
+      state.etag = tag;
+      const renewed = await recover();
+      assert.equal(renewed.url, undefined, "unexpected recovery with " + tag);
+      assert.equal(renewed.invalid, true);
+      assert.match(renewed.error, /close this preview/i);
+      assert.equal(pulled, 0);
+    }
+    state.body = undefined;
+    state.hold = () => { throw new Error("Connection interrupted"); };
+    const interrupted = await recover();
+    assert.ok(interrupted.error && !interrupted.invalid);
+    state.hold = undefined;
+    state.etag = '"original"';
+    const renewed = await recover();
+    const before = reads.length;
+    const firstRange = await read(renewed.url, "0-");
+    assert.equal(firstRange.status, 206);
+    assert.equal(firstRange.headers.has("etag"), false);
+    assert.equal((await firstRange.arrayBuffer()).byteLength, 1024);
+    assert.equal(reads.length, before, "downloaded the verified first range twice");
+    state.etag = '"replacement"';
+    assert.equal((await read(renewed.url)).status, 502);
+    await call("releaseMedia", address, input.token);
+    const fresh = await call("media", address, item());
+    assert.equal(await (await read(fresh.url)).text(), "ab");
+  });
+}
+
+test("disconnect during verification cannot deliver a late URL or reset the pin", async (t) => {
+  const { ref, item, call, state, read, connect } = await setup(t);
+  state.etag = '"original"';
+  const input = item();
+  const first = await call("media", ref, input);
+  assert.equal((await read(first.url)).status, 206);
+  const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  state.hold = (signal) => { entered.resolve(signal); return resume.promise; };
+  const retry = (address) => call("media", address, { ...item(), previewId: input.token });
+  const pending = retry(ref);
+  const signal = await Promise.race([entered.promise, pending]);
+  assert.ok(signal instanceof AbortSignal);
+  await call("disconnect", ref);
+  assert.equal(signal.aborted, true);
+  resume.resolve();
+  assert.equal((await pending).url, undefined);
+  state.hold = undefined;
+  state.etag = undefined;
+  assert.equal((await retry(await connect())).invalid, true);
+});
+
+test("an attachment without a strong original validator requires a fresh preview", async (t) => {
+  const { ref, item, call, state, read, connect } = await setup(t);
+  state.revision = undefined;
+  let address = ref;
+  for (const tag of [undefined, 'W/"weak"', "unquoted", '"a", "b"']) {
+    state.etag = tag;
+    const input = item();
+    const first = await call("media", address, input);
+    assert.equal(await (await read(first.url)).text(), "ab");
+    await call("releaseMedia", address, input.token);
+    const retry = () => call("media", address, { ...item(), previewId: input.token });
+    assert.match((await retry()).error, /close this preview/i);
+    await call("disconnect", address);
+    address = await connect();
+    state.etag = '"later"';
+    state.revision = "later";
+    assert.match((await retry()).error, /close this preview/i);
+    state.revision = undefined;
+  }
+});
+
+test("a stable asset revision allows recovery without an ETag and cannot disappear", async (t) => {
+  const { ref, item, call, state, read } = await setup(t);
+  const input = item();
+  const first = await call("media", ref, input);
+  assert.equal(await (await read(first.url)).text(), "ab");
+  const retry = () => call("media", ref, { ...item(), previewId: input.token });
+  assert.equal(await (await read((await retry()).url)).text(), "ab");
+  for (const revision of [undefined, "replacement"]) {
+    state.revision = revision;
+    assert.match((await retry()).error, /file changed/i);
+  }
 });
 
 test("project links need a separate grant, valid only for this chat on this host", async (t) => {

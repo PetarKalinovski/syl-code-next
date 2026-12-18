@@ -111,7 +111,11 @@ Some sign-ins, such as those kept in an operating system keychain, can change in
 
 Select an image, audio clip or video in a connected desktop conversation. The first time you open a file from its project, check the computer and folder before granting read access. Leaving that chat or disconnecting ends that access. Ordinary chat attachments use the existing connection.
 
-Choose **Retry** to request a fresh preview link or **Reconnect** to resume at the last playback position. If the computer can’t verify a project file’s version, choose **Open current file** to check it before playing. If the file, folder or computer changed, check the destination and open the preview again. A small image preview and its full view use the same download. Some image formats need the whole file before a preview appears.
+Choose **Retry** after an interruption or **Reconnect** after losing the connection. Playback returns to the last position and follows your latest Play or Pause choice, even while a seek was buffering.
+
+If an attachment has changed or the computer can’t verify its original version, close the preview and open it again. For a project file with no version information, choose **Open current file** to inspect it before pressing Play. If the folder or computer changed, check the destination first.
+
+A small image preview and its full view use the same download. Some image formats need the whole file before a preview appears.
 
 To check playback locally, run `node desktop/media-smoke.mjs` with Playwright Chromium and an ffmpeg build that includes libvpx. The check measures time to first frame, bytes and stalls against a simulated host on loopback.
 

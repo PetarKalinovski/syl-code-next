@@ -19,7 +19,7 @@ const fixture = remoteFixture();
 const { fedora } = fixture;
 const video = "coast.webm", replacement = "replacement.webm", image = "trail.png";
 const projectFiles = new Map([["draft.webm", video], ["draft.png", image]]);
-let approvals, revision, previews = 0;
+let approvals, revision, attachmentTag, previews = 0;
 const files = new Map();
 const requests = [];
 let serve, origin, corrupt;
@@ -34,6 +34,10 @@ const server = createServer(async (req, res) => {
       if (gate) {
         gate.url ??= req.url;
         const start = Number(/^bytes=(\d+)-/.exec(req.headers.range)?.[1]);
+        if (gate.url === req.url && gate.blockSeek && start > 0) {
+          await once(res, "close");
+          return;
+        }
         if (gate.url === req.url && start >= 4 * mediaChunk && start < files.get(video).length * 0.65) {
           await Promise.race([gate.promise, once(res, "close")]);
           if (controller.signal.aborted) return;
@@ -41,13 +45,15 @@ const server = createServer(async (req, res) => {
       }
       const client = new Request("syl-media:/" + req.url, { headers: req.headers, signal: controller.signal });
       const response = await serve(client);
+      if (gate && req.url !== gate.url && response.body) gate.returnedBytes = true;
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (!response.body) return res.end();
       return await pipeline(Readable.fromWeb(response.body), res);
     }
     const name = req.url.split("/").at(-1);
     const bytes = files.get(name);
-    if (!bytes || req.url !== "/api/assets/fixture.sig/" + name) return res.writeHead(404).end();
+    const attachment = req.url === "/api/assets/fixture.sig/" + name;
+    if (!bytes || (!attachment && req.url !== "/api/assets/project.sig/" + name)) return res.writeHead(404).end();
     const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range);
     const start = Number(from);
     const end = Math.min(bytes.length - 1, Number(to));
@@ -57,6 +63,7 @@ const server = createServer(async (req, res) => {
       "Content-Type": name === image ? "image/png" : "video/webm",
       "Content-Range": "bytes " + start + "-" + end + "/" + bytes.length,
       "Content-Length": data.length,
+      ...(attachment && attachmentTag && { ETag: attachmentTag }),
     }).end(corrupt === name ? Buffer.alloc(data.length) : data);
   } catch {
     res.destroy();
@@ -96,6 +103,7 @@ function setup(bridge) {
 async function exercise(width) {
   approvals = 0;
   revision = undefined;
+  attachmentTag = '"v1"';
   await headlessDesktop({ profile, width, setup, mediaOrigin: origin }, async ({ page, capture }) => {
     page.setDefaultTimeout(12_000);
     const one = (selector) => page.locator(selector);
@@ -201,6 +209,7 @@ async function exercise(width) {
         seekRanges: seekReads.map(({ start, end }) => [start, end]),
         secondsAtDisconnect: atDrop, secondsRestored: restored,
       }));
+      await retryPlaying();
       const paused = await player.evaluate((video) => { video.pause(); return video.currentTime; });
       [...fedora.sockets].find((s) => s.stream === "thread").drop();
       await modal.getByRole("button", { name: "Reconnect" }).click();
@@ -216,6 +225,74 @@ async function exercise(width) {
       [...fedora.sockets].find((s) => s.stream === "shell").drop();
       await modal.getByRole("button", { name: "Reconnect" }).click();
     };
+    const blockedSeek = async (intent) => {
+      gate = { blockSeek: true };
+      await open(video);
+      await playing();
+      if (!intent) await player.evaluate((v) => v.currentTime = 4.25);
+      else await player.evaluate(async (v) => {
+        v.pause();
+        v.currentTime = 3.75;
+        await new Promise((resolve) => v.addEventListener("seeking", resolve, { once: true }));
+        const play = new Promise((resolve) => v.addEventListener("play", resolve, { once: true }));
+        v.play().catch(() => {});
+        await play;
+      });
+      await modal.getByRole("button", { name: "Retry" }).waitFor();
+      assert.ok(await player.evaluate((v) => v.seeking && !v.paused && v.readyState < 3));
+      if (intent === "Pause") await player.evaluate((v) => v.pause());
+    };
+    const originalBytes = files.get(video);
+    const swapped = Buffer.alloc(originalBytes.length);
+    files.get(replacement).copy(swapped);
+    for (const action of [reconnect, retry]) {
+      for (const [initial, tag, reason] of [
+        ['"v1"', '"v2"', "changed ETag"],
+        ['"v1"', undefined, "missing ETag"],
+        [undefined, '"v2"', "no original validator"],
+      ]) {
+        attachmentTag = initial;
+        await blockedSeek();
+        const plays = await page.evaluate(() => window.mediaMetrics.plays);
+        files.set(video, swapped);
+        attachmentTag = tag;
+        await action();
+        await page.waitForFunction(() => {
+          const v = document.querySelector(".media-viewer video");
+          return v?.error || (v?.readyState >= 2 && !v.seeking) ||
+            document.querySelector(".media-viewer [role=status]").textContent.includes("Close this preview");
+        });
+        assert.ok(!gate.returnedBytes, "forwarded replacement bytes to the player");
+        assert.equal(await page.evaluate(() => window.mediaMetrics.plays), plays);
+        assert.equal(await player.count(), 0);
+        assert.match(await modal.getByRole("status").innerText(), /Close this preview and open it again/);
+        assert.equal(await modal.getByRole("button", { name: "Retry" }).count(), 0);
+        console.log(width + "px " + action.name + " blocked before playback: " + reason);
+        if (action === reconnect && !initial) await check("unverified-attachment");
+        gate = null;
+        await close();
+        files.set(video, originalBytes);
+        attachmentTag = '"v1"';
+      }
+    }
+    for (const action of [reconnect, retry]) {
+      for (const intent of ["Play", "Pause"]) {
+        await blockedSeek(intent);
+        await action();
+        await page.waitForFunction(() => {
+          const v = document.querySelector(".media-viewer video");
+          return v?.readyState >= 2 && !v.seeking;
+        });
+        const restored = await player.evaluate((v) => ({ paused: v.paused, time: v.currentTime }));
+        console.log(width + "px buffered " + intent + " after " + action.name, restored);
+        assert.equal(restored.paused, intent === "Pause");
+        assert.ok(Math.abs(restored.time - 3.75) < 0.5);
+        if (intent === "Play") await retryPlaying();
+        gate = null;
+        await close();
+      }
+    }
+
     const reopen = async (type, action, scenario, position) => {
       const before = previews;
       const plays = await page.evaluate(() => window.mediaMetrics.plays);
@@ -370,7 +447,8 @@ try {
       assert.ok(name);
     } else assert.equal(resource._tag, "attachment");
     exit({
-      relativeUrl: "/api/assets/fixture.sig/" + name, expiresAt: Date.now() + 60_000,
+      relativeUrl: "/api/assets/" + (resource.path ? "project" : "fixture") + ".sig/" + name,
+      expiresAt: Date.now() + 60_000,
       ...(resource.path && name === video && { fileRevision: revision }),
       ...(name === image && { imageDimensions: { width: 1440, height: 810 } }),
     });
@@ -382,7 +460,7 @@ try {
   await exercise(1170);
   await exercise(390);
 } finally {
-  gate?.resolve();
+  gate?.resolve?.();
   server.closeAllConnections();
   server.close();
   await rm(profile, { recursive: true, force: true });

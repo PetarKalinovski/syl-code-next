@@ -1,4 +1,5 @@
 export const mediaChunk = 256 * 1024;
+export class MediaVersionChanged extends Error {}
 const maxImage = 32 * 1024 * 1024;
 const invalid = () => new Error("Couldn’t verify this media response.");
 const positive = (x) => Number.isSafeInteger(x) && x > 0;
@@ -50,9 +51,10 @@ async function readChunk(response, length, check) {
   }
 }
 
-export function rangeReader({ request, url, media, signal, checkAccess }) {
+export function rangeReader({ request, url, media, signal, checkAccess, validator = {} }) {
   let total = media.sizeBytes;
-  let etag;
+  let etag = validator.etag;
+  let verified;
   const headers = {
     "Access-Control-Allow-Origin": "*", "Accept-Ranges": "bytes",
     "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
@@ -62,9 +64,9 @@ export function rangeReader({ request, url, media, signal, checkAccess }) {
     status: 416, headers: { ...headers, ...(total !== undefined && { "Content-Range": "bytes */" + total }) },
   });
 
-  return async (client) => {
+  return async (client, { verify = false } = {}) => {
     if (client.method !== "GET") return new Response(null, { status: 405 });
-    const header = client.headers.get("range");
+    const header = verify ? null : client.headers.get("range");
     const range = parse(header);
     if (!range || (total && range.start >= total)) return unavailable();
     const controller = new AbortController();
@@ -109,9 +111,12 @@ export function rangeReader({ request, url, media, signal, checkAccess }) {
             !positive(length) || length > mediaChunk ||
             (h.has("content-length") && Number(h.get("content-length")) !== length)) throw invalid();
         const tag = h.get("etag");
-        if (etag !== undefined && etag !== tag) throw invalid();
+        if (etag !== undefined && etag !== tag)
+          throw new MediaVersionChanged("Couldn’t verify this media version.");
         // Pin before awaiting the body. A second seek can begin while it streams.
         etag = tag;
+        // Only a strong, quoted ETag can identify a file across fresh signed URLs.
+        if (tag && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(tag)) validator.etag = tag;
         total = size;
         const bytes = await readChunk(response, length, check);
         return { content, bytes, end };
@@ -121,7 +126,15 @@ export function rangeReader({ request, url, media, signal, checkAccess }) {
       }
     }
 
-    const first = await read(range);
+    // A renewed URL is checked before the player sees it. Reuse the verified
+    // first chunk for a normal GET or an initial open-ended range.
+    if (verify) {
+      verified = await read(range);
+      if (!verified) throw invalid();
+      return;
+    }
+    const first = verified && range.start === 0 && range.end >= verified.end ? verified : await read(range);
+    verified = undefined;
     if (!first) return unavailable();
     check();
     if (header !== null) return new Response(first.bytes, {

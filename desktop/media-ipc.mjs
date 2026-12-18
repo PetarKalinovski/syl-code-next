@@ -1,7 +1,7 @@
 import { computers } from "../src/connection-options.mjs";
 import { openStream } from "../src/live-stream.mjs";
 import { mediaResource, sameMedia } from "../src/media.mjs";
-import { rangeReader, signedMediaUrl } from "../src/media-range.mjs";
+import { MediaVersionChanged, rangeReader, signedMediaUrl } from "../src/media-range.mjs";
 import { phonePairing } from "../src/phone-pairing.mjs";
 import { sameDestination } from "../src/remote-catalog.mjs";
 
@@ -10,6 +10,8 @@ const failed = { error: "Couldn’t open this media. Check its computer and try 
 
 export function remoteMedia({ protocol, origin, request, Socket, approveMedia }) {
   let viewer;
+  // A validator identifies a version of one resource, even across fresh signed URLs.
+  let preview;
 
   protocol?.handle("syl-media", async (client) => {
     if (!viewer?.read || client.url !== viewer.url) return new Response(null, { status: 404 });
@@ -86,7 +88,18 @@ export function remoteMedia({ protocol, origin, request, Socket, approveMedia })
     const item = () => watch.view.messages.find((m) => m.id === input.messageId)?.media?.[input.index];
     const media = item();
     if (!media || (media.id ?? media.path) !== input.asset) return stale;
+    const recovery = input.previewId !== undefined;
+    if (recovery && (input.previewId !== preview?.id ||
+        ref.machineId !== preview.machineId || ref.environmentId !== preview.environmentId ||
+        input.messageId !== preview.messageId || input.index !== preview.index ||
+        !sameDestination(watch.route, preview.route) || !sameMedia(media, preview.media))) return stale;
     if (viewer) release(viewer.watch);
+    const validator = recovery ? preview : {
+      id: input.token, machineId: ref.machineId, environmentId: ref.environmentId,
+      messageId: input.messageId, index: input.index, route: watch.route, media,
+    };
+    if (recovery && media.id && !validator.etag && !validator.revision)
+      return { invalid: true, error: "Can’t verify this attachment’s version. Close this preview and open it again." };
     const controller = new AbortController();
     const signal = controller.signal;
     const active = { controller, token: input.token, watch };
@@ -118,19 +131,30 @@ export function remoteMedia({ protocol, origin, request, Socket, approveMedia })
         return { error: "This image is too large to preview." };
       if (fileRevision !== undefined && (typeof fileRevision !== "string" || !fileRevision.length || fileRevision.length > 256))
         return failed;
-      active.read = rangeReader({
-        request, url, media,
+      if (validator.revision && validator.revision !== fileRevision)
+        return { invalid: true, error: "The file changed. Close this preview and open it again." };
+      const read = rangeReader({
+        request, url, media, validator,
         signal: access ? AbortSignal.any([signal, access.controller.signal]) : signal,
         checkAccess() {
           check();
           if (asset.expiresAt <= Date.now()) throw new Error("Preview expired.");
         },
       });
+      if (validator.etag) {
+        await read(new Request(url), { verify: true });
+        check();
+      }
+      validator.revision = fileRevision;
+      preview = validator;
+      active.read = read;
       active.url = "syl-media://preview/" + crypto.randomUUID();
       const dimensions = imageDimensions && { width: imageDimensions.width, height: imageDimensions.height };
       return { url: active.url, fileRevision, dimensions };
-    } catch {
+    } catch (error) {
       host.session.revoked.throwIfAborted();
+      if (error instanceof MediaVersionChanged)
+        return { invalid: true, error: "Can’t verify this file’s version. Close this preview and open it again." };
       return media.path ? { error: "Check the project and its file read permission, then try again." } : failed;
     } finally {
       if (!active.read && viewer === active) release(watch);

@@ -120,7 +120,10 @@ export function mediaViewer({ api, reconnect, annotate }) {
     loading = null;
     controller.abort();
     if (element instanceof HTMLMediaElement) {
-      if (ready && !element.error) current.time = element.currentTime;
+      if (ready && !element.error) {
+        current.time = element.currentTime;
+        current.playing = !element.paused;
+      }
       element.pause();
       element.removeAttribute("src");
       element.load();
@@ -160,11 +163,12 @@ export function mediaViewer({ api, reconnect, annotate }) {
     on("loadedmetadata", () => {
       if (saved.time > 0) player.currentTime = saved.time;
       task.ready = true;
-      if (saved.playing) player.play().catch(() => {
-        if (loading === task && !player.error) status("Press play to continue.");
+      if (saved.playing) player.play().catch((error) => {
+        if (loading === task && !player.error && error.name !== "AbortError") status("Press play to continue.");
       });
     });
-    on("playing", () => { saved.playing = true; status(""); });
+    on("play", () => { saved.playing = true; });
+    on("playing", () => status(""));
     on("pause", () => { if (!player.error) saved.playing = false; });
     on("timeupdate", () => {
       if (task.ready && !player.error) saved.time = player.currentTime;
@@ -205,7 +209,7 @@ export function mediaViewer({ api, reconnect, annotate }) {
   }
 
   async function requestMedia() {
-    const { media, messageId, index } = current;
+    const { media, messageId, index, previewId } = current;
     const ref = Object.freeze({ ...target.ref });
     const token = crypto.randomUUID();
     const controller = new AbortController();
@@ -213,16 +217,16 @@ export function mediaViewer({ api, reconnect, annotate }) {
     loading = task;
     status("Loading " + kind(media) + "…");
     try {
-      const reply = await api.media(ref, { messageId, index, asset: media.id ?? media.path, token });
+      const reply = await api.media(ref, { messageId, index, asset: media.id ?? media.path, token, previewId });
       if (loading !== task) return;
-      if (reply.error) return status(reply.error, "Retry");
-      if (current.revision && current.revision !== reply.fileRevision) {
+      if (reply.invalid) {
         current.invalid = true;
         stop();
-        return status("The file changed. Close this preview and open it again.");
+        return status(reply.error);
       }
-      current.revision = reply.fileRevision;
-      current.unversioned = Boolean(media.path && !current.revision);
+      if (reply.error) return status(reply.error, "Retry");
+      current.previewId ??= token;
+      current.unversioned = Boolean(media.path && !reply.fileRevision);
       if (kind(media) !== "image") return playback(task, reply.url);
       task.element = await loadImage(reply, media, stage, controller.signal, status);
       if (loading !== task) return;
