@@ -374,6 +374,49 @@ for (const change of ["project moves", "chat closes"]) {
     assert.match((await video()).error, /canceled/);
     assert.equal(approvals.length, 4);
   });
+
+  test("both project previews end when the " + change + " and returns in one shell chunk", async (t) => {
+    const { ref, call, item, state, read, reads, fedora, approvals, events } = await setup(t);
+    const text = () => call("file", ref, { path: "public/notes.txt", line: 1 });
+    const shell = [...fedora.sockets].find((s) => s.stream === "shell");
+    const update = (changed) => {
+      const sequence = ++fedora.shell.snapshotSequence;
+      if (change === "chat closes") {
+        const { thread } = fedora.histories.get(ref.chatId);
+        return { kind: "thread.updated", location: "active", sequence,
+          thread: { ...thread, settledOverride: changed ? "settled" : null } };
+      }
+      const project = fedora.shell.projects[0];
+      return { kind: "project.updated", sequence,
+        project: { ...project, workspaceRoot: changed ? "/new" : project.workspaceRoot } };
+    };
+    // Put the watched row last so the reversal leaves even catalog ordering unchanged.
+    const stale = update(true);
+    shell.chunk(update(false));
+    events.length = 0;
+    state.allow = state.allowFile = true;
+    assert.equal((await text()).contents, "notes");
+    const input = item(1);
+    const { url } = await call("media", ref, input);
+    state.allow = state.allowFile = false;
+    shell.chunk(stale, update(false));
+    assert.equal(await (await read(url)).text(), "ab");
+    assert.equal((await text()).contents, "notes");
+    assert.deepEqual(events, []);
+
+    shell.chunk(update(true), update(false));
+    const result = await read(url);
+    assert.deepEqual([result.status, (await result.arrayBuffer()).byteLength], [404, 0]);
+    assert.equal(reads.length, 1);
+    assert.equal(fedora.sockets.size, 2);
+    assert.match((await text()).error, /canceled/);
+    assert.match((await call("media", ref, item(1))).error, /canceled/);
+    assert.deepEqual(approvals.map((info) => info.path), ["public/notes.txt", file, "public/notes.txt", file]);
+    assert.deepEqual(events, [
+      { ...ref, previewRevoked: true },
+      { ...ref, mediaRevoked: input.token },
+    ]);
+  });
 }
 
 test("a denied project check expires the chat and allows a fresh connection", async (t) => {
@@ -410,6 +453,35 @@ test("a denied file ticket and an expired file grant leave the chat usable", asy
   assert.ok((await call("media", ref, item(1))).url);
   assert.equal(approvals.length, 3);
   assert.deepEqual(events, []);
+});
+
+test("losing the media grant retires only the matching project preview", async (t) => {
+  const { ref, call, item, state, read, events, fedora, approvals } = await setup(t);
+  const text = () => call("file", ref, { path: "public/notes.txt", line: 1 });
+  state.allow = state.allowFile = true;
+  assert.equal((await text()).contents, "notes");
+  const other = new Set(fedora.sockets);
+  const input = item(1);
+  const { url } = await call("media", ref, input);
+  const dropGrant = () => [...fedora.sockets].find((s) => !other.has(s)).drop();
+  assert.equal(await (await read(url)).text(), "ab");
+  dropGrant();
+  const retired = await read(url);
+  assert.equal(retired.status, 404);
+  assert.equal((await retired.arrayBuffer()).byteLength, 0);
+  assert.deepEqual(events, [{ ...ref, mediaRevoked: input.token }]);
+  state.allow = state.allowFile = false;
+  assert.equal((await text()).contents, "notes");
+  assert.match((await call("media", ref, item(1))).error, /canceled/);
+  assert.equal(approvals.length, 3);
+
+  state.allow = true;
+  assert.ok((await call("media", ref, item(1))).url);
+  const attachment = await call("media", ref, item());
+  dropGrant();
+  assert.equal(events.length, 1);
+  assert.equal(await (await read(attachment.url)).text(), "ab");
+  assert.equal((await text()).contents, "notes");
 });
 
 test("a late project denial cannot retire a replacement connection", async (t) => {

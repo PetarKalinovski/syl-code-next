@@ -8,7 +8,7 @@ import { sameDestination } from "../src/remote-catalog.mjs";
 const stale = { error: "Open this chat again to preview its media." };
 const failed = { error: "Couldn’t open this media. Check its computer and try again." };
 
-export function remoteMedia({ protocol, origin, request, Socket, approveMedia }) {
+export function remoteMedia({ protocol, origin, request, Socket, approveMedia, notify }) {
   let viewer;
   // A validator identifies a version of one resource, even across fresh signed URLs.
   let preview;
@@ -28,10 +28,14 @@ export function remoteMedia({ protocol, origin, request, Socket, approveMedia })
     viewer = null;
   }
 
-  function revokeProject(watch) {
-    if (viewer?.project) release(watch);
+  function revokeProject(watch, revoked = false) {
     watch.mediaAccess?.controller.abort();
     watch.mediaAccess = null;
+    if (!viewer?.project || viewer.watch !== watch) return;
+    const { host, token, read } = viewer;
+    release(watch);
+    if (revoked && read)
+      notify(host, { watchId: watch.watchId, chatId: watch.route.id, mediaRevoked: token });
   }
 
   async function projectAccess(host, watch, path, signal) {
@@ -60,8 +64,8 @@ export function remoteMedia({ protocol, origin, request, Socket, approveMedia })
     const controller = new AbortController();
     const access = { controller, check: session.checkAccess };
     function closed() {
-      if (watch.mediaAccess === access) watch.mediaAccess = null;
-      controller.abort();
+      if (watch.mediaAccess === access) revokeProject(watch, true);
+      else controller.abort();
     }
     session.revoked.addEventListener("abort", closed, { signal: controller.signal, once: true });
     signal.addEventListener("abort", closed, { once: true });
@@ -70,6 +74,7 @@ export function remoteMedia({ protocol, origin, request, Socket, approveMedia })
         signal: controller.signal, onClose: closed,
       }, Socket);
       signal.throwIfAborted();
+      controller.signal.throwIfAborted();
       watch.mediaAccess = access;
       return access;
     } catch (error) {
@@ -102,7 +107,7 @@ export function remoteMedia({ protocol, origin, request, Socket, approveMedia })
       return { invalid: true, error: "Can’t verify this attachment’s version. Close this preview and open it again." };
     const controller = new AbortController();
     const signal = controller.signal;
-    const active = { controller, token: input.token, watch, project: Boolean(media.path) };
+    const active = { controller, token: input.token, host, watch, project: Boolean(media.path) };
     viewer = active;
     let access;
     function check() {

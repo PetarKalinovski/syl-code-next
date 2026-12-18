@@ -321,6 +321,17 @@ async function exercise(width) {
       assert.equal(await link.count(), 1);
       console.log(width, "Losing only file access closed the preview and kept the chat available.");
 
+      await previewFile();
+      const closed = (settledOverride) => ({
+        kind: "thread.updated", location: "active", sequence: ++fedora.shell.snapshotSequence,
+        thread: { ...thread, settledOverride },
+      });
+      socket("shell").chunk(closed("settled"), closed(null));
+      await preview.waitFor({ state: "detached" });
+      assert.equal(fedora.sockets.size, 2);
+      assert.equal(await link.count(), 1);
+      console.log(width, "Closing and reopening together cleared the text preview and its grant.");
+
       // Hold a successful IPC response until a new watch has opened the same chat.
       await page.evaluate(() => {
         const read = window.sylRemote.file;

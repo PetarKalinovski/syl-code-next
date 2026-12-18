@@ -237,12 +237,25 @@ export function mediaViewer({ api, reconnect, annotate }) {
     }
   }
 
+  function revoke(token) {
+    if (!current?.media.path || loading?.token !== token) return;
+    stop();
+    current.invalid = true;
+    status("Project access ended. Close this preview and open it again.");
+  }
+
   function update(next, connected) {
     target = next;
     available = connected;
-    if (!current || current.invalid) return;
+    if (!current) return;
     if (target.ref.machineId !== current.ref.machineId || target.ref.chatId !== current.ref.chatId ||
         target.ref.environmentId !== current.ref.environmentId) return close();
+    if (current.media.path && target.host.catalog?.chats.find((chat) => chat.id === current.ref.chatId)?.closed) {
+      current.invalid = true;
+      stop();
+      return status("Reopen this chat to preview project files.");
+    }
+    if (current.invalid) return;
     if (target.host.live && (target.host.environmentId !== current.ref.environmentId ||
         (target.reader && !target.error && !available))) {
       current.invalid = true;
@@ -256,11 +269,6 @@ export function mediaViewer({ api, reconnect, annotate }) {
       if (target.host.connecting || (target.host.live && !target.reader && !target.error))
         return status("Reconnecting…");
       return status(message + " Reconnect to " + target.host.label + " to continue.", "Reconnect");
-    }
-    if (current.media.path && target.host.catalog.chats.find((chat) => chat.id === current.ref.chatId)?.closed) {
-      current.invalid = true;
-      stop();
-      return status("Reopen this chat to preview project files.");
     }
     const media = target.view.messages.find((m) => m.id === current.messageId)?.media?.[current.index];
     if (!sameDestination(target.reader, current.reader) ||
@@ -287,5 +295,5 @@ export function mediaViewer({ api, reconnect, annotate }) {
     update(target, available);
   }
 
-  return { open, update, remove: close };
+  return { open, update, revoke, remove: close };
 }

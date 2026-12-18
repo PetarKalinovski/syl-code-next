@@ -34,18 +34,20 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
   });
 
   const files = remoteFiles({ origin, request: fetchHost, Socket, approveFile, notify });
-  const media = remoteMedia({ protocol: contents.session?.protocol, origin, request: fetchHost, Socket, approveMedia });
+  const media = remoteMedia({ protocol: contents.session?.protocol, origin, request: fetchHost, Socket, approveMedia, notify });
 
-  function revokeProject(watch) {
-    watch.files?.close();
-    media.revokeProject(watch);
+  function checkProject(watch, catalog) {
+    if (files.current(watch, catalog)) return;
+    watch.files?.revoke();
+    media.revokeProject(watch, true);
   }
 
   function leave(host) {
     const watch = host.watch;
     if (!watch) return;
     host.watch = null;
-    revokeProject(watch);
+    watch.files?.close();
+    media.revokeProject(watch);
     media.release(watch);
     if (!watch.sending) watch.controller.abort();
   }
@@ -187,9 +189,14 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
       signal.throwIfAborted();
       host.live = await remoteHost(host.session, {
         signal,
+        onTransition(catalogFor) {
+          const watch = host.watch;
+          const catalog = watch && catalogFor(watch.route);
+          if (catalog) checkProject(watch, catalog);
+        },
         onCatalog(catalog) {
           if (!host.live || checkDeadline(host)) return;
-          if (host.watch && !files.current(host.watch, catalog)) revokeProject(host.watch);
+          if (host.watch) checkProject(host.watch, catalog);
           notify(host, { catalog });
         },
         onClose(error) {

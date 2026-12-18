@@ -45,7 +45,7 @@ export function remoteFiles({ origin, request, Socket, approveFile, notify }) {
       return { call, check: session.checkAccess };
     }
 
-    const access = { signal, close };
+    const access = { signal, close, revoke };
     watch.files = access;
     access.ready = authorize();
     return access;

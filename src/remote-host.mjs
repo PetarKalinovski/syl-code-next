@@ -17,7 +17,7 @@ const changed = () => new Error("The chat or project changed. Choose it again.")
 const sequence = (n) => Number.isSafeInteger(n) && n >= 0;
 
 // The shell contains chat metadata. Only a selected thread gets a message subscription.
-export async function remoteHost(session, { signal, onCatalog, onClose }, Socket) {
+export async function remoteHost(session, { signal, onCatalog, onTransition, onClose }, Socket) {
   let shell = await session.shell(signal);
   signal.throwIfAborted();
   let latest = shell?.snapshotSequence;
@@ -46,11 +46,23 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     return true;
   }
 
-  function apply(item) {
+  // A close or move can be reversed before the chunk's single catalog update.
+  function transition(project, id) {
+    if (!config) return;
+    onTransition?.((route) => {
+      if (id !== undefined && id !== (project ? route.projectId : route.id)) return;
+      const threads = shell.threads.filter((thread) => thread?.id === route.id);
+      return remoteCatalog(session, { ...shell, threads }, config);
+    });
+  }
+
+  function apply(item, more) {
     if (item?.kind === "snapshot") {
       // Repository enrichment also arrives as a snapshot, with an empty thread list.
       if (item.resolvedRepositoryIdentityRoots !== undefined) return false;
-      return replace(item.snapshot);
+      if (!replace(item.snapshot)) return false;
+      if (more) transition();
+      return true;
     }
     const { kind, sequence: at, location } = item;
     if (!sequence(at)) throw changed();
@@ -70,6 +82,7 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     const rows = shell[collection].filter((row) => row?.id !== id);
     if (!remove) rows.push(record);
     shell[collection] = rows;
+    if (more) transition(project, id);
     return true;
   }
 

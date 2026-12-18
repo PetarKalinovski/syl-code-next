@@ -81,9 +81,10 @@ export async function openStream(
       }
       if (frame._tag !== "Chunk" || !Array.isArray(frame.values)) throw lost();
       let update = false, sync = false;
-      for (const item of frame.values) {
+      for (let index = 0; index < frame.values.length; index++) {
+        const item = frame.values[index];
         if (item?.kind === "synchronized") sync = true;
-        else if (apply(item)) update = true;
+        else if (apply(item, index + 1 < frame.values.length)) update = true;
       }
       write({ _tag: "Ack", requestId: "1" });
       if (sync || (ready && update)) {

@@ -172,6 +172,7 @@ export function mountRemotes({ app, api, sidebar, enter, back, localName, showCh
     } else if (selected?.host === host && selected.ref.watchId === event.watchId &&
         selected.ref.chatId === event.chatId && selected.ref.connectionId === event.connectionId) {
       if (event.previewRevoked) return panel.closePreview();
+      if (event.mediaRevoked) return panel.revokeMedia(event.mediaRevoked);
       if (event.error) {
         selected.error = event.error;
         panel.render(selected);

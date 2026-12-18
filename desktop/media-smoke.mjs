@@ -419,7 +419,35 @@ async function exercise(width) {
     assert.equal(approvals, projectPrompts + 1);
     assert.equal(await composer.inputValue(), draft);
     console.log(width + "px closing a chat retired the project image. Reopening required a new grant.");
-    await close();
+    for (const type of ["image", "video"]) {
+      const isVideo = type === "video";
+      if (isVideo) {
+        await open("draft.webm");
+        await playing();
+        await player.evaluate((v) => { v.currentTime = 16; });
+        await buffered({ throughEnd: true });
+      }
+      await decoded();
+      const element = await modal.locator(isVideo ? "video" : "img").elementHandle();
+      const grants = [...fedora.sockets].filter((s) => !s.stream);
+      assert.equal(grants.length, 1);
+      const before = approvals;
+      grants[0].drop();
+      const incoming = "Still connected after " + type + " access ended at " + width;
+      fedora.append("chat-1", "assistant", incoming);
+      await one("#remote-feed").getByText(incoming).waitFor({ state: "attached" });
+      assert.equal(await modal.locator(".media-stage > *").count(), 0, type + " remained after losing access");
+      await modal.getByText(/Project access ended/).waitFor();
+      if (isVideo) assert.ok(await element.evaluate((v) => v.paused && !v.hasAttribute("src")));
+      assert.equal(approvals, before);
+      await close();
+      assert.equal(await composer.inputValue(), draft);
+      await open("draft.png");
+      await modal.locator("img").waitFor();
+      assert.equal(approvals, before + 1);
+      await close();
+      console.log(width + "px " + type + " cleared after media access ended. Chat and draft survived.");
+    }
 
     corrupt = image;
     await open(image);

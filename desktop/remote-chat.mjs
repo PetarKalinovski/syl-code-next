@@ -271,5 +271,8 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
     previous = target;
   }
 
-  return { render, blocked: tray.render, closePreview, remove() { closePreview(); viewer.remove(); main.remove(); previous = shown = null; } };
+  return {
+    render, blocked: tray.render, closePreview, revokeMedia: viewer.revoke,
+    remove() { closePreview(); viewer.remove(); main.remove(); previous = shown = null; },
+  };
 }
