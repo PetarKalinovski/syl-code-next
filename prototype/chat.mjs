@@ -26,6 +26,8 @@ const workspace = window.sylWorkspace;
 const loaded = workspace?.load();
 const saved = loaded?.value;
 const restored = saved?.rows ?? [];
+const legacyProjects = new Map(saved?.legacyProjects?.map((p) => [p.key, p]));
+const importedGroup = (chat) => !chat.project && legacyProjects.get(chat.legacy?.project);
 const sent = restored.filter(({ chat }) => !chat.unsent);
 const session = createSession(
   local
@@ -190,6 +192,7 @@ function saveWorkspace(incoming = null) {
   const unsent = new Set(drafts);
   if (current.unsent && !incoming) unsent.add(current);
   const snapshot = {
+    ...(legacyProjects.size && { legacyProjects: [...legacyProjects.values()] }),
     projects: projects.map(({ path, root }) => ({ path, root })),
     rows: [
       ...Array.from(unsent, (chat) => ({ chat, settled: false, draft: session.draft(chat) })),
@@ -248,12 +251,13 @@ const tasks = window.sylTasks && taskList({
 function row(chat, closed = false) {
   const id = rows.push(chat) - 1;
   const host = machine(chat);
-  const reference = host.name + (host.online ? "" : " · Offline");
+  const reference = host.name + (host.online ? "" : " · Offline") + (chat.legacy ? " · Imported" : "");
   const work = workByChat.get(chat);
   const prompt = work?.active?.text || session.draft(chat) || work?.items[0]?.text || "";
   const title = chat.unsent ? prompt.trim().slice(0, 72) || "New chat" : chat.title;
   const badge = statusBadge(work, session.draft(chat));
-  const subtitle = [reference, (query || showClosed) && chat.project, closed && !showClosed && "Closed"]
+  const project = importedGroup(chat)?.name ?? chat.project;
+  const subtitle = [reference, (query || showClosed) && project, closed && !showClosed && "Closed"]
     .filter(Boolean)
     .join(" · ");
   const action = closed ? "reopen" : "close";
@@ -262,7 +266,7 @@ function row(chat, closed = false) {
     <button data-action="open" data-index="${id}" aria-current="${!remote?.active && same(current, chat)}"
         title="${escape(title)} · ${reference}">
       <span><span class="clip">${escape(title)}</span><small>${escape(subtitle)}</small>${badge}</span>
-      ${badge ? "" : session.draft(chat) ? "<em>Draft</em>" : `<time>${chat.age ?? "Now"}</time>`}
+      ${badge ? "" : session.draft(chat) ? "<em>Draft</em>" : chat.legacy ? "" : `<time>${chat.age ?? "Now"}</time>`}
     </button>
     ${
       chat.unsent
@@ -273,10 +277,34 @@ function row(chat, closed = false) {
   </div>${tasks?.rows(chat) ?? ""}`;
 }
 
+function importedProjects(active) {
+  if (!legacyProjects.size) return "";
+  const groups = new Map();
+  for (const chat of active) {
+    const project = importedGroup(chat);
+    if (!project) continue;
+    if (!groups.has(project)) groups.set(project, []);
+    groups.get(project).push(chat);
+  }
+  return [...legacyProjects.values()].map((project, index) => {
+    const chats = groups.get(project) ?? [];
+    const closed = folded.has(project);
+    return `<section class="legacy-project">
+      <div class="group tone3">
+        <button data-action="fold-import" data-index="${index}" aria-expanded="${!closed}">
+          ${icon("archive", 17)}<span class="project-label"><span class="clip">${escape(project.name)}</span>
+          <small>Imported · No folder</small></span>${icon(closed ? "right" : "down", 13)}
+        </button>
+      </div>
+      ${closed ? "" : `<div class="tree">${chats.map((c) => row(c)).join("") || "<small>All caught up</small>"}</div>`}
+    </section>`;
+  }).join("");
+}
+
 function group(project, index, active) {
   const title = project?.name ?? "No project";
   const members = active.filter((c) =>
-    project ? c.project === project.path && c.machineId === project.machineId : c.project === null,
+    project ? c.project === project.path && c.machineId === project.machineId : c.project === null && !importedGroup(c),
   );
   const closed = folded.has(project);
   const duplicates = project
@@ -308,7 +336,7 @@ function sidebar() {
     const items = filter
       ? [...all, ...settled].filter((chat) => {
           const work = workByChat.get(chat);
-          return matchesChat(words, [chat.title, chat.project || "No project", machine(chat).name,
+          return matchesChat(words, [chat.title, importedGroup(chat)?.name, chat.project || "No project", machine(chat).name,
             session.draft(chat), work?.active?.text], work?.items.length ? [...work.items, ...chat.history] : chat.history);
         })
       : settled;
@@ -321,7 +349,7 @@ function sidebar() {
   } else {
     $("nav").innerHTML = `<div class="projects-line">Projects${remote?.active ? " · " + escape(local.machine) : ""}
       <button data-action="add-project" aria-label="Add project" aria-haspopup="dialog">${icon("plus", 15)}Add</button>
-    </div>${[...projects, null].map((p, i) => group(p, i, all)).join("")}${extra?.html ?? ""}`;
+    </div>${[...projects, null].map((p, i) => group(p, i, all)).join("")}${importedProjects(all)}${extra?.html ?? ""}`;
   }
   $("#shelf").innerHTML = `<button data-action="closed" aria-pressed="${showClosed}">
     ${icon(showClosed ? "chat" : "archive", 17)}${showClosed ? "Active chats" : "Closed"}
@@ -422,6 +450,16 @@ function notice(error) {
   let message = closed ? "Reply to reopen this chat." : "";
   if (!host.online) message = `${host.name} is offline. Your draft stays here.`;
   status.textContent = (closed ? "Closed · " : "") + (error ?? (workByChat.get(current)?.error || message));
+  if (current.legacy && !error && !workByChat.get(current)?.active && !workByChat.get(current)?.error) {
+    if (status.textContent) status.append(" ");
+    status.append(current.legacy.importedMessages ? "Imported messages stay out of prompts." : "Imported copy · No message text");
+    if (current.legacy.parent) {
+      const link = document.createElement("button");
+      link.dataset.action = "legacy-parent";
+      link.textContent = "Open parent chat";
+      status.append(" · ", link);
+    }
+  }
   if (!host.online) {
     status.insertAdjacentHTML("beforeend", ' <button data-action="machines">Connection</button>');
   }
@@ -583,7 +621,7 @@ function openChat(chat, persist = true) {
   if (machine(chat).kind !== "pi") computer = chat.machineId;
   terminalOpen = false;
   if ($("#app").classList.contains("drawer")) toggleNav(false);
-  folded.delete(projectOf(chat));
+  folded.delete(importedGroup(chat) || projectOf(chat));
   resetSearch();
   sidebar();
   header();
@@ -647,6 +685,36 @@ function setDraftDestination(machineId, project) {
   openChat(current);
 }
 
+async function importChats() {
+  const { showImport } = await import("../desktop/legacy-dialog.mjs");
+  showImport({
+    flush: () => !loaded.error && (!saveTimer || saveWorkspace()),
+    add({ projects, rows }) {
+      const remember = () => projects.forEach((p) => legacyProjects.set(p.key, p));
+      const forget = () => projects.forEach((p) => legacyProjects.delete(p.key));
+      remember();
+      let undo;
+      try {
+        undo = session.importCopies(rows, saveWorkspace);
+      } catch (error) {
+        forget();
+        throw error;
+      }
+      sidebar();
+      return () => {
+        forget();
+        try {
+          undo();
+        } catch (error) {
+          remember();
+          throw error;
+        }
+        sidebar();
+      };
+    },
+  });
+}
+
 function chooseProject(action) {
   const locked = action === "attach";
   const fresh = !locked && (remote?.active || !current.unsent);
@@ -659,6 +727,7 @@ function chooseProject(action) {
     machineId: fresh ? computer : current.machineId,
     selected: fresh ? undefined : current.project,
     locked,
+    importChats: local && window.sylLegacy && action === "add-project" ? importChats : undefined,
     reconnect(id) {
       session.setOnline(id, true);
       sidebar();
@@ -784,7 +853,7 @@ async function runTurn(chat, text, expectedScope, linkTicket) {
       editable: accessFor(chat) === "Ask to edit",
       options: chat.agent,
       project: project && { path: project.path, root: project.root },
-      history: chat.history, text,
+      history: chat.legacy ? chat.history.slice(chat.legacy.importedMessages) : chat.history, text,
     });
   } catch (error) {
     response = { error: error.message, interrupted: requested };
@@ -964,8 +1033,16 @@ $("#app").addEventListener("click", (event) => {
       if (remote?.active) return remote.start();
       start();
       break;
+    case "legacy-parent": {
+      const parent = current.legacy?.parent;
+      const { active, settled } = session.list();
+      const chat = parent && [...active, ...settled].find((c) => c.legacy?.key === parent);
+      if (chat) openChat(chat);
+      break;
+    }
+    case "fold-import":
     case "fold": {
-      const project = projects[index] ?? null;
+      const project = action === "fold-import" ? [...legacyProjects.values()][index] : projects[index] ?? null;
       if (!folded.delete(project)) folded.add(project);
       sidebar();
       break;

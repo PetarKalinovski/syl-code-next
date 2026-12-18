@@ -5,6 +5,7 @@ import { createWorkspaceStore } from "../src/workspace.mjs";
 import { gatewayHost } from "../src/fedora.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 import { attachFedora } from "./fedora.mjs";
+import { attachLegacyImport } from "./legacy-ipc.mjs";
 import { attachChatFiles } from "./chat-files.mjs";
 import { attachTransfers } from "./transfer-ipc.mjs";
 import { attachTerminals } from "./terminal-ipc.mjs";
@@ -104,7 +105,7 @@ else
           access = projectAccess(saved?.grants);
           event.returnValue = {
             value: saved
-              ? { projects: saved.projects, rows: saved.rows, selected: saved.selected }
+              ? { projects: saved.projects, rows: saved.rows, selected: saved.selected, legacyProjects: saved.legacyProjects }
               : null,
             error: loadError,
           };
@@ -130,6 +131,7 @@ else
     attachLinkedChats({ contents, trusted, ipcMain });
     attachRemotes({ contents, trusted, ipcMain, profile, hostname: gatewayHost(profile) });
     attachChatFiles({ win, trusted, dialog, ipcMain });
+    attachLegacyImport({ win, contents, trusted, dialog, ipcMain, profile, load: store.load });
     attachAgents({
       contents, trusted, ipcMain,
       verifyGrant, accounts, hosting,

@@ -1,0 +1,37 @@
+#project-picker [data-import-chats] { margin-top: 8px; color: var(--lilac); border-top: 1px solid var(--line) }
+#legacy-import {
+  width: min(520px, 96vw); max-width: none; max-height: calc(100dvh - 24px);
+  padding: 20px; background: #232329; border-radius: 20px; overscroll-behavior: contain;
+}
+#legacy-import::backdrop { background: #09090ea1; backdrop-filter: blur(3px) }
+#legacy-import .picker-title { margin-bottom: 12px }
+#legacy-import p { margin: 10px 4px; font-size: 13px; line-height: 1.55; color: #b9b7c5; overflow-wrap: anywhere }
+#legacy-import p.legacy-count { color: var(--ink); font-weight: 550; font-size: 14px }
+#legacy-import strong { color: var(--ink); font-weight: 540 }
+.legacy-file, .legacy-recovery, .legacy-chat, .legacy-name { display: flex; align-items: center; gap: 8px }
+.legacy-file { margin: 4px; font-size: 13px; color: #b2e5d4; white-space: nowrap }
+.legacy-list { max-height: min(38dvh, 320px); overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: #1c1c22; overscroll-behavior: contain }
+.legacy-list > * { padding: 10px 13px; overflow-wrap: anywhere }
+.legacy-list > * + * { border-top: 1px solid var(--line) }
+.legacy-list summary { cursor: pointer }
+.legacy-list summary:not(.legacy-chat) { font-size: 13px; color: var(--lilac) }
+.legacy-chat svg { color: var(--dim) }
+details[open] > .legacy-chat svg { transform: rotate(90deg) }
+.legacy-excerpt { margin: 9px 0 0 4px; padding-left: 10px; border-left: 2px solid #c4b5fa55 }
+#legacy-import .legacy-excerpt p { white-space: pre-wrap; margin: 4px 0 }
+.legacy-name { margin-top: 7px; color: #d5d2e3; font-size: 13px }
+.legacy-chat > span:first-child { min-width: 0 }
+.legacy-chat small { display: block; color: var(--dim); margin-top: 2px }
+.legacy-chat > span:nth-child(2) { margin-left: auto; flex: none; font-size: 12px; color: #c4c1d1 }
+.legacy-recovery { align-items: flex-start; padding: 11px; background: #b89aff10; border-radius: 10px; color: #d9cff8; font-size: 13px }
+.legacy-recovery code { font: 12px/1.45 ui-monospace, monospace; color: #bebacb; display: block; overflow-wrap: anywhere; margin-top: 4px; user-select: text }
+#legacy-import [role=alert]:not(:empty) { margin: 12px 4px 0; color: #ffcda6; font-size: 13px }
+#legacy-import footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px }
+#legacy-import footer button { padding: 0 14px; min-height: 44px; color: #c9c7d3 }
+#legacy-import footer .primary { color: #282238; font-weight: 580; background: var(--lilac); border-radius: 10px }
+#legacy-import footer .primary:hover { background: #d6caff }
+@media (max-width: 680px) {
+  #legacy-import { padding: 14px; margin: auto auto max(8px, env(safe-area-inset-bottom)); max-height: calc(100dvh - 16px); width: min(460px, calc(100vw - 16px)) }
+  #legacy-import .square { width: 44px; height: 44px }
+  .legacy-list summary { min-height: 24px }
+}

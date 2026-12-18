@@ -76,6 +76,30 @@ export function createSession({ machines, chats, localMachineId }) {
       sidebar[index].chat = chat;
       return { ok: true, chat };
     },
+    importCopies(rows, persist) {
+      const additions = rows.map(({ chat, settled }) => ({ chat, settled }));
+      function commit(next, failure) {
+        const previous = sidebar;
+        sidebar = next;
+        try {
+          if (persist()) return;
+        } catch {
+          // The renderer can lose its connection to the workspace during a save.
+        }
+        sidebar = previous;
+        throw new Error(failure);
+      }
+      commit([...sidebar, ...additions], "Couldn’t save the imported copies. Check free space and permissions.");
+      // Keep unrelated replies that arrived while the confirmation dialog was open.
+      return () => {
+        const added = new Set(additions);
+        const remaining = sidebar.filter((row) => !added.has(row));
+        if (sidebar.length - remaining.length !== additions.length || additions.some(({ chat }, i) =>
+          chat !== rows[i].chat || drafts.has(draftKey(chat))))
+          throw new Error("An imported chat changed. Your copies are still here.");
+        commit(remaining, "Couldn’t undo the import. The copies are still here.");
+      };
+    },
     continueHere(copy, beforeAdd, project = null) {
       const destination = resolveChatDestination({
         machines,

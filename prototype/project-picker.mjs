@@ -18,6 +18,7 @@ export function pickProject({
   machineId,
   selected,
   locked,
+  importChats,
   reconnect,
   accept,
 }) {
@@ -112,6 +113,8 @@ export function pickProject({
     return `<div class="project-actions">
       ${actions.map(([id, label, symbol]) => `<button data-view="${id}"><span>${icon(symbol, 22)}</span>${label}</button>`).join("")}
     </div>
+    ${importChats ? `<button class="option" data-import-chats aria-haspopup="dialog">
+      ${icon("archive")}Import from Syl Code${icon("right", 16)}</button>` : ""}
     <div class="project-options">
       ${[null, ...choices]
         .map((p) => {
@@ -470,6 +473,10 @@ export function pickProject({
       return;
     }
     const data = button.dataset;
+    if (importChats && "importChats" in data) {
+      dialog.close();
+      return importChats();
+    }
     if (local && "refresh" in data) return discover();
     if (local && "changeRoot" in data) return browseLocal(view);
     if ("cancel" in data) dialog.close();

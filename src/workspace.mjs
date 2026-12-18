@@ -32,7 +32,7 @@ function validMessage(message, parent) {
 
 function validChat(chat, projects) {
   if (
-    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "taskKey"]) ||
+    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "taskKey", "legacy"]) ||
     chat.machineId !== "local" ||
     typeof chat.id !== "string" ||
     typeof chat.title !== "string" ||
@@ -50,7 +50,7 @@ function validChat(chat, projects) {
   return (
     chat.unsent === undefined &&
     /^chat-[1-9]\d*$/.test(chat.id) &&
-    chat.history.length > 0 &&
+    (chat.history.length > 0 || chat.legacy !== undefined) &&
     chat.history.every((m) => validMessage(m, chat))
   );
 }
@@ -59,9 +59,38 @@ function validPrompt(text) {
   return typeof text === "string" && text.trim().length > 0;
 }
 
+function legacyKey(value) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+function validImports(value) {
+  const projects = new Set();
+  const chats = new Set();
+  if (value.legacyProjects !== undefined) {
+    if (!Array.isArray(value.legacyProjects)) return false;
+    for (const p of value.legacyProjects) {
+      if (!fields(p, ["name", "key"]) || !legacyKey(p.key) || projects.has(p.key) ||
+          typeof p.name !== "string" || !p.name.trim() || p.name.length > 4096 ||
+          !p.name.isWellFormed() || /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(p.name)) return false;
+      projects.add(p.key);
+    }
+  }
+  for (const { chat } of value.rows) {
+    const item = chat.legacy;
+    if (item === undefined) continue;
+    if (chat.unsent || !fields(item, ["key", "project", "parent", "importedMessages"]) ||
+        !Number.isSafeInteger(item.importedMessages) || item.importedMessages < 0 ||
+        item.importedMessages > chat.history.length ||
+        !legacyKey(item.key) || chats.has(item.key) || !projects.has(item.project) ||
+        item.parent === item.key) return false;
+    chats.add(item.key);
+  }
+  return value.rows.every(({ chat }) => chat.legacy?.parent == null || chats.has(chat.legacy.parent));
+}
+
 function validWorkspace(value) {
   if (
-    !fields(value, ["version", "projects", "rows", "selected", "grants"]) ||
+    !fields(value, ["version", "projects", "rows", "selected", "grants", "legacyProjects"]) ||
     value.version !== 1 ||
     !Array.isArray(value.projects) ||
     !Array.isArray(value.grants) ||
@@ -108,7 +137,7 @@ function validWorkspace(value) {
       return false;
     ids.add(row.chat.id);
   }
-  return ids.has(value.selected);
+  return ids.has(value.selected) && validImports(value);
 }
 
 export function createWorkspaceStore(profileDirectory) {
