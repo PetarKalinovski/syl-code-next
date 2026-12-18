@@ -105,6 +105,12 @@ export function remoteCatalog(session, shell, config) {
   }
   visible.sort((a, b) => b.updated - a.updated);
   const chats = visible.map(({ thread: t }) => {
+    const message = t.latestVisibleMessage;
+    const hasMessage = validChatId(message?.id) && ["user", "assistant"].includes(message.role);
+    const approval = validChatId(t.pendingRuntimeRequest?.id) &&
+      ["command", "permission", "file-read", "file-change", "mcp-elicitation"].includes(t.pendingRuntimeRequest.kind);
+    const running = ["queued", "preparing", "starting", "running"];
+    const activity = approval ? "approval" : running.includes(t.activityRunStatus ?? t.status) ? "running" : null;
     const { id, title, projectId, modelSelection: { instanceId, model } } = t;
     const runtimeMode = modes.includes(t.runtimeMode) ? t.runtimeMode : null;
     const interactionMode = ["default", "plan"].includes(t.interactionMode) ? t.interactionMode : null;
@@ -115,6 +121,7 @@ export function remoteCatalog(session, shell, config) {
     return {
       ...(pending && { pending }),
       id, title, projectId: projectId === scratchId ? null : projectId,
+      ...(hasMessage && { messageId: message.id }), ...(activity && { activity }),
       worktreePath: t.worktreePath, closed: t.settledOverride === "settled",
       instanceId, model, runtimeMode, interactionMode,
       readOnly: !runtimeMode || !interactionMode || !allows(models, projectId, instanceId, model),

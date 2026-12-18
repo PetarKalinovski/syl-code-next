@@ -1,3 +1,8 @@
+import { includesChat, pinnedFirst } from "../src/sidebar.mjs";
+import {
+  displayName, editChat, entryId, filters, isVisibleChat, keepSidebarFocus,
+  markers, menuButton, quietMode, resetMenus,
+} from "./sidebar.mjs";
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { searchSaved } from "./saved-search.mjs";
 import { TurnQueue } from "../src/turn-queue.mjs";
@@ -57,6 +62,17 @@ const isClosed = (chat) => session.list().settled.includes(chat);
 const compact = matchMedia("(max-width: 680px)");
 const agents = window.sylAgents;
 const workByChat = new WeakMap();
+const preferences = new WeakMap();
+function stateOf(chat) {
+  if (!preferences.has(chat)) preferences.set(chat, {});
+  return preferences.get(chat);
+}
+
+function incoming(chat) {
+  if (!chat.unsent) session.reopen(chat);
+  if (current !== chat || remote?.active || !isVisibleChat()) stateOf(chat).unread = true;
+}
+
 const activeChats = new Map();
 function workFor(chat) {
   if (!workByChat.has(chat)) workByChat.set(chat, new TurnQueue());
@@ -72,7 +88,7 @@ function trackDraft(chat) {
 
 const accessFor = (chat) => chat.project && chat.mode === "Ask to edit" ? "Ask to edit" : "Read only";
 
-agents?.onProgress(({ id, turnId, action, delta, reset }) => {
+agents?.onProgress(({ id, turnId, action, delta, reset, deferred }) => {
   const chat = activeChats.get(turnId);
   if (!chat || chat.id !== id) return;
   const work = workFor(chat);
@@ -80,7 +96,15 @@ agents?.onProgress(({ id, turnId, action, delta, reset }) => {
   if (!turn || turn.turnId !== turnId || turn.stopping) return;
   const prior = work.label;
   if (action) turn.action = action;
-  if (prior !== work.label) sidebar();
+  if (prior !== work.label) {
+    if (work.label === "Approval") {
+      turn.deferred = deferred;
+      incoming(chat);
+      saveWorkspace();
+    }
+    sidebar();
+    if (current === chat) notice();
+  }
   if (reset) turn.partial = "";
   if (delta) turn.partial += delta;
   if (current !== chat || turn.scheduled) return;
@@ -102,6 +126,7 @@ const log = new Map();
 let serial = 0;
 for (const row of restored) {
   const { chat, settled: closed } = row;
+  if (row.sidebar) preferences.set(chat, { ...row.sidebar });
   if (closed && !chat.unsent) session.settle(chat);
   // A cancelled CLI may have recorded more than our last completed answer.
   if (row.inFlight) delete chat.agentSession;
@@ -123,6 +148,9 @@ let navigation = 0;
 export function registerRemote(mount) {
   remote = mount({
     app: $("#app"), api: window.sylRemote, localName: local.machine, sidebar,
+    notice() {
+      if (workByChat.get(current)?.active?.fromLink) notice();
+    },
     copyHere: (source) => reviewCopy({ ...source, to: local.machine, commit: continueHere, projects }),
     shareable: () => !remote?.active && !current.unsent && !isClosed(current) ? current : null,
     showChats() {
@@ -153,6 +181,8 @@ $("#app").innerHTML = `
     <div class="brand"><i>Syl</i><small>${local ? "Local" : "Demo"}</small>${button("hide", "Hide chats", "panel", 19)}</div>
     <button id="new" data-action="new">${icon("write", 17)}New chat<kbd>⇧ ⌘ O</kbd></button>
     <label class="find">${icon("search", 17)}<input id="search" type="search" placeholder="Search chats" aria-label="Search chats"><kbd>⌘ K</kbd></label>
+    ${filters}
+    <button id="review-linked" hidden>Review linked request</button>
     <nav aria-label="Conversations"></nav>
     <div id="shelf"></div>
   </aside>
@@ -164,6 +194,9 @@ $("#app").innerHTML = `
   </main>
   <dialog id="options"></dialog>
   <dialog id="zoom" aria-label="Welcome screen preview"></dialog>`;
+
+$("#app").classList.toggle("quiet", Boolean(saved?.quiet));
+$("#chat-filter").onchange = () => sidebar();
 
 const messages = $("#feed");
 let followLatest = true;
@@ -188,12 +221,19 @@ function saveWorkspace(incoming = null) {
   const unsent = new Set(drafts);
   if (current.unsent && !incoming) unsent.add(current);
   const snapshot = {
+    ...(quietMode() && { quiet: true }),
     projects: projects.map(({ path, root }) => ({ path, root })),
     rows: [
       ...Array.from(unsent, (chat) => ({ chat, settled: false, draft: session.draft(chat) })),
       ...(incoming ? [{ chat: incoming, settled: false, draft: "" }] : []),
       ...session.snapshot(),
-    ].map((row) => ({ ...row, ...workByChat.get(row.chat)?.snapshot() })),
+    ].map((row) => {
+      const state = preferences.get(row.chat);
+      return {
+        ...row, ...workByChat.get(row.chat)?.snapshot(),
+        ...(state && Object.keys(state).length && { sidebar: state }),
+      };
+    }),
     selected: incoming?.id ?? current.id,
   };
   const { error } = workspace.save(snapshot);
@@ -236,24 +276,26 @@ function row(chat, closed = false) {
   const reference = host.name + (host.online ? "" : " · Offline");
   const work = workByChat.get(chat);
   const prompt = work?.active?.text || session.draft(chat) || work?.items[0]?.text || "";
-  const title = chat.unsent ? prompt.trim().slice(0, 72) || "New chat" : chat.title;
+  const state = stateOf(chat);
+  const title = displayName(state, chat.unsent ? prompt.trim().slice(0, 72) || "New chat" : chat.title, chat.unsent);
   const badge = statusBadge(work, session.draft(chat));
-  const subtitle = [reference, (query || showClosed) && chat.project, closed && !showClosed && "Closed"]
+  const project = quietMode() && chat.project ? folderLabel(chat.project) : chat.project;
+  const subtitle = [reference, (query || showClosed || $("#chat-filter").value) && project, closed && !showClosed && "Closed"]
     .filter(Boolean)
     .join(" · ");
   const action = closed ? "reopen" : "close";
   const label = closed ? "Reopen" : "Close";
-  return `<div class="row">
+  return `<div class="row" data-key="${entryId(state)}">
     <button data-action="open" data-index="${id}" aria-current="${!remote?.active && same(current, chat)}"
         title="${escape(title)} · ${reference}">
-      <span><span class="clip">${escape(title)}</span><small>${escape(subtitle)}</small>${badge}</span>
+      <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span><small>${escape(subtitle)}</small>${badge}</span>
       ${badge ? "" : session.draft(chat) ? "<em>Draft</em>" : `<time>${chat.age ?? "Now"}</time>`}
     </button>
     ${
       chat.unsent
         ? ""
         : `<button class="row-action" data-action="${action}" data-index="${id}"
-      title="${label} chat" aria-label="${label} ${escape(title)} on ${host.name}">${icon(action, 17)}</button>`
+      title="${label} chat" aria-label="${label} ${escape(title)} on ${host.name}">${icon(action, 17)}</button>${menuButton(state, title, true)}`
     }
   </div>`;
 }
@@ -283,23 +325,31 @@ function group(project, index, active) {
 }
 
 function sidebar() {
+  const restoreFocus = keepSidebarFocus();
+  resetMenus();
   rows = [];
+  const category = $("#chat-filter").value;
+  $("#chat-filter").classList.toggle("filtered", Boolean(category));
+  $('[data-action="quiet"]').setAttribute("aria-pressed", String(quietMode()));
   const { active, settled } = session.list();
-  const all = [...drafts, ...active];
+  const all = pinnedFirst([...drafts, ...active], stateOf);
   const filter = query.trim().toLowerCase();
-  const extra = remote?.list(filter, showClosed);
-  if (filter || showClosed) {
+  const extra = remote?.list(filter, showClosed, category);
+  if (filter || showClosed || category) {
     const words = terms(filter);
-    const items = filter
-      ? [...all, ...settled].filter((chat) => {
-          const work = workByChat.get(chat);
-          return matchesChat(words, [chat.title, chat.project || "No project", machine(chat).name,
-            session.draft(chat), work?.active?.text], work?.items.length ? [...work.items, ...chat.history] : chat.history);
-        })
-      : settled;
+    const source = filter ? [...all, ...settled] : showClosed ? settled : all;
+    const items = source.filter((chat) => {
+      const work = workByChat.get(chat);
+      const activity = work?.label === "Approval" ? "approval" : work?.active ? "running" : null;
+      const state = stateOf(chat);
+      if (!includesChat(category, state, activity)) return false;
+      return !filter || matchesChat(words, [chat.title, state.alias, displayName(state, "", chat.unsent),
+        chat.project || "No project", machine(chat).name,
+        session.draft(chat), work?.active?.text], work?.items.length ? [...work.items, ...chat.history] : chat.history);
+    });
     const closed = new Set(settled);
     $("nav").innerHTML = `<div class="results">
-      <div class="group"><strong>${filter ? "All results" : "Closed chats"}</strong>${button("back", "Show active chats", "close", 15)}</div>
+      <div class="group"><strong>${filter ? "All results" : showClosed ? "Closed chats" : "Active chats"}</strong>${button("back", "Show active chats", "close", 15)}</div>
       ${extra?.coverage ? `<small class="live-coverage" role="status">${escape(extra.coverage)}</small>` : ""}
       ${filter && window.sylRemote?.savedList ? `<button class="search-saved" data-action="search-saved" aria-haspopup="dialog">${icon("search", 16)}Search saved chats on Pi</button>` : ""}
       ${(items.map((chat) => row(chat, closed.has(chat))).join("") + (extra?.html ?? "")) || "<p>No chats found</p>"}</div>`;
@@ -311,6 +361,7 @@ function sidebar() {
   $("#shelf").innerHTML = `<button data-action="closed" aria-pressed="${showClosed}">
     ${icon(showClosed ? "chat" : "archive", 17)}${showClosed ? "Active chats" : "Closed"}
     <span>${showClosed ? all.length + (extra?.active ?? 0) : settled.length + (extra?.closed ?? 0)}</span></button>`;
+  restoreFocus?.();
 }
 
 function header() {
@@ -327,7 +378,7 @@ function header() {
         <span class="clip">${escape(folderLabel(current.project) ?? "No project")}</span>${icon("right", 14)}
       </button>`
       }
-      <h1 class="clip">${escape(current.unsent && turn ? turn.text.trim().slice(0, 72) : current.title)}</h1>
+      <h1 class="clip">${escape(displayName(stateOf(current), current.unsent && turn ? turn.text.trim().slice(0, 72) : current.title, current.unsent))}</h1>
       <div class="location"><button class="host" data-action="${local ? "computers" : "machines"}" aria-haspopup="dialog">
         <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${icon("down", 14)}
       </button></div>
@@ -379,7 +430,7 @@ function feed() {
     </div>`;
     })
     .join("")}
-  ${running ? `<p class="sent">${escape(running.text)}</p><div class="byline working" role="status"><i>Syl</i><small>${modelFor(current)} · ${escape(running.stopping ? "Stopping" : running.action)}</small></div><p class="partial">${escape(running.partial)}</p>` : !local && current.history.at(-1).role === "user" ? '<small class="receipt">Demo · Saved in this tab only</small>' : ""}
+  ${running ? `<p class="sent">${running.fromLink && quietMode() ? "Linked message" : escape(running.text)}</p><div class="byline working" role="status"><i>Syl</i><small>${modelFor(current)} · ${escape(running.stopping ? "Stopping" : running.action)}</small></div><p class="partial">${escape(running.partial)}</p>` : !local && current.history.at(-1).role === "user" ? '<small class="receipt">Demo · Saved in this tab only</small>' : ""}
   </article>`;
   if ($("article canvas")) paint($("article canvas"), period);
 }
@@ -404,6 +455,11 @@ function notice(error) {
   let message = closed ? "Reply to reopen this chat." : "";
   if (!host.online) message = `${host.name} is offline. Your draft stays here.`;
   status.textContent = (closed ? "Closed · " : "") + (error ?? (workByChat.get(current)?.error || message));
+  const turn = workByChat.get(current)?.active;
+  if (turn?.deferred && !turn.stopping)
+    status.insertAdjacentHTML("beforeend", ' <button data-action="review-turn">Review edit request</button>');
+  if (turn?.fromLink && !$("#review-linked").hidden)
+    status.insertAdjacentHTML("beforeend", ' <button data-action="review-linked">Review linked request</button>');
   if (!host.online) {
     status.insertAdjacentHTML("beforeend", ' <button data-action="machines">Connection</button>');
   }
@@ -430,7 +486,7 @@ function composer() {
       <div class="controls"></div>
     </div>`;
   notice();
-  $(".outbox").innerHTML = queueMarkup(work);
+  $(".outbox").innerHTML = queueMarkup(work, quietMode());
   const controls = $("#compose .controls");
   controls.classList.toggle("running", Boolean(turn));
   controls.innerHTML = turn
@@ -534,12 +590,14 @@ function menu(kind) {
 
 function resetSearch() {
   query = "";
+  $("#chat-filter").value = "";
   $("#search").value = "";
   showClosed = false;
 }
 
 function focusChatRow(index = 0) {
-  ($('.row [data-action="open"][data-index="' + index + '"]') ?? $("#shelf button")).focus();
+  ($('.row [data-action="open"][data-index="' + index + '"]') ??
+    $('.row [data-remote="open"], .row [data-remote="linked"]') ?? $("#shelf button")).focus();
 }
 
 async function continueHere(copy, project = null) {
@@ -556,10 +614,11 @@ async function continueHere(copy, project = null) {
   return true;
 }
 
-function openChat(chat, persist = true) {
+function openChat(chat, persist = true, read = true) {
   navigation++;
   remote?.leave();
   $("main").hidden = false;
+  if (read) delete stateOf(chat).unread;
   current = chat;
   updateExportAvailability(chat);
   if (machine(chat).kind !== "pi") computer = chat.machineId;
@@ -669,6 +728,7 @@ function chooseProject(action) {
         if (!result.ok) return notice(result.error);
         log.delete(current);
         if (workByChat.has(current)) workByChat.set(result.chat, workFor(current));
+        preferences.set(result.chat, stateOf(current));
         resetProjectAccess(result.chat);
         openChat(result.chat);
         $(".project-link").focus({ preventScroll: true });
@@ -706,6 +766,7 @@ function recordAnswer(chat, text, project, model, response) {
     project, text, model,
   });
   if (!result.ok) return result;
+  preferences.set(result.chat, stateOf(chat));
   const next = result.chat;
   if (response) {
     next.history.push({ role: "assistant", text: response.answer, provider: model });
@@ -782,6 +843,7 @@ async function runTurn(chat, text, expectedScope, linkTicket) {
     if (result.ok) {
       if (current === chat) current = result.chat;
       chat = result.chat;
+      incoming(chat);
     } else {
       response = { error: result.error };
     }
@@ -933,6 +995,40 @@ $("#app").addEventListener("click", (event) => {
     return startFromSidebar(project);
   }
   switch (action) {
+    case "quiet":
+      $("#app").classList.toggle("quiet");
+      sidebar();
+      header();
+      composer();
+      if (workByChat.get(current)?.active?.fromLink) feed();
+      remote?.refreshTitles();
+      saveWorkspace();
+      break;
+    case "chat-options":
+      editChat(target.dataset.entryId, (localChat) => {
+        sidebar();
+        if (localChat) {
+          header();
+          saveWorkspace();
+        } else remote?.refreshTitles();
+      });
+      break;
+    case "review-linked":
+      $("#review-linked").click();
+      break;
+    case "review-turn": {
+      const turn = workByChat.get(current)?.active;
+      if (!turn?.deferred || turn.stopping) return;
+      const chat = current;
+      turn.deferred = false;
+      notice();
+      agents.reviewTurn(chat.id, turn.turnId).catch(() => false).then((opened) => {
+        if (opened || workByChat.get(chat)?.active !== turn) return;
+        turn.deferred = true;
+        if (current === chat) notice("Couldn’t open the request. Try again.");
+      });
+      break;
+    }
     case "hide":
       toggleNav(false);
       break;
@@ -1098,8 +1194,18 @@ if (local) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (event.isComposing || $("dialog[open]") || event.target.closest?.(".project-terminal")) return;
+  if (event.defaultPrevented || event.isComposing || event.target.closest?.(".project-terminal")) return;
   const key = event.key.toLowerCase();
+  if (key === "escape" && event.repeat) return event.preventDefault();
+  if ($("dialog[open]")) {
+    // Chromium otherwise clears the search field instead of canceling the top dialog.
+    const dialog = event.target.closest?.("dialog[open]");
+    if (key === "escape" && event.target.type === "search" && dialog?.requestClose) {
+      event.preventDefault();
+      dialog.requestClose();
+    }
+    return;
+  }
   if ((event.metaKey || event.ctrlKey) && key === "k") {
     event.preventDefault();
     toggleNav(true);
@@ -1109,9 +1215,13 @@ document.addEventListener("keydown", (event) => {
     if (remote?.active) return remote.start();
     start();
   } else if (key === "escape") {
-    if ((query || showClosed) && !$("aside").inert) {
+    if ((query || showClosed || $("#chat-filter").value) && !$("aside").inert) {
+      event.preventDefault();
       const leavingList = event.target.closest("nav, #shelf");
-      resetSearch();
+      if (query || showClosed) {
+        query = $("#search").value = "";
+        showClosed = false;
+      } else $("#chat-filter").value = "";
       sidebar();
       if (leavingList) focusChatRow();
     } else if ($("#app").classList.contains("drawer")) toggleNav(false);
@@ -1124,6 +1234,6 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-if (saved) openChat(restored.find(({ chat }) => chat.id === saved.selected).chat);
+if (saved) openChat(restored.find(({ chat }) => chat.id === saved.selected).chat, true, false);
 else if (local) start();
 else openChat(chats[0]);

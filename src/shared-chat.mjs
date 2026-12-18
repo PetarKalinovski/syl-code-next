@@ -139,11 +139,12 @@ export function sharedChat(root, client, { desktop, disconnect, changed, copyHer
     } else if (result.view && result.view.revision >= view.revision) {
       const previous = view;
       view = result.view;
-      if (view.messages.length !== previous.messages.length || view.messages.some((m, i) =>
-        m.text !== previous.messages[i].text || m.role !== previous.messages[i].role)) {
-        draw();
-        onView?.(view);
-      }
+      const messagesChanged = view.messages.length !== previous.messages.length || view.messages.some((m, i) =>
+        m.text !== previous.messages[i].text || m.role !== previous.messages[i].role);
+      if (messagesChanged || view.title !== previous.title) draw();
+      if (messagesChanged || view.title !== previous.title || view.busy !== previous.busy ||
+          view.receipt?.status !== previous.receipt?.status)
+        onView?.(view, messagesChanged);
       if (pending && pending.id === view.receipt?.id) {
         const { status } = view.receipt;
         if (status !== "working" && status !== "approval") {

@@ -1,3 +1,4 @@
+import { displayName } from "../prototype/sidebar.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { replyRoute, sameDestination } from "../src/remote-catalog.mjs";
 
@@ -156,7 +157,7 @@ export function remotePanel(app, { change, edit, send }) {
     const { list, chat, fresh, projectId, models, selected, current, block } = state;
     const locked = Boolean(draft.pending || draft.attempt);
     const jump = previous !== target || feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 64;
-    const title = fresh ? "New chat" : chat?.title ?? original.title;
+    const title = displayName(target.state, fresh ? "New chat" : chat?.title ?? original.title, fresh);
     const folder = fresh ? draft.workspaceRoot : state.destination?.worktreePath ?? state.destination?.workspaceRoot;
     update(find("header"), `
       <button class="square" data-action="show" aria-label="Show chats">${icon("panel", 20)}</button>

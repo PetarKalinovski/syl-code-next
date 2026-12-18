@@ -208,6 +208,7 @@ try {
         await click(phone, "[data-submit]");
         await status(page, "busy");
         assert.ok(await select(page, "[data-submit]").isDisabled());
+        await act("#review-linked");
         await select(owner, "#linked-approval").waitFor();
         assert.equal(await select(owner, "#linked-approval small").textContent(), "Request from Travel phone");
         assert.equal(await select(owner, "#linked-approval pre").textContent(), second);
@@ -259,6 +260,7 @@ try {
         connected = true;
         await guestAct("[data-reconnect]");
         await status(page, "Waiting for approval");
+        await act("#review-linked");
         await act("#linked-approval [data-allow]");
         await rm(hold);
         await select(phone, ".link-assistant").nth(2).waitFor();
@@ -297,6 +299,7 @@ try {
         await select(page, "[data-retry]").waitFor();
         assert.equal(permissions.length, 3);
         await guestAct("[data-retry]");
+        await act("#review-linked");
         const preview = select(owner, "#linked-approval pre");
         await preview.waitFor();
         assert.equal(await preview.textContent(), long);
@@ -317,6 +320,7 @@ try {
         assert.equal(await input.inputValue(), long);
         await input.fill("Withdraw this request before approval");
         await guestAct("[data-submit]");
+        await act("#review-linked");
         await select(owner, "#linked-approval").waitFor();
         const unapproved = permissions.at(-1).signal;
         await guestAct("[data-disconnect]");
@@ -333,6 +337,7 @@ try {
       await select(phone, "textarea").fill("Never launch after revocation");
       await click(phone, "[data-submit]");
       await status(phone, "Waiting for approval");
+      await act("#review-linked");
       await select(owner, "#linked-approval").waitFor();
       const signal = permissions.at(-1).signal;
       await act("#linked-approval [data-end]");
@@ -458,6 +463,7 @@ try {
     const during = await joinChat(await invite(), net.forward);
     const before = (await calls()).length;
     await during.reply({ text: "Do not run", id: crypto.randomUUID(), version: during.view.revision });
+    await act("#review-linked");
     await act("#linked-approval [data-revoke]");
     await act(".change-access [type=submit]");
     await select(owner, "#linked-approval").waitFor({ state: "detached" });
@@ -584,6 +590,7 @@ try {
     await net.phone(owner.context().browser(), await invite(), async (page) => {
       await select(page, "textarea").fill("Check the forecast for the coastal walk");
       await click(page, "[data-submit]");
+      await act("#review-linked");
       await select(owner, "#linked-approval .check-login").filter({ hasText: "sign-in" }).waitFor();
       assert.equal(permissions.at(-1).info.editable, false);
       await status(page, "Waiting for approval");
@@ -601,6 +608,7 @@ try {
       await writeFile(hold, "");
       await select(page, "textarea").fill("Make a packing checklist");
       await click(page, "[data-submit]");
+      await act("#review-linked");
       await act("#linked-approval [data-allow]");
       await select(owner, ".partial").filter({ hasText: "Reading the sample" }).waitFor();
       const input = select(owner, composer);

@@ -78,6 +78,7 @@ contextBridge.exposeInMainWorld("sylAgents", {
   accounts: (provider) => ipcRenderer.invoke("syl:accounts", provider),
   review: (token, index, project) => ipcRenderer.invoke("syl:review", "read", token, index, project),
   undo: (token, index, project) => ipcRenderer.invoke("syl:review", "undo", token, index, project),
+  reviewTurn: (id, turnId) => ipcRenderer.invoke("syl:review-turn", id, turnId),
   onProgress: (receive) => {
     const listener = (_event, update) => receive(update);
     ipcRenderer.on("syl:progress", listener);

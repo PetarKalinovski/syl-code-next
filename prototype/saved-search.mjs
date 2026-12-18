@@ -1,4 +1,5 @@
 import { describeMachines, machineSource } from "../src/phone-labels.mjs";
+import { quietMode } from "./sidebar.mjs";
 import { displayTitles, listSync, savedCoverage, savedFinder } from "../src/saved-search.mjs";
 import { icon, escape } from "./icons.mjs";
 import { reviewCopy } from "./handoff.mjs";
@@ -68,7 +69,7 @@ export function searchSaved({ query = "", projects, commit }) {
     for (const { m, chat, listed } of rows) {
       const item = document.createElement("button");
       item.innerHTML = `${icon(m.icon, 18)}
-        <span><span class="clip" dir="auto">${escape(chat.label)}</span>
+        <span><span class="clip" dir="auto">${quietMode() ? "Chat " + (list.childElementCount + 1) : escape(chat.label)}</span>
         <small class="clip">${escape(m.label)} · ${escape(chat.project || "No project")}${listed ? "" : " · Text match"}</small></span>${icon("right", 15)}`;
       item.onclick = () => open(m, chat, item);
       list.append(item);

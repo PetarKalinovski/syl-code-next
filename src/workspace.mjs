@@ -1,3 +1,4 @@
+import { validAlias } from "./sidebar.mjs";
 import { validOptions, validSession } from "./agent-options.mjs";
 import { computers, connectionName } from "./connection-options.mjs";
 import { isUtf8 } from "node:buffer";
@@ -56,9 +57,17 @@ function validPrompt(text) {
   return typeof text === "string" && text.trim().length > 0;
 }
 
+function validSidebar(state) {
+  return fields(state, ["alias", "pinned", "unread"]) &&
+    (state.alias === undefined || validAlias(state.alias)) &&
+    (state.pinned === undefined || state.pinned === true) &&
+    (state.unread === undefined || state.unread === true);
+}
+
 function validWorkspace(value) {
   if (
-    !fields(value, ["version", "projects", "rows", "selected", "grants"]) ||
+    !fields(value, ["version", "projects", "rows", "selected", "grants", "quiet"]) ||
+    (value.quiet !== undefined && typeof value.quiet !== "boolean") ||
     value.version !== 1 ||
     !Array.isArray(value.projects) ||
     !Array.isArray(value.grants) ||
@@ -92,7 +101,8 @@ function validWorkspace(value) {
   const ids = new Set();
   for (const row of value.rows) {
     if (
-      !fields(row, ["chat", "settled", "draft", "inFlight", "queue"]) ||
+      !fields(row, ["chat", "settled", "draft", "inFlight", "queue", "sidebar"]) ||
+      (row.sidebar !== undefined && !validSidebar(row.sidebar)) ||
       (row.queue !== undefined && (!Array.isArray(row.queue) || !row.queue.length || !row.queue.every(validPrompt))) ||
       typeof row.settled !== "boolean" ||
       typeof row.draft !== "string" ||

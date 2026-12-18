@@ -262,7 +262,7 @@ async function exercise(width) {
       await click('.queue-edit[data-index="1"]');
       await find("#message-dialog textarea").fill(revised);
       decision.resolve(false);
-      await status("Failed");
+      await status("Declined · 3 queued");
       await confirm();
       const retry = [refused, repeated, revised];
       assert.deepEqual(await pending(), retry);

@@ -30,8 +30,28 @@ test("follow-ups run in order once, keeping the pending draft and scope separate
   assert.deepEqual(work.snapshot(), {});
 });
 
-test("failed and stopped messages stay separate from a new draft and cannot advance the queue", () => {
-  for (const response of [stopped, { error: "Declined" }, { error: "Connection failed" }]) {
+test("declining an edit restores the draft and clears the decline on retry", () => {
+  const work = new TurnQueue();
+  const turn = work.begin("Edit the notes");
+  const result = work.finish(turn, { declined: true, error: "Edits declined." }, "");
+  assert.deepEqual(result, { draft: "Edit the notes" });
+  assert.equal(work.label, "Declined");
+  assert.equal(work.paused, false);
+  assert.deepEqual(work.snapshot(), {});
+  const retry = work.begin(result.draft);
+  assert.equal(work.label, "Working");
+  assert.equal(work.error, "");
+  work.finish(retry, success, "");
+  assert.equal(work.label, "Finished");
+});
+
+test("failed, declined and stopped messages stay separate from a new draft and cannot advance the queue", () => {
+  for (const [response, label] of [
+    [stopped, "Stopped"],
+    [{ error: "Edits declined.", declined: true }, "Declined"],
+    [{ error: "Edits declined." }, "Failed"],
+    [{ error: "Connection failed" }, "Failed"],
+  ]) {
     for (const draft of ["", "Next thought"]) {
       const work = new TurnQueue();
       const first = work.begin("First");
@@ -40,8 +60,9 @@ test("failed and stopped messages stay separate from a new draft and cannot adva
       assert.deepEqual(work.snapshot().queue, ["First", "After"]);
       assert.match(work.error, /first queued message/);
       assert.equal(work.paused, true);
-      assert.equal(work.label, response.stopped ? "Stopped" : "Failed");
+      assert.equal(work.label, label);
       work.remove(0);
+      assert.equal(work.label, "Paused");
       work.remove(0);
       assert.equal(work.paused, false);
       assert.deepEqual(work.finish(work.begin("Try again"), response, ""), { draft: "Try again" });

@@ -39,7 +39,9 @@ else
         partition: "syl-local",
       },
     });
+    let quiet = false;
     app.on("second-instance", () => {
+      if (quiet) return;
       if (win.isMinimized()) win.restore();
       win.show();
       win.focus();
@@ -84,10 +86,11 @@ else
           } catch (error) {
             loadError = error.message;
           }
+          quiet = Boolean(saved?.quiet);
           access = projectAccess(saved?.grants);
           event.returnValue = {
             value: saved
-              ? { projects: saved.projects, rows: saved.rows, selected: saved.selected }
+              ? { projects: saved.projects, rows: saved.rows, selected: saved.selected, quiet }
               : null,
             error: loadError,
           };
@@ -96,6 +99,7 @@ else
         if (loadError || !access || action !== "save")
           throw new Error(loadError || "Workspace is not ready.");
         const data = { ...snapshot, version: 1, grants: access.remember(snapshot.projects) };
+        quiet = snapshot.quiet === true;
         store.save(data);
         hosting.saved(data);
         event.returnValue = {};
@@ -111,7 +115,7 @@ else
     attachChatFiles({ win, trusted, dialog, ipcMain });
     attachAgents({
       contents, trusted, ipcMain,
-      verifyGrant, accounts, hosting,
+      verifyGrant, accounts, hosting, quiet: () => quiet,
       previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
       async confirmUndo({ project, path, remove }) {
         const { response } = await dialog.showMessageBox(win, {

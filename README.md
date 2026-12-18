@@ -24,6 +24,16 @@ On a Mac, you can also double-click [Syl Code Next.command](desktop/Syl%20Code%2
 
 The project picker manages folders on this computer. Local chats, drafts, closed chats, recent projects and the last local selection return on the next launch. Created directories remain on disk.
 
+### Keep track of background work
+
+Use **…** beside a saved chat to rename it, pin it within its group or mark it unread. Open a chat to clear the unread dot. **All chats** lets you filter by pinned, unread, running or waiting for approval. Combine a filter with search. **Esc** closes the current dialog first, then clears the search and filter before hiding the compact sidebar.
+
+Names are private labels. Copies and linked devices keep the original title. Local labels, pins and unread marks survive a restart. Choices for connected chats last for this desktop session. Closing a joined link hides its row here and keeps the connection and draft. Use **Disconnect** to leave it.
+
+A new answer or approval request can return a closed chat to the list without switching away from your work. If a connected computer still reports **Closed on host**, choose **Reopen chat** there before replying. Syl waits for that choice before changing the host.
+
+Turn on **Quiet mode** before sharing your screen. It hides titles and message previews in lists and queued follow-ups. The open conversation, draft, computer and project remain visible. Choose **Review edit request** to bring up the usual approval question. **Review linked request** shows the full message from a linked device. Approvals still apply to one message at a time.
+
 ### Use the project terminal
 
 Select a local project and open **Toggle terminal** in the chat header. The drawer runs an interactive shell on the computer shown beside the project name. Shell commands use your normal account permissions, independently of the agent’s access setting. The shell can change files outside your project.
@@ -91,7 +101,7 @@ Keep Syl Code Next open on the Mac or Fedora computer that owns the chat. This r
 1. Connect both devices to your tailnet. On the host, set up [Tailscale Serve with HTTPS](https://tailscale.com/docs/features/tailscale-serve). Next uses the [Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli/serve) to start a temporary private route on port 8899 when you copy a link. Leave this port free. If setup fails, check `tailscale serve status` and your tailnet permissions.
 2. Open a saved, active local Codex or Claude Code chat and wait for any current reply to finish. Choose **Computers → Link a chat** in the sidebar. Check the chat and permissions, give the device a name if you like, choose 15 minutes, 1 hour, 4 hours or 8 hours and select **Copy private link**. The clock starts when the link opens. All devices share the original eight-hour host limit.
 3. Open the link in a browser on your phone. On a second desktop, choose **Link a chat**, paste the link under **Open a link** and select **Open**. Each link works once for up to ten minutes. Copying another replaces any unused link. You can link up to eight devices to one chat.
-4. Check the computer and project above the messages. Send your reply when the host is free. Work stays on that computer, including for **No project**. For **Ask to edit**, read the full message on the host and choose **Allow once** or **Decline**. If the sign-in can’t be verified, even a read-only request requires approval. The sending device shows when the host needs your decision.
+4. Check the computer and project above the messages. Send your reply when the host is free. Work stays on that computer, including for **No project**. For **Ask to edit**, select **Review linked request** on the host, read the full message and choose **Allow once** or **Decline**. If the sign-in can’t be verified, even a read-only request requires approval. The sending device shows when the host needs your decision.
 
 **Treat the link like a password.** Anyone who can reach it and use it first can read recent messages and ask the agent to work with the host’s files. Share only with your own devices. The client receives up to 60 saved text messages within a size limit. Drafts and queued prompts stay private until they become saved messages. The terminal and file review stay on the host.
 
@@ -181,6 +191,8 @@ After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exerc
 ## Check the prototype
 
 Run `node desktop/connections-smoke.mjs` for the manager at desktop and phone widths. It checks gateway and saved-list status, nicknames, timed access, lost connections, explicit disconnect and draft recovery with simulated hosts.
+
+Run `node desktop/sidebar-smoke.mjs` to check sidebar filters, quiet mode, approval, focus, Close and Reopen with temporary profiles and simulated computers at desktop and narrow widths.
 
 Run `node desktop/host-smoke.mjs` for a direct link between two isolated desktops and a phone-sized browser. It checks the original session and folder, work without a project, approval, lost replies, draft isolation, per-device access, canceling a link and revoking a sender during approval. The test uses headless Chromium, a loopback server, simulated HTTPS forwarding and a CLI stand-in. It never starts Tailscale.
 

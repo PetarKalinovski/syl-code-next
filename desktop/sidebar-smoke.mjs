@@ -1,0 +1,382 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { agentAccounts } from "./agent-accounts.mjs";
+import { attachAgents } from "./agent-ipc.mjs";
+import { installEditFixture } from "./edit-fixture.mjs";
+import { headlessDesktop } from "./headless.mjs";
+import { attachHosting } from "./hosting.mjs";
+import { remoteFixture } from "./remote-fixture.mjs";
+import { attachRemotes } from "./remote-ipc.mjs";
+
+async function exercise(width) {
+  const profile = await realpath(await mkdtemp(join(tmpdir(), "syl-sidebar-")));
+  const environment = process.env;
+  try {
+    const bin = await installEditFixture(profile);
+    const project = join(profile, "Field notes");
+    await mkdir(project);
+    await writeFile(join(project, ".fixture"), bin);
+    process.env = { HOME: profile, TMPDIR: profile, PATH: bin };
+    for (const key of ["PLAYWRIGHT_BROWSERS_PATH", "SYL_SCREENSHOTS"])
+      if (environment[key]) process.env[key] = environment[key];
+    const fixture = remoteFixture();
+    const { mac, fedora, commands } = fixture;
+    fedora.machine.chats = [{ id: "chat-1", title: "Private saved title", project: "Field notes" }];
+    const approvals = [];
+    const view = {
+      revision: 1, title: "Shared field log", project: "Field notes", agent: "Codex",
+      messages: [{ role: "user", text: "Survey the area" }],
+    };
+    let owner, invitation, readLink, quiet;
+    await headlessDesktop({
+      profile, width, choose: () => project,
+      setup(bridge) {
+        const accounts = agentAccounts(profile);
+        const hosting = attachHosting({
+          ...bridge, accounts,
+          listen: async (chat) => { owner = chat; return "https://test.invalid"; },
+          copy: (link) => { invitation = link.split("#join=")[1]; },
+        });
+        bridge.saved = (data) => { quiet = data.quiet; hosting.saved(data); };
+        attachAgents({
+          ...bridge, accounts, hosting, quiet: () => quiet,
+          approve(info, signal, text) {
+            if (info.shared) return hosting.approve(info, signal, text);
+            approvals.push(text);
+            return false;
+          },
+        });
+        attachRemotes({ ...bridge, ...fixture });
+        bridge.ipcMain.handle("syl:linked", (_, action) => {
+          if (action === "join") return { id: "chat-1", label: "Lab", view };
+          if (action === "read") return new Promise((resolve) => { readLink = resolve; });
+          if (action === "leave") return {};
+          throw new Error("Unexpected linked send");
+        });
+      },
+    }, async ({ page, capture, snapshot, restart }) => {
+      const compact = width < 680;
+      const find = (selector) => page.locator(selector);
+      const click = (selector) => find(selector).click();
+      const input = find("#compose textarea");
+      const chat = (name) => find("nav .row").filter({ hasText: name });
+      const nav = async () => {
+        if (!await find("aside").isVisible()) await click("main:visible header [data-action=show]");
+      };
+      const hide = async () => {
+        if (compact && await find("aside").isVisible()) await click("aside [data-action=hide]");
+      };
+      const rowAction = async (row, action) => {
+        if (!compact) await row.hover();
+        await row.locator(action).click();
+      };
+      const menu = (row) => rowAction(row, "[data-action=chat-options]");
+      const open = async (name) => { await nav(); await chat(name).locator("[data-action=open]").click(); };
+      const fresh = () => click(compact ? "header [data-action=new]" : "#new");
+      const submit = async (text) => { await input.fill(text); await input.press("Enter"); };
+      const filter = (value) => find("#chat-filter").selectOption(value);
+      const esc = () => page.keyboard.press("Escape");
+      const focused = (el) => el.evaluate((node) => node === document.activeElement);
+      const titles = () => find("nav .row [data-action=open] .clip").allTextContents();
+      const check = async (name) => {
+        const overflow = await page.evaluate(() => [...document.querySelectorAll(
+          "#app, aside, nav, .chat-filters, main, header, .row, .composer, dialog[open]",
+        )].filter((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1)
+          .map((e) => e.className || e.id || e.localName));
+        assert.deepEqual(overflow, []);
+        await capture("sidebar-" + name);
+      };
+      const first = "Find the footbridge";
+      const second = "Summarize the trail survey";
+      const alias = "Bridge notes";
+      await submit(first);
+      await find(".response").waitFor();
+      await fresh();
+      await submit(second);
+      await find(".response").waitFor();
+      await nav();
+      assert.deepEqual(await titles(), [second, first]);
+      await menu(chat(first));
+      await find("#chat-options input").fill("   ");
+      await click("#chat-options [data-save]");
+      await find("#chat-options [role=alert]").filter({ hasText: "Enter a name" }).waitFor();
+      await find("#chat-options input").fill(alias);
+      await check("rename");
+      await find("#chat-options input").press("Enter");
+      await menu(chat(alias));
+      await click("[data-flag=pinned]");
+      await menu(chat(alias));
+      await click("[data-flag=unread]");
+      assert.deepEqual(await titles(), [alias, second]);
+      await filter("pinned");
+      await find("#search").fill("bridge notes");
+      assert.deepEqual(await titles(), [alias]);
+      await menu(chat(alias));
+      await esc();
+      await find("#chat-options").waitFor({ state: "detached" });
+      assert.equal(await find("#search").inputValue(), "bridge notes");
+      await esc();
+      assert.equal(await find("#search").inputValue(), "");
+      assert.equal(await find("#chat-filter").inputValue(), "pinned");
+      await esc();
+      assert.equal(await find("#chat-filter").inputValue(), "");
+      assert.ok(await find("aside").isVisible());
+      if (compact) {
+        await esc();
+        assert.ok(!await find("aside").isVisible());
+      }
+      await restart();
+      await nav();
+      await filter("unread");
+      assert.deepEqual(await titles(), [alias]);
+      await open(alias);
+      await nav();
+      await filter("unread");
+      assert.deepEqual(await titles(), []);
+      await filter("");
+      await hide();
+      const hold = join(bin, "hold");
+      await writeFile(hold, "");
+      await submit("Check another crossing");
+      await find(".partial").filter({ hasText: "Reading the sample" }).waitFor();
+      await input.fill("Keep my bridge draft");
+      await nav();
+      await filter("running");
+      assert.deepEqual(await titles(), [alias]);
+      await rowAction(chat(alias), "[data-action=close]");
+      await filter("");
+      await open(second);
+      await input.fill("Unrelated field notes");
+      await input.evaluate((node) => node.setSelectionRange(5, 8));
+      await rm(hold);
+      await chat(alias).locator(".unread").waitFor({ state: "attached" });
+      assert.ok(await focused(input));
+      assert.deepEqual(await input.evaluate((node) => [node.value, node.selectionStart, node.selectionEnd]),
+        ["Unrelated field notes", 5, 8]);
+      const saved = await snapshot();
+      assert.equal(saved.selected, "chat-2");
+      assert.deepEqual(saved.rows.map((row) => row.chat.id), ["chat-2", "chat-1"]);
+      const prior = saved.rows[1];
+      assert.equal(prior.settled, false);
+      assert.equal(prior.chat.machineId, "local");
+      assert.equal(prior.chat.history.length, 4);
+      assert.equal(prior.draft, "Keep my bridge draft");
+      await nav();
+      await check("incoming");
+      await menu(chat(alias));
+      await click("[data-flag=pinned]");
+      assert.deepEqual(await titles(), [second, alias]);
+      await menu(chat(alias));
+      await click("#chat-options [data-reset]");
+      await open(first);
+      assert.equal(await input.inputValue(), prior.draft);
+      await input.fill("");
+      await nav();
+      await click("[data-action=quiet]");
+      await hide();
+      await restart();
+      await nav();
+      assert.equal(await find("[data-action=quiet]").getAttribute("aria-pressed"), "true");
+      assert.doesNotMatch(await find("aside").innerHTML(), /footbridge|trail survey|Unrelated field notes/i);
+      assert.match(await find("main header h1").textContent(), /^Chat [0-9]+$/);
+      await find("#search").fill("Field notes");
+      await click("[data-action=search-saved]");
+      await find("#saved-search .remote-list button").waitFor();
+      assert.doesNotMatch(await find("#saved-search").innerHTML(), /Private saved title/);
+      await esc();
+      await find("#saved-search").waitFor({ state: "detached" });
+      assert.equal(await find("#search").inputValue(), "Field notes");
+      await esc();
+      await hide();
+      await click("header [data-action=attach]");
+      await click("#project-picker [data-view=open]");
+      await click("#project-picker .confirm");
+      await click("[data-action=mode]");
+      await click('[data-value="Ask to edit"]');
+      await submit("Check crossing options");
+      await find("[data-action=review-turn]").waitFor();
+      await submit("Private queued instruction");
+      await find(".queue-edit").waitFor();
+      assert.doesNotMatch(await find(".outbox").innerHTML(), /Private queued instruction/);
+      await click("[data-action=queue-remove]");
+      await nav();
+      await filter("approval");
+      assert.equal((await titles()).length, 1);
+      assert.deepEqual(approvals, []);
+      assert.equal(await find("dialog[open]").count(), 0);
+      assert.doesNotMatch(await find("nav").innerText(), /syl-sidebar-/);
+      await check("approval");
+      await filter("");
+      await hide();
+      await click("[data-action=review-turn]");
+      await find(".notice").filter({ hasText: "declined" }).waitFor();
+      assert.deepEqual(approvals, ["Check crossing options"]);
+      assert.equal(await input.inputValue(), approvals[0]);
+      await nav();
+      const currentBadge = find("nav .row [aria-current=true] .turn-status");
+      assert.equal(await currentBadge.innerText(), "Declined · Draft");
+      await check("declined");
+      await hide();
+      await input.fill("Unsent field log");
+      assert.equal(await currentBadge.count(), 0);
+      console.log(width, "Local rename, pin, unread, filters, restart, Esc, preserved draft and caret, and declined approval passed.");
+
+      await nav();
+      await click('nav [data-remote=links]');
+      await click("#chat-links [data-invite]");
+      await find(".link-result").filter({ hasText: "Copied" }).waitFor();
+      await click("#chat-links [data-close]");
+      await hide();
+      const guest = await owner.request("join", invitation, {});
+      await input.focus();
+      const text = "Private change from another device";
+      await owner.request("reply", guest.token, { version: guest.view.revision, id: randomUUID(), text });
+      await find("#review-linked:not([hidden])").waitFor({ state: "attached" });
+      assert.equal(await find("dialog[open]").count(), 0);
+      assert.ok(await focused(input));
+      assert.equal(await input.inputValue(), "Unsent field log");
+      assert.doesNotMatch(await find("body").innerText(), /Private change from another device/);
+      await nav();
+      await check("linked-request");
+      await click("#review-linked");
+      assert.equal(await find("#linked-approval pre").textContent(), text);
+      await esc();
+      await find("#linked-approval").waitFor({ state: "detached" });
+      await find(".notice").filter({ hasText: "declined" }).waitFor({ state: "attached" });
+      assert.equal(await input.inputValue(), "Unsent field log");
+      await owner.request("leave", guest.token, {});
+      await find("#app:not(.sharing)").waitFor();
+      await click("[data-action=quiet]");
+      assert.deepEqual(await titles(), [first, second]);
+
+      const on = (host, action) => find(`nav [data-machine="${host.id}"][data-remote="${action}"]` +
+        (["open", "close", "reopen"].includes(action) ? '[data-chat="chat-1"]' : ""));
+      const remote = (host) => on(host, "open").locator("..");
+      for (const host of [fedora, mac]) {
+        await on(host, "connect").click();
+        await on(host, "open").waitFor();
+      }
+      const source = fedora.histories.get("chat-1");
+      await on(mac, "open").focus();
+      source.thread.title = "New label on Fedora";
+      fedora.emit(source.thread);
+      await remote(fedora).filter({ hasText: source.thread.title }).waitFor();
+      assert.ok(await focused(on(mac, "open")));
+      await menu(remote(mac));
+      const rename = find("#chat-options input");
+      await rename.fill("Keep editing");
+      source.thread.title = "Another label on Fedora";
+      fedora.emit(source.thread);
+      await remote(fedora).filter({ hasText: source.thread.title }).waitFor({ state: "attached" });
+      assert.ok(await focused(rename));
+      assert.equal(await rename.inputValue(), "Keep editing");
+      await esc();
+      await find("#chat-options").waitFor({ state: "detached" });
+      assert.ok(await focused(remote(mac).locator("[data-action=chat-options]")));
+      await menu(remote(fedora));
+      await find("#chat-options input").fill("Fedora route");
+      await click("#chat-options [data-save]");
+      await menu(remote(fedora));
+      await click("[data-flag=pinned]");
+      await filter("pinned");
+      assert.equal(await find("nav .row").count(), 1);
+      assert.match(await remote(fedora).innerText(), /Fedora route/);
+      assert.deepEqual(commands, []);
+      await filter("");
+      await rowAction(remote(fedora), "[data-remote=close]");
+      await on(fedora, "open").waitFor({ state: "detached" });
+      await on(mac, "open").click();
+      const field = find("#remote-chat textarea");
+      await find("#remote-feed article").waitFor();
+      await field.fill("Mac draft");
+      const priorCommands = commands.length;
+      source.thread.title = "Changed title";
+      fedora.emit(source.thread);
+      const reply = "Incoming message on Fedora";
+      fedora.append("chat-1", "assistant", reply);
+      source.thread.latestVisibleMessage = source.messages.at(-1);
+      source.thread.status = "running";
+      fedora.emit(source.thread);
+      await remote(fedora).locator(".unread").waitFor({ state: "attached" });
+      assert.equal(await field.inputValue(), "Mac draft");
+      assert.ok(await focused(field));
+      assert.equal(await remote(mac).locator(".unread").count(), 0);
+      assert.equal(await on(mac, "open").getAttribute("aria-current"), "true");
+      assert.equal(await find(".row [data-action=open] .unread").count(), 0);
+      await nav();
+      await filter("running");
+      assert.equal(await find("nav .row").count(), 1);
+      await filter("approval");
+      source.thread.pendingRuntimeRequest = { id: "pending", kind: "command" };
+      fedora.emit(source.thread);
+      await remote(fedora).filter({ hasText: "Approval" }).waitFor();
+      await check("remote-approval");
+      assert.equal(commands.length, priorCommands);
+      await on(fedora, "open").click();
+      await find("#remote-feed").filter({ hasText: reply }).waitFor();
+      assert.equal(await find("#remote-chat h1").innerText(), "Fedora route");
+      assert.equal(commands.length, priorCommands);
+      await click("#remote-chat [data-remote=reopen]");
+      await find("#remote-chat [data-remote=reopen]").waitFor({ state: "detached" });
+      assert.equal(commands.at(-1).machine, fedora.id);
+      assert.equal(commands.at(-1).payload.type, "thread.unsettle");
+      assert.doesNotMatch(JSON.stringify(await snapshot()), /Fedora route|Mac draft/);
+      await nav();
+      await on(mac, "open").click();
+      assert.equal(await field.inputValue(), "Mac draft");
+      await nav();
+      await on(fedora, "disconnect").click();
+      fedora.environment.environmentId = "replacement";
+      await on(fedora, "connect").click();
+      await remote(fedora).filter({ hasText: "Changed title" }).waitFor();
+      assert.equal(await remote(fedora).locator(".pinned").count(), 0);
+      assert.deepEqual(fixture.errors, []);
+      console.log(width, "Matching IDs on Fedora, Mac and here remained separate. Only explicit user actions changed the host.");
+
+      await click('nav [data-remote=links]');
+      await find("#chat-links input[type=password]").fill("test");
+      await click("#chat-links [data-join]");
+      const linkInput = find(".linked-chat textarea");
+      await linkInput.fill("On the linked computer");
+      await nav();
+      const linked = find(".linked-row");
+      await rowAction(linked, "[data-remote=linked-close]");
+      await click("[data-action=closed]");
+      await linked.locator("[data-remote=linked-reopen]").waitFor();
+      await click("[data-action=closed]");
+      await open(second);
+      await input.focus();
+      assert.equal(typeof readLink, "function");
+      readLink({ view: { ...view, revision: 2,
+        messages: [...view.messages, { role: "assistant", text: "Updated on Lab" }] } });
+      await linked.locator(".unread").waitFor({ state: "attached" });
+      assert.ok(await focused(input));
+      assert.equal(await input.inputValue(), "Unrelated field notes");
+      await nav();
+      await filter("unread");
+      assert.equal(await find("nav .row").count(), 1);
+      await click("[data-remote=linked]");
+      await find(".link-history").filter({ hasText: "Updated on Lab" }).waitFor();
+      assert.equal(await linkInput.inputValue(), "On the linked computer");
+      await nav();
+      await click("[data-action=quiet]");
+      assert.doesNotMatch(await find("aside").innerHTML(), /field log|trail survey|Changed title|shoreline|Mac draft/i);
+      assert.match(await find(".linked-chat h1").textContent(), /^Chat [0-9]+$/);
+      await check("quiet");
+      await page.setViewportSize({ width: compact ? 320 : 712, height: 480 });
+      await check("short");
+      await page.setViewportSize({ width, height: 820 });
+      await click("[data-action=quiet]");
+      assert.equal(await find(".linked-chat h1").innerText(), view.title);
+      assert.equal(page.context().pages().length, 1);
+      console.log(width, "Linked review, dismissal, close, incoming activity, quiet mode and reversal passed.");
+    });
+  } finally {
+    process.env = environment;
+    await rm(profile, { recursive: true, force: true });
+  }
+}
+for (const width of [1170, 390]) await exercise(width);
