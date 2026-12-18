@@ -11,6 +11,7 @@ import { attachTerminals } from "./terminal-ipc.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachTasks } from "./task-ipc.mjs";
+import { attachDictation } from "./dictation-permission.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { projectAccess } from "./projects.mjs";
 import { attachHosting } from "./hosting.mjs";
@@ -48,12 +49,12 @@ else
     const contents = win.webContents;
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     contents.on("will-navigate", (event) => event.preventDefault());
-    contents.session.setPermissionRequestHandler((_sender, _permission, callback) => callback(false));
 
     const trusted = (event) =>
       event.sender === contents &&
       event.senderFrame === contents.mainFrame &&
       event.senderFrame?.url === pathToFileURL(page).href;
+    attachDictation({ contents, trusted, ipcMain, page: pathToFileURL(page).href });
     const profile = app.getPath("userData");
     const store = createWorkspaceStore(profile);
     let access;

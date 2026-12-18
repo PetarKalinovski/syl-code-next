@@ -1,15 +1,21 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { profileKey } from "./agent-accounts.mjs";
 import { attachReviews } from "./change-review.mjs";
 import { runAgent } from "../src/agents.mjs";
-import { agentDefaults, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
+import { agentDefaults, chatContext, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
+
+function identifyTurn(project, provider, account, options, editable) {
+  const profile = profileKey(provider, options.account, account);
+  if (options.profile && options.profile !== profile)
+    throw new Error("The account sign-in changed. Choose an account in agent settings to start a new chat.");
+  const fields = [project?.path, project?.device, project?.inode, provider, account,
+    profile, options.model, options.effort, editable, options.remember, options.context ?? "recent"];
+  return { profile, scope: createHash("sha256").update(JSON.stringify(fields)).digest("hex") };
+}
 
 export function sessionScope(project, provider, account, options, editable) {
-  const fields = [project?.path, project?.device, project?.inode, provider, account, options.account,
-    options.model, options.effort, editable];
-  // Keep the existing hash for saved sessions while distinguishing ephemeral turns.
-  if (!options.remember) fields.push(false);
-  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+  return identifyTurn(project, provider, account, options, editable).scope;
 }
 
 export function attachAgents({
@@ -17,6 +23,7 @@ export function attachAgents({
 }) {
   const reviews = attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo });
   const turns = new Map();
+  const reports = new Map();
   const stop = () => {
     // A reloaded renderer must wait for the exiting CLI to release its chat.
     for (const turn of turns.values()) {
@@ -39,12 +46,16 @@ export function attachAgents({
     target.abort();
     return true;
   });
-  ipcMain.handle("syl:accounts", async (event, provider) => {
+  ipcMain.handle("syl:accounts", async (event, provider, label) => {
     if (!trusted(event) || !["Codex", "Claude Code"].includes(provider)) {
       return { error: "Choose a local agent." };
     }
     try {
-      return { accounts: await accounts.list(provider) };
+      if (label === undefined) return { accounts: await accounts.list(provider) };
+      if (!validOptions({ ...agentDefaults, account: label })) return { error: "Choose a CLI account." };
+      const account = await accounts.resolve(provider, label);
+      const profile = profileKey(provider, label, account);
+      return { profile, report: reports.get(profile) };
     } catch (error) {
       return { error: error.message };
     }
@@ -82,7 +93,7 @@ export function attachAgents({
       const grant = project === null ? null : await verifyGrant(project.root, project.path);
       const cwd = grant?.path ?? null;
       const account = await accounts.resolve(provider, options.account);
-      const current = sessionScope(grant, provider, account, options, editable);
+      const { scope: current, profile } = identifyTurn(grant, provider, account, options, editable);
       hosting?.checkScope(id, current, link);
       if (expectedScope !== undefined && expectedScope !== current) {
         throw new Error("The project, sign-in or agent settings changed. Check them before sending.");
@@ -118,12 +129,16 @@ export function attachAgents({
       // original signal must still allow file review. Navigation cancels both.
       turn.agent = new AbortController();
       runSignal = AbortSignal.any([signal, turn.agent.signal]);
-      const { answer, sessionId } = await runAgent({
-        provider, cwd, history, text, editable, accountHome: account?.path, onProgress,
+      const { answer, sessionId, usage } = await runAgent({
+        provider, cwd, history: chatContext(history, options.context), text, editable,
+        accountHome: account?.path, onProgress,
         signal: runSignal,
         projectGrant: grant, accountGrant: account, onFileEdit: capture?.report,
         // Local and queued replies also become visible to linked devices.
-        beforeStart: (env) => hosting?.checkScope(id, current, link, env),
+        beforeStart(env) {
+          hosting?.checkScope(id, current, link, env);
+          return profileKey(provider, options.account, account, env) === profile;
+        },
         // Once the process exits, cleanup and file review still own the chat.
         // A late stop must not discard that result or dispatch a replacement.
         onExit() { turn.exited = true; },
@@ -137,6 +152,11 @@ export function attachAgents({
         sessionId: prior?.id,
       });
       signal.throwIfAborted();
+      reports.delete(profile);
+      if (usage) {
+        reports.set(profile, { ...usage, time: Date.now() });
+        if (reports.size > 64) reports.delete(reports.keys().next().value);
+      }
       const session = { id: sessionId, scope };
       const review = await capture?.finish();
       signal.throwIfAborted();

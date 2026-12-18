@@ -16,11 +16,14 @@ async function exercise(width) {
     await headlessDesktop({
       profile, width, choose: () => project,
       setup(bridge) {
+        const signIn = "a".repeat(64);
+        bridge.ipcMain.handle("syl:accounts", (_, provider, label) =>
+          label === undefined ? { accounts: [] } : { profile: signIn });
         const controller = attachTasks({
-          ...bridge, profile, accounts: { resolve: async () => undefined },
+          ...bridge, profile, accounts: { resolve: async () => undefined }, accountProfile: () => signIn,
           async confirm(review) { confirmed.push(review); return true; },
           async run(input) {
-            input.beforeStart();
+            assert.equal(input.beforeStart(), true);
             const work = Promise.withResolvers();
             jobs.push({ ...work, ...input });
             input.signal.addEventListener("abort", () => work.reject(input.signal.reason), { once: true });
@@ -72,6 +75,8 @@ async function exercise(width) {
       await input.fill("Review the trail");
       await input.press("Enter");
       await find("#feed .response").waitFor();
+      assert.equal((await snapshot()).rows.find((row) => row.chat.title === "Review the trail").chat.agent.profile,
+        "a".repeat(64));
       await input.fill("One more question");
       await input.press("Enter");
       await find(".working").waitFor();

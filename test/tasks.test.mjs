@@ -4,6 +4,8 @@ import { EventEmitter, once } from "node:events";
 import { cp, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { agentAccounts, profileKey } from "../desktop/agent-accounts.mjs";
+import { agentDefaults } from "../src/agent-options.mjs";
 import { taskFixture, git } from "../desktop/task-fixture.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
 import { attachTasks } from "../desktop/task-ipc.mjs";
@@ -37,14 +39,16 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
     state = structuredClone(view);
     contents.emit("update", state);
   };
+  const launchEnv = { HOME: profile };
   const options = {
     contents, profile, load: store.load, store: pending, trusted: (e) => e === event,
     ipcMain: { handle(name, fn) { assert.equal(name, "syl:tasks"); invoke = fn; } },
     verifyGrant: access.verifyGrant,
-    accounts: { resolve: async () => undefined },
+    accounts: agentAccounts(profile),
+    accountProfile: (provider, label, account, env = { HOME: profile }) => profileKey(provider, label, account, env),
     async confirm(review) { decisions.push(review); return approve(review); },
     async run(input) {
-      input.beforeStart();
+      if (input.beforeStart(launchEnv) === false) throw new Error("The account sign-in changed.");
       const control = Promise.withResolvers();
       runs.push({ ...input, ...control });
       contents.emit("launch", input);
@@ -58,7 +62,8 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
       const row = state?.tasks.find((row) => row.id === id);
       if (row?.stage === expected) return row;
       if (row?.answer) assert.fail(row.answer);
-      if (row?.stage === "working" && expected === "failed") assert.fail("Unexpected launch");
+      if (row?.stage === "working" && expected === "failed" &&
+          runs.some((run) => run.cwd === row.folder.path && !run.signal.aborted)) assert.fail("Unexpected launch");
       await once(contents, "update");
     }
   }
@@ -67,7 +72,7 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
     assert.ok(result.id, result.error);
     return result.id;
   };
-  return { chat, project, snapshot, profile, store, pending, controller, options, runs, decisions, call, wait, start, invoke };
+  return { chat, project, snapshot, profile, store, pending, controller, options, runs, decisions, call, wait, start, invoke, launchEnv };
 }
 
 test("parallel tasks inherit the parent, isolate real branches and keep the result exactly once through reload", async (t) => {
@@ -411,5 +416,75 @@ test("the registered folder and branch must belong to the same worktree during r
   const { approval } = await wait(id, "approval");
   await call("decide", { id, approval, allow: true });
   assert.match((await wait(id, "failed")).answer, /changed/);
+  assert.equal(runs.length, 0);
+});
+
+test("a named task stays on its saved profile across redirects and refuses a changed login in the same folder", async (t) => {
+  const { chat, snapshot, store, start, call, wait, runs, profile } = await setup(t);
+  const path = join(profile, "work");
+  await mkdir(path);
+  await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ Codex: { Work: path } }));
+  await writeFile(join(path, "auth.json"), "fixture");
+  chat.agent = { ...agentDefaults, account: "Work", context: "none", profile: profileKey("Codex", "Work", { path }) };
+  store.save(snapshot);
+  const id = await start("Work only");
+  await wait(id, "working");
+  assert.equal(runs[0].accountHome, path);
+  assert.deepEqual(runs[0].history, []);
+  assert.equal(runs[0].sessionId, undefined);
+  await writeFile(join(path, "auth.json"), "replaced sign-in");
+  await call("redirect", { id, text: "Keep this private" });
+  runs[0].resolve({ answer: "Too late" });
+  assert.match((await wait(id, "failed")).answer, /account/);
+  const stale = await wait(await start("Stale parent"), "failed");
+  assert.equal(stale.folder, undefined);
+  assert.equal(runs.length, 1);
+  assert.ok(!JSON.stringify((await call("list")).tasks).includes(chat.agent.profile));
+});
+
+test("default profile changes before or during task review invalidate approval", async (t) => {
+  const { start, wait, call, profile, decisions, runs } = await setup(t, true, async () => {
+    await writeFile(join(profile, ".codex", "auth.json"), "replaced during approval");
+    return true;
+  });
+  for (const text of ["Before review", "During review"]) {
+    const id = await start(text);
+    const { approval } = await wait(id, "approval");
+    if (text === "Before review") await mkdir(join(profile, ".codex"));
+    await call("decide", { id, approval, allow: true });
+    assert.match((await wait(id, "failed")).answer, /account/);
+  }
+  assert.equal(decisions.length, 1);
+  assert.equal(runs.length, 0);
+});
+
+test("a child checks the effective CLI environment at launch and the parent's context on every save", async (t) => {
+  const { chat, snapshot, store, start, wait, runs, launchEnv, controller } = await setup(t);
+  chat.model = "Claude Code";
+  chat.agent = { ...agentDefaults, profile: profileKey(chat.model, "", undefined, launchEnv), context: "last" };
+  store.save(snapshot);
+  launchEnv.CLAUDE_CONFIG_DIR = join(launchEnv.HOME, "other");
+  assert.match((await wait(await start("Wrong account"), "failed")).answer, /account/);
+  assert.equal(runs.length, 0);
+  delete launchEnv.CLAUDE_CONFIG_DIR;
+  const id = await start("Right account");
+  await wait(id, "working");
+  assert.equal(runs[0].provider, "Claude Code");
+  chat.agent.context = "none";
+  controller.saving(snapshot);
+  store.save(snapshot);
+  controller.saved(snapshot);
+  assert.ok(runs[0].signal.aborted);
+  runs[0].resolve({ answer: "Ignored late result" });
+  await wait(id, "canceled");
+});
+
+test("a caller cannot supply an account for agent history saved before sign-in checks", async (t) => {
+  const { chat, store, snapshot, call, runs } = await setup(t);
+  chat.history.push({ role: "assistant", text: "Older reply", provider: "Codex" });
+  store.save(snapshot);
+  const result = await call("start", { parent: chat.id, parentKey: chat.taskKey, text: "Wrong account", profile: "a".repeat(64) });
+  assert.match(result.error, /account/);
+  assert.deepEqual((await call("list")).tasks, []);
   assert.equal(runs.length, 0);
 });

@@ -1,3 +1,4 @@
+import { hasAgentHistory, settingsFor } from "../src/agent-options.mjs";
 import { finished, isTaskParent, stages } from "../src/task-data.mjs";
 import { escape, icon } from "./icons.mjs";
 
@@ -141,6 +142,18 @@ export function taskList({ api, redraw, saveResult, save }) {
       actionError.textContent = "";
       update();
       try {
+        // A task can be the first local reply in a reviewed text copy.
+        if (action === "start" && !parent.agent?.profile) {
+          if (hasAgentHistory(parent))
+            throw new Error("Choose an account in agent settings and start a new chat before delegating.");
+          const previous = parent.agent;
+          const options = settingsFor(parent);
+          const { profile, error } = await window.sylAgents.accounts(provider, options.account);
+          if (!dialog.open) return;
+          if (!profile || parent.agent !== previous || hasAgentHistory(parent))
+            throw new Error(error || "Check the account before starting the task.");
+          parent.agent = { ...options, profile };
+        }
         if (action !== "cancel" && value.allow !== false && !save())
           throw new Error("Restore saving before starting or changing this task.");
         const result = await api.command(action, value);

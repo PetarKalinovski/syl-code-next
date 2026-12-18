@@ -581,6 +581,16 @@ try {
     console.log("Projectless replies stayed local and read only. Disconnect revoked the link while an already running turn finished.");
 
     await rm(join(defaults, "auth.json"));
+    const issued = clipboard.length;
+    await act("nav [data-remote=links]");
+    await act("[data-invite]");
+    await select(owner, ".link-result").filter({ hasText: "agent account" }).waitFor();
+    assert.equal(clipboard.length, issued);
+    await act("#chat-links [data-close]");
+    await act("#new");
+    await send(owner, "Check the weather");
+    assert.doesNotMatch((await calls()).at(-1).input, /no project|Keep the chat here/);
+    const afterSignOut = (await calls()).length;
     await net.phone(owner.context().browser(), await invite(), async (page) => {
       await select(page, "textarea").fill("Check the forecast for the coastal walk");
       await click(page, "[data-submit]");
@@ -590,7 +600,7 @@ try {
       await writeFile(join(defaults, "auth.json"), "new fixture");
       await act("#linked-approval [data-allow]");
       await status(page, /Sharing ended|Connection lost/);
-      assert.equal((await calls()).length, 7);
+      assert.equal((await calls()).length, afterSignOut);
       assert.ok(net.routes.at(-1).signal.aborted);
     });
     console.log("Full linked prompt, device withdrawal during approval and a profile change before launch passed. No live accounts, devices or Tailscale routes.");
@@ -611,7 +621,7 @@ try {
       assert.equal(net.routes.at(-1).signal.aborted, false);
       await rm(hold);
       await status(page, /Sharing ended|Connection lost/);
-      await select(owner, ".response").nth(4).waitFor();
+      await select(owner, ".response").nth(2).waitFor();
       assert.ok(net.routes.at(-1).signal.aborted);
       assert.equal((await calls()).length, before + 2);
       assert.doesNotMatch(await select(page, "body").innerText(), /Private follow-up|Private draft/);

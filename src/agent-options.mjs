@@ -5,11 +5,33 @@ export const agentDefaults = Object.freeze({
   remember: false,
 });
 
+export function settingsFor(chat) {
+  return chat.agent ?? (chat.legacy ? { ...agentDefaults, context: "none" } : agentDefaults);
+}
+
+// A reviewed copy contains only roles and text, even after the user chooses
+// a provider. Older local replies may predate profile binding.
+export function hasAgentHistory(chat) {
+  return Boolean(chat.agent?.profile || chat.agent?.account || chat.agentSession ||
+    chat.history.some((message) => message.provider !== undefined));
+}
+
+const contextLevels = ["none", "last", "recent"];
+
+export function chatContext(history, context = "recent") {
+  if (context === "none" || !contextLevels.includes(context)) return [];
+  if (context === "last") return history.slice(-2);
+  return history.slice(-20);
+}
+
 export const effortLevels = ["low", "medium", "high", "xhigh"];
 
 export function validOptions(value) {
   return value !== null && typeof value === "object" &&
-    Object.keys(value).every((key) => Object.hasOwn(agentDefaults, key)) &&
+    Object.keys(value).every((key) => Object.hasOwn(agentDefaults, key) || key === "context" || key === "profile") &&
+    (value.profile === undefined || (typeof value.profile === "string" && /^[a-f0-9]{64}$/.test(value.profile))) &&
+    (value.context === undefined || (contextLevels.includes(value.context) &&
+      (!value.remember || value.context === "recent"))) &&
     typeof value.model === "string" && /^(?:[\w][\w./:+-]{0,127})?$/.test(value.model) &&
     (value.effort === "" || effortLevels.includes(value.effort)) &&
     typeof value.account === "string" && /^[\w .-]{0,64}$/.test(value.account) &&

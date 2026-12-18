@@ -188,6 +188,8 @@ Building leaves the existing phone link unchanged. Before hosting the new page, 
 
 After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exercise the offline preview, saved reads and live replies with simulated gateway and host traffic in Chromium at phone sizes. For a second engine, install the matching browser with `pnpm exec playwright install webkit` and append `--webkit` to `pnpm run smoke:phone`, `pnpm run smoke:live` or `pnpm run smoke:handoff`. Phone screenshots use Chromium.
 
+For the cross-device check, run `node phone/build.mjs` and then `node desktop/cross-device-smoke.mjs`. A simulated Fedora chat receives a desktop reply and a phone retry. The check follows a reviewed pair of messages into a separate local chat and verifies the input received by the local CLI stand-in.
+
 ## Check the prototype
 
 Run `node desktop/connections-smoke.mjs` for the manager at desktop and phone widths. It checks gateway and saved-list status, nicknames, timed access, lost connections, explicit disconnect and draft recovery with simulated hosts.
