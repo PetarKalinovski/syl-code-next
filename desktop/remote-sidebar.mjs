@@ -76,12 +76,16 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
       draft.attempt = null;
     }
     const first = !target.view;
-    if (first) for (const message of view.messages) rememberMessage(target.state, message.id);
-    const changed = !first && rememberMessage(target.state, view.messages.at(-1)?.id);
+    // A single view can contain several new messages with separate catalog updates.
+    let added = false;
+    for (const message of view.messages) {
+      if (rememberMessage(target.state, message.id)) added = true;
+    }
+    const changed = added && (!first || target.restore);
     const unread = changed && !target.state.unread && !isVisibleChat();
     const surface = changed && target.state.closed && !target.state.surfaced;
     const visibilityChanged = unread || surface;
-    if (first && target.state.unreadVersion === target.unreadVersion) delete target.state.unread;
+    if (first && !target.restore && target.state.unreadVersion === target.unreadVersion) delete target.state.unread;
     else if (unread) markUnread(target.state);
     if (surface) target.state.surfaced = true;
     target.view = view;
@@ -93,7 +97,7 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     panel.render(target);
   }
 
-  async function select(host, chatId) {
+  async function select(host, chatId, { restore = false } = {}) {
     if (!host.live) return;
     const { catalog } = host;
     const original = catalog.chats.find((row) => row.id === chatId);
@@ -112,7 +116,7 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     if (original && !draft.text && !draft.attempt && !draft.pending)
       draft.destination = replyRoute(catalog, chatId);
     const state = stateOf(host, chatId);
-    const target = { host, ref: address, catalog, original, draft, state, unreadVersion: state.unreadVersion };
+    const target = { host, ref: address, catalog, original, draft, state, restore, unreadVersion: state.unreadVersion };
     selected = target;
     host.folded = false;
     if (catalog.chats.indexOf(original) >= 6) host.expanded = true;
@@ -168,7 +172,7 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     receiveCatalog(host, result.catalog);
     if (selected?.host === host && selected.ref.environmentId === host.environmentId &&
         (!selected.original || result.catalog.chats.some((c) => c.id === selected.ref.chatId))) {
-      return select(host, selected.ref.chatId);
+      return select(host, selected.ref.chatId, { restore: true });
     }
     redraw();
   }

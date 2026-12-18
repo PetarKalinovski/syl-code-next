@@ -345,6 +345,38 @@ async function exercise(width) {
       assert.equal(await unread.count(), 0, "A delayed catalog entry from the opened history is already read");
       await esc();
 
+      const manager = find("#connections");
+      const toggle = manager.locator('[data-host="' + fedora.id + '"] [data-connect]');
+      const remoteDraft = find("#remote-chat textarea");
+      await hide();
+      await remoteDraft.fill("Keep through reconnection");
+      await nav();
+      for (const activity of ["manual", "offline", "both"]) {
+        if (activity !== "offline") await mark("unread");
+        await click("nav [data-remote=connections]");
+        await manager.getByText(/Gateway reachable/).waitFor();
+        await toggle.click();
+        await toggle.filter({ hasText: "Reconnect" }).waitFor();
+        if (activity !== "manual") incoming("Message while offline " + activity);
+        await toggle.click();
+        await toggle.filter({ hasText: "Disconnect" }).waitFor();
+        await find("#remote-feed article").waitFor({ state: "attached" });
+        if (activity !== "manual")
+          await find("#remote-feed").filter({ hasText: "Message while offline " + activity }).waitFor({ state: "attached" });
+        assert.equal(await unread.count(), 1, "Keep unread on automatic restoration: " + activity);
+        assert.equal(await remoteDraft.inputValue(), "Keep through reconnection");
+        await manager.locator("[data-close]").click();
+        await nav();
+        await on(fedora, "open").click();
+        await find("#remote-feed article").waitFor();
+        await nav();
+        assert.equal(await unread.count(), 0, "Only an explicit open clears the mark");
+      }
+      await hide();
+      await remoteDraft.fill("");
+      await nav();
+      console.log(width, "Reconnecting behind Manage preserved manual unread, offline messages and the draft.");
+
       await menu(remote(fedora));
       await find("#chat-options input").fill("Fedora route");
       await click("#chat-options [data-save]");
@@ -357,18 +389,28 @@ async function exercise(width) {
       await filter("");
       await rowAction(remote(fedora), "[data-remote=close]");
       await on(fedora, "open").waitFor({ state: "detached" });
-      for (const first of ["thread", "catalog"]) {
+      for (const first of ["thread", "catalog", "batch"]) {
         const id = randomUUID();
         const text = "Message first seen in the " + first;
         const thread = () => fedora.append("chat-1", "assistant", text, id);
-        const catalog = () => {
-          source.thread.latestVisibleMessage = { id, role: "assistant" };
-          source.thread.status = first === "thread" ? "running" : "idle";
+        const catalog = (messageId = id, status = "running") => {
+          source.thread.latestVisibleMessage = { id: messageId, role: "assistant" };
+          source.thread.status = status;
           fedora.emit(source.thread);
         };
         await menu(remote(mac));
-        if (first === "thread") thread();
-        else catalog();
+        const earlier = randomUUID();
+        if (first === "batch") {
+          const socket = [...fedora.sockets].find((s) => s.stream === "thread" && s.threadId === "chat-1");
+          socket.chunk(...[earlier, id].map((key) => {
+            const payload = { id: key, threadId: "chat-1", role: "assistant", createdBy: "assistant", text: text + key };
+            source.messages.push(payload);
+            return { kind: "event", sequence: ++fedora.shell.snapshotSequence,
+              event: { threadId: "chat-1", type: "message.updated", payload } };
+          }));
+          await find("#remote-feed").filter({ hasText: text + id }).waitFor({ state: "attached" });
+        } else if (first === "thread") thread();
+        else catalog(id, "idle");
         await unread.waitFor({ state: "attached" });
         await esc();
         await mark("read");
@@ -376,7 +418,11 @@ async function exercise(width) {
         await find("#search").fill("Fedora route");
         await on(fedora, "reopen").waitFor();
         await menu(remote(fedora));
-        if (first === "thread") {
+        if (first !== "catalog") {
+          if (first === "batch") {
+            catalog(earlier, "waiting");
+            await remote(fedora).filter({ hasText: "Waiting for input" }).waitFor();
+          }
           catalog();
           await remote(fedora).filter({ hasText: "Working" }).waitFor();
         } else {
@@ -389,7 +435,7 @@ async function exercise(width) {
         await find("#search").fill("");
         assert.equal(await remote(fedora).count(), 0);
       }
-      console.log(width, "Matching thread and catalog messages respected Mark read and Hide here in either order.");
+      console.log(width, "Thread and catalog messages, including batches, respected Mark read and Hide here in either order.");
       await on(mac, "open").click();
       const field = find("#remote-chat textarea");
       await find("#remote-feed article").waitFor();
