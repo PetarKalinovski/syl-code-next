@@ -77,7 +77,9 @@ In a saved local chat with a Git project, choose **Delegate a task**, write inst
 
 Select a task beneath its parent in the sidebar. **Redirect** stops the current attempt and keeps the files for the next one. **Review edits** opens the approval for that task. **Cancel task** stops further work and keeps the working folder. Expand the result in the parent chat to see the branch and folder. You decide what to bring back into your project.
 
-If saving fails, restore access to the profile and choose **Retry tasks**. Opening a saved result or restarting Syl won’t run the task again.
+If saving fails, restore access to the profile and choose **Retry tasks**. If you moved the original workspace, restore it before retrying. Syl keeps the result for the original chat in `pending-tasks.json`. Opening a saved result or restarting Syl won’t run the task again.
+
+When Syl can’t verify that the task uses the shared chat’s sign-in, sharing ends. You can review the result locally and share the chat again.
 
 ### Review changes from a reply
 

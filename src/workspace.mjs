@@ -1,5 +1,5 @@
 import { validTask, validTaskMessage } from "./task-data.mjs";
-import { validOptions, validSession } from "./agent-options.mjs";
+import { validOptions, validSession, validSessionId } from "./agent-options.mjs";
 import { computers, connectionName } from "./connection-options.mjs";
 import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
@@ -32,7 +32,7 @@ function validMessage(message, parent) {
 
 function validChat(chat, projects) {
   if (
-    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession"]) ||
+    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "taskKey"]) ||
     chat.machineId !== "local" ||
     typeof chat.id !== "string" ||
     typeof chat.title !== "string" ||
@@ -40,6 +40,7 @@ function validChat(chat, projects) {
     (chat.model !== undefined && typeof chat.model !== "string") ||
     (chat.mode !== undefined && typeof chat.mode !== "string") ||
     (chat.agent !== undefined && (!validOptions(chat.agent) || (chat.agent.remember && !chat.project))) ||
+    (chat.taskKey !== undefined && (chat.unsent || !validSessionId(chat.taskKey))) ||
     (chat.agentSession !== undefined && (!chat.agent?.remember || !chat.project || chat.unsent || !validSession(chat.agentSession))) ||
     !Array.isArray(chat.history)
   )

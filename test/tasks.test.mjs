@@ -19,7 +19,7 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
   const root = await access.choose(project);
   await access.perform("open", root, project);
   const projects = [{ root, path: project }];
-  const chat = { id: "chat-1", machineId: "local", project, title: "Notes",
+  const chat = { id: "chat-1", taskKey: randomUUID(), machineId: "local", project, title: "Notes",
     mode: editable ? "Ask to edit" : "Read only", model: "Codex",
     history: [{ role: "user", text: "Private parent text" }] };
   const snapshot = { version: 1, projects, selected: chat.id, grants: access.remember(projects),
@@ -63,7 +63,7 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
     }
   }
   const start = async (text) => {
-    const result = await call("start", { parent: chat.id, text, editable: true, provider: "Other", cwd: "/" });
+    const result = await call("start", { parent: chat.id, parentKey: chat.taskKey, text, editable: true, provider: "Other", cwd: "/" });
     assert.ok(result.id, result.error);
     return result.id;
   };
@@ -195,7 +195,7 @@ for (const diskFull of [false, true]) {
 
 test("a restart recovers interrupted work once and retires already delivered results", async (t) => {
   const { chat, snapshot, store, pending, call, runs, options } = await setup(t);
-  const interrupted = { id: randomUUID(), parent: chat.id, instruction: "Review", provider: "Codex", stage: "approval" };
+  const interrupted = { id: randomUUID(), parent: chat.id, parentKey: chat.taskKey, instruction: "Review", provider: "Codex", stage: "approval" };
   const delivered = { ...interrupted, id: randomUUID(), stage: "working" };
   pending.save([interrupted, delivered]);
   assert.ok(deliverTask(chat, { ...delivered, stage: "complete", answer: "Saved before quitting" }));
@@ -214,6 +214,32 @@ test("a restart recovers interrupted work once and retires already delivered res
   assert.deepEqual(pending.load(), []);
   assert.equal(store.load().rows[0].chat.history.length, 3);
   assert.equal(runs.length, 0);
+});
+
+test("reusing a chat number cannot claim another workspace’s task", async (t) => {
+  const { chat, start, wait, runs, store, call, snapshot, pending } = await setup(t);
+  const other = { ...chat, taskKey: randomUUID(), history: [{ role: "user", text: "New chat" }] };
+  for (const parentKey of [undefined, other.taskKey]) {
+    assert.ok((await call("start", { parent: chat.id, parentKey, text: "Stale start" })).error);
+  }
+  const id = await start("Original task");
+  await wait(id, "working");
+  runs[0].resolve({ answer: "Original answer" });
+  const result = await wait(id, "complete");
+  assert.equal(result.parentKey, chat.taskKey);
+  assert.equal(deliverTask(other, result), false);
+  snapshot.rows[0].chat = other;
+  store.save(snapshot);
+  assert.ok((await call("ack", { id })).error);
+  assert.deepEqual(pending.load(), [result]);
+  assert.throws(() => pending.save([{ ...result, parentKey: "invalid" }]));
+  assert.ok(deliverTask(chat, result));
+  other.history.push(chat.history.at(-1));
+  assert.throws(() => store.save(snapshot));
+  snapshot.rows[0].chat = chat;
+  store.save(snapshot);
+  assert.deepEqual(await call("ack", { id }), {});
+  assert.deepEqual(pending.load(), []);
 });
 
 test("each transition saves once and a failed acknowledgement keeps the result retryable", async (t) => {

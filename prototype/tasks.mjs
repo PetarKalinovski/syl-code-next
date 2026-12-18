@@ -1,4 +1,4 @@
-import { finished, stages } from "../src/task-data.mjs";
+import { finished, isTaskParent, stages } from "../src/task-data.mjs";
 import { escape, icon } from "./icons.mjs";
 
 export function taskReceipt(task) {
@@ -76,7 +76,7 @@ export function taskList({ api, redraw, saveResult, save }) {
   retry.onclick = () => load(true);
   api.onChange(refresh);
   load();
-  const tasks = (chat) => list.filter((task) => task.parent === chat.id && chat.machineId === "local");
+  const tasks = (chat) => list.filter((task) => isTaskParent(chat, task));
   function rows(chat) {
     return tasks(chat).map((task) => `<button class="child-row" data-action="task" data-id="${task.id}">
       ${icon("branch", 14)}<span class="clip">${escape(task.instruction.trim().slice(0, 80))}</span>
@@ -151,8 +151,11 @@ export function taskList({ api, redraw, saveResult, save }) {
       }
     }
     field.oninput = () => { go.disabled = busy || !field.value.trim(); };
-    go.onclick = () => task ? act("redirect", { id, text: field.value }) :
-      act("start", { parent: parent.id, text: field.value });
+    go.onclick = () => {
+      if (task) return act("redirect", { id, text: field.value });
+      parent.taskKey ??= crypto.randomUUID();
+      return act("start", { parent: parent.id, parentKey: parent.taskKey, text: field.value });
+    };
     get("[data-confirm]").onclick = () => act("decide", { id, approval: task.approval, allow: true });
     get("[data-decline]").onclick = () => act("decide", { id, approval: task.approval, allow: false });
     get("[data-retry]").onclick = () => deliver(task);

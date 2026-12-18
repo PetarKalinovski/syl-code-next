@@ -513,6 +513,7 @@ async function delegated(t, verified) {
     fixture(t, { project: grant, path: profile });
   const [row] = snapshot.rows;
   row.chat.mode = "Read only";
+  row.chat.taskKey = randomUUID();
   Object.assign(row, { draft: "", settled: false });
   Object.assign(snapshot, { version: 1, projects: [{ root, path: project }] });
   const workspace = createWorkspaceStore(profile);
@@ -535,7 +536,7 @@ async function delegated(t, verified) {
   const controller = attachTasks(options);
   const call = (...args) => handlers["syl:tasks"](contents, ...args);
   async function launch() {
-    const result = await call("start", { parent: row.chat.id, text: "Review these notes" });
+    const result = await call("start", { parent: row.chat.id, parentKey: row.chat.taskKey, text: "Review these notes" });
     assert.ok(result.id, result.error);
     await started.promise;
   }

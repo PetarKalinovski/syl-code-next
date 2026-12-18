@@ -1,6 +1,6 @@
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { searchSaved } from "./saved-search.mjs";
-import { deliverTask } from "../src/task-data.mjs";
+import { deliverTask, isTaskParent } from "../src/task-data.mjs";
 import { taskList, taskReceipt } from "./tasks.mjs";
 import { TurnQueue } from "../src/turn-queue.mjs";
 import { messageDialog, queueMarkup, runningControls, statusBadge } from "./follow-ups.mjs";
@@ -235,8 +235,8 @@ syncSidebar();
 const tasks = window.sylTasks && taskList({
   api: window.sylTasks, redraw: sidebar, save: saveWorkspace,
   saveResult(task) {
-    const parent = session.snapshot().find((row) => row.chat.id === task.parent)?.chat;
-    if (!parent) throw new Error("Restore the parent chat before saving this task result.");
+    const parent = session.snapshot().find((row) => isTaskParent(row.chat, task))?.chat;
+    if (!parent) throw new Error("Restore the original workspace to save this result. It remains in pending-tasks.json.");
     if (deliverTask(parent, task)) {
       if (isClosed(parent)) session.reopen(parent);
       if (parent === current) refreshTurn(parent);
@@ -990,7 +990,10 @@ $("#app").addEventListener("click", (event) => {
       } else session.reopen(chat);
       saveWorkspace();
       sidebar();
-      if (same(current, chat)) notice();
+      if (same(current, chat)) {
+        header();
+        notice();
+      }
       if (keyboard) {
         const position = rows.indexOf(chat);
         const next = position < 0 ? Math.min(index, rows.length - 1) : position;

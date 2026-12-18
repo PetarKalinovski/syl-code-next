@@ -26,7 +26,7 @@ async function exercise(width) {
             return work.promise;
           },
         });
-        bridge.saved = controller.saved;
+        bridge.saved = controller.saving;
         bridge.ipcMain.handle("syl:agent", (_, request) => ({ answer: "Reply to " + request.text }));
       },
     }, async ({ page, capture, snapshot, restart }) => {
@@ -86,6 +86,13 @@ async function exercise(width) {
       await click(".task-panel [data-cancel]");
       await task("Verify distances").waitFor({ state: "detached" });
       assert.ok(jobs[1].signal.aborted);
+      await find('nav [data-action=close][aria-label*="Review the trail"]').click();
+      const delegate = find("header [data-action=delegate]");
+      assert.equal(await delegate.count(), 0);
+      await click("[data-action=closed]");
+      await find('nav [data-action=reopen][aria-label*="Review the trail"]').click();
+      assert.equal(await delegate.count(), 1);
+      await click("[data-action=closed]");
       await find('nav [data-action=close][aria-label*="Review the trail"]').click();
       await task("Review the map").waitFor({ state: "detached" });
       await hide();
@@ -160,6 +167,26 @@ async function exercise(width) {
       await find("#saving").filter({ hasText: "Disk full" }).waitFor();
       await notice.waitFor();
       assert.equal(JSON.parse(await readFile(pending, "utf8"))[0].answer, "Recovered from pending tasks");
+      const original = await snapshot();
+      const replaceWorkspace = (value) => page.evaluate((workspace) =>
+        sessionStorage.setItem("syl:workspace", JSON.stringify(workspace)), value);
+      const unrelated = { id: original.selected, machineId: "local", project: null, title: "New chat",
+        history: [{ role: "user", text: "Different workspace" }] };
+      await replaceWorkspace({ selected: unrelated.id, projects: [],
+        rows: [{ chat: unrelated, settled: false, draft: "" }] });
+      await restart();
+      await find("#feed").getByText("Different workspace", { exact: true }).waitFor();
+      await page.waitForFunction(() => !document.querySelector("#task-notice").hidden ||
+        document.querySelector(".task-receipt"));
+      assert.equal(await find(".task-receipt, nav .child-row").count(), 0);
+      assert.equal(await find("#feed").getByText("Recovered from pending tasks").count(), 0);
+      assert.equal(JSON.parse(await readFile(pending, "utf8"))[0].answer, "Recovered from pending tasks");
+      await notice.filter({ hasText: "original workspace" }).waitFor();
+      await click("#task-notice button");
+      await find("#task-notice button:enabled").waitFor();
+      assert.deepEqual((await snapshot()).rows[0].chat, unrelated);
+      await check("unmatched");
+      await replaceWorkspace(original);
       await restart();
       await find("#feed").getByText("Recovered from pending tasks", { exact: true }).waitFor();
       await find("nav .child-row").waitFor({ state: "detached" });

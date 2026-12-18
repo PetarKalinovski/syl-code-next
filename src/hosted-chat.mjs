@@ -18,7 +18,8 @@ export function chatToHost(snapshot, id) {
   const provider = chat.model ?? "Codex";
   if (!["Codex", "Claude Code"].includes(provider)) return;
   return {
-    id, title: chat.title, history: chat.history, session: chat.agentSession,
+    id, machineId: chat.machineId, taskKey: chat.taskKey,
+    title: chat.title, history: chat.history, session: chat.agentSession,
     busy: Boolean(row.inFlight || row.queue?.length),
     turnSource: row.inFlight && (row.inFlight.source ?? "local"),
     route: {
@@ -188,7 +189,8 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
 
   function update(next) {
     if (closed) return;
-    if (!next || next.id !== chat.id || !isDeepStrictEqual(chat.route, next.route) ||
+    if (!next || next.id !== chat.id || (chat.taskKey && chat.taskKey !== next.taskKey) ||
+        !isDeepStrictEqual(chat.route, next.route) ||
         (chat.session && !isDeepStrictEqual(chat.session, next.session))) return close();
     const added = next.history.length !== chat.history.length;
     if (added) {

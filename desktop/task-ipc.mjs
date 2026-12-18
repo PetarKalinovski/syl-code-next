@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { isDeepStrictEqual } from "node:util";
 import { runAgent } from "../src/agents.mjs";
 import { agentDefaults, validSessionId } from "../src/agent-options.mjs";
-import { finished } from "../src/task-data.mjs";
+import { finished, isTaskParent } from "../src/task-data.mjs";
 import { checkTaskFolder, taskFolder } from "../src/task-folder.mjs";
 import { createTaskStore } from "../src/workspace.mjs";
 
@@ -14,7 +14,7 @@ const canStop = ({ record, cancel, exited }) =>
   !finished(record) && !cancel && (!exited || record.stage === "redirecting");
 
 function delivered(snapshot, record) {
-  const parent = snapshot?.rows.find(({ chat }) => chat.machineId === "local" && chat.id === record.parent);
+  const parent = snapshot?.rows.find(({ chat }) => isTaskParent(chat, record));
   const message = parent?.chat.history.find((m) => m.task?.id === record.id);
   // The workspace save can succeed even if the pending file still says "working".
   return message && (!finished(record) || isDeepStrictEqual({ ...message.task, answer: message.text }, record));
@@ -28,7 +28,7 @@ function destination(snapshot, id) {
     throw new Error("Choose a saved local chat in a Git project first.");
   }
   return {
-    project, editable: chat.mode === "Ask to edit",
+    parentKey: chat.taskKey, project, editable: chat.mode === "Ask to edit",
     provider: chat.model || "Codex", options: chat.agent ?? agentDefaults,
   };
 }
@@ -238,13 +238,14 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
       }
       if (!listening) return { error: inactive };
       if (action === "start") {
-        const { parent, text } = value;
+        const { parent, parentKey, text } = value;
         if (!instruction(text)) throw new Error("Enter instructions up to 128 KiB.");
         const snapshot = load();
         const origin = destination(snapshot, parent);
+        if (!validSessionId(parentKey) || parentKey !== origin.parentKey) throw new Error(changed);
         if (snapshot.rows.find((r) => r.chat.id === parent).settled) throw new Error("Reopen this chat first.");
         const id = randomUUID();
-        const record = { id, parent, instruction: text, provider: origin.provider, stage: "starting" };
+        const record = { id, parent, parentKey, instruction: text, provider: origin.provider, stage: "starting" };
         const job = { record, origin };
         jobs.set(id, job);
         try { save(); } catch (error) {

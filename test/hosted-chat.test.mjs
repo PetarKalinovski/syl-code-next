@@ -261,17 +261,19 @@ test("a dropped response or two simultaneous senders cannot start the same turn 
 
 function completedTask(parent, answer) {
   return {
-    id: randomUUID(), parent: parent.id, provider: "Codex", instruction: "Check weather", stage: "complete", answer,
+    id: randomUUID(), parent: parent.id, parentKey: parent.taskKey, provider: "Codex",
+    instruction: "Check weather", stage: "complete", answer,
   };
 }
 
-async function linkedTurn(t, text) {
+async function linkedTurn(t, text, taskKey = randomUUID()) {
   const { join, call, host, inbox, snapshot, update } = fixture(t);
   const { token, view } = await join();
   const reply = { id: randomUUID(), version: view.revision, text };
   await call("reply", token, reply);
   const [{ ticket, id, length }] = inbox;
   const row = snapshot.rows[0];
+  row.chat.taskKey = taskKey;
   row.inFlight = { source: "link" };
   update();
   const read = async () => (await call("view", token)).view;
@@ -319,7 +321,7 @@ test("a linked reply is confirmed once after task results arrive during the turn
 });
 
 test("only valid task results can precede the exact linked turn and none can stand in for its answer", async (t) => {
-  const parent = { id: "chat-1", machineId: "local", history: [] };
+  const parent = { id: "chat-1", machineId: "local", taskKey: randomUUID(), history: [] };
   assert.ok(deliverTask(parent, completedTask(parent, "Task done.")));
   const [result] = parent.history;
   const user = { role: "user", text: "Why?" };
@@ -328,13 +330,14 @@ test("only valid task results can precede the exact linked turn and none can sta
     [answer, user, answer],
     [result, { ...user, text: "Unrelated" }, answer, user, answer],
     [{ ...result, task: { ...result.task, parent: "chat-2" } }, user, answer],
+    [{ ...result, task: { ...result.task, parentKey: randomUUID() } }, user, answer],
     [{ ...result, task: { ...result.task, stage: "working" } }, user, answer],
     [{ ...result, task: { ...result.task, id: "invalid" } }, user, answer],
     [{ ...result, provider: "Claude Code" }, user, answer],
     [result, user],
     [user, result],
   ]) {
-    const turn = await linkedTurn(t, user.text);
+    const turn = await linkedTurn(t, user.text, parent.taskKey);
     assert.ok(turn.claim());
     turn.chat.history.push(...messages);
     assert.equal((await turn.finish("sent")).receipt.status, "unknown", JSON.stringify(messages));
@@ -379,6 +382,20 @@ test("closing the chat, changing its scope or clearing a remembered session revo
     assert.deepEqual(await waiting, { closed: true });
     assert.deepEqual(await call("view", token), { error: "ended" });
   }
+});
+
+test("sharing survives the first delegation but closes if another chat takes the same number", async (t) => {
+  const { join, call, snapshot, update, stops } = fixture(t);
+  const { token } = await join();
+  const chat = snapshot.rows[0].chat;
+  chat.taskKey = randomUUID();
+  update();
+  assert.equal(stops(), 0);
+  assert.ok(!JSON.stringify(await call("view", token)).includes(chat.taskKey));
+  chat.taskKey = randomUUID();
+  update();
+  assert.equal(stops(), 1);
+  assert.deepEqual(await call("view", token), { error: "ended" });
 });
 
 test("a reload marks a linked turn interrupted without putting its text in the local composer or queue", () => {
