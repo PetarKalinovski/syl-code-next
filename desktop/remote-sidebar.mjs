@@ -1,4 +1,4 @@
-import { hideHere, includesChat, observeRemote, observeTranscript, pinnedFirst } from "../src/sidebar.mjs";
+import { hideHere, includesChat, observeRemote, observeTranscript, pinnedFirst, readVisible } from "../src/sidebar.mjs";
 import { displayName, entryId, isVisibleChat, markers, menuButton } from "../prototype/sidebar.mjs";
 import { forgetRemoved, matchesChat, rememberLiveText, terms } from "../src/saved-search.mjs";
 import { machineSource } from "../src/phone-labels.mjs";
@@ -37,10 +37,15 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     }
   }
 
-  const panel = remotePanel(app, { change, edit, send });
+  const panel = remotePanel(app, { change, edit, send, scroll });
   let selected;
   let refreshConnections;
   const links = chatLinks({ app, sidebar: refreshSidebar, notice, enter, back, shareable, leave, copyHere });
+
+  function scroll() {
+    if (selected?.view && selected.state.pendingRows?.size && isVisibleChat() && readVisible(selected.state, panel.inView))
+      sidebar();
+  }
 
   function connections() {
     refreshConnections = manageConnections({
@@ -76,17 +81,17 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
       draft.attempt = null;
     }
     const first = !target.view;
+    target.view = view;
+    panel.render(target);
     const visibilityChanged = observeTranscript(target.state, view.messages, {
-      visible: isVisibleChat() && panel.followsLatest(target),
+      visible: isVisibleChat(), inView: panel.inView,
       opening: first && !target.restore, unreadVersion: target.unreadVersion,
     });
-    target.view = view;
     const index = target.host.recentText;
     if (index && target.ref.connectionId === target.host.connectionId) {
       rememberLiveText(index, target.ref.chatId, view.messages);
     }
     if (first || confirmed || visibilityChanged || target.searchChanged?.()) sidebar();
-    panel.render(target);
   }
 
   async function select(host, chatId, { restore = false } = {}) {

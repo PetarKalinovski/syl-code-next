@@ -21,12 +21,13 @@ export function includesChat(filter, state, activity) {
 }
 
 export function hasUnread(state) {
-  return Boolean(state?.unread || state?.awaitingText?.size);
+  return Boolean(state?.unread || state?.unseenMessages?.size);
 }
 
 export function markRead(state) {
   delete state.unread;
-  delete state.awaitingText;
+  delete state.unseenMessages;
+  delete state.pendingRows;
   if (state.latestSequence !== undefined) state.readThrough = state.latestSequence;
 }
 
@@ -53,6 +54,15 @@ function rememberMessage(state, id, revision, source, eventSequence, snapshotSeq
   const sequence = revision ? at : undefined;
   if (previous) {
     if (!revision) return "unchanged";
+    // An exact event or a newer list naming this row as the latest reply
+    // can resolve an edit we provisionally attributed to earlier history.
+    const confirmedAt = source === "catalog" ? at : eventSequence;
+    if (revision === previous.revision && confirmedAt > previous.coveredThrough) {
+      previous.since = eventSequence ?? previous.coveredThrough + 1;
+      previous.sequence = Math.max(confirmedAt, previous.sequence);
+      delete previous.coveredThrough;
+      return "new";
+    }
     if (sequence < previous.sequence) {
       // A snapshot may include status changes after the reply. Only the matching
       // text within its revision's range can satisfy that announcement.
@@ -82,15 +92,38 @@ function rememberMessage(state, id, revision, source, eventSequence, snapshotSeq
 
 const afterChoice = (sequence, through) => through === undefined || sequence === undefined || sequence > through;
 
-export function observeTranscript(state, messages, { visible, opening, unreadVersion }) {
+function newMessage(state, id, sequence, closed) {
+  const entry = state.messages.get(id);
+  // A late confirmation cannot move text past the snapshot that contained it.
+  const at = sequence > entry.snapshotSequence ? entry.snapshotSequence : sequence;
+  if (afterChoice(at, state.readThrough) && !entry.seen) (state.unseenMessages ??= new Set()).add(id);
+  if (closed && state.closed && afterChoice(at, state.hiddenThrough)) state.surfaced = true;
+}
+
+export function readVisible(state, inView) {
+  if (!state.pendingRows?.size) return false;
+  const wasUnread = hasUnread(state);
+  for (const [id, index] of state.pendingRows) {
+    const entry = state.messages.get(id);
+    // A newer announcement can supersede the row between render and scroll.
+    if (entry.source !== "thread" || (inView && !inView(index))) continue;
+    entry.seen = true;
+    state.unseenMessages?.delete(id);
+    state.pendingRows.delete(id);
+  }
+  return wasUnread !== hasUnread(state);
+}
+
+export function observeTranscript(state, messages, { visible, inView, opening, unreadVersion }) {
   const wasUnread = hasUnread(state);
   const wasSurfaced = state.surfaced;
+  state.pendingRows?.clear();
   // The catalog can establish a baseline even before the first successful read.
   // Earlier unfamiliar IDs are history, but edits on known rows still count.
   const lastKnown = messages.findLastIndex(({ id }) => state.messages?.has(id));
   const hasBaseline = state.loaded || lastKnown >= 0;
-  // A full catalog shows only the last message. When the transcript catches up,
-  // its older rows are covered by choices made on that matching announcement.
+  // A full catalog dates only its last message. It can cover a change to old
+  // history, but cannot override a separate announcement for an earlier row.
   const last = messages[lastKnown];
   const anchor = state.messages?.get(last?.id);
   const coveredThrough = anchor?.source === "catalog" && (!anchor.revision || anchor.revision === (last.revision ?? last.text))
@@ -98,16 +131,22 @@ export function observeTranscript(state, messages, { visible, opening, unreadVer
   for (let index = 0; index < messages.length; index++) {
     const { id, text, revision = text, sequence, snapshotSequence } = messages[index];
     if (!id || !text?.trim()) continue;
-    const history = !hasBaseline || (index < lastKnown && !state.messages.has(id));
+    const prior = state.messages?.get(id);
+    const history = !hasBaseline || (index < lastKnown && !prior);
     const change = rememberMessage(state, id, revision, "thread", sequence, snapshotSequence);
     if (change === "older") continue;
-    if (state.awaitingText?.delete(id) && !visible) markUnread(state);
-    if (history || change !== "new") continue;
-    const at = sequence ?? (index < lastKnown ? coveredThrough ?? snapshotSequence : snapshotSequence);
-    if (!visible && afterChoice(at, state.readThrough)) markUnread(state);
-    if (state.closed && afterChoice(at, state.hiddenThrough)) state.surfaced = true;
+    const entry = state.messages.get(id);
+    if (!history && change === "new") {
+      if (index < lastKnown && prior?.source === "thread" &&
+          snapshotSequence > coveredThrough && entry.since < coveredThrough)
+        entry.coveredThrough = coveredThrough;
+      newMessage(state, id, sequence ?? entry.coveredThrough ?? snapshotSequence, state.closed);
+    }
+    if (!entry.seen && (state.unseenMessages?.has(id) || entry.coveredThrough !== undefined))
+      (state.pendingRows ??= new Map()).set(id, index);
   }
   state.loaded = true;
+  if (visible) readVisible(state, inView);
   if (opening && visible && state.unreadVersion === unreadVersion) delete state.unread;
   return wasSurfaced !== state.surfaced || wasUnread !== hasUnread(state);
 }
@@ -121,10 +160,7 @@ export function observeRemote(state, chat, visible) {
   function announce({ messageId, messageRevision, messageSequence, snapshotSequence }) {
     const change = rememberMessage(state, messageId, messageRevision, "catalog", messageSequence, snapshotSequence);
     if (!state.known || change !== "new") return;
-    const sequence = messageSequence ?? snapshotSequence;
-    // An announcement is pending until the transcript tells us where its text arrived.
-    if (afterChoice(sequence, state.readThrough)) (state.awaitingText ??= new Set()).add(messageId);
-    if (chat.closed && state.closed && afterChoice(sequence, state.hiddenThrough)) state.surfaced = true;
+    newMessage(state, messageId, messageSequence ?? snapshotSequence, chat.closed);
   }
   chat.earlierMessages?.forEach(announce);
   announce(chat);

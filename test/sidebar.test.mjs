@@ -8,7 +8,9 @@ import test from "node:test";
 import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { chatToHost } from "../src/hosted-chat.mjs";
 import { remoteCatalog } from "../src/remote-catalog.mjs";
-import { hasUnread, hideHere, includesChat, markRead, markUnread, observeRemote, observeTranscript, pinnedFirst } from "../src/sidebar.mjs";
+import {
+  hasUnread, hideHere, includesChat, markRead, markUnread, observeRemote, observeTranscript, pinnedFirst, readVisible,
+} from "../src/sidebar.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 
 test("sidebar choices survive restart without changing the original chat, history or shared title", (t) => {
@@ -258,6 +260,106 @@ test("a later transcript snapshot cannot re-date a covered edit before the last 
     observeTranscript(state, [{ id: "a", text: "Later edit", sequence: 18 }, snapshot[1]], { visible: false });
     assert.ok(hasUnread(state) && state.surfaced, "a genuinely newer edit to the earlier row still counts");
   }
+});
+
+test("a new edit to a known earlier reply is not history just because the last row matches", () => {
+  for (const at of [15, 12]) for (const order of ["catalog", "thread", "thread only", "unchanged"]) {
+    const state = {};
+    const announce = (messageRevision, messageSequence) => observeRemote(state,
+      { closed: true, messageId: "a", messageRevision, messageSequence }, false);
+    announce("Draft", 10);
+    observeTranscript(state, [{ id: "a", text: "Draft", snapshotSequence: 10 }], { visible: true });
+    announce("First edit", at);
+    const last = { closed: true, messageId: "b", messageRevision: "Next", snapshotSequence: 16 };
+    observeRemote(state, last, false);
+    markRead(state);
+    hideHere(state);
+    observeRemote(state, { ...last, activity: "running" }, false);
+    const changed = order !== "unchanged";
+    if (order === "catalog") announce("Later edit", 18);
+    const messages = [{ id: "a", text: changed ? "Later edit" : "First edit", snapshotSequence: 18 },
+      { id: "b", text: "Next", snapshotSequence: 18 }];
+    observeTranscript(state, messages, { visible: false, opening: true });
+    assert.deepEqual([hasUnread(state), Boolean(state.surfaced)], [changed, changed], order);
+    if (order === "thread") announce("Later edit", 18);
+    assert.deepEqual([hasUnread(state), Boolean(state.surfaced)], [changed, changed], order);
+    markRead(state);
+    hideHere(state);
+    observeTranscript(state, messages, { visible: false });
+    assert.ok(!hasUnread(state) && !state.surfaced);
+  }
+});
+
+test("an edit event or refreshed list can date an earlier row without undoing a later choice", () => {
+  for (const visible of [false, true]) for (const choice of ["none", "read", "hide", "both"]) {
+    for (const timing of [{ messageSequence: 18 }, { snapshotSequence: 20 }, { snapshotSequence: 22 }]) {
+      const state = {};
+      observeRemote(state, { closed: true, messageId: "a", messageRevision: "Draft", snapshotSequence: 10 }, true);
+      observeTranscript(state, [{ id: "a", text: "Draft", snapshotSequence: 10 }], { visible: true });
+      observeRemote(state, { closed: true, messageId: "b", messageRevision: "Next", snapshotSequence: 16 }, false);
+      markRead(state);
+      hideHere(state);
+      observeTranscript(state, [{ id: "a", text: "Edited", snapshotSequence: 20 },
+        { id: "b", text: "Next", snapshotSequence: 20 }], { visible, opening: true });
+      assert.ok(!hasUnread(state) && !state.surfaced, "a full snapshot alone cannot date this edit");
+      if (choice === "read" || choice === "both") markRead(state);
+      if (choice === "hide" || choice === "both") hideHere(state);
+      const edit = { closed: true, messageId: "a", messageRevision: "Edited", ...timing };
+      observeRemote(state, edit, false);
+      assert.equal(Boolean(state.surfaced), choice === "none" || choice === "read", choice);
+      assert.equal(hasUnread(state), !visible && (choice === "none" || choice === "hide"), choice);
+      markRead(state);
+      hideHere(state);
+      observeRemote(state, edit, false);
+      assert.ok(!hasUnread(state) && !state.surfaced);
+    }
+  }
+});
+
+test("unread edits clear individually when their matching rows are visible", () => {
+  for (const other of ["none", "manual", "approval"]) {
+    const state = {};
+    const messages = ["a", "b", "c"].map((id) => ({ id, text: id, snapshotSequence: 10 }));
+    observeRemote(state, { messageId: "c", messageRevision: "c", snapshotSequence: 10 }, true);
+    observeTranscript(state, messages, { visible: true, opening: true });
+    const rows = new Set([2]);
+    const options = { visible: true, inView: (index) => rows.has(index) };
+    const edited = [{ id: "a", text: "One", sequence: 11 }, { id: "b", text: "Two", sequence: 12 }, messages[2]];
+    observeRemote(state, { messageId: "a", messageRevision: "One", snapshotSequence: 13 }, false);
+    observeTranscript(state, edited, { ...options, opening: true });
+    assert.ok(hasUnread(state), "the visible last row did not change");
+    if (other === "manual") markUnread(state);
+    if (other === "approval") observeRemote(state, { activity: "approval", pending: { id: "ask" } }, false);
+    rows.clear();
+    rows.add(1);
+    readVisible(state, options.inView);
+    assert.ok(hasUnread(state), "the first edit is still above the viewport");
+    rows.clear();
+    rows.add(0);
+    readVisible(state, options.inView);
+    assert.equal(hasUnread(state), other !== "none", other);
+    markRead(state);
+    observeTranscript(state, edited, { visible: false });
+    assert.ok(!hasUnread(state), "an unchanged, now hidden edit stays read");
+  }
+});
+
+test("scrolling over an old row cannot read a newer announcement or a replacement transcript", () => {
+  const state = {};
+  const catalog = (messageRevision, messageSequence) =>
+    observeRemote(state, { messageId: "a", messageRevision, messageSequence }, false);
+  catalog("Draft", 10);
+  observeTranscript(state, [{ id: "a", text: "Draft", sequence: 10 }], { visible: true });
+  observeTranscript(state, [{ id: "a", text: "Partial", sequence: 11 }], { visible: false });
+  catalog("Finished", 12);
+  readVisible(state, () => true);
+  assert.ok(hasUnread(state), "the scrolled row has the wrong text");
+  observeTranscript(state, [{ id: "a", text: "Finished", sequence: 12 }], { visible: false });
+  observeTranscript(state, [{ id: "b", text: "Unrelated", sequence: 13 }], { visible: true });
+  readVisible(state, () => true);
+  assert.ok(hasUnread(state), "another reply occupies the old position");
+  observeTranscript(state, [{ id: "a", text: "Finished", sequence: 12 }], { visible: true });
+  assert.ok(!hasUnread(state));
 });
 
 test("late cross-ID announcements cannot override an explicit choice after a transcript batch", () => {

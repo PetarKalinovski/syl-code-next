@@ -82,13 +82,13 @@ async function exercise(width) {
       const fresh = () => click(compact ? "header [data-action=new]" : "#new");
       const submit = async (text) => { await input.fill(text); await input.press("Enter"); };
       const filter = (value) => find("#chat-filter").selectOption(value);
-      const scrollUp = (feed) => feed.evaluate((node) => {
+      const scrollUp = (feed, top = 70) => feed.evaluate((node, position) => {
         if (node.scrollHeight - node.clientHeight < 160) throw new Error("Expected a long transcript");
         return new Promise((resolve) => {
           node.addEventListener("scroll", () => resolve(), { once: true });
-          node.scrollTop = 70;
+          node.scrollTop = position;
         });
-      });
+      }, top);
       const esc = () => page.keyboard.press("Escape");
       const focused = (el) => el.evaluate((node) => node === document.activeElement);
       const titles = () => find("nav .row [data-action=open] .clip").allTextContents();
@@ -565,6 +565,53 @@ async function exercise(width) {
         }
         return () => { read.resolve(); delete fedora.delayRead; };
       };
+
+      const earlierReply = source.messages[1];
+      const editDots = [];
+      for (const mode of ["below", "in view", "reopen", "reopen thread first"]) {
+        const reopen = mode.startsWith("reopen");
+        if (reopen) await nav();
+        const release = reopen && await deferRead(on(fedora, "open"), false);
+        const text = "Revised earlier route " + mode;
+        earlierReply.text = text;
+        const edit = { sequence: ++fedora.shell.snapshotSequence, payload: earlierReply };
+        const announce = async () => {
+          source.thread.latestVisibleMessage = earlierReply;
+          source.thread.title = "Changed route " + mode;
+          fedora.shell.snapshotSequence++;
+          socket("shell").chunk({ kind: "snapshot", snapshot: fedora.shell });
+          await find("#remote-chat h1").filter({ hasText: source.thread.title }).waitFor();
+        };
+        if (mode !== "reopen thread first") {
+          await announce();
+          assert.equal(await unread.count(), 1, "A snapshot alone cannot mark the edit read");
+        }
+        const row = feed.getByText(text, { exact: true });
+        if (reopen) release();
+        else await transcript(edit);
+        await row.waitFor({ state: "attached" });
+        if (mode === "reopen thread first") await announce();
+        editDots.push(await unread.count());
+        if (mode !== "in view") {
+          const box = await row.boundingBox();
+          const clip = await feed.boundingBox();
+          assert.ok(box.y + box.height < clip.y, "The edit is above the viewport");
+          assert.equal(await unread.count(), 1, "An offscreen edit must stay unread");
+          if (mode === "below") {
+            await scrollUp(feed, await feed.evaluate((node) => node.scrollTop) + box.y + box.height - clip.y - 2);
+            const edge = await row.boundingBox();
+            assert.ok(edge.y < clip.y && edge.y + edge.height > clip.y);
+            assert.equal(await unread.count(), 1, "A clipped sliver is not enough to read the edit");
+          }
+          await scrollUp(feed);
+        }
+        await checkVisible(row);
+        assert.equal(await feed.evaluate((node) => node.scrollTop), 70);
+        assert.equal(await unread.count(), 0, "The matching reply is now visible above the latest message");
+      }
+      console.log(width, "Earlier reply dots at bottom, at top and after both reopen orders", editDots);
+      assert.deepEqual(editDots, [1, 0, 1, 1]);
+
       const slowRead = async ({ thread, messages }, change, { hidden = true, retry, first = "thread" }) => {
         const button = on(fedora, "open", thread.id);
         const dots = button.locator(".unread");
@@ -825,6 +872,51 @@ async function exercise(width) {
       }
 
       console.log(width, "A mixed edit and reply stayed read and hidden after a status update. A later edit resurfaced unread.");
+
+      for (const first of ["thread", "catalog"]) {
+        await on(mac, "open").click();
+        await feed.getByText(/MacBook has the latest route/).waitFor();
+        await nav();
+        const edited = source.messages.at(-1);
+        edited.text += " before snapshot";
+        source.thread.status = "idle";
+        announceRevision({ sequence: ++fedora.shell.snapshotSequence, payload: edited });
+        await unread.waitFor();
+        assert.equal(await remote(fedora).locator(".turn-status").count(), 0);
+        const [reply] = revisions("Next reply " + first);
+        source.thread.latestVisibleMessage = reply.payload;
+        source.thread.activityRunStatus = "running";
+        socket("shell").chunk({ kind: "snapshot", snapshot: fedora.shell });
+        await remote(fedora).filter({ hasText: "Working" }).waitFor();
+        await markAndHide();
+        source.thread.activityRunStatus = "waiting";
+        fedora.emit(source.thread);
+        await search.fill("Field notes");
+        await remote(fedora).filter({ hasText: "Waiting for input" }).waitFor();
+        assert.equal(await on(fedora, "reopen").count(), 1);
+        const release = await deferRead(on(fedora, "open"), true);
+        edited.text += " during reopen";
+        const update = { sequence: ++fedora.shell.snapshotSequence, payload: edited };
+        if (first === "catalog") {
+          announceRevision(update);
+          await unread.waitFor({ state: "attached" });
+        }
+        release();
+        await feed.getByText(edited.text, { exact: true }).waitFor({ state: "attached" });
+        assert.equal(await unread.count(), 1, "An edit after the snapshot must surface on " + first + " delivery");
+        if (first === "thread") {
+          delete source.thread.activityRunStatus;
+          source.thread.status = "running";
+          announceRevision(update);
+          await remote(fedora).filter({ hasText: "Working" }).waitFor({ state: "attached" });
+        }
+        assert.ok(await focused(rename));
+        await esc();
+        await markAndHide();
+        assert.equal(commands.length, priorCommands);
+      }
+      delete source.thread.activityRunStatus;
+      console.log(width, "An earlier reply edited during reopen resurfaced unread in both feed orders.");
 
       for (const first of ["thread", "catalog", "batch"]) {
         const id = randomUUID();

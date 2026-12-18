@@ -104,7 +104,7 @@ function transcript(view, label, unavailable) {
     ${status ? `<small role="status">${escape(status)}</small>` : ""}</article>`;
 }
 
-export function remotePanel(app, { change, edit, send }) {
+export function remotePanel(app, { change, edit, send, scroll }) {
   const main = document.createElement("main");
   main.id = "remote-chat";
   main.innerHTML = `<header></header>
@@ -121,7 +121,9 @@ export function remotePanel(app, { change, edit, send }) {
   const find = (selector) => main.querySelector(selector);
   const input = find("textarea");
   const feed = find("#remote-feed");
+  const replies = feed.getElementsByTagName("p");
   let previous, lastView, wasUnavailable;
+  let renderedTop;
   let enabled = false;
 
   const update = (el, html) => {
@@ -149,6 +151,23 @@ export function remotePanel(app, { change, edit, send }) {
   function followsLatest(target) {
     return previous !== target || feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 64;
   }
+
+  // Each transcript message has one paragraph. A tall streaming reply can
+  // extend above the feed while its newest line is still in view.
+  function inView(index) {
+    const reply = replies[index];
+    const row = reply?.getBoundingClientRect();
+    const clip = feed.getBoundingClientRect();
+    if (!row?.height || !clip.height || row.bottom > clip.bottom + 1) return false;
+    if (row.height <= clip.height) return row.top >= clip.top - 1;
+    return row.bottom - clip.top >= parseFloat(getComputedStyle(reply).lineHeight);
+  }
+
+  feed.addEventListener("scroll", () => {
+    if (renderedTop === feed.scrollTop) return;
+    renderedTop = feed.scrollTop;
+    scroll();
+  });
 
   function render(target) {
     if (!main.isConnected) {
@@ -202,7 +221,10 @@ export function remotePanel(app, { change, edit, send }) {
     if (input.value !== draft.text) input.value = draft.text;
     enabled = !locked && !block;
     resize();
-    if (jump) feed.scrollTop = feed.scrollHeight;
+    if (jump) {
+      feed.scrollTop = feed.scrollHeight;
+      renderedTop = feed.scrollTop;
+    }
     if (previous !== target) {
       if (matchMedia("(max-width: 680px)").matches) find('[data-action="show"]').focus({ preventScroll: true });
       else input.focus();
@@ -212,5 +234,5 @@ export function remotePanel(app, { change, edit, send }) {
     previous = target;
   }
 
-  return { render, followsLatest, remove() { main.remove(); previous = null; } };
+  return { render, inView, remove() { main.remove(); previous = null; } };
 }
