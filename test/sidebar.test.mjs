@@ -290,6 +290,59 @@ test("a new edit to a known earlier reply is not history just because the last r
   }
 });
 
+test("a later transcript confirms unchanged text through intervening replies and run updates", () => {
+  for (const run of [false, true]) for (const order of ["unchanged", "catalog", "thread", "thread only"]) {
+    const state = {};
+    const announce = (messageRevision, messageSequence) =>
+      observeRemote(state, { closed: true, messageId: "a", messageRevision, messageSequence }, false);
+    announce("Original", 10);
+    observeTranscript(state, [{ id: "a", text: "Original", sequence: 10 }], { visible: true });
+    const first = { id: "a", text: "Edited", sequence: 15 };
+    announce(first.text, first.sequence);
+    const earlier = run ? [first] : [first, { id: "c", text: "Intervening reply", sequence: 18 }];
+    observeTranscript(state, earlier, { visible: false, through: run ? 18 : undefined });
+    observeRemote(state, { closed: true, messageId: "b", messageRevision: "Latest", snapshotSequence: 19 }, false);
+    markRead(state);
+    hideHere(state);
+    const changed = order !== "unchanged";
+    if (order === "catalog") announce("Newer", 21);
+    const rows = [...earlier, { id: "b", text: "Latest" }].map(({ id, text }) => ({
+      id, text: changed && id === "a" ? "Newer" : text, snapshotSequence: 21,
+    }));
+    observeTranscript(state, rows, { visible: false, opening: true });
+    assert.deepEqual([hasUnread(state), Boolean(state.surfaced)], [changed, changed], order);
+    if (order === "thread") announce("Newer", 21);
+    assert.deepEqual([hasUnread(state), Boolean(state.surfaced)], [changed, changed], order);
+  }
+});
+
+test("a list naming only the last new reply does not make other appended rows history", () => {
+  for (const catalogFirst of [true, false]) for (const snapshot of [true, false]) {
+    for (const choice of ["none", "read", "hide", "both"]) {
+      const state = {};
+      const initial = { id: "start", text: "Old", snapshotSequence: 10 };
+      observeRemote(state, { closed: true, messageId: "start", messageRevision: "Old", snapshotSequence: 10 }, true);
+      observeTranscript(state, [initial], { visible: true });
+      const announce = () => observeRemote(state, { closed: true, messageId: "b", messageRevision: "Last",
+        ...(snapshot ? { snapshotSequence: 13 } : { messageSequence: 12 }) }, false);
+      const choose = () => {
+        if (choice === "read" || choice === "both") markRead(state);
+        if (choice === "hide" || choice === "both") hideHere(state);
+      };
+      if (catalogFirst) { announce(); choose(); }
+      const view = [{ id: "earlier", text: "Earlier page" }, initial, { id: "a", text: "First" },
+        { id: "b", text: "Last" }].map(({ id, text }, i) =>
+        ({ id, text, ...(snapshot ? { snapshotSequence: 14 } : { sequence: i + 9 }) }));
+      observeTranscript(state, view, { visible: true, inView: (i) => i === 3 });
+      if (!catalogFirst) { choose(); announce(); }
+      assert.equal(hasUnread(state), choice === "none" || choice === "hide", choice);
+      assert.equal(Boolean(state.surfaced), choice === "none" || choice === "read", choice);
+      readVisible(state, (i) => i === 2);
+      assert.ok(!hasUnread(state), "the prepended history does not need to be read");
+    }
+  }
+});
+
 test("an edit event or refreshed list can date an earlier row without undoing a later choice", () => {
   for (const visible of [false, true]) for (const choice of ["none", "read", "hide", "both"]) {
     for (const timing of [{ messageSequence: 18 }, { snapshotSequence: 20 }, { snapshotSequence: 22 }]) {

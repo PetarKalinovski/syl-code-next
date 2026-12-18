@@ -84,7 +84,7 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     target.view = view;
     panel.render(target);
     const visibilityChanged = observeTranscript(target.state, view.messages, {
-      visible: isVisibleChat(), inView: panel.inView,
+      visible: isVisibleChat(), inView: panel.inView, through: view.through,
       opening: first && !target.restore, unreadVersion: target.unreadVersion,
     });
     const index = target.host.recentText;

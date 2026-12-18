@@ -84,7 +84,10 @@ function rememberMessage(state, id, revision, source, eventSequence, snapshotSeq
   }
   const before = sequence === undefined ? previous?.revision : undefined;
   const since = eventSequence ?? (previous?.sequence ?? -1) + 1;
-  messages.set(id, { revision, sequence, since, snapshotSequence, source, before, initial: !state.known });
+  messages.set(id, {
+    revision, sequence, since, snapshotSequence, source, before,
+    initial: !state.known, baseline: !state.known || previous?.baseline,
+  });
   // The first text of an ID-only announcement is still the announced message.
   return !previous || previous.revision || (previous.initial && (state.loaded || source === "catalog"))
     ? "new" : "unchanged";
@@ -114,33 +117,49 @@ export function readVisible(state, inView) {
   return wasUnread !== hasUnread(state);
 }
 
-export function observeTranscript(state, messages, { visible, inView, opening, unreadVersion }) {
+export function observeTranscript(state, messages, { visible, inView, through, opening, unreadVersion }) {
   const wasUnread = hasUnread(state);
   const wasSurfaced = state.surfaced;
   state.pendingRows?.clear();
-  // The catalog can establish a baseline even before the first successful read.
-  // Earlier unfamiliar IDs are history, but edits on known rows still count.
+  // The list can announce just the last reply in a batch. Only the previous
+  // transcript (or initial list on first open) separates backfill from appends.
   const lastKnown = messages.findLastIndex(({ id }) => state.messages?.has(id));
   const hasBaseline = state.loaded || lastKnown >= 0;
+  const lastBaseline = messages.findLastIndex(({ id }) => state.messages?.get(id)?.baseline);
+  const boundary = state.loaded || lastBaseline >= 0 ? lastBaseline : lastKnown;
+  through ??= messages.reduce((max, row) => Math.max(max, row.sequence ?? row.snapshotSequence ?? -1), -1);
+  if (through > (state.latestSequence ?? -1)) state.latestSequence = through;
   // A full catalog dates only its last message. It can cover a change to old
   // history, but cannot override a separate announcement for an earlier row.
   const last = messages[lastKnown];
   const anchor = state.messages?.get(last?.id);
-  const coveredThrough = anchor?.source === "catalog" && (!anchor.revision || anchor.revision === (last.revision ?? last.text))
-    ? anchor.snapshotSequence : undefined;
+  const announced = anchor?.source === "catalog" && (!anchor.revision || anchor.revision === (last.revision ?? last.text));
   for (let index = 0; index < messages.length; index++) {
     const { id, text, revision = text, sequence, snapshotSequence } = messages[index];
     if (!id || !text?.trim()) continue;
     const prior = state.messages?.get(id);
-    const history = !hasBaseline || (index < lastKnown && !prior);
+    const history = !hasBaseline || (index < boundary && !prior);
     const change = rememberMessage(state, id, revision, "thread", sequence, snapshotSequence);
     if (change === "older") continue;
     const entry = state.messages.get(id);
+    entry.baseline = true;
+    // Even a run update confirms the text that was still in the transcript.
+    if (through > entry.sequence) entry.sequence = through;
     if (!history && change === "new") {
-      if (index < lastKnown && prior?.source === "thread" &&
-          snapshotSequence > coveredThrough && entry.since < coveredThrough)
-        entry.coveredThrough = coveredThrough;
-      newMessage(state, id, sequence ?? entry.coveredThrough ?? snapshotSequence, state.closed);
+      let at = sequence ?? snapshotSequence;
+      if (index < lastKnown && announced) {
+        // An earlier append shares the last row's read/hide coverage, unless
+        // its own event proves it was edited after that row.
+        if (!prior && (sequence === undefined || sequence <= last.sequence)) {
+          const end = anchor.snapshotSequence ?? anchor.sequence ?? anchor.since;
+          if (at > end) at = end;
+        } else if (prior?.source === "thread" && snapshotSequence > anchor.snapshotSequence &&
+                   entry.since < anchor.snapshotSequence) {
+          entry.coveredThrough = anchor.snapshotSequence;
+          at = entry.coveredThrough;
+        }
+      }
+      newMessage(state, id, at, state.closed);
     }
     if (!entry.seen && (state.unseenMessages?.has(id) || entry.coveredThrough !== undefined))
       (state.pendingRows ??= new Map()).set(id, index);

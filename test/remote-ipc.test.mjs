@@ -165,6 +165,22 @@ test("catalog and reader compare the same text without exposing previews, includ
   assert.equal(reopened.view.messages.at(-1).text, last.text);
 });
 
+test("a run update advances transcript coverage without redating a reply", async (t) => {
+  const { fedora, connect, open, deliveries } = setup(t);
+  const { view } = await open(await connect(fedora));
+  assert.equal(view.through, fedora.shell.snapshotSequence);
+  fedora.append("chat-1", "assistant", "First edit");
+  const reply = deliveries.at(-1).view.messages.at(-1);
+  assert.equal(reply.sequence, fedora.shell.snapshotSequence);
+  const thread = [...fedora.sockets].find((s) => s.stream === "thread");
+  const run = { id: "run", threadId: "chat-1", status: "running" };
+  thread.chunk({ kind: "event", sequence: ++fedora.shell.snapshotSequence,
+    event: { type: "run.updated", threadId: run.threadId, payload: run } });
+  const current = deliveries.at(-1).view;
+  assert.equal(current.through, reply.sequence + 1);
+  assert.deepEqual(current.messages.at(-1), reply);
+});
+
 test("a shell snapshot reports coverage separately from the sequence of a reply", async (t) => {
   const { connect, fedora, deliveries } = setup(t);
   await connect(fedora);

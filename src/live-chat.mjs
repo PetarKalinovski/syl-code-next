@@ -134,7 +134,10 @@ function timeline(threadId, route, messageRevision) {
     const status =
       states.find((s) => ["waiting", "preparing", "starting", "running", "queued"].includes(s)) ??
       states.at(-1);
-    return { title, partial, messages: Array.from(messages.values()), status };
+    return {
+      title, partial, messages: Array.from(messages.values()), status,
+      ...(messageRevision && { through: sequence }),
+    };
   }
 
   return { reset, apply, view, selection: () => selection };
