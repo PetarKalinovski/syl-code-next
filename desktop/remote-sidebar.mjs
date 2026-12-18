@@ -59,12 +59,10 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     if (selected) panel.render(selected);
   }
 
-  function leave({ restore = false } = {}) {
+  function leave() {
     links.hide();
     if (!selected) return;
     if (selected.ref.watchId) api.leave(selected.ref);
-    // Keep reply text only for the displayed chat, including a reconnect of that reader.
-    if (!restore) delete selected.state.texts;
     selected = null;
     panel.remove();
   }
@@ -79,7 +77,8 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     }
     const first = !target.view;
     const visibilityChanged = observeTranscript(target.state, view.messages, {
-      visible: isVisibleChat(), opening: first && !target.restore, unreadVersion: target.unreadVersion,
+      visible: isVisibleChat() && panel.followsLatest(target),
+      opening: first && !target.restore, unreadVersion: target.unreadVersion,
     });
     target.view = view;
     const index = target.host.recentText;
@@ -95,7 +94,7 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
     const { catalog } = host;
     const original = catalog.chats.find((row) => row.id === chatId);
     if (chatId !== null && !original) return;
-    leave({ restore });
+    leave();
     const address = ref(host, chatId);
     const id = key(address);
     if (!drafts.has(id)) {

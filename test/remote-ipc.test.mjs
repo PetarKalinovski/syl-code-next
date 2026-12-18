@@ -134,6 +134,29 @@ test("timed access is enforced before dispatch, including when a project check o
   assert.equal(calls.filter((c) => c.path.endsWith("/pair-machine")).length, 3);
 });
 
+test("catalog and reader compare the same text without exposing previews, including on reconnect", async (t) => {
+  const { call, open, connect, fedora, deliveries } = setup(t);
+  const source = fedora.histories.get("chat-1");
+  const last = source.messages.at(-1);
+  source.thread.latestVisibleMessage = last;
+  const ref = await connect(fedora);
+  const selected = await open(ref);
+  const previous = selected.view.messages.at(-1);
+  assert.ok(previous.revision);
+  assert.equal(previous.text, last.text);
+  await call("leave", selected.selection);
+  last.text = "private updated text";
+  fedora.emit(source.thread);
+  const next = deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
+  assert.ok(next.messageRevision);
+  assert.notEqual(next.messageRevision, previous.revision);
+  assert.doesNotMatch(JSON.stringify(next), /private/);
+  await call("disconnect", ref);
+  const reopened = await open(await connect(fedora));
+  assert.equal(reopened.view.messages.at(-1).revision, next.messageRevision);
+  assert.equal(reopened.view.messages.at(-1).text, last.text);
+});
+
 test("a timed session rejects the first socket event after sleep even before timers run", async (t) => {
   let now = Date.now();
   t.mock.method(Date, "now", () => now);

@@ -144,7 +144,7 @@ export function sharedChat(root, client, { desktop, disconnect, changed, copyHer
       if (messagesChanged || view.title !== previous.title) draw();
       if (messagesChanged || view.title !== previous.title || view.busy !== previous.busy ||
           view.receipt?.status !== previous.receipt?.status)
-        onView?.(view, messagesChanged);
+        onView?.(view, messagesChanged, follow);
       if (pending && pending.id === view.receipt?.id) {
         const { status } = view.receipt;
         if (status !== "working" && status !== "approval") {

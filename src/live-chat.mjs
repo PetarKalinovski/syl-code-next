@@ -38,7 +38,7 @@ export function confirms(message, attempt) {
   return message?.role === "user" && message.id === attempt.id && message.text === attempt.text;
 }
 
-function timeline(threadId, route) {
+function timeline(threadId, route, messageRevision) {
   let selection;
   let sequence;
   let title;
@@ -52,7 +52,8 @@ function timeline(threadId, route) {
     if (typeof m.text !== "string" || typeof m.id !== "string") throw invalid();
     if (m.notification || m.idleCompaction || m.workflowScript) return;
     const author = m.role === "user" && m.createdBy === "agent" ? "Agent" : undefined;
-    messages.set(m.id, { id: m.id, role: m.role, text: m.text, author });
+    const revision = messageRevision?.(m);
+    messages.set(m.id, { id: m.id, role: m.role, text: m.text, author, ...(revision && { revision }) });
   }
 
   function run(r) {
@@ -148,7 +149,7 @@ export async function openChat(
 ) {
   if (session.machineId !== machineId || !validChatId(chatId)) throw invalid();
   signal.throwIfAborted();
-  const model = timeline(chatId, route);
+  const model = timeline(chatId, route, session.messageRevision);
   const snapshot = await session.snapshot(chatId, signal);
   signal.throwIfAborted();
   model.reset(snapshot);

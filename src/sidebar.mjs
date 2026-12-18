@@ -36,24 +36,44 @@ export function markUnread(state) {
 }
 
 // The thread and catalog can report the same message in either order.
-function rememberMessage(state, id) {
+function rememberMessage(state, id, revision, source) {
   if (!id) return false;
-  const seen = state.messageIds ??= new Set();
-  if (seen.has(id)) return false;
-  seen.add(id);
-  return true;
+  const seen = state.messages ??= new Map();
+  const entry = seen.get(id);
+  if (!entry) {
+    seen.set(id, { [source]: revision, initial: !state.known });
+    return true;
+  }
+  const previous = entry[source];
+  if (!revision || previous === revision) return false;
+  const other = source === "thread" ? "catalog" : "thread";
+  const initial = entry.initial;
+  entry.initial = false;
+  entry[source] = revision;
+  // Keep intermediate revisions only until the slower feed catches up.
+  if (entry[other] === revision) {
+    delete entry.earlier;
+    return initial;
+  }
+  if (entry.earlier?.get(revision) === other) return false;
+  if (previous) (entry.earlier ??= new Map()).set(previous, source);
+  return initial || Boolean(previous || entry[other]);
 }
 
 export function observeTranscript(state, messages, { visible, opening, unreadVersion }) {
   const wasUnread = hasUnread(state);
-  const texts = state.texts ??= new Map();
   let added = false;
-  for (const { id, text } of messages) {
-    if (!id || texts.get(id) === text || !text?.trim()) continue;
-    if (state.awaitingText?.delete(id) && !visible) markUnread(state);
-    const changed = texts.has(id);
-    texts.set(id, text);
-    if ((rememberMessage(state, id) || changed) && state.loaded && !opening) added = true;
+  for (const { id, text, revision = text } of messages) {
+    if (!id || !text?.trim()) continue;
+    const fresh = rememberMessage(state, id, revision, "thread") && state.loaded && !opening;
+    if (state.awaitingText?.has(id)) {
+      const pending = state.awaitingText.get(id);
+      if (!pending || pending === revision || fresh) {
+        state.awaitingText.delete(id);
+        if (!visible) markUnread(state);
+      }
+    }
+    if (fresh) added = true;
   }
   // The first successful snapshot establishes history, even after a failed open.
   state.loaded = true;
@@ -69,14 +89,12 @@ export function observeTranscript(state, messages, { visible, opening, unreadVer
 export function observeRemote(state, chat, visible) {
   if (!chat.closed) delete state.surfaced;
   const approvalId = chat.activity === "approval" ? chat.pending?.id : undefined;
-  // The initial catalog can name a reply whose first snapshot is still empty.
-  if (!state.known) state.initialMessageId = chat.messageId;
-  const message = chat.messageId !== state.initialMessageId && rememberMessage(state, chat.messageId);
+  const message = rememberMessage(state, chat.messageId, chat.messageRevision, "catalog");
   const approval = approvalId && approvalId !== state.approvalId;
   if (state.known && (message || approval)) {
     if (approval && !visible) markUnread(state);
     // An announcement is pending until the transcript tells us where its text arrived.
-    if (message) (state.awaitingText ??= new Set()).add(chat.messageId);
+    if (message) (state.awaitingText ??= new Map()).set(chat.messageId, chat.messageRevision);
     if (chat.closed && state.closed) state.surfaced = true;
   }
   state.known = true;

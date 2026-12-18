@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { gatewayOrigin } from "../src/fedora.mjs";
 import { computers, connectionName, durations, snapshotTime } from "../src/connection-options.mjs";
 import { createComputerNamesStore } from "../src/workspace.mjs";
@@ -16,6 +17,18 @@ const uncertain = { error: "Delivery unconfirmed. Check the chat before retrying
 
 export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, request = fetch, Socket }) {
   const hosts = new Map();
+  // Compare shell and transcript updates across reconnects without exposing previews.
+  const key = randomBytes(32);
+  const revisions = new WeakMap();
+  function messageRevision(message) {
+    if (!revisions.has(message)) {
+      const { text } = message;
+      revisions.set(message, typeof text === "string" && text.trim()
+        ? createHmac("sha256", key).update(text).digest("base64url") : undefined);
+    }
+    return revisions.get(message);
+  }
+
   const nicknames = profile && createComputerNamesStore(profile);
   let origin;
   try {
@@ -162,7 +175,7 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
         disconnect(host);
         return { error: "Open Syl Code and connect Syl Connect on this computer, then try again." };
       }
-      host.session = { ...await pairing.connect(machine, signal), checkAccess };
+      host.session = { ...await pairing.connect(machine, signal), checkAccess, messageRevision };
       signal.throwIfAborted();
       host.live = await remoteHost(host.session, {
         signal,

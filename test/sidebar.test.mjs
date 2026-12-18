@@ -204,6 +204,72 @@ test("an empty first snapshot does not hide the first real text under its catalo
   assert.ok(hasUnread(state));
 });
 
+test("remote revisions survive switching readers and resolve only on new delivery", () => {
+  const state = {};
+  const catalog = (messageRevision) => observeRemote(state, { messageId: "a", messageRevision, closed: true }, false);
+  const receive = (revision, visible, opening = false) => observeTranscript(state,
+    [{ id: "a", text: "Reply " + revision, revision }], { visible, opening, unreadVersion: state.unreadVersion });
+  catalog("one");
+  receive("one", true, true);
+  catalog("one");
+  assert.ok(!hasUnread(state) && !state.surfaced);
+  catalog("two");
+  assert.ok(hasUnread(state) && state.surfaced);
+  receive("one", true, true);
+  assert.ok(hasUnread(state), "an older snapshot cannot read a newer announcement");
+  receive("two", true);
+  assert.ok(!hasUnread(state));
+  delete state.surfaced;
+  catalog("three");
+  assert.ok(hasUnread(state) && state.surfaced);
+  markRead(state);
+  delete state.surfaced;
+  receive("three", false);
+  catalog("three");
+  assert.ok(!hasUnread(state) && !state.surfaced);
+  receive("four", true);
+  delete state.surfaced;
+  catalog("four");
+  assert.ok(!hasUnread(state) && !state.surfaced);
+  markUnread(state);
+  catalog("five");
+  receive("five", true);
+  assert.ok(hasUnread(state), "a visible revision cannot clear a manual mark");
+});
+
+test("edits delivered before a delayed matching catalog echo stay read and hidden", () => {
+  const state = {};
+  const catalog = (messageRevision) => observeRemote(state, { closed: true, messageId: "m", messageRevision }, false);
+  const receive = (revision) => observeTranscript(state, [{ id: "m", text: revision, revision }], { visible: true });
+  catalog("old");
+  receive("old");
+  receive("first");
+  receive("second");
+  markRead(state);
+  delete state.surfaced;
+  catalog("first");
+  catalog("second");
+  assert.ok(!hasUnread(state) && !state.surfaced);
+  catalog("third");
+  assert.ok(hasUnread(state) && state.surfaced);
+});
+
+test("a real edit back to earlier text is new after both feeds have caught up", () => {
+  const state = {};
+  const catalog = (messageRevision) => observeRemote(state, { messageId: "reply", messageRevision }, false);
+  const receive = (revision, visible) => observeTranscript(state, [{ id: "reply", text: revision, revision }], { visible });
+  catalog("A");
+  receive("A", true);
+  for (const revision of ["B", "A", "B"]) {
+    catalog(revision);
+    assert.ok(hasUnread(state), "catalog changed to " + revision);
+    receive(revision, true);
+    assert.ok(!hasUnread(state));
+  }
+  receive("A", false);
+  assert.ok(hasUnread(state));
+});
+
 test("a visible delivery resolves only the matching pending announcement", () => {
   for (const other of ["none", "mark", "approval", "another"]) {
     const state = {};

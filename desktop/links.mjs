@@ -167,10 +167,10 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
       }, {
         desktop: true,
         copyHere,
-        onView(view, messagesChanged) {
+        onView(view, messagesChanged, following) {
           if (messagesChanged || (view.receipt?.status === "approval" && target.view.receipt?.status !== "approval")) {
             target.closed = false;
-            if (current !== target || !isVisibleChat()) target.state.unread = true;
+            if (current !== target || !isVisibleChat() || (messagesChanged && !following)) target.state.unread = true;
           }
           target.view = view;
           if (current === target) refreshTitle();

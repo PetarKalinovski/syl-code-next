@@ -146,6 +146,10 @@ export function remotePanel(app, { change, edit, send }) {
     if (!event.repeat && !find(".send").disabled) send();
   });
 
+  function followsLatest(target) {
+    return previous !== target || feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 64;
+  }
+
   function render(target) {
     if (!main.isConnected) {
       main.inert = false;
@@ -156,7 +160,7 @@ export function remotePanel(app, { change, edit, send }) {
     const state = route(target);
     const { list, chat, fresh, projectId, models, selected, current, block } = state;
     const locked = Boolean(draft.pending || draft.attempt);
-    const jump = previous !== target || feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 64;
+    const jump = followsLatest(target);
     const title = displayName(target.state, fresh ? "New chat" : chat?.title ?? original.title, fresh);
     const folder = fresh ? draft.workspaceRoot : state.destination?.worktreePath ?? state.destination?.workspaceRoot;
     update(find("header"), `
@@ -208,5 +212,5 @@ export function remotePanel(app, { change, edit, send }) {
     previous = target;
   }
 
-  return { render, remove() { main.remove(); previous = null; } };
+  return { render, followsLatest, remove() { main.remove(); previous = null; } };
 }

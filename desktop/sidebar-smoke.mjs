@@ -28,8 +28,9 @@ async function exercise(width) {
     const approvals = [];
     const view = {
       revision: 1, title: "Shared field log", project: "Field notes", agent: "Codex",
-      messages: [{ role: "user", text: "Survey the area" }],
+      messages: [{ role: "user", text: "Survey the area.\n".repeat(60) }],
     };
+    const nextRead = Promise.withResolvers();
     let owner, invitation, readLink, quiet;
     await headlessDesktop({
       profile, width, choose: () => project,
@@ -52,7 +53,10 @@ async function exercise(width) {
         attachRemotes({ ...bridge, ...fixture });
         bridge.ipcMain.handle("syl:linked", (_, action) => {
           if (action === "join") return { id: "chat-1", label: "Lab", view };
-          if (action === "read") return new Promise((resolve) => { readLink = resolve; });
+          if (action === "read") return new Promise((resolve) => {
+            if (readLink) nextRead.resolve(resolve);
+            readLink = resolve;
+          });
           if (action === "leave") return {};
           throw new Error("Unexpected linked send");
         });
@@ -78,6 +82,13 @@ async function exercise(width) {
       const fresh = () => click(compact ? "header [data-action=new]" : "#new");
       const submit = async (text) => { await input.fill(text); await input.press("Enter"); };
       const filter = (value) => find("#chat-filter").selectOption(value);
+      const scrollUp = (feed) => feed.evaluate((node) => {
+        if (node.scrollHeight - node.clientHeight < 160) throw new Error("Expected a long transcript");
+        return new Promise((resolve) => {
+          node.addEventListener("scroll", () => resolve(), { once: true });
+          node.scrollTop = 70;
+        });
+      });
       const esc = () => page.keyboard.press("Escape");
       const focused = (el) => el.evaluate((node) => node === document.activeElement);
       const titles = () => find("nav .row [data-action=open] .clip").allTextContents();
@@ -97,7 +108,20 @@ async function exercise(width) {
       await fresh();
       await submit(second);
       await find(".response").waitFor();
+      const hold = join(bin, "hold");
+      await writeFile(hold, "");
+      await submit("Notes on the earlier crossing.\n".repeat(54));
+      await find(".partial").filter({ hasText: "Reading the sample" }).waitFor();
+      const localFeed = find("#feed");
+      await scrollUp(localFeed);
+      await rm(hold);
+      await localFeed.locator(".response").nth(1).waitFor();
+      assert.equal(await localFeed.evaluate((node) => node.scrollTop), 70);
       await nav();
+      assert.equal(await chat(second).locator(".unread").count(), 1, "Offscreen local reply");
+      await open(second);
+      await nav();
+      assert.equal(await chat(second).locator(".unread").count(), 0);
       assert.deepEqual(await titles(), [second, first]);
       await menu(chat(first));
       await find("#chat-options input").fill("   ");
@@ -138,7 +162,6 @@ async function exercise(width) {
       assert.deepEqual(await titles(), []);
       await filter("");
       await hide();
-      const hold = join(bin, "hold");
       await writeFile(hold, "");
       await submit("Check another crossing");
       await find(".partial").filter({ hasText: "Reading the sample" }).waitFor();
@@ -380,12 +403,13 @@ async function exercise(width) {
       assert.equal(await unread.count(), 0, "A delayed catalog entry from the opened history is already read");
       await esc();
 
-      for (const mode of ["dialog", "switch", "visible", "thread", "explicit"]) {
+      const feed = find("#remote-feed");
+      for (const mode of ["dialog", "switch", "scrolled", "visible", "thread", "explicit"]) {
         const id = randomUUID();
         const text = "Delivery order " + mode;
         const deliver = async () => {
           fedora.append("chat-1", "assistant", text, id);
-          await find("#remote-feed").filter({ hasText: text }).waitFor({ state: "attached" });
+          await feed.filter({ hasText: text }).waitFor({ state: "attached" });
         };
         const announce = async () => {
           source.thread.latestVisibleMessage = { id, role: "assistant" };
@@ -394,10 +418,22 @@ async function exercise(width) {
           await remote(fedora).filter({ hasText: source.thread.title }).waitFor({ state: "attached" });
         };
         await hide();
+        if (mode === "scrolled") {
+          fedora.append("chat-1", "assistant", "Earlier survey notes\n".repeat(40));
+          await feed.filter({ hasText: "Earlier survey notes" }).waitFor();
+          await scrollUp(feed);
+        }
         if (mode === "thread") await deliver();
         else await announce();
-        if (mode === "visible") {
+        if (mode === "visible" || mode === "scrolled") {
+          assert.equal(await unread.count(), 1, "The announcement is pending before delivery");
           await deliver();
+          const { y, height } = await feed.boundingBox();
+          const reply = await feed.locator(".response p").last().boundingBox();
+          if (mode === "scrolled") {
+            assert.equal(await feed.evaluate((node) => node.scrollTop), 70);
+            assert.ok(reply.y >= y + height, "The new reply is below the feed");
+          } else assert.ok(reply.y >= y && reply.y + reply.height <= y + height, "The latest reply is in view");
         } else {
           await nav();
           if (mode === "switch") {
@@ -413,15 +449,15 @@ async function exercise(width) {
             await esc();
           }
         }
-        assert.equal(await unread.count(), ["dialog", "switch"].includes(mode) ? 1 : 0,
+        assert.equal(await unread.count(), ["dialog", "switch", "scrolled"].includes(mode) ? 1 : 0,
           "Only a visible transcript or explicit action reads the reply: " + mode);
         await nav();
         await on(fedora, "open").click();
-        await find("#remote-feed").filter({ hasText: text }).waitFor();
+        await feed.filter({ hasText: text }).waitFor();
         await nav();
         assert.equal(await unread.count(), 0);
       }
-      console.log(width, "Visible messages, dialogs, explicit reads and switching computers respected delivery order.");
+      console.log(width, "Visible and offscreen messages, dialogs, explicit reads and switching computers respected delivery order.");
 
       const streaming = [];
       for (const start of ["", "Partial", "Some text"]) {
@@ -499,8 +535,48 @@ async function exercise(width) {
       assert.deepEqual(commands.map(({ machine, payload }) => [machine, payload.type]),
         [[fedora.id, "thread.settle"], [fedora.id, "thread.unsettle"]]);
       await filter("");
+      await hide();
+      fedora.append("chat-1", "assistant", "North");
+      const partial = source.messages.at(-1);
+      await feed.filter({ hasText: partial.text }).waitFor();
+      await nav();
+      assert.equal(await unread.count(), 0);
       await rowAction(remote(fedora), "[data-remote=close]");
       await on(fedora, "open").waitFor({ state: "detached" });
+      const priorCommands = commands.length;
+      await on(mac, "open").click();
+      await feed.filter({ hasText: "MacBook has the latest route" }).waitFor();
+      await nav();
+      source.thread.latestVisibleMessage = partial;
+      const search = find("#search");
+      for (const [text, status, label] of [
+        ["North trail", "running", "Working"],
+        ["South trail", "waiting", "Waiting for input"],
+      ]) {
+        await search.fill("Fedora route");
+        source.thread.status = status;
+        fedora.emit(source.thread);
+        await remote(fedora).filter({ hasText: label }).waitFor();
+        assert.equal(await on(fedora, "reopen").count(), 1);
+        assert.equal(await unread.count(), 0, "An identical catalog echo stays read");
+        await search.fill("");
+        assert.equal(await remote(fedora).count(), 0, "An identical catalog echo stays hidden");
+
+        partial.text = text;
+        fedora.emit(source.thread);
+        await unread.waitFor();
+        assert.equal(await on(mac, "open").getAttribute("aria-current"), "true");
+        await mark("read");
+        assert.equal(await unread.count(), 0);
+        await rowAction(remote(fedora), '[title="Hide here"]');
+      }
+      await search.fill("Fedora route");
+      await on(fedora, "open").click();
+      await feed.filter({ hasText: partial.text }).waitFor();
+      await nav();
+      assert.equal(await remote(fedora).count(), 0);
+      assert.equal(commands.length, priorCommands);
+      console.log(width, "Closed Fedora chat stayed hidden on echoes and resurfaced unread on longer and equal-length edits from the catalog.");
       for (const first of ["thread", "catalog", "batch"]) {
         const id = randomUUID();
         const text = "Message first seen in the " + first;
@@ -552,7 +628,6 @@ async function exercise(width) {
       const field = find("#remote-chat textarea");
       await find("#remote-feed article").waitFor();
       await field.fill("Mac draft");
-      const priorCommands = commands.length;
       source.thread.title = "Changed title";
       fedora.emit(source.thread);
       const reply = "Incoming message on Fedora";
@@ -632,6 +707,16 @@ async function exercise(width) {
       await click("[data-remote=linked]");
       await find(".link-history").filter({ hasText: "Updated on Lab" }).waitFor();
       assert.equal(await linkInput.inputValue(), "On the linked computer");
+      const scroll = find(".linked-chat .link-scroll");
+      await scrollUp(scroll);
+      const deliverUpdate = await nextRead.promise;
+      deliverUpdate({ view: { ...view, revision: 3, messages: [...view.messages,
+        { role: "assistant", text: "Updated on Lab" }, { role: "assistant", text: "Reply below the fold" }] } });
+      await find(".link-history").filter({ hasText: "Reply below the fold" }).waitFor();
+      assert.equal(await scroll.evaluate((node) => node.scrollTop), 70);
+      await nav();
+      assert.equal(await linked.locator(".unread").count(), 1, "Offscreen linked reply");
+      await click("[data-remote=linked]");
       await nav();
       await click("[data-action=quiet]");
       assert.doesNotMatch(await find("aside").innerHTML(), /field log|trail survey|Changed title|shoreline|Mac draft/i);
@@ -643,7 +728,7 @@ async function exercise(width) {
       await click("[data-action=quiet]");
       assert.equal(await find(".linked-chat h1").innerText(), view.title);
       assert.equal(page.context().pages().length, 1);
-      console.log(width, "Linked review, dismissal, close, incoming activity, quiet mode and reversal passed.");
+      console.log(width, "Offscreen local and linked replies kept their dots and reading positions. Linked review, dismissal, close, quiet mode and reversal passed.");
     });
   } finally {
     process.env = environment;

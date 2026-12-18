@@ -70,7 +70,7 @@ function stateOf(chat) {
 
 function incoming(chat) {
   if (!chat.unsent) session.reopen(chat);
-  if (current !== chat || remote?.active || !isVisibleChat()) stateOf(chat).unread = true;
+  if (current !== chat || remote?.active || !isVisibleChat() || !followLatest) stateOf(chat).unread = true;
 }
 
 const activeChats = new Map();
