@@ -16,6 +16,7 @@ async function exercise(width) {
   const path = join(profile, "statev2.sqlite");
   const invalid = join(profile, "wrong.sqlite");
   let chosen = path;
+  let load;
   const calls = [];
   const original = process.env;
   try {
@@ -27,6 +28,7 @@ async function exercise(width) {
     await headlessDesktop({
       profile, width, choose: () => chosen,
       setup(bridge) {
+        load = bridge.load;
         bridge.saved = () => {};
         attachAgents({ ...bridge, accounts: agentAccounts(profile), approve: () => false });
         bridge.ipcMain.handle("syl:remote", (_, action) => {
@@ -87,6 +89,7 @@ async function exercise(width) {
       await choose();
       await find("[data-confirm]").waitFor();
       assert.match(await popup.innerText(), /4 new chats · 2 closed · 3 new projects/);
+      assert.match(await popup.innerText(), /Skipped 2 attachments and 6 other messages/);
       assert.equal(await popup.locator(".legacy-chat").count(), 4);
       assert.deepEqual(backups(), []);
       const earlier = await snapshot();
@@ -96,7 +99,7 @@ async function exercise(width) {
       const sample = popup.locator("[data-sample]").first();
       await sample.locator("summary").click();
       await sample.getByText(/Which trail follows the coast/).waitFor();
-      assert.doesNotMatch(await popup.innerHTML(), /private-map|private-context|private-account/);
+      assert.doesNotMatch(await popup.innerHTML(), /private-map|private-context|private-account|private-workflow/);
       assert.deepEqual(backups(), []);
       await shot("sample");
       await page.keyboard.press("Escape");
@@ -104,14 +107,18 @@ async function exercise(width) {
       assert.deepEqual(await snapshot(), earlier);
       assert.deepEqual(backups(), []);
 
-      if (width < 680 && await find("aside").isVisible()) await click("aside [data-action=hide]");
-      await page.evaluate(() => {
+      const failNextSave = (reply) => page.evaluate((reply) => {
         const save = window.sylWorkspace.save;
+        window.saveAttempted = false;
         window.sylWorkspace.save = () => {
           window.sylWorkspace.save = save;
-          return { error: "Disk full" };
+          window.saveAttempted = true;
+          if (reply === "throw") throw new Error("private-save");
+          return reply;
         };
-      });
+      }, reply);
+      if (width < 680 && await find("aside").isVisible()) await click("aside [data-action=hide]");
+      await failNextSave({ error: "Disk full" });
       await input.fill("My unsent list");
       await page.waitForFunction(() => document.querySelector("#saving").textContent.includes("Disk full"));
       assert.deepEqual(await snapshot(), earlier);
@@ -141,13 +148,38 @@ async function exercise(width) {
       await shot("undone");
       await done();
 
+      if (width < 680 && await find("aside").isVisible()) await click("aside [data-action=hide]");
+      await failNextSave("throw");
+      await input.fill("Latest visible words");
+      await page.waitForFunction(() => window.saveAttempted);
+      assert.deepEqual(await snapshot(), before);
+      assert.match(await find("#saving").textContent(), /Changes aren’t saved/);
+      assert.doesNotMatch(await find("#saving").textContent(), /private-save/);
       await launch();
+      for (const reply of ["throw", undefined, null, false, [], { error: null }, { error: "" }, { ok: true }, { error: "Disk full" }]) {
+        await failNextSave(reply);
+        await choose();
+        assert.equal(await page.evaluate(() => window.saveAttempted), true);
+        assert.match(await popup.locator("[role=alert]").textContent(), /Couldn’t save your current workspace/);
+        assert.equal(await find("[data-confirm]").count(), 0);
+        assert.deepEqual(await snapshot(), before);
+        assert.deepEqual(backups().map((name) => join(profile, name)), [recovery]);
+      }
+      await shot("saving-blocked");
       await choose();
+      await find("[data-confirm]").waitFor();
+      assert.equal(await find("#saving").textContent(), "");
+      const retried = await snapshot();
+      const nextRecovery = await find(".legacy-recovery code").textContent();
       await confirm();
+      const nextBackup = JSON.parse(readFileSync(nextRecovery, "utf8"));
+      assert.equal(nextBackup.rows[0].draft, await input.inputValue());
+      assert.deepEqual(nextBackup, { ...retried, version: 1, grants: [] });
+      console.log(width, "Thrown and malformed saves blocked import until the visible draft was saved and backed up.");
       await done();
       await restart();
-      assert.deepEqual(await snapshot(), first);
-      assert.equal(await input.inputValue(), "My unsent list");
+      assert.deepEqual(await snapshot(), { ...first, rows: [...retried.rows, ...first.rows.slice(1)] });
+      assert.equal(await input.inputValue(), "Latest visible words");
       await nav();
       assert.equal(await find("nav .legacy-project").count(), 3);
       assert.equal(await find(".legacy-project [data-action^=add-]").count(), 0);
@@ -251,6 +283,51 @@ async function exercise(width) {
       assert.deepEqual(prompt, ["Look at tomorrow’s tides", "Read only", "Follow up on the local reply"]);
       assert.equal((await selected()).chat.id, detached.chat.id);
       console.log(width, "After restart the next prompt kept only the new local conversation.");
+
+      chosen = path;
+      const changed = new DatabaseSync(path);
+      changed.exec(`INSERT INTO projection_projects SELECT 'new', 'New group', '/new',
+        created_at, updated_at, NULL FROM projection_projects WHERE project_id = 'p1'`);
+      changed.close();
+      await input.fill("Draft alongside a linked reply");
+      const { chat: local } = await selected();
+      await launch();
+      await choose();
+      await find("[data-confirm]").waitFor();
+      await page.evaluate(({ id, length }) => {
+        const prepare = window.sylLegacy.prepare;
+        window.sylLegacy.prepare = async (token) => {
+          window.sylLegacy.prepare = prepare;
+          const result = await prepare(token);
+          if (result.value) await new Promise((resolve) => {
+            window.sylAgents.run = async () => ({ answer: "Reply during recovery" });
+            window.sylHost.finish = () => resolve();
+            window.deliver("syl:incoming", [{ id, length, ticket: "test", text: "Linked request" }]);
+          });
+          return result;
+        };
+      }, { id: local.id, length: local.history.length });
+      await click("[data-confirm]");
+      await find("#legacy-import [data-undo], #legacy-import [data-choose]").waitFor();
+      const updated = await snapshot();
+      const row = await selected();
+      assert.equal(row.chat.history.at(-1).text, "Reply during recovery");
+      assert.equal(row.draft, "Draft alongside a linked reply");
+      assert.equal(updated.legacyProjects.length, 3, "Do not apply an import against an outdated recovery file");
+      assert.match(await popup.locator("[role=alert]").textContent(), /workspace changed/i);
+      await choose();
+      await find("[data-confirm]").waitFor();
+      const currentRecovery = await find(".legacy-recovery code").textContent();
+      const latestSave = load();
+      assert.deepEqual(latestSave.rows, updated.rows);
+      await confirm();
+      assert.deepEqual(JSON.parse(readFileSync(currentRecovery, "utf8")), latestSave);
+      assert.equal((await snapshot()).legacyProjects.length, 4);
+      await click("[data-undo]");
+      await find("#legacy-title").filter({ hasText: "Import undone" }).waitFor();
+      assert.deepEqual(await snapshot(), updated);
+      console.log(width, "A linked reply during recovery forced a new preview. The fresh backup and undo kept the reply and draft.");
+
       console.log(width, "preview, cancel, recovery, undo, restart, parent, reopen, search, duplicate and explicit folder checks passed");
     });
   } finally {

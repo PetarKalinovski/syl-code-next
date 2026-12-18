@@ -10,6 +10,7 @@ import { legacyFixture } from "../desktop/legacy-fixture.mjs";
 import { attachLegacyImport } from "../desktop/legacy-ipc.mjs";
 import { localCopies, newRecords, readLegacyCopy } from "../src/legacy-import.mjs";
 import { createSession } from "../src/session.mjs";
+import { TurnQueue } from "../src/turn-queue.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 
 function start(t) {
@@ -80,7 +81,7 @@ test("a copied WAL-format v2 database stays byte-identical, without creating a j
   assert.equal(child.legacy.parent, parent.legacy.key);
   assert.equal(archived.legacy.parent, parent.legacy.key);
   assert.deepEqual(empty.history, []);
-  assert.equal(result.skipped, 5);
+  assert.equal(result.skipped, 6);
   assert.equal(result.attachments, 2);
   assert.doesNotMatch(JSON.stringify(result), /private|deleted|full-access|syl-account|agentSession|instanceId/i);
 });
@@ -148,17 +149,17 @@ test("a preview is read-only, bound to the trusted window, and superseded by can
   assert.deepEqual(store.load(), original);
 });
 
-test("scheduled instructions do not appear in the preview or the imported chat", async (t) => {
+test("scheduled and system-created workflow prompts count as skipped and stay out of excerpts and imports", async (t) => {
   const { path, request } = start(t);
   update(path, `INSERT INTO orchestration_v2_projection_messages
     VALUES ('scheduled', 'chat-1', 'user', '2020-01-01', 0,
       '{"text":"private schedule","createdBy":"user","scheduledTaskId":"task-1"}')`);
   const { value } = await request("preview");
-  assert.equal(value.skipped, 6);
+  assert.equal(value.skipped, 7);
   assert.equal(value.chats[0].messages, 2);
   const excerpt = (await request("sample", "ticket", undefined, 0)).value;
   assert.equal(excerpt.length, 2);
-  assert.doesNotMatch(JSON.stringify(excerpt), /private schedule/);
+  assert.doesNotMatch(JSON.stringify(excerpt), /private schedule|private-workflow/);
   const { rows } = (await request("prepare")).value;
   assert.deepEqual(rows[0].chat.history, excerpt);
 });
@@ -225,6 +226,22 @@ test("recovery precedes import, never overwrites an existing name, and restores 
   }
   fs.copyFileSync(recovery, join(profile, "workspace.json"));
   assert.deepEqual(createWorkspaceStore(profile).load(), original);
+});
+
+test("recovery during a linked reply keeps the local draft and pauses the follow-up without replaying the reply", async (t) => {
+  const { original, store, request } = start(t);
+  original.rows[0].inFlight = { source: "link" };
+  store.save(original);
+  const { recovery } = (await request("preview")).value;
+  const { value } = await request("prepare");
+  store.save(merged(original, value));
+  const [row] = JSON.parse(fs.readFileSync(recovery)).rows;
+  assert.deepEqual(row, original.rows[0]);
+  const work = new TurnQueue();
+  assert.equal(work.restore(row), "Unsent text");
+  assert.match(work.error, /linked reply was interrupted/);
+  assert.equal(work.paused, true);
+  assert.deepEqual(work.snapshot(), { queue: ["Later"] });
 });
 
 test("replies, draft edits, reopening and a moved source file cannot duplicate an old record", async (t) => {

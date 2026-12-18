@@ -109,7 +109,8 @@ async function collect(db, signal) {
         (data.threadId !== undefined && data.threadId !== row.thread_id)) throw new Error();
     if (Array.isArray(data.attachments)) attachments += data.attachments.length;
     const [message] = portableMessages([{ ...data, role: row.role }]);
-    if (!message || data.scheduledTaskId != null || data.linkedSender || data.senderThreadId || data.delegatedCompletion ||
+    if (!message || (row.role === "user" && data.createdBy === "system") || data.scheduledTaskId != null ||
+        data.linkedSender || data.senderThreadId || data.delegatedCompletion ||
         data.text.replace(/^Ultrathink:\s*/i, "") === missingText) {
       skipped++;
       continue;

@@ -186,8 +186,11 @@ if (agents) {
 
 let saveTimer;
 let saveFailed = false;
+let saveRevision = 0;
 function saveWorkspace(incoming = null) {
   if (!workspace || loaded.error) return;
+  saveFailed = true;
+  saveRevision++;
   clearTimeout(saveTimer);
   saveTimer = undefined;
   const unsent = new Set(drafts);
@@ -202,10 +205,19 @@ function saveWorkspace(incoming = null) {
     ].map((row) => ({ ...row, ...workByChat.get(row.chat)?.snapshot() })),
     selected: incoming?.id ?? current.id,
   };
-  const { error } = workspace.save(snapshot);
-  saveFailed = Boolean(error);
-  $("#saving").textContent = error ? "Changes aren’t saved. " + error : "";
-  return !error;
+  let reason = "Try again before closing Syl.";
+  try {
+    const result = workspace.save(snapshot);
+    if (result && Object.getPrototypeOf(result) === Object.prototype && Reflect.ownKeys(result).length === 0) {
+      saveFailed = false;
+    } else if (typeof result?.error === "string" && result.error.trim()) {
+      reason = result.error;
+    }
+  } catch {
+    // A disconnected bridge can throw instead of returning a workspace error.
+  }
+  $("#saving").textContent = saveFailed ? "Changes aren’t saved. " + reason : "";
+  return !saveFailed;
 }
 
 if (workspace) {
@@ -689,9 +701,18 @@ function setDraftDestination(machineId, project) {
 
 async function importChats() {
   const { showImport } = await import("../desktop/legacy-dialog.mjs");
+  let revision;
   showImport({
-    flush: () => saveFailed || saveTimer !== undefined ? saveWorkspace() : !loaded.error,
+    flush() {
+      if (!workspace || loaded.error) return false;
+      if ((saveFailed || saveTimer !== undefined) && !saveWorkspace()) return false;
+      revision = saveRevision;
+      return true;
+    },
     add({ projects, rows }) {
+      // A linked reply can arrive while the recovery file is being written.
+      if (revision !== saveRevision || saveTimer !== undefined)
+        throw new Error("The workspace changed. Preview this copy again.");
       const remember = () => projects.forEach((p) => legacyProjects.set(p.key, p));
       const forget = () => projects.forEach((p) => legacyProjects.delete(p.key));
       remember();

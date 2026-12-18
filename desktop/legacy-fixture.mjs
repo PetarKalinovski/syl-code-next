@@ -38,6 +38,7 @@ export function legacyFixture(path) {
       const payload = { id, threadId, role, text, context: { private: "private-context" }, ...details };
       message.run(id, threadId, role, created, details.streaming ? 1 : 0, JSON.stringify(payload));
     }
+    add("m00", "chat-1", "user", "private-workflow", { createdBy: "system", creationSource: "server" });
     add("m02", "chat-1", "assistant", "Start at the headland.");
     add("m01", "chat-1", "user", "Which trail follows the coast?", {
       attachments: [{ id: "private-id", name: "private-map.png", url: "https://private.invalid" }],

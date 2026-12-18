@@ -61,6 +61,7 @@ export function showImport({ flush, add }) {
   const choose = '<button class="primary" data-choose>Choose database…</button>';
   const cancel = "<button data-dismiss>Cancel</button>";
   const done = '<button class="primary" data-dismiss>Done</button>';
+  const unsaved = "Couldn’t save your current workspace. Check free space and permissions, then try again.";
 
   function start() {
     screen("Import from Syl Code", `
@@ -75,7 +76,7 @@ export function showImport({ flush, add }) {
   }
 
   async function previewFile() {
-    if (!flush()) return fail("Restore workspace saving before importing.");
+    if (!flush()) return fail(unsaved);
     token = crypto.randomUUID();
     busy = "reading";
     screen("Import from Syl Code", '<p role="status">Reading the copy…</p>', cancel);
@@ -99,7 +100,7 @@ export function showImport({ flush, add }) {
   }
 
   async function commit() {
-    if (!flush()) return fail("Restore workspace saving before importing.");
+    if (!flush()) return fail(unsaved);
     busy = "saving";
     screen("Import from Syl Code", '<p role="status">Saving your recovery copy…</p>', "");
     dialog.querySelector("[data-dismiss]").disabled = true;
