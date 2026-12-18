@@ -12,10 +12,6 @@ function current(watch, catalog) {
 }
 
 export function remoteFiles({ origin, request, Socket, approveFile, notify }) {
-  function update(watch, catalog) {
-    if (watch?.files && !current(watch, catalog)) watch.files.close();
-  }
-
   function open(host, watch, info) {
     // Leaving the chat can keep an outgoing message alive, but must cancel even a pending prompt.
     const controller = new AbortController();
@@ -91,5 +87,5 @@ export function remoteFiles({ origin, request, Socket, approveFile, notify }) {
     }
   }
 
-  return { read, update };
+  return { read, current };
 }

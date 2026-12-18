@@ -1,5 +1,6 @@
 import { remoteTool } from "./tools.mjs";
 import { confirmsFiles, messageFiles } from "./attachments.mjs";
+import { messageMedia } from "./media.mjs";
 import { validChatId } from "./catalog.mjs";
 import { echoed, openStream } from "./live-stream.mjs";
 
@@ -41,7 +42,7 @@ export function confirms(message, attempt) {
     confirmsFiles(message.files, attempt.files);
 }
 
-function timeline(threadId, route) {
+function timeline(threadId, route, mediaRoot) {
   let selection;
   let sequence;
   let title;
@@ -65,8 +66,9 @@ function timeline(threadId, route) {
     if (m.notification || m.idleCompaction || m.workflowScript) return;
     const author = m.role === "user" && m.createdBy === "agent" ? "Agent" : undefined;
     const files = messageFiles(m);
+    const media = route ? messageMedia(m, mediaRoot) : [];
     messages.set(m.id, { id: m.id, role: m.role, text: m.text, author,
-      ...(files.length && { files }) });
+      ...(files.length && { files }), ...(media.length && { media }) });
   }
 
   function run(r) {
@@ -161,13 +163,13 @@ function timeline(threadId, route) {
 // polling or downloading the entire workspace to watch one reply.
 export async function openChat(
   session,
-  { machineId, chatId, route },
+  { machineId, chatId, route, mediaRoot },
   { signal, onChange, onClose },
   Socket = WebSocket,
 ) {
   if (session.machineId !== machineId || !validChatId(chatId)) throw invalid();
   signal.throwIfAborted();
-  const model = timeline(chatId, route);
+  const model = timeline(chatId, route, mediaRoot);
   const snapshot = await session.snapshot(chatId, signal);
   signal.throwIfAborted();
   model.reset(snapshot);
@@ -227,5 +229,6 @@ export async function openChat(
       if (signal.aborted || model.tool(id) !== requested || result?.item?.id !== id) return;
       return remoteTool(result.item, chatId);
     },
+    createAsset: (resource) => call("assets.createUrl", { resource }),
   };
 }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, protocol } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createWorkspaceStore } from "../src/workspace.mjs";
@@ -7,6 +7,7 @@ import { attachRemotes } from "./remote-ipc.mjs";
 import { attachFedora } from "./fedora.mjs";
 import { attachChatFiles } from "./chat-files.mjs";
 import { attachTransfers } from "./transfer-ipc.mjs";
+import { attachComputer } from "./computer-ipc.mjs";
 import { attachTerminals } from "./terminal-ipc.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
@@ -16,6 +17,10 @@ import { projectAccess } from "./projects.mjs";
 import { attachHosting } from "./hosting.mjs";
 import { attachLinkedChats } from "./linked-ipc.mjs";
 
+protocol.registerSchemesAsPrivileged([{
+  scheme: "syl-media",
+  privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true, stream: true },
+}]);
 app.setName("Syl Code Next");
 if (!app.commandLine.hasSwitch("user-data-dir"))
   app.setPath("userData", join(app.getPath("appData"), "Syl Code Next"));
@@ -141,6 +146,17 @@ else
         });
         return response === 1;
       },
+      async approveMedia({ label, title, root, path }, signal) {
+        const { response } = await dialog.showMessageBox(win, {
+          type: "question", signal,
+          message: "Allow project previews on " + label + "?",
+          detail: [title, root, path,
+            "Syl will request file read access to preview media you open from this chat. Leaving this chat or disconnecting ends access.",
+          ].join("\n\n"),
+          buttons: ["Cancel", "Allow previews"], defaultId: 0, cancelId: 0,
+        });
+        return response === 1;
+      },
     });
     attachChatFiles({ win, trusted, dialog, ipcMain });
     attachAgents({
@@ -177,6 +193,7 @@ else
       },
     });
     attachFolders({ win, trusted, dialog, ipcMain, access: () => access });
+    attachComputer({ contents, trusted, ipcMain, clipboard, hostname: gatewayHost(profile) });
     attachTerminals({ contents, trusted, ipcMain, verifyGrant: (root, path) => access.verifyGrant(root, path) });
     app.on("window-all-closed", () => app.quit());
     win.once("ready-to-show", () => win.show());

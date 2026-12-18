@@ -1,5 +1,6 @@
 import { UploadFailed } from "../src/attachments.mjs";
 import { remoteFiles } from "./remote-files.mjs";
+import { remoteMedia } from "./media-ipc.mjs";
 import { gatewayOrigin } from "../src/fedora.mjs";
 import { computers, connectionName, durations, snapshotTime } from "../src/connection-options.mjs";
 import { createComputerNamesStore } from "../src/workspace.mjs";
@@ -16,7 +17,7 @@ const disconnected = "Connection lost.";
 const timedOut = "Connection time expired.";
 const uncertain = { error: "Delivery unconfirmed. Check the chat before retrying.", uncertain: true };
 
-export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, request = fetch, Socket, approveFile }) {
+export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, request = fetch, Socket, approveFile, approveMedia }) {
   const hosts = new Map();
   const nicknames = profile && createComputerNamesStore(profile);
   let origin;
@@ -33,12 +34,20 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
   });
 
   const files = remoteFiles({ origin, request: fetchHost, Socket, approveFile, notify });
+  const media = remoteMedia({ protocol: contents.session?.protocol, origin, request: fetchHost, Socket, approveMedia });
+
+  function revokeProject(watch) {
+    watch.files?.close();
+    media.revokeProject(watch);
+  }
 
   function leave(host) {
     const watch = host.watch;
+    if (!watch) return;
     host.watch = null;
-    watch?.files?.close();
-    if (watch && !watch.sending) watch.controller.abort();
+    revokeProject(watch);
+    media.release(watch);
+    if (!watch.sending) watch.controller.abort();
   }
 
   function disconnect(host) {
@@ -180,7 +189,7 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
         signal,
         onCatalog(catalog) {
           if (!host.live || checkDeadline(host)) return;
-          files.update(host.watch, catalog);
+          if (host.watch && !files.current(host.watch, catalog)) revokeProject(host.watch);
           notify(host, { catalog });
         },
         onClose(error) {
@@ -215,7 +224,9 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
     host.watch = watch;
     const signal = AbortSignal.any([watch.controller.signal, host.controller.signal]);
     try {
-      watch.chat = await openChat(host.session, { machineId: host.machineId, chatId, route }, {
+      const mediaRoot = route.projectId === host.live.catalog.scratchId ? undefined :
+        route.worktreePath ?? route.workspaceRoot;
+      watch.chat = await openChat(host.session, { machineId: host.machineId, chatId, route, mediaRoot }, {
         signal,
         onChange(view) {
           if (checkDeadline(host)) return;
@@ -315,6 +326,12 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
         if (!watch?.chat || watch.watchId !== ref.watchId || watch.route.id !== ref.chatId) return stale;
         const tool = await watch.chat.output(input);
         return (host.watch === watch && !checkDeadline(host) && tool) || stale;
+      }
+      if (action === "media") return await media.open(host, ref, input);
+      if (action === "releaseMedia" && typeof input === "string") {
+        if (host.watch?.watchId === ref.watchId && host.watch?.route.id === ref.chatId)
+          media.release(host.watch, input);
+        return {};
       }
       if (action === "leave") {
         if (ref.chatId === null && host.launching && host.launching.watchId === ref.watchId)

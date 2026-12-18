@@ -373,6 +373,7 @@ function header() {
     </div>
     ${tasks && current.project && !current.unsent && !isClosed(current) ?
       button("delegate", "Delegate a task", "branch", 18) : ""}
+    ${window.sylComputer ? `<button class="square" data-action="computer" aria-haspopup="dialog" aria-label="Open Pi screen" title="Open Pi screen">${icon("desktop", 19)}</button>` : ""}
     ${button("terminal", "Toggle terminal", "terminal", 19)}
     ${button("new", "New chat", "write", 19)}`;
   if (local) updateTerminalTrigger();

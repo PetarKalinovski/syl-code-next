@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@novnc/novnc':
+        specifier: 1.7.0
+        version: 1.7.0
       '@xterm/addon-fit':
         specifier: 0.11.0
         version: 0.11.0
@@ -193,6 +196,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@novnc/novnc@1.7.0':
+    resolution: {integrity: sha512-ucEJOx4T2avIRCleodk7YobZj5O2Ga2AeLfQ69A/yjG9HHba2+PDgwSkN3FttrmG+70ZGx21sElNFouK13RzyA==}
+
   '@types/node@24.19.5':
     resolution: {integrity: sha512-ec/rFZqAUZi/EC7ULlCz+5PA1LhVyJRuKosNWxIwxqmTBl2s3HrNfHePxJboPKzzjPl4POoSp1b0bSyrjz2sRQ==}
 
@@ -359,6 +365,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@novnc/novnc@1.7.0': {}
 
   '@types/node@24.19.5':
     dependencies:

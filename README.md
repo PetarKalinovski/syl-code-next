@@ -117,6 +117,18 @@ Choose **Manage sharing** on the host to check expiry times, rename a device, ca
 
 Some sign-ins, such as those kept in an operating system keychain, can change independently of the profile. When Next can’t verify the sign-in, you approve each linked request on the host. Sending a message on the host or starting a queued follow-up ends sharing automatically. Your local work continues. Copy a fresh link after the reply finishes if you want to share the updated chat.
 
+### Preview media in a live chat
+
+Select an image, audio clip or video in a connected desktop conversation. The first time you open a file from its project, check the computer and folder before granting read access. Media and text previews have separate permissions. Leaving or closing the chat, changing its project folder or disconnecting ends both permissions. Ordinary chat attachments use the existing connection.
+
+Choose **Retry** after an interruption or **Reconnect** after losing the connection. Playback returns to the last position and follows your latest Play or Pause choice, even while a seek was buffering.
+
+If an attachment has changed or the computer can’t verify its original version, close the preview and open it again. For a project file with no version information, choose **Open current file** to inspect it before pressing Play. If the folder or computer changed, check the destination first.
+
+A small image preview and its full view use the same download. Some image formats need the whole file before a preview appears.
+
+To check playback locally, run `node desktop/media-smoke.mjs` with Playwright Chromium and an ffmpeg build that includes libvpx. The check measures time to first frame, bytes and stalls against a simulated host on loopback.
+
 ### Use Syl Connect
 
 Choose **Manage** beside **Computers** in the sidebar, or click the computer name above a local chat and choose **Manage connections**. Opening this panel checks the gateway without pairing. **Refresh** checks again. The pencil sets a nickname in this desktop’s `computer-names.json` profile file. It survives a restart. Clear the nickname to return to the original name.
@@ -136,6 +148,17 @@ Under **Computers** in the desktop sidebar, choose **Connect** beside Fedora, Ma
 The live client uses the existing Syl Code host and Syl Connect. Save the bare Tailscale hostname of the gateway in the desktop profile’s `syl-connect-host` file before starting the app. Omit the scheme, port, path and credentials. The gateway on port 8894 handles pairing and Pi access. Its bridges on 8897 and 8898 reach Fedora and MacBook. Opening the app alone makes no connection. This desktop keeps credentials for the live sidebar in memory and leaves remote messages and drafts out of `workspace.json`.
 
 This view supports text replies and new chats with available standard Codex and Claude Code models. Unsupported agents, including the older Syl provider that redirects work to the Pi, are read-only. Connecting to the Pi itself is an explicit choice.
+
+### View the Pi screen
+
+Choose **Open Pi screen** in the desktop chat header. The Pi uses the Syl Connect gateway hostname in this profile, the Syl app’s HTTPS service and a password-protected TigerVNC screen. Enter the screen password each time you connect. Opening the screen leaves your chat, project and draft where they are.
+
+- Start in **View only**. Choose **Actual size** to inspect a detail and **Fit to window** to see the whole desktop.
+- **Take over** asks the Pi to pause Syl’s desktop controls. After confirmation, you can click and type on Pi. **Give back** stops input immediately and returns to view only. **Esc** closes the screen. Reconnecting starts in view only.
+- Click a field on Pi, then choose **Paste on Pi** to send up to 4 KiB of plain text from this computer. On a compatible Pi screen, Syl sends Ctrl+V once. Check the field before trying again. If the text is still on Pi’s clipboard, click the field and use the app’s Paste command, usually Ctrl+Shift+V in a terminal. Older screens support Latin-1 only and require a manual paste.
+- Copy text inside the Pi app, then choose **Copy from Pi** to replace this computer’s clipboard with that text, up to 64 KiB. Some Pi applications also offer selected text. Syl never syncs the two system clipboards automatically.
+
+Giving back control, hiding the window or losing the connection stops input and cancels pending clipboard reads. A clipboard write already submitted to the operating system can still finish. Wait for it to finish before copying or pasting again, even after reconnecting. If the Pi can’t confirm release, its pause expires within 150 seconds of the last successful renewal.
 
 ### Read a saved Fedora conversation
 

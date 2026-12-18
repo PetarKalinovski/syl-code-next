@@ -9,7 +9,7 @@ import { attachFolders } from "./folder-ipc.mjs";
 
 // Load the same renderer and preload in a windowless, offline browser. Only the
 // Electron transport, synchronous workspace handoff and native chooser are simulated.
-export async function headlessDesktop({ profile, width, choose, setup }, exercise) {
+export async function headlessDesktop({ profile, width, choose, setup, mediaOrigin }, exercise) {
   const browser = await chromium.launch({ headless: true });
   const contents = new EventEmitter();
   try {
@@ -24,9 +24,15 @@ export async function headlessDesktop({ profile, width, choose, setup }, exercis
     page.on("console", (message) => {
       if (message.type() === "error") errors.push(message.text());
     });
-    const origin = "https://syl.invalid";
+    const origin = mediaOrigin ?? "https://syl.invalid";
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
+      if (mediaOrigin && url.origin === mediaOrigin && url.pathname.startsWith("/preview/"))
+        return route.continue();
+      if (mediaOrigin && url.origin === mediaOrigin && url.pathname === "/desktop/index.html") {
+        const html = await readFile(join(import.meta.dirname, "index.html"), "utf8");
+        return route.fulfill({ contentType: "text/html", body: html.replaceAll("syl-media:", "'self'") });
+      }
       if (url.origin !== origin || !/\.(html|css|mjs|js)$/.test(url.pathname)) {
         errors.push(url.href);
         return route.abort();

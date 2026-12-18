@@ -1,5 +1,6 @@
 import { fileNames, markdown, messageActions, toolDetails } from "../prototype/messages.mjs";
 import { fileTray } from "../prototype/attachments.mjs";
+import { mediaButtons, mediaViewer } from "./media-viewer.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { replyRoute, sameDestination } from "../src/remote-catalog.mjs";
 
@@ -91,8 +92,10 @@ function newChat({ list, projectId }, draft, locked, label) {
 
 function transcript(view, label, unavailable, root) {
   if (!view) return `<div class="empty"><small>${unavailable ? "Chat unavailable" : "Opening on " + label + "…"}</small></div>`;
-  const rows = view.messages.map(({ role, text, author, files }) => {
-    const previews = fileNames(files);
+  const rows = view.messages.map((message) => {
+    const { role, text, author, files, media } = message;
+    const other = files?.filter((f) => !media?.some((item) => item.id && item.name === f.name && item.sizeBytes === f.sizeBytes));
+    const previews = fileNames(other) + mediaButtons(message);
     if (role === "user" && author !== "Agent") return `<div class="sent">${markdown(text, root)}${previews}</div>`;
     return `<div class="response"><div class="byline"><i>${author === "Agent" ? "Agent" : "Syl"}</i>
       <small>${label}</small></div>${markdown(text, root)}${previews}</div>`;
@@ -113,12 +116,13 @@ function previewRoot(target, state) {
   return null;
 }
 
-export function remotePanel(app, { change, edit, send, api, changed }) {
+export function remotePanel(app, { change, edit, send, api, reconnect, annotate, changed }) {
   let shown, dismissPreview;
   function closePreview() {
     dismissPreview?.();
   }
 
+  const viewer = mediaViewer({ api, reconnect, annotate });
   const main = document.createElement("main");
   main.id = "remote-chat";
   main.innerHTML = `<header></header>
@@ -135,6 +139,10 @@ export function remotePanel(app, { change, edit, send, api, changed }) {
   const find = (selector) => main.querySelector(selector);
   const input = find("textarea");
   const feed = find("#remote-feed");
+  feed.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-media-message]");
+    if (button) viewer.open(button.dataset.mediaMessage, Number(button.dataset.mediaIndex));
+  });
   const tray = fileTray({
     box: find(".composer"), changed, retry: () => send(),
     state() {
@@ -219,9 +227,11 @@ export function remotePanel(app, { change, edit, send, api, changed }) {
       </div>
       ${current && chat && !target.error && view?.messages.length ? `<button class="square" data-remote="copy"
         title="Continue here in a separate chat" aria-label="Continue here in a separate chat">${icon("copy", 17)}</button>` : ""}
+      <button class="square" data-action="computer" aria-haspopup="dialog" aria-label="Open Pi screen" title="Open Pi screen">${icon("desktop", 19)}</button>
       <button class="square" data-action="new" aria-label="New chat on ${label}" ${!current ? "disabled" : ""}>
         ${icon("write", 19)}</button>`);
     const unavailable = !current || Boolean(target.error);
+    viewer.update(target, !unavailable && !fresh && sameDestination(target.reader, state.destination));
     const root = previewRoot(target, state);
     if (previous !== target || !root || lastRoot !== root) closePreview();
     if (fresh || previous !== target || lastView !== view || wasUnavailable !== unavailable || lastRoot !== root)
@@ -261,5 +271,5 @@ export function remotePanel(app, { change, edit, send, api, changed }) {
     previous = target;
   }
 
-  return { render, blocked: tray.render, closePreview, remove() { closePreview(); main.remove(); previous = shown = null; } };
+  return { render, blocked: tray.render, closePreview, remove() { closePreview(); viewer.remove(); main.remove(); previous = shown = null; } };
 }
