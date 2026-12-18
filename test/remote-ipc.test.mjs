@@ -164,6 +164,34 @@ test("catalog and reader compare the same text without exposing previews, includ
   assert.equal(reopened.view.messages.at(-1).text, last.text);
 });
 
+test("a shell snapshot reports coverage separately from the sequence of a reply", async (t) => {
+  const { connect, fedora, deliveries } = setup(t);
+  await connect(fedora);
+  const { thread } = fedora.histories.get("chat-1");
+  thread.latestVisibleMessage = { id: "reply", role: "assistant", text: "Trail" };
+  thread.activityRunStatus = "running";
+  fedora.shell.snapshotSequence += 2;
+  const shell = [...fedora.sockets].find((s) => s.stream === "shell");
+  shell.chunk({ kind: "snapshot", snapshot: fedora.shell });
+  const current = () => deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
+  const snapshot = current();
+  assert.equal(snapshot.messageSequence, undefined);
+  assert.equal(snapshot.snapshotSequence, fedora.shell.snapshotSequence);
+  thread.title = "Renamed";
+  fedora.emit(thread);
+  assert.equal(current().snapshotSequence, snapshot.snapshotSequence);
+  assert.equal(current().messageSequence, undefined);
+  thread.latestVisibleMessage.text += " notes";
+  fedora.emit(thread);
+  assert.equal(current().messageSequence, fedora.shell.snapshotSequence);
+  assert.equal(current().snapshotSequence, undefined);
+  thread.latestVisibleMessage = { id: "no-text", role: "assistant" };
+  fedora.shell.snapshotSequence++;
+  shell.chunk({ kind: "snapshot", snapshot: fedora.shell });
+  assert.equal(current().messageId, "no-text");
+  assert.equal(current().snapshotSequence, undefined, "an ID alone cannot date the text");
+});
+
 test("metadata in the same shell batch does not move a reply past its thread delivery", async (t) => {
   const { connect, open, fedora, deliveries } = setup(t);
   await open(await connect(fedora));

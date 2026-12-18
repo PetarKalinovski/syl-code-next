@@ -503,6 +503,38 @@ async function exercise(width) {
       await unread.waitFor({ state: "attached" });
       assert.equal(await transcript(visible), 0, "A matching visible delivery clears the announcement");
 
+      const checkVisible = async (reply) => {
+        const clip = await feed.boundingBox();
+        const box = await reply.boundingBox();
+        assert.ok(box.y >= clip.y && box.y + box.height <= clip.y + clip.height, "The reply is in view");
+      };
+      const [inSnapshot] = revisions("Marker from the full catalog");
+      const run = { id: "next-run", threadId: "chat-1", status: "running" };
+      source.thread.latestVisibleMessage = inSnapshot.payload;
+      source.thread.activityRunStatus = run.status;
+      source.runs.push(run);
+      const runSequence = ++fedora.shell.snapshotSequence;
+      socket("shell").chunk({ kind: "snapshot", snapshot: fedora.shell });
+      await remote(fedora).filter({ hasText: "Working" }).waitFor({ state: "attached" });
+      assert.equal(await unread.count(), 1, "The full catalog announced a reply before delivery");
+      const delivered = await transcript(inSnapshot);
+      const marker = feed.getByText(inSnapshot.payload.text, { exact: true });
+      await checkVisible(marker);
+      socket("thread").chunk({ kind: "event", sequence: runSequence,
+        event: { threadId: run.threadId, type: "run.created", payload: run } });
+      await feed.getByText("Working…", { exact: true }).waitFor();
+      const afterRun = await unread.count();
+      delete source.thread.activityRunStatus;
+      source.runs.length = 0;
+      fedora.emit(source.thread);
+      await nav();
+      await on(fedora, "open").click();
+      await marker.waitFor();
+      const snapshotDots = [delivered, afterRun, await unread.count()];
+      console.log(width, "Unread after visible snapshot text, later run event and reopening", snapshotDots);
+      assert.deepEqual(snapshotDots, [0, 0, 0],
+        "Matching visible text clears the full catalog announcement before the newer run event");
+
       const batch = revisions("East", "East trail");
       const seen = [await transcript(...batch)];
       for (const update of batch) {
@@ -516,6 +548,54 @@ async function exercise(width) {
       seen.push(await unread.count());
       console.log(width, "Unread after visible batch, late catalog revisions and reopening", seen);
       assert.deepEqual(seen, [0, 0, 0, 0]);
+
+      const reopened = [];
+      for (const [change, hidden] of [
+        ["unchanged", true], ["reply", true], ["edit", true], ["reply", false], ["edit", false],
+      ]) {
+        await nav();
+        await on(mac, "open").click();
+        await feed.getByText(/MacBook has the latest route/).waitFor();
+        const started = Promise.withResolvers();
+        const read = Promise.withResolvers();
+        fedora.delayRead = () => { started.resolve(); return read.promise; };
+        await nav();
+        await on(fedora, "open").click();
+        await started.promise;
+        if (hidden) {
+          await nav();
+          await menu(remote(mac));
+          await rename.fill("Keep editing on Mac");
+        }
+        const text = (hidden ? "Hidden " : "Visible ") + change + " while reopening Fedora";
+        if (change === "reply") fedora.append("chat-1", "assistant", text);
+        if (change === "edit") {
+          source.messages.at(-1).text = text;
+          fedora.shell.snapshotSequence++;
+        }
+        const payload = source.messages.at(-1);
+        source.thread.latestVisibleMessage = payload;
+        read.resolve();
+        delete fedora.delayRead;
+        const last = feed.getByText(payload.text, { exact: true });
+        await last.waitFor({ state: "attached" });
+        const before = await unread.count();
+        if (change !== "unchanged") {
+          announceRevision({ sequence: fedora.shell.snapshotSequence, payload });
+          await remote(fedora).filter({ hasText: source.thread.title }).waitFor({ state: "attached" });
+        }
+        reopened.push([before, await unread.count()]);
+        if (hidden) {
+          assert.ok(await focused(rename));
+          assert.equal(await rename.inputValue(), "Keep editing on Mac");
+          await esc();
+          await on(fedora, "open").click();
+          await last.waitFor();
+          assert.equal(await unread.count(), 0, "Reading the reopened chat clears its dot");
+        } else await checkVisible(last);
+      }
+      console.log(width, "Unread before and after late catalog updates on slow reopen", reopened);
+      assert.deepEqual(reopened, [[0, 0], [1, 1], [1, 1], [0, 0], [0, 0]]);
 
       const streaming = [];
       for (const start of ["", "Partial", "Some text"]) {

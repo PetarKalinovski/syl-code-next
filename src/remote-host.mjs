@@ -33,8 +33,10 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
       serialized = value;
       if (session.messageRevision) {
         for (const chat of next.chats) {
-          if (chat.messageId)
-            chat.messageSequence = revisions.get("messages:" + chat.id) ?? shell.snapshotSequence;
+          if (!chat.messageRevision) continue;
+          const at = revisions.get("messages:" + chat.id);
+          if (at === undefined) chat.snapshotSequence = shell.snapshotSequence;
+          else chat.messageSequence = at;
         }
       }
       catalog = next;

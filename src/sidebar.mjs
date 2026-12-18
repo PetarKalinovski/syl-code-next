@@ -37,45 +37,55 @@ export function markUnread(state) {
 
 // Both feeds use the same host sequence, but they can arrive in either order
 // and a single transcript batch can skip several intermediate revisions.
-function rememberMessage(state, id, revision, sequence, source) {
+function rememberMessage(state, id, revision, source, eventSequence, snapshotSequence) {
   if (!id) return "unchanged";
   const messages = state.messages ??= new Map();
   const previous = messages.get(id);
+  const sequence = eventSequence ?? snapshotSequence;
   if (previous) {
     if (!revision) return "unchanged";
-    if (sequence < previous.sequence) return "older";
+    if (sequence < previous.sequence) {
+      // A snapshot may include status changes after the reply. Only the matching
+      // text within its revision's range can satisfy that announcement.
+      if (source !== "thread" || sequence < previous.since || revision !== previous.revision) return "older";
+    }
     if (previous.source !== source) {
       if (sequence === undefined && previous.before === revision) return "older";
       if (sequence !== undefined && sequence === previous.sequence && source === "catalog") return "older";
     }
-    if (revision === previous.revision && !(previous.initial && source === "thread")) {
-      // A refreshed catalog can repeat a pending reply at a later snapshot sequence.
-      if (sequence > previous.sequence && (source === "thread" || !state.awaitingText?.has(id)))
-        previous.sequence = sequence;
+    if (revision === previous.revision) {
+      if (sequence > previous.sequence) previous.sequence = sequence;
       if (previous.source !== source) delete previous.before;
-      if (source === "thread") previous.source = source;
-      return "unchanged";
+      if (source !== "thread") return "unchanged";
+      previous.source = source;
+      const firstText = previous.initial;
+      previous.initial = false;
+      return firstText ? "new" : "unchanged";
     }
   }
   const before = sequence === undefined ? previous?.revision : undefined;
-  messages.set(id, { revision, sequence, source, before, initial: !state.known });
+  const since = eventSequence ?? (previous?.sequence ?? -1) + 1;
+  messages.set(id, { revision, sequence, since, source, before, initial: !state.known });
   // The first text of an ID-only announcement is still the announced message.
   return !previous || previous.initial || previous.revision ? "new" : "unchanged";
 }
 
 export function observeTranscript(state, messages, { visible, opening, unreadVersion }) {
   const wasUnread = hasUnread(state);
+  // A wider history window can prepend older messages before the first known row.
+  const firstKnown = messages.findIndex(({ id }) => state.messages?.has(id));
   let added = false;
-  for (const { id, text, revision = text, sequence } of messages) {
+  for (let index = 0; index < messages.length; index++) {
+    const { id, text, revision = text, sequence } = messages[index];
     if (!id || !text?.trim()) continue;
-    const change = rememberMessage(state, id, revision, sequence, "thread");
+    const change = rememberMessage(state, id, revision, "thread", sequence);
     if (change === "older") continue;
     if (state.awaitingText?.delete(id) && !visible) markUnread(state);
-    if (change === "new" && state.loaded && !opening) added = true;
+    if (change === "new" && state.loaded && index >= firstKnown) added = true;
   }
   // The first successful snapshot establishes history, even after a failed open.
   state.loaded = true;
-  if (opening && state.unreadVersion === unreadVersion) delete state.unread;
+  if (opening && visible && state.unreadVersion === unreadVersion) delete state.unread;
   if (added && !visible) markUnread(state);
   const surface = added && state.closed && !state.surfaced;
   if (surface) state.surfaced = true;
@@ -87,7 +97,8 @@ export function observeTranscript(state, messages, { visible, opening, unreadVer
 export function observeRemote(state, chat, visible) {
   if (!chat.closed) delete state.surfaced;
   const approvalId = chat.activity === "approval" ? chat.pending?.id : undefined;
-  const message = rememberMessage(state, chat.messageId, chat.messageRevision, chat.messageSequence, "catalog") === "new";
+  const message = rememberMessage(state, chat.messageId, chat.messageRevision, "catalog",
+    chat.messageSequence, chat.snapshotSequence) === "new";
   const approval = approvalId && approvalId !== state.approvalId;
   if (state.known && (message || approval)) {
     if (approval && !visible) markUnread(state);
