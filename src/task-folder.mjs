@@ -26,6 +26,11 @@ async function identity(path) {
   return { root: path, path, device: info.dev.toString(), inode: info.ino.toString() };
 }
 
+async function checkIdentity(expected) {
+  const current = await identity(expected.path);
+  if (current.device !== expected.device || current.inode !== expected.inode) throw changed();
+}
+
 export async function taskFolder(profile, project, id, signal, remember) {
   if (!validSessionId(id)) throw new Error("Invalid task ID.");
   const home = join(await realpath(profile), "task-folders");
@@ -37,7 +42,7 @@ export async function taskFolder(profile, project, id, signal, remember) {
   let base, common;
   try {
     const root = await git(project.path, "rev-parse", "--show-toplevel");
-    common = await git(project.path, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    common = await identity(await git(project.path, "rev-parse", "--path-format=absolute", "--git-common-dir"));
     base = await git(project.path, "rev-parse", "--verify", "HEAD^{commit}");
     if (root !== project.path || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base)) throw new Error();
   } catch {
@@ -48,8 +53,7 @@ export async function taskFolder(profile, project, id, signal, remember) {
   await identity(home);
   await mkdir(path, { mode: 0o700 });
   const folder = await identity(path);
-  const source = await identity(project.path);
-  if (source.device !== project.device || source.inode !== project.inode) throw changed();
+  await checkIdentity(project);
   signal.throwIfAborted();
   remember({ path, branch, base });
   // Let Git finish registration even on cancel. Never automatically remove a
@@ -59,20 +63,28 @@ export async function taskFolder(profile, project, id, signal, remember) {
   } catch {
     throw new Error("Couldn’t prepare the branch. Check the repository and task folder.");
   }
-  return { ...folder, base, branch, common };
+  return { ...folder, base, branch, common, parent: project.path };
 }
 
 export async function checkTaskFolder(folder, expectedHead) {
   try {
-    const { path } = folder;
-    const current = await identity(path);
-    if (current.device !== folder.device || current.inode !== folder.inode) throw changed();
+    const { path, parent, common } = folder;
+    const ref = "refs/heads/" + folder.branch;
+    await checkIdentity(folder);
+    const source = await git(parent, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir");
+    if (source !== [parent, common.path].join("\n")) throw changed();
+    await checkIdentity(common);
     const details = await git(path, "rev-parse", "--path-format=absolute", "--show-toplevel",
       "--git-common-dir", "--verify", "HEAD^{commit}");
     const head = details.slice(details.lastIndexOf("\n") + 1);
-    if (details !== [path, folder.common, head].join("\n") || (expectedHead && head !== expectedHead) ||
-        await git(path, "symbolic-ref", "--quiet", "--no-recurse", "HEAD") !== "refs/heads/" + folder.branch) throw changed();
+    if (details !== [path, common.path, head].join("\n") || (expectedHead && head !== expectedHead) ||
+        await git(path, "symbolic-ref", "--quiet", "--no-recurse", "HEAD") !== ref) throw changed();
     if (!expectedHead) await git(path, "merge-base", "--is-ancestor", folder.base, head);
+    const worktrees = await git(parent, "worktree", "list", "--porcelain", "-z");
+    if (!worktrees.split("\0\0").some((record) => {
+      const fields = record.split("\0");
+      return fields[0] === "worktree " + path && fields.includes("branch " + ref) && fields.includes("HEAD " + head);
+    })) throw changed();
     return head;
   } catch {
     throw changed();

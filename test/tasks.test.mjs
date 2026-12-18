@@ -10,9 +10,11 @@ import { attachTasks } from "../desktop/task-ipc.mjs";
 import { deliverTask } from "../src/task-data.mjs";
 import { createTaskStore, createWorkspaceStore } from "../src/workspace.mjs";
 
-async function setup(t, editable = false, approve = () => true) {
-  const { project, profile, cleanup } = await taskFixture();
+async function setup(t, editable = false, approve = () => true, linked = false) {
+  const { project: main, profile, cleanup } = await taskFixture();
   t.after(cleanup);
+  const project = linked ? main + "-linked" : main;
+  if (linked) await git(main, "worktree", "add", "--detach", project);
   const access = projectAccess();
   const root = await access.choose(project);
   await access.perform("open", root, project);
@@ -297,6 +299,66 @@ test("a branch tip changed during native review needs a new task", async (t) => 
     return true;
   });
   const id = await start("Check tip");
+  const { approval } = await wait(id, "approval");
+  await call("decide", { id, approval, allow: true });
+  assert.match((await wait(id, "failed")).answer, /changed/);
+  assert.equal(runs.length, 0);
+});
+
+test("a linked parent cannot switch repositories during native review", async (t) => {
+  const other = await taskFixture();
+  t.after(other.cleanup);
+  const { project, start, wait, call, runs } = await setup(t, true, async () => {
+    await rename(join(project, ".git"), join(project, ".git-old"));
+    await rename(join(other.project, ".git"), join(project, ".git"));
+    return true;
+  }, true);
+  const id = await start("Linked parent");
+  const { approval } = await wait(id, "approval");
+  await call("decide", { id, approval, allow: true });
+  assert.match((await wait(id, "failed")).answer, /changed/);
+  assert.equal(runs.length, 0);
+});
+
+test("a copy of the parent's Git directory at the same path cannot reuse approval", async (t) => {
+  const { project, start, wait, call, runs } = await setup(t, true, async () => {
+    const metadata = join(project, ".git");
+    await rename(metadata, metadata + "-old");
+    await cp(metadata + "-old", metadata, { recursive: true });
+    return true;
+  });
+  const id = await start("Same repository path");
+  const { approval } = await wait(id, "approval");
+  await call("decide", { id, approval, allow: true });
+  assert.match((await wait(id, "failed")).answer, /changed/);
+  assert.equal(runs.length, 0);
+});
+
+test("redirect requires the parent to still register the task branch at its folder", async (t) => {
+  const { project, start, wait, call, runs } = await setup(t);
+  const id = await start("Initial");
+  const { folder } = await wait(id, "working");
+  const metadata = await git(folder.path, "rev-parse", "--absolute-git-dir");
+  await writeFile(join(metadata, "gitdir"), folder.path + "-elsewhere/.git\n");
+  assert.equal(await git(folder.path, "rev-parse", "HEAD"), folder.base);
+  assert.ok(!(await git(project, "worktree", "list", "--porcelain", "-z")).includes("worktree " + folder.path + "\0"));
+  await call("redirect", { id, text: "Recheck" });
+  runs[0].resolve({ answer: "Late reply" });
+  assert.match((await wait(id, "failed")).answer, /changed/);
+  assert.equal(runs.length, 1);
+});
+
+test("the registered folder and branch must belong to the same worktree during review", async (t) => {
+  const { project, start, wait, call, runs } = await setup(t, true, async ({ path }) => {
+    const sibling = path + "-other";
+    await git(project, "worktree", "add", "--detach", sibling);
+    const childGit = await git(path, "rev-parse", "--absolute-git-dir");
+    const siblingGit = await git(sibling, "rev-parse", "--absolute-git-dir");
+    await writeFile(join(childGit, "gitdir"), join(sibling, ".git") + "\n");
+    await writeFile(join(siblingGit, "gitdir"), join(path, ".git") + "\n");
+    return true;
+  });
+  const id = await start("Check registration");
   const { approval } = await wait(id, "approval");
   await call("decide", { id, approval, allow: true });
   assert.match((await wait(id, "failed")).answer, /changed/);
