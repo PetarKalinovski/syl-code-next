@@ -1,0 +1,48 @@
+#computer {
+  width: min(1600px, calc(100vw - 40px)); height: min(1100px, calc(100dvh - 40px));
+  max-width: none; max-height: none; background: #202027; padding: 0; overflow: hidden;
+}
+#computer[open] { display: flex; flex-direction: column }
+#computer::backdrop { background: #09090fd6 }
+#computer h2 { font-size: 16px; font-weight: 560; margin: 0; white-space: nowrap }
+#computer .computer-bar, #computer .computer-tools { display: flex; align-items: center; gap: 10px; padding: 10px 16px; flex: none }
+#computer .computer-bar > svg { color: var(--lilac) }
+#computer [data-mode] { font-size: 13px; color: var(--dim); margin-left: auto }
+#computer.controlling [data-mode] { color: #9ddbc3 }
+#computer button { justify-content: center; min-height: 38px; flex: none }
+#computer button:not(.square) { padding: 0 14px; color: var(--lilac); background: #c4b5fa16; font-size: 13px }
+#computer button:enabled:hover { background: #c4b5fa2b }
+#computer button[data-pi=take], #computer form button { font-weight: 560; color: #251d36; background: var(--lilac) }
+#computer button[data-pi=take]:hover, #computer form button:hover { background: #d5c8ff }
+#computer button:disabled { color: #a19eaf; background: var(--hover) }
+#computer .computer-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; background: #111116 }
+#computer [data-viewer], #computer [data-signin] { position: absolute; inset: 0 }
+#computer [data-viewer] canvas { flex: none; object-fit: fill }
+#computer:not(.controlling) [data-viewer] canvas { pointer-events: none }
+#computer [data-signin] {
+  display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 16px;
+  overflow-y: auto; padding: 18px; background: #19191f; text-align: center;
+}
+#computer [data-signin] > svg { color: var(--lilac) }
+#computer [data-signin] p { max-width: 350px; color: #ceccd9; text-wrap: balance }
+#computer form { display: grid; gap: 14px; width: min(100%, 300px); text-align: left; font-size: 13px }
+#computer input { width: 100%; display: block; padding: 0 10px; margin-top: 6px; height: 44px; background: #292932; border-radius: 8px; font-size: 16px }
+#computer .computer-tools { padding-bottom: 0 }
+#computer [data-pi=size] { margin-right: auto; color: var(--ink); background: var(--hover) }
+#computer [data-hint] { color: #bdbacb; font-size: 13px; padding: 10px 16px 14px }
+#computer [data-hint]:empty { display: none }
+@media (max-width: 680px), (max-height: 480px) {
+  #computer { width: 100vw; height: 100dvh; border: 0; border-radius: 0 }
+  #computer .computer-bar, #computer .computer-tools { padding: 8px 10px; gap: 6px }
+  #computer .computer-tools { padding-bottom: 0 }
+  #computer button { min-height: 44px; min-width: 44px; gap: 6px }
+  #computer button:not(.square) { padding: 0 10px }
+  #computer [data-hint] { padding: 8px 12px 12px }
+  #computer h2 { font-size: 15px }
+  #computer .computer-bar > svg, #computer [data-pi=size] span { display: none }
+  #computer .computer-tools button:not([data-pi=size]) { flex: 1; white-space: nowrap }
+}
+@media (max-width: 366px) {
+  #computer .computer-tools button:not([data-pi=size]) svg { display: none }
+}
+#computer [hidden] { display: none }

@@ -7,6 +7,7 @@ import { attachRemotes } from "./remote-ipc.mjs";
 import { attachFedora } from "./fedora.mjs";
 import { attachChatFiles } from "./chat-files.mjs";
 import { attachTransfers } from "./transfer-ipc.mjs";
+import { attachComputer } from "./computer-ipc.mjs";
 import { attachTerminals } from "./terminal-ipc.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
@@ -143,6 +144,7 @@ else
       },
     });
     attachFolders({ win, trusted, dialog, ipcMain, access: () => access });
+    attachComputer({ contents, trusted, ipcMain, clipboard, hostname: gatewayHost(profile) });
     attachTerminals({ contents, trusted, ipcMain, verifyGrant: (root, path) => access.verifyGrant(root, path) });
     app.on("window-all-closed", () => app.quit());
     win.once("ready-to-show", () => win.show());

@@ -113,3 +113,28 @@ contextBridge.exposeInMainWorld("sylFolders", {
   open: (root, path) => invoke("open", root, path),
   create: (root, parent, names) => invoke("create", root, parent, names),
 });
+
+let piButton;
+window.addEventListener("click", (event) => {
+  piButton = event.isTrusted && event.target.closest?.("#computer button")?.dataset.pi;
+}, true);
+window.addEventListener("click", () => { piButton = null; });
+function piAction(action, id, key, data) {
+  if (piButton !== action) return Promise.resolve({ error: "Use the Pi screen controls." });
+  piButton = null;
+  return ipcRenderer.invoke("syl:computer", action, id, key, data);
+}
+contextBridge.exposeInMainWorld("sylComputer", {
+  open: (id) => ipcRenderer.invoke("syl:computer", "open", id),
+  send: (id, key, bytes) => ipcRenderer.invoke("syl:computer", "send", id, key, bytes),
+  take: (id, key) => piAction("take", id, key),
+  release: (id, key) => ipcRenderer.invoke("syl:computer", "release", id, key),
+  paste: (id, key) => piAction("paste", id, key),
+  copy: (id, key, text) => piAction("copy", id, key, text),
+  close: (id) => ipcRenderer.invoke("syl:computer", "close", id),
+  onEvent: (receive) => {
+    const listener = (_, update) => receive(update);
+    ipcRenderer.on("syl:computer-event", listener);
+    return () => ipcRenderer.removeListener("syl:computer-event", listener);
+  },
+});

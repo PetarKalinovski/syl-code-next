@@ -332,6 +332,7 @@ function header() {
         <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${icon("down", 14)}
       </button></div>
     </div>
+    ${window.sylComputer ? `<button class="square" data-action="computer" aria-haspopup="dialog" aria-label="Open Pi screen" title="Open Pi screen">${icon("desktop", 19)}</button>` : ""}
     ${button("terminal", "Toggle terminal", "terminal", 19)}
     ${button("new", "New chat", "write", 19)}`;
   if (local) updateTerminalTrigger();

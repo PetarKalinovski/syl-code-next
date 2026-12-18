@@ -7,3 +7,10 @@ if (window.sylFolders) {
   }
   registerTerminal(async () => (await import("./terminal-view.mjs")).createDrawer);
 }
+
+if (window.sylComputer) {
+  const { openComputer } = await import("./computer-view.mjs");
+  document.addEventListener("click", (event) => {
+    if (event.isTrusted && event.target.closest('header [data-action="computer"]')) openComputer();
+  });
+}

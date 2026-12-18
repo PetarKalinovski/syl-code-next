@@ -127,6 +127,17 @@ The live client uses the existing Syl Code host and Syl Connect. Save the bare T
 
 This view supports text replies and new chats with available standard Codex and Claude Code models. Unsupported agents, including the older Syl provider that redirects work to the Pi, are read-only. Connecting to the Pi itself is an explicit choice.
 
+### View the Pi screen
+
+Choose **Open Pi screen** in the desktop chat header. The Pi uses the Syl Connect gateway hostname in this profile, the Syl app’s HTTPS service and a password-protected TigerVNC screen. Enter the screen password each time you connect. Opening the screen leaves your chat, project and draft where they are.
+
+- Start in **View only**. Choose **Actual size** to inspect a detail and **Fit to window** to see the whole desktop.
+- **Take over** asks the Pi to pause Syl’s desktop controls. After confirmation, you can click and type on Pi. **Give back** stops input immediately and returns to view only. **Esc** closes the screen. Reconnecting starts in view only.
+- Click a field on Pi, then choose **Paste on Pi** to send up to 4 KiB of plain text from this computer. On a compatible Pi screen, Syl sends Ctrl+V once. Check the field before trying again. If the text is still on Pi’s clipboard, click the field and use the app’s Paste command, usually Ctrl+Shift+V in a terminal. Older screens support Latin-1 only and require a manual paste.
+- Copy text inside the Pi app, then choose **Copy from Pi** to replace this computer’s clipboard with that text, up to 64 KiB. Some Pi applications also offer selected text. Syl never syncs the two system clipboards automatically.
+
+Giving back control, hiding the window or losing the connection cancels pending clipboard actions. Text already delivered stays on its destination. If the Pi can’t confirm release, its pause expires within 150 seconds of the last successful renewal.
+
 ### Read a saved Fedora conversation
 
 Click the computer name above a local chat to open **Computers**. Search by title or project and select a saved chat. The gateway can show a read-only copy while Fedora is offline. Saved copies can be incomplete or older than the live conversation.
