@@ -111,6 +111,16 @@ The desktop keeps up to 16 reviews in memory until you reload or quit. Snapshots
 
 Only successful Codex file changes and Claude Code Edit or Write operations are included. Shell commands may change other files. Syl compares local UTF-8 text files up to 256 KiB each, skipping links, hidden files, common secrets and generated folders. Large projects or overlapping edits can leave an incomplete review. Check your project for any remaining changes.
 
+### Review a branch or pull request
+
+Open the top folder of a trusted local Git checkout and choose **Review branch and pull request** near Terminal. Open a task’s working folder as its own project to review that branch. **Refresh review** checks again. Esc returns to the chat and keeps the draft.
+
+- **Working tree** shows local edits, including staged files. Without a matching pull request, the card also compares committed files with the named base when that ref is available locally. It never fetches or publishes a branch. The file list shows up to 100 local paths, excluding edits inside submodules.
+- For a local merge conflict, choose **Compare sides**. **Use current** keeps the checked-out branch’s version. **Use incoming** takes the other branch’s version. Confirm to replace and stage the whole file. Syl leaves the merge unfinished. For manual recovery, copy the path shown after staging. The private Git recovery folder keeps the original working copy in `working` and the two versions in `current` and `incoming`. Copy the text you need back to the project and stage it again before committing. Keep these copies before removing a task folder. Use an editor for rebases, deleted files, links, hidden files, binary files and other changes that can’t be safely compared.
+- With one matching GitHub.com origin, Syl uses the local `gh` sign-in to read the pull request for this branch. **Review merge** requires a clean checkout, matching commits, passing checks and an independent approval. A GitHub reviewer must have write access and be distinct from the author and owner. A matching local repo-flow review can also qualify. The owner must independently confirm who produced that local review. Local checks qualify when GitHub reports no checks.
+- Syl checks that automatic branch deletion is off before offering a merge and again before merging. If GitHub reports that it’s on or can’t confirm it’s off, Syl blocks the merge. Syl never changes repository settings.
+- Only the signed-in personal repository owner can confirm a direct merge commit. Check the repository, pull request, branch, target and commits, then tick the authorization box and confirm. Syl refreshes the pull request, account and check results just before merging. GitHub guarantees that the head commit still matches. The target branch, account or repository settings can change between requests. Syl verifies who merged the pull request, both parents of the merge commit and whether the pull request closed. If the result is uncertain, check GitHub before taking any further action. Large or incomplete reviews, forks and organization merges need a separate review on GitHub. Syl never retries a merge automatically.
+
 ## Work on another computer
 
 ### Link a Next chat directly
@@ -255,6 +265,8 @@ Run `node desktop/host-smoke.mjs` for a direct link between two isolated desktop
 After `pnpm run build:phone`, use `pnpm run smoke:handoff` to download a phone copy, continue from a simulated Fedora gateway, and transfer files between two isolated desktop profiles. The checks use a simulated share sheet and native dialog stand-ins.
 
 Run `node desktop/queue-smoke.mjs` to exercise concurrent chats at two widths. It checks the prompts received by isolated CLI stand-ins, ordering, per-message consent, replacement, retry and recovery after reload.
+
+Run `node desktop/branch-smoke.mjs` to check branch review at desktop and narrow widths. It creates a temporary Git conflict, compares both sides, checks recovery files and tests automatic branch deletion settings, stale checks, denied decisions and verified closure with a GitHub CLI stand-in and simulated confirmation.
 
 Run `node desktop/review-smoke.mjs` to try both providers with stand-ins and real temporary files. It checks the diff, line comments, explanations, undo, conflict protection, staged edits and reload at two window widths.
 

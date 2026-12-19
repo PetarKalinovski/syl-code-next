@@ -11,7 +11,7 @@ const run = promisify(execFile);
 const helper = fileURLToPath(new URL("./clone_at.py", import.meta.url));
 const githubName = /^\w[\w-]*\/(?!\.{1,2}$)[\w.-]+$/;
 
-function environment() {
+export function gitEnvironment() {
   const paths = (process.env.PATH ?? "").split(delimiter).filter(isAbsolute);
   // A Finder launch can have only system tools. Preserve deliberately restricted PATHs.
   if (process.platform === "darwin" && process.versions.electron && paths.includes("/usr/bin")) {
@@ -31,7 +31,7 @@ function cancelled() {
 
 export async function listRepositories(signal) {
   if (signal?.aborted) throw cancelled();
-  const env = environment();
+  const env = gitEnvironment();
   const gh = env.PATH.split(delimiter).map((dir) => join(dir, "gh")).find(existsSync);
   const args = [
     "api",
@@ -80,7 +80,7 @@ export async function cloneRepository({ repository, parent, name, signal }, scop
   async function cloneAt(parts) {
     if (signal?.aborted) throw cancelled();
     const args = ["-I", "-S", "-B", "-X", "utf8", helper, source, ...parts];
-    const job = run("/usr/bin/python3", args, { env: environment() });
+    const job = run("/usr/bin/python3", args, { env: gitEnvironment() });
     // Wait for the helper to reap Git and remove its private staging directory before returning.
     const stop = () => job.child.kill();
     signal?.addEventListener("abort", stop, { once: true });

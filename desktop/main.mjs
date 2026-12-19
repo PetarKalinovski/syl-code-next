@@ -10,6 +10,7 @@ import { attachChatFiles } from "./chat-files.mjs";
 import { attachTransfers } from "./transfer-ipc.mjs";
 import { attachComputer } from "./computer-ipc.mjs";
 import { attachTerminals } from "./terminal-ipc.mjs";
+import { attachBranchReviews } from "./branch-ipc.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachTasks } from "./task-ipc.mjs";
@@ -166,7 +167,7 @@ else
     });
     attachChatFiles({ win, trusted, dialog, ipcMain });
     attachLegacyImport({ win, contents, trusted, dialog, ipcMain, profile, load: store.load });
-    attachAgents({
+    const { reserveProject } = attachAgents({
       contents, trusted, ipcMain,
       verifyGrant, accounts, hosting,
       previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
@@ -199,6 +200,7 @@ else
         return response === 1;
       },
     });
+    attachBranchReviews({ win, contents, trusted, ipcMain, verifyGrant, reserveProject, dialog });
     attachFolders({ win, trusted, dialog, ipcMain, access: () => access });
     attachComputer({ contents, trusted, ipcMain, clipboard, hostname: gatewayHost(profile) });
     attachTerminals({ contents, trusted, ipcMain, verifyGrant: (root, path) => access.verifyGrant(root, path) });

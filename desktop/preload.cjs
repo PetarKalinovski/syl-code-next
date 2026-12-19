@@ -105,6 +105,14 @@ contextBridge.exposeInMainWorld("sylAgents", {
   stop: (id, turnId) => ipcRenderer.invoke("syl:stop", id, turnId),
 });
 
+contextBridge.exposeInMainWorld("sylBranches", {
+  inspect: (project) => ipcRenderer.invoke("syl:branch", "inspect", project),
+  compare: (project, token, index) => ipcRenderer.invoke("syl:branch", "compare", project, token, index),
+  merge: (project, token) => ipcRenderer.invoke("syl:branch", "merge", project, token),
+  resolve: (project, token, index, side) => ipcRenderer.invoke("syl:branch", "resolve", project, token, index, side),
+  close: (project, token) => ipcRenderer.invoke("syl:branch", "close", project, token),
+});
+
 contextBridge.exposeInMainWorld("sylTerminal", {
   start: (request) => ipcRenderer.invoke("syl:terminal", "start", request),
   attach: (id, project) => ipcRenderer.invoke("syl:terminal", "attach", { id, project }),

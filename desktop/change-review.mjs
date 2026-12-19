@@ -20,11 +20,18 @@ export function attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo }) {
   const reviews = new Map();
   const editing = new Set();
 
+  function reserveProject(path) {
+    if ([...editing].some((active) => overlaps(active.path, path))) return;
+    const lock = { path, exclusive: true };
+    editing.add(lock);
+    return () => editing.delete(lock);
+  }
+
   async function begin(grant, signal) {
     const entry = { path: grant.path };
     for (const other of editing) {
       if (!overlaps(other.path, entry.path)) continue;
-      if (other.undo) throw new Error("Wait for undo to finish.");
+      if (other.exclusive) throw new Error(busy);
       // Two simultaneous writers cannot reliably attribute edits to one answer.
       other.overlap = entry.overlap = true;
     }
@@ -83,10 +90,9 @@ export function attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo }) {
       if (action === "read") {
         return { diff: lineChanges(file.before, file.after), undone: undone.has(index) };
       }
-      const lock = { path: grant.path, undo: true };
       if (undone.has(index)) return { error: "This file was already undone." };
-      if ([...editing].some((active) => overlaps(active.path, grant.path))) return { error: busy };
-      editing.add(lock);
+      const release = reserveProject(grant.path);
+      if (!release) return { error: busy };
       try {
         const allowed = await confirmUndo({
           project: grant.path, path: file.path, remove: file.before === null,
@@ -97,12 +103,12 @@ export function attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo }) {
         undone.add(index);
         return { undone: true };
       } finally {
-        editing.delete(lock);
+        release();
       }
     } catch (error) {
       return { error: error.message || "Couldn’t access the original project." };
     }
   });
 
-  return { begin, clear() { reviews.clear(); } };
+  return { begin, reserveProject, clear() { reviews.clear(); } };
 }
