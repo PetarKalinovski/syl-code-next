@@ -35,6 +35,8 @@ async function renderer(resources, revision, temp, target) {
   assert.deepEqual(metadata, { ...config, revision });
   for (const asset of [
     "desktop/main.mjs", "src/pty_host.py", "src/change_files.py", "src/mkdir_at.py", "src/clone_at.py",
+    "src/branch_git.py", "desktop/branch-ipc.mjs", "desktop/legacy-ipc.mjs", "src/sidebar.mjs",
+    "desktop/dictation-permission.mjs", "desktop/branch.css", "desktop/legacy.css",
     "desktop/change-review.mjs", "src/handoff.mjs", "desktop/transfer-ipc.mjs", "desktop/chat-files.mjs",
     "desktop/agent-accounts.mjs", "desktop/task-ipc.mjs", "desktop/remote-files.mjs", "prototype/attachments.mjs",
     "desktop/feedback.mjs", "desktop/media-viewer.mjs", "desktop/computer-screen.mjs",

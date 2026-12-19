@@ -49,7 +49,7 @@ export async function stage(dir, revision) {
       paths.add(relative(root, file));
     }
   }
-  for (const file of ["change_files.py", "clone_at.py", "mkdir_at.py", "pty_host.py"]) {
+  for (const file of ["branch_git.py", "change_files.py", "clone_at.py", "mkdir_at.py", "pty_host.py"]) {
     paths.add("src/" + file);
   }
   const vendorRoots = Object.keys(vendors).map((name) => "node_modules/" + name + "/");
