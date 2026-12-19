@@ -102,6 +102,14 @@ async function exercise(width) {
       assert.equal(await git(project, "branch", "--show-current"), "main");
       assert.equal(await readFile(join(jobs[1].cwd, "notes.txt"), "utf8"), "Committed material\n");
       await check("parallel");
+      await nav();
+      await click('aside [data-action="quiet"]');
+      const quietList = await find("nav").innerText();
+      assert.doesNotMatch(quietList, /Review old notes|Verify distances|Review the trail/, "Quiet mode hides task instructions");
+      assert.equal(await find("nav .child-row").filter({ hasText: "Working" }).count(), 2);
+      await check("quiet-tasks");
+      await click('aside [data-action="quiet"]');
+      await task("Verify distances").waitFor();
       await task("Review old notes").click();
       await find(".task-panel textarea").fill("Review the map instead");
       await click(".task-panel [data-go]");
