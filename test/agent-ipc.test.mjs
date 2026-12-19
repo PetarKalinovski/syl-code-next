@@ -615,14 +615,19 @@ test("queued requests must keep the same provider, project, permissions and agen
   assert.equal((await calls()).length, 1);
 });
 
-test("saved sessions keep their existing scope and resume on the same verified project", async (t) => {
+test("saved sessions require the same sign-in and verified project, including on upgrade", async (t) => {
   const id = randomUUID();
   const { root, path, send, grant } = await fixture(t, () => ({ scope, id }));
   const { device, inode } = await grant();
   const fields = [path, device, inode, "Codex", null, "", "", "", false];
-  const scope = createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+  let scope = createHash("sha256").update(JSON.stringify(fields)).digest("hex");
   const calls = await installCodex(root, id);
-  const reply = await send({ editable: false, options: { ...agentDefaults, remember: true } });
+  const request = { editable: false, options: { ...agentDefaults, remember: true } };
+  assert.match((await send(request)).error, /fresh session/);
+  await assert.rejects(calls(), { code: "ENOENT" });
+  const { sessionScope } = await import("../desktop/agent-ipc.mjs");
+  scope = sessionScope({ path, device, inode }, "Codex", undefined, request.options, false);
+  const reply = await send(request);
   assert.equal(reply.answer, "Ready");
   assert.deepEqual(reply.session, { scope, id });
   assert.equal(reply.scope, scope);

@@ -55,13 +55,15 @@ Opening the terminal requires a verified project on this computer. If you replac
 
 ### Ask a coding agent
 
-Install and sign in to the Codex or Claude Code CLI on this computer. Choose an agent under the message field. Open **Account, model & effort** in the same menu to override the CLI defaults. Use a model ID and an effort level supported by that account. The agent and account choices never switch computers.
+Install and sign in to the Codex or Claude Code CLI on this computer. Choose an agent under the message field. Open **Account, model & Syl context** in the same menu to override the CLI defaults. Use a model ID and an effort level supported by that account. Changing the provider, account, model or reasoning effort in a working chat starts a separate read-only chat on the same computer and project. Your previous conversation, drafts and queue stay together.
+
+When a recovered message has no verified sign-in, check the selected CLI profile and choose **Verify sign-in**. Review the draft or queue, then choose **Send** or **Resume**. Verifying alone sends nothing.
 
 **Read only** is the default. With a project selected, choose **Ask to edit** and send your message. Check the agent and directory in the confirmation before you allow this one turn. Approval lets Codex change files and run commands in its workspace sandbox, or lets Claude Code read and edit project files using its restricted file tools. If you decline, Syl returns the message to the composer or puts it first in the paused queue if you have another draft or follow-up. Changing the project or agent returns to read-only access. Only open projects you trust. These launches skip custom Codex configuration and execution rules, and disable extra Claude tools and MCP servers. The selected CLI can still apply its managed restrictions.
 
-Without a project, the CLI starts in a private temporary folder on this computer. This sets its working directory. It does not isolate the CLI from all files it can read. A fresh run receives your message, up to 20 recent messages from this chat (up to 32,768 characters) and context the CLI gathers. Switching providers or projects keeps your chat history. Start a new chat to keep contexts separate.
+Without a project, the CLI starts in a private temporary folder on this computer. This sets its working directory. It does not isolate the CLI from all files it can read. Use **Syl context for this chat** to send just your message, include the previous pair or include up to 20 recent messages. Syl limits earlier messages to 32,768 characters. The CLI can also gather its own context. Changing the project keeps this chat’s history and resets edit permission.
 
-In a project, enable **Resume the CLI session** in agent settings to keep a session in the CLI’s local history. Subsequent messages use the recorded session ID. The CLI receives the new message and retains its own context. Changing the account, model, effort, permissions or project starts a fresh session. **Start fresh next time** and **Save settings** forget the link to the current session. The chat remains in Syl and the old session remains with the CLI.
+In a project, enable **Resume the CLI session** in agent settings to keep a session in the CLI’s local history. Subsequent messages use the recorded session ID. The CLI receives the new message and retains its own context. Changing permissions or projects starts a fresh session. Shorter context choices turn off session reuse. **Start fresh next time** and **Save settings** forget the link to the current session. The chat remains in Syl and the old session remains with the CLI.
 
 You can switch chats as work progresses. The sidebar shows which chat is working, waiting for approval, finished or needs attention. Only completed replies and their prompts join the saved history.
 
@@ -92,7 +94,9 @@ Closing a chat pauses queued follow-ups. Switching chats lets them continue. Res
 
 ### Delegate a task
 
-In a saved local chat with a Git project, choose **Delegate a task**, write instructions and choose **Start task**. Each task starts on a new branch in a separate working folder at the current commit. Commit any changes the child needs first. The child receives the task instructions and inherits the parent’s access limits. It starts without the parent’s conversation history.
+In a saved local chat with a Git project, choose **Delegate a task**. If prompted, check the account, choose **Verify sign-in**, then choose **Delegate a task** again. Verification alone starts no task and sends no messages.
+
+Write instructions and choose **Start task**. Each task starts on a new branch in a separate working folder at the current commit. Commit any changes the child needs first. The child receives the task instructions and uses the parent’s sign-in and access limits. It starts without the parent’s conversation history.
 
 Select a task beneath its parent in the sidebar. **Redirect** stops the current attempt and keeps the files for the next one. **Review edits** opens the approval for that task. **Cancel task** stops further work and keeps the working folder. Expand the result in the parent chat to see the branch and folder. You decide what to bring back into your project.
 
@@ -253,6 +257,8 @@ By default, drafts disappear on reload. On a private phone, **Drafts → Enable 
 Building leaves the existing phone link unchanged. Before hosting the new page, check the gateway’s service worker. The development version caches every successful navigation under `/`. The staging helper guards only page navigations under `/syl-phone/` to preserve the existing offline manifest. Activate the updated worker before visiting the new page and check that the original home still loads offline.
 
 After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exercise the offline preview, saved reads and live replies with simulated gateway and host traffic in Chromium at phone sizes. For a second engine, install the matching browser with `pnpm exec playwright install webkit` and append `--webkit` to `pnpm run smoke:phone`, `pnpm run smoke:live` or `pnpm run smoke:handoff`. Phone screenshots use Chromium.
+
+For the cross-device check, run `node phone/build.mjs` and then `node desktop/cross-device-smoke.mjs`. A simulated Fedora chat receives a desktop reply and a phone retry. The check follows a reviewed pair of messages into a separate local chat and verifies the input received by the local CLI stand-in.
 
 ## Check the prototype
 

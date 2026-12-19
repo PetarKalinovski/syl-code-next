@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { attachHosting } from "../desktop/hosting.mjs";
 import { taskFixture } from "../desktop/task-fixture.mjs";
+import { profileKey } from "../desktop/agent-accounts.mjs";
 import { attachTasks } from "../desktop/task-ipc.mjs";
 import { deliverTask } from "../src/task-data.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
@@ -269,7 +270,7 @@ for (const [provider, override] of [["Codex"], ["Codex", "OPENAI_API_KEY"], ["Cl
 }
 
 for (const [provider, queued] of [["Codex", false], ["Claude Code", true]]) {
-  test((queued ? "queued" : "local") + " approval after a login change keeps the answer on the host", async (t) => {
+  test((queued ? "queued" : "local") + " approval after a login change ends sharing and prevents launch", async (t) => {
     const { file } = isolatedLogin(t, provider);
     const root = process.env.HOME;
     const project = pathJoin(root, "notes");
@@ -295,10 +296,10 @@ for (const [provider, queued] of [["Codex", false], ["Claude Code", true]]) {
     assert.equal(choice.info.shared, undefined);
     writeFileSync(file, "changed during local approval");
     choice.decide(true);
-    const { answer } = await result;
-    assert.equal(answer, "Updated sample.txt");
-    assert.ok(signal.aborted, "local launch kept a link to a different sign-in");
-    chat.history.push({ role: "user", text }, { role: "assistant", text: answer });
+    assert.match((await result).error, /sign-in changed/);
+    assert.ok(!existsSync(pathJoin(bin, "calls")));
+    assert.ok(signal.aborted, "a link survived the change of sign-in");
+    assert.equal(chat.history.length, 2);
     hosting.saved(snapshot);
     assert.deepEqual(await host.request("view", token, {}, signal), { error: "ended" });
   });
@@ -509,11 +510,12 @@ async function delegated(t, verified) {
   const root = await access.choose(project);
   await access.perform("open", root, project);
   const grant = await access.verifyGrant(root, project);
-  const { bridge, handlers, contents, snapshot, hosting, join, profile: account } =
+  const { bridge, handlers, contents, snapshot, hosting, invite, join, profile: account } =
     fixture(t, { project: grant, path: profile });
   const [row] = snapshot.rows;
   row.chat.mode = "Read only";
   row.chat.taskKey = randomUUID();
+  row.chat.agent.profile = profileKey("Codex", "Work", account);
   Object.assign(row, { draft: "", settled: false });
   Object.assign(snapshot, { version: 1, projects: [{ root, path: project }] });
   const workspace = createWorkspaceStore(profile);
@@ -528,7 +530,7 @@ async function delegated(t, verified) {
   const options = {
     ...bridge, profile, hosting, load: workspace.load,
     run(input) {
-      input.beforeStart();
+      assert.equal(input.beforeStart(), true);
       started.resolve();
       return response.promise;
     },
@@ -551,7 +553,7 @@ async function delegated(t, verified) {
     response.resolve({ answer: "Delegated answer" });
     return completed.promise;
   }
-  return { login, account, join, launch, finish, deliver, call, options };
+  return { login, account, invite, join, launch, finish, deliver, call, options };
 }
 
 for (const when of ["before launch", "while running", "before delivery"]) {
@@ -586,10 +588,16 @@ for (const when of ["before launch", "while running"]) {
 
 for (const change of ["sign-in", "account scope"]) {
   test("a different verified " + change + " cannot adopt a running delegated task", async (t) => {
-    const { join, launch, finish, deliver, login, account } = await delegated(t, true);
+    const { invite, join, launch, finish, deliver, login, account } = await delegated(t, true);
     await launch();
-    if (change === "sign-in") writeFileSync(login, "new fixture");
-    else account.inode = "46";
+    if (change === "sign-in") {
+      writeFileSync(login, "new fixture");
+      assert.match((await invite()).error, /account/);
+      deliver(await finish());
+      assert.match((await invite()).error, /account/);
+      return;
+    }
+    account.inode = "46";
     const { host, token, signal } = await join();
     deliver(await finish());
     assert.deepEqual(await host.request("view", token, {}, signal), { error: "ended" });

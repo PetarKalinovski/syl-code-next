@@ -57,13 +57,10 @@ try {
   await click("[data-action=models]");
   await click('[data-value="Claude Code"]');
   await send("Follow up");
-  await page.locator(".response").nth(1).waitFor();
-  assert.match(
-    await page.locator(".response p").last().innerText(),
-    /Claude in No project with history/,
-  );
+  await page.locator(".response").waitFor();
+  assert.equal(await page.locator(".response p").innerText(), "Claude in No project <strong>text</strong>");
   await page.reload();
-  assert.deepEqual(await page.locator(".byline small").allInnerTexts(), ["Codex", "Claude Code"]);
+  assert.deepEqual(await page.locator(".byline small").allInnerTexts(), ["Claude Code"]);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(390, 760));
   await page.waitForFunction(() => window.innerWidth === 390);
   assert.ok(
@@ -78,7 +75,7 @@ try {
   await page.locator("#compose .notice:not(:empty)").waitFor();
   assert.doesNotMatch(await page.locator("#compose .notice").innerText(), /Hidden provider error/);
   assert.equal(await draft.inputValue(), "Simulate failure");
-  assert.equal(await page.locator(".response").count(), 2);
+  assert.equal(await page.locator(".response").count(), 1);
   await waitForProvider("Wait for stop", "waiting");
   await click('[aria-label="Stop"]');
   await page
@@ -98,11 +95,11 @@ try {
   await draft.waitFor();
   assert.equal(await draft.inputValue(), "Wait for stop on reload");
   assert.equal(await page.locator(".working").count(), 0);
-  assert.equal(await page.locator(".response").count(), 2);
+  assert.equal(await page.locator(".response").count(), 1);
   assert.ok(await draft.isEnabled());
   console.log("Reload interrupted a pending request and restored the draft without resubmitting.");
   console.log(
-    "Codex and Claude fixtures received text via stdin with chat history, the reply rendered as text and reloaded. Failed and cancelled requests kept the draft.",
+    "Codex and Claude fixtures received text via stdin with separate chat histories, the reply rendered as text and reloaded. Failed and cancelled requests kept the draft.",
   );
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1170, 778));

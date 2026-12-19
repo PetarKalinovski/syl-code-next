@@ -93,7 +93,9 @@ contextBridge.exposeInMainWorld("sylFedora", {
 contextBridge.exposeInMainWorld("sylAgents", {
   file: (project, ref) => ipcRenderer.invoke("syl:project-file", project, ref),
   fileScope: (input) => ipcRenderer.invoke("syl:file-scope", input),
-  accounts: (provider) => ipcRenderer.invoke("syl:accounts", provider),
+  dictation: (id, enabled) => enabled && !navigator.userActivation?.isActive
+    ? Promise.resolve(false) : ipcRenderer.invoke("syl:dictation", id, enabled),
+  accounts: (provider, label) => ipcRenderer.invoke("syl:accounts", provider, label),
   review: (token, index, project) => ipcRenderer.invoke("syl:review", "read", token, index, project),
   undo: (token, index, project) => ipcRenderer.invoke("syl:review", "undo", token, index, project),
   onProgress: (receive) => {

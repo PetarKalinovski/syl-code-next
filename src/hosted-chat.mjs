@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { agentDefaults, validSessionId } from "./agent-options.mjs";
+import { settingsFor, validSessionId } from "./agent-options.mjs";
 import { connectionName, durations, maxLinkedDevices } from "./connection-options.mjs";
 import { folderLabel } from "./projects.mjs";
 import { validTaskMessage } from "./task-data.mjs";
@@ -17,13 +17,16 @@ export function chatToHost(snapshot, id) {
   if (project === undefined) return;
   const provider = chat.model ?? "Codex";
   if (!["Codex", "Claude Code"].includes(provider)) return;
+  // A reviewed copy can pick up its first verified profile on a linked turn.
+  // The host checks the sign-in independently of the user-selected options.
+  const { profile, ...options } = settingsFor(chat);
   return {
     id, machineId: chat.machineId, taskKey: chat.taskKey,
-    title: chat.title, history: chat.history, session: chat.agentSession,
+    title: chat.title, history: chat.history, session: chat.agentSession, profile,
     busy: Boolean(row.inFlight || row.queue?.length),
     turnSource: row.inFlight && (row.inFlight.source ?? "local"),
     route: {
-      project, provider, options: chat.agent ?? agentDefaults,
+      project, provider, options,
       editable: Boolean(project && chat.mode === "Ask to edit"),
     },
   };
@@ -190,6 +193,7 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
   function update(next) {
     if (closed) return;
     if (!next || next.id !== chat.id || (chat.taskKey && chat.taskKey !== next.taskKey) ||
+        (chat.profile && next.profile !== chat.profile) ||
         !isDeepStrictEqual(chat.route, next.route) ||
         (chat.session && !isDeepStrictEqual(chat.session, next.session))) return close();
     const added = next.history.length !== chat.history.length;

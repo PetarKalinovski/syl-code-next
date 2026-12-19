@@ -485,3 +485,29 @@ body:has(.handoff[open]) #computers, body:has(.handoff[open]) #computers::backdr
   .remote-history { max-height:max(102px,calc(100dvh - 258px)) }
   .remote-footer { padding-top:5px }
 }
+
+#agent-settings .model-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px }
+#agent-settings .model-settings label { margin-bottom: 0; min-width: 0 }
+#agent-settings input, #agent-settings select, #agent-settings label { min-width: 0 }
+#agent-settings .account-usage { padding: 9px 12px; border-radius: 10px; color: #d8d3e5; background: #ffffff08; white-space: pre-line; font-variant-numeric: tabular-nums }
+#agent-settings .account-help { margin-top: 8px }
+#agent-settings .separate:not(:empty) { color: #efd4b2; margin-top: 10px }
+#agent-settings .context-hint { margin: -7px 0 8px }
+#agent-settings .fresh[hidden], #dictation button[hidden] { display: none }
+#agent-settings .apply:disabled, #dictation button:disabled { opacity: .55 }
+.controls [data-action="dictate"] { margin-left: auto; padding: 0; width: 36px }
+.controls [data-action="dictate"] svg:first-child { display: block }
+.controls [data-action="dictate"] + .send { margin-left: 4px }
+#dictation { max-height: 42dvh; overflow-y: auto; margin-bottom: 10px; border-radius: 16px; border: 1px solid #ffffff1c; background: #25252e; padding: 14px 16px }
+#dictation strong { font-weight: 550 }
+#dictation p { margin: 4px 0 10px; font-size: 13px; line-height: 1.45; color: var(--dim) }
+#dictation textarea { background: #1b1b20; padding: 9px; border: 1px solid var(--line); border-radius: 10px }
+#dictation textarea:focus { border-color: var(--lilac) }
+#dictation footer { display: flex; justify-content: end; gap: 6px; margin-top: 10px; flex-wrap: wrap }
+#dictation button { padding: 0 11px; min-height: 38px; font-size: 13px }
+#dictation [data-listen] { margin-right: auto; color: var(--lilac); background: #ba9aff16 }
+#dictation [data-insert] { color: #282238; background: var(--lilac) }
+@media (max-width: 400px) {
+  #dictation { padding: 12px }
+  #dictation button { padding: 0 8px }
+}

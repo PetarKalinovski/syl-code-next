@@ -4,6 +4,9 @@ import { EventEmitter, once } from "node:events";
 import { cp, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { agentAccounts, profileKey } from "../desktop/agent-accounts.mjs";
+import { attachAgents } from "../desktop/agent-ipc.mjs";
+import { agentDefaults } from "../src/agent-options.mjs";
 import { taskFixture, git } from "../desktop/task-fixture.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
 import { attachTasks } from "../desktop/task-ipc.mjs";
@@ -21,6 +24,7 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
   const projects = [{ root, path: project }];
   const chat = { id: "chat-1", taskKey: randomUUID(), machineId: "local", project, title: "Notes",
     mode: editable ? "Ask to edit" : "Read only", model: "Codex",
+    agent: { ...agentDefaults, profile: profileKey("Codex", "", undefined, { HOME: profile }) },
     history: [{ role: "user", text: "Private parent text" }] };
   const snapshot = { version: 1, projects, selected: chat.id, grants: access.remember(projects),
     rows: [{ chat, draft: "Preserved", settled: false }] };
@@ -37,14 +41,16 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
     state = structuredClone(view);
     contents.emit("update", state);
   };
+  const launchEnv = { HOME: profile };
   const options = {
     contents, profile, load: store.load, store: pending, trusted: (e) => e === event,
     ipcMain: { handle(name, fn) { assert.equal(name, "syl:tasks"); invoke = fn; } },
     verifyGrant: access.verifyGrant,
-    accounts: { resolve: async () => undefined },
+    accounts: agentAccounts(profile),
+    accountProfile: (provider, label, account, env = { HOME: profile }) => profileKey(provider, label, account, env),
     async confirm(review) { decisions.push(review); return approve(review); },
     async run(input) {
-      input.beforeStart();
+      if (input.beforeStart(launchEnv) === false) throw new Error("The account sign-in changed.");
       const control = Promise.withResolvers();
       runs.push({ ...input, ...control });
       contents.emit("launch", input);
@@ -58,7 +64,8 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
       const row = state?.tasks.find((row) => row.id === id);
       if (row?.stage === expected) return row;
       if (row?.answer) assert.fail(row.answer);
-      if (row?.stage === "working" && expected === "failed") assert.fail("Unexpected launch");
+      if (row?.stage === "working" && expected === "failed" &&
+          runs.some((run) => run.cwd === row.folder.path && !run.signal.aborted)) assert.fail("Unexpected launch");
       await once(contents, "update");
     }
   }
@@ -67,7 +74,7 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
     assert.ok(result.id, result.error);
     return result.id;
   };
-  return { chat, project, snapshot, profile, store, pending, controller, options, runs, decisions, call, wait, start, invoke };
+  return { chat, project, snapshot, profile, store, pending, controller, options, runs, decisions, call, wait, start, invoke, launchEnv };
 }
 
 test("parallel tasks inherit the parent, isolate real branches and keep the result exactly once through reload", async (t) => {
@@ -412,4 +419,190 @@ test("the registered folder and branch must belong to the same worktree during r
   await call("decide", { id, approval, allow: true });
   assert.match((await wait(id, "failed")).answer, /changed/);
   assert.equal(runs.length, 0);
+});
+
+test("only completed task attempts replace the last reply's usage for the same sign-in", async (t) => {
+  const { chat, snapshot, store, start, call, wait, runs, profile, options } = await setup(t);
+  const work = join(profile, "work"), personal = join(profile, "personal");
+  await mkdir(work);
+  await mkdir(personal);
+  await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ Codex: { Work: work, Personal: personal } }));
+  const handlers = {};
+  const contents = new EventEmitter();
+  contents.send = () => {};
+  attachAgents({
+    contents, accounts: options.accounts, trusted: (event) => event === contents,
+    ipcMain: { handle(name, fn) { handlers[name] = fn; } },
+  });
+  const details = (label = "Work") => handlers["syl:accounts"](contents, "Codex", label);
+  chat.agent = { ...agentDefaults, account: "Work", profile: (await details()).profile };
+  store.save(snapshot);
+
+  await writeFile(join(profile, "codex"), `#!${process.execPath}
+require("node:fs").readFileSync(0);
+console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Ready" } }));
+console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 6, output_tokens: 2 },
+  rate_limits: { primary: { used_percent: 12, window_minutes: 300, resets_at: 2000000000 } } }));
+`, { mode: 0o700 });
+  const env = process.env;
+  try {
+    process.env = { HOME: profile, PATH: profile, TMPDIR: profile };
+    const reply = await handlers["syl:agent"](contents, {
+      id: chat.id, machineId: "local", provider: "Codex", turnId: randomUUID(),
+      options: chat.agent, project: null, history: [], text: "Check",
+    });
+    assert.equal(reply.answer, "Ready", reply.error);
+  } finally {
+    process.env = env;
+  }
+  const usage = (input, remaining) => ({ input, output: 2, limits: [{ minutes: 300, remaining, reset: 2_000_000_000_000 }] });
+  const initial = (await details()).report;
+  assert.deepEqual(initial, { ...usage(6, 88), time: initial.time });
+
+  const id = await start("Check again");
+  await wait(id, "working");
+  assert.deepEqual(await call("redirect", { id, text: "Check instead" }), {});
+  runs[0].resolve({ answer: "Discarded", usage: usage(12, 40) });
+  await wait(id, "working");
+  assert.deepEqual((await details()).report, initial);
+  runs[1].resolve({ answer: "Done", usage: usage(17, 10) });
+  const task = await wait(id, "complete");
+  assert.equal(task.usage, undefined);
+  const report = (await details()).report;
+  assert.deepEqual(report, { ...usage(17, 10), time: report.time });
+  assert.equal((await details("Personal")).report, undefined);
+
+  const canceled = await start("Cancel me");
+  await wait(canceled, "working");
+  assert.deepEqual(await call("cancel", { id: canceled }), {});
+  runs[2].resolve({ answer: "Late", usage: usage(20, 5) });
+  await wait(canceled, "canceled");
+  assert.deepEqual((await details()).report, report);
+
+  const missing = await start("No counts");
+  await wait(missing, "working");
+  runs[3].resolve({ answer: "Done" });
+  await wait(missing, "complete");
+  assert.equal((await details()).report, undefined);
+});
+
+test("a named task stays on its saved profile across redirects and refuses a changed login in the same folder", async (t) => {
+  const { chat, snapshot, store, start, call, wait, runs, profile } = await setup(t);
+  const path = join(profile, "work");
+  await mkdir(path);
+  await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ Codex: { Work: path } }));
+  await writeFile(join(path, "auth.json"), "fixture");
+  chat.agent = { ...agentDefaults, account: "Work", context: "none", profile: profileKey("Codex", "Work", { path }) };
+  store.save(snapshot);
+  const id = await start("Work only");
+  await wait(id, "working");
+  assert.equal(runs[0].accountHome, path);
+  assert.deepEqual(runs[0].history, []);
+  assert.equal(runs[0].sessionId, undefined);
+  await writeFile(join(path, "auth.json"), "replaced sign-in");
+  await call("redirect", { id, text: "Keep this private" });
+  runs[0].resolve({ answer: "Too late" });
+  assert.match((await wait(id, "failed")).answer, /account/);
+  const stale = await wait(await start("Stale parent"), "failed");
+  assert.equal(stale.folder, undefined);
+  assert.equal(runs.length, 1);
+  assert.ok(!JSON.stringify((await call("list")).tasks).includes(chat.agent.profile));
+});
+
+test("default profile changes before or during task review invalidate approval", async (t) => {
+  const { start, wait, call, profile, decisions, runs, chat, store, snapshot, launchEnv } = await setup(t, true, async () => {
+    await writeFile(join(profile, ".codex", "auth.json"), "replaced during approval");
+    return true;
+  });
+  for (const text of ["Before review", "During review"]) {
+    chat.agent.profile = profileKey("Codex", "", undefined, launchEnv);
+    store.save(snapshot);
+    const id = await start(text);
+    const { approval } = await wait(id, "approval");
+    if (text === "Before review") await mkdir(join(profile, ".codex"));
+    await call("decide", { id, approval, allow: true });
+    assert.match((await wait(id, "failed")).answer, /account/);
+  }
+  assert.equal(decisions.length, 1);
+  assert.equal(runs.length, 0);
+});
+
+test("a child checks the effective CLI environment at launch and the parent's context on every save", async (t) => {
+  const { chat, snapshot, store, start, wait, runs, launchEnv, controller } = await setup(t);
+  chat.model = "Claude Code";
+  chat.agent = { ...agentDefaults, profile: profileKey(chat.model, "", undefined, launchEnv), context: "last" };
+  store.save(snapshot);
+  launchEnv.CLAUDE_CONFIG_DIR = join(launchEnv.HOME, "other");
+  assert.match((await wait(await start("Wrong account"), "failed")).answer, /account/);
+  assert.equal(runs.length, 0);
+  delete launchEnv.CLAUDE_CONFIG_DIR;
+  const id = await start("Right account");
+  await wait(id, "working");
+  assert.equal(runs[0].provider, "Claude Code");
+  chat.agent.context = "none";
+  controller.saving(snapshot);
+  store.save(snapshot);
+  controller.saved(snapshot);
+  assert.ok(runs[0].signal.aborted);
+  runs[0].resolve({ answer: "Ignored late result" });
+  await wait(id, "canceled");
+});
+
+test("a caller cannot supply an account for agent history saved before sign-in checks", async (t) => {
+  const { chat, store, snapshot, call, runs } = await setup(t);
+  delete chat.agent;
+  chat.history.push({ role: "assistant", text: "Older reply", provider: "Codex" });
+  store.save(snapshot);
+  const result = await call("start", { parent: chat.id, parentKey: chat.taskKey, text: "Wrong account", profile: "a".repeat(64) });
+  assert.match(result.error, /account/);
+  assert.deepEqual((await call("list")).tasks, []);
+  assert.equal(runs.length, 0);
+});
+
+for (const [name, work] of Object.entries({
+  "fresh copy": { draft: "" },
+  "recovered draft": { draft: "Interrupted prompt" },
+  "recovered queue": { draft: "", queue: ["Interrupted prompt", "Follow-up"] },
+})) {
+  test("direct task startup needs a saved profile on a " + name, async (t) => {
+    const { chat, store, snapshot, call, project, runs, pending } = await setup(t);
+    const { profile } = chat.agent;
+    delete chat.agent;
+    Object.assign(snapshot.rows[0], work);
+    store.save(snapshot);
+    const result = await call("start", { parent: chat.id, parentKey: chat.taskKey, text: "Review", profile });
+    assert.equal(result.id, undefined, "Unverified " + name + " accepted a task");
+    assert.match(result.error, /verify.*sign-in/i);
+    assert.deepEqual((await call("list")).tasks, []);
+    assert.equal(pending.load(), null);
+    assert.deepEqual(store.load(), snapshot);
+    assert.equal(await git(project, "branch", "--format=%(refname:short)"), "main");
+    assert.equal(runs.length, 0);
+  });
+}
+
+test("removing the saved parent profile during approval prevents launch until verification and a new start", async (t) => {
+  const { chat, store, snapshot, call, start, wait, runs } = await setup(t, true, () => {
+    delete chat.agent;
+    store.save(snapshot);
+    return true;
+  });
+  const verified = chat.agent;
+  const id = await start("Check my notes");
+  const { approval } = await wait(id, "approval");
+  await call("decide", { id, approval, allow: true });
+  assert.match((await wait(id, "failed")).answer, /sign-in|account/);
+  assert.equal(runs.length, 0);
+  const result = await call("start", { parent: chat.id, parentKey: chat.taskKey, text: "Retry" });
+  assert.equal(result.id, undefined, "Retry accepted a task without a saved profile");
+  assert.match(result.error, /verify.*sign-in/i);
+  chat.agent = verified;
+  chat.mode = "Read only";
+  store.save(snapshot);
+  assert.equal(runs.length, 0);
+  const retry = await start("Retry");
+  await wait(retry, "working");
+  assert.equal(runs.length, 1);
+  runs[0].resolve({ answer: "Ready" });
+  await wait(retry, "complete");
 });

@@ -1,4 +1,5 @@
 import { toolOutput } from "./tools.mjs";
+import { readUsage, readLimit } from "./agent-usage.mjs";
 import { validSessionId } from "./agent-options.mjs";
 
 // Keep provider tool arguments, raw commands, stderr and thinking out of progress.
@@ -10,6 +11,8 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   let id;
   let answer;
   let complete = false;
+  let limit;
+  let usage;
   let reset = true;
 
   function identify(value) {
@@ -102,8 +105,11 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (!value.trim()) return;
     const event = JSON.parse(value);
     if (complete) return;
+    if (provider === "Claude Code" && event.type === "rate_limit_event" && event.parent_tool_use_id == null)
+      limit = readLimit(provider, event.rate_limit_info);
     if (provider === "Codex") codex(event);
     else claude(event);
+    if (complete) usage = readUsage(provider, event, limit);
   }
 
   return {
@@ -116,7 +122,7 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     finish() {
       line(pending + decoder.decode());
       if (complete && typeof answer === "string" && answer.trim() && (!persist || id)) {
-        return persist ? { answer, sessionId: id } : { answer };
+        return { answer, ...(persist && { sessionId: id }), ...(usage && { usage }) };
       }
     },
   };

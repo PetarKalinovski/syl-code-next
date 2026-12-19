@@ -111,7 +111,8 @@ function execute(options, cwd, input, env) {
       if (!stillGranted(cwd, options.projectGrant)) {
         return reject(new Error("The project folder changed. Use Open folder to choose it again."));
       }
-      options.beforeStart?.(env);
+      if (options.beforeStart?.(env) === false)
+        return reject(new Error("The account sign-in changed. Check the account before sending."));
       if (signal?.aborted) return reject(signal.reason);
       child = spawn(path, args, {
         cwd,

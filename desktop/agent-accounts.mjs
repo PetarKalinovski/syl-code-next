@@ -1,8 +1,13 @@
+import { createHash, randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { readFile, lstat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { agentDefaults, validOptions } from "../src/agent-options.mjs";
+
+// Environment credentials can differ at the next launch. Scope them to this
+// process without inspecting or persisting the values.
+const launch = randomUUID();
 
 // Bind linked work to the effective CLI directory and login cache without
 // reading credentials. A keychain or environment sign-in needs host consent.
@@ -30,12 +35,28 @@ export function linkedProfile(provider, account, env = process.env) {
     directory: dir && [dir.dev, dir.ino, dir.birthtimeNs],
     config: metadata(codex ? "config.toml" : "settings.json"),
     login,
+    environment: override ? launch : undefined,
     confirmLogin: !login?.size || override || (!codex && process.platform === "darwin"),
   };
 }
 
-// Only labels cross the renderer boundary. Syl never reads the profiles’ credentials.
+// A label can be remapped and a CLI can replace the login in the same folder.
+// Keep the paths and file metadata in the host process.
+export function profileKey(provider, label, account, env) {
+  let profile;
+  try {
+    profile = linkedProfile(provider, account, env);
+  } catch {
+    throw new Error("Check the CLI profile folder and sign-in.");
+  }
+  const metadata = JSON.stringify([provider, label, profile], (_, value) =>
+    typeof value === "bigint" ? String(value) : value);
+  return createHash("sha256").update(metadata).digest("hex");
+}
+
 export function agentAccounts(directory) {
+  const reports = new Map();
+
   async function profiles(provider) {
     let data;
     try {
@@ -47,14 +68,26 @@ export function agentAccounts(directory) {
     const values = data?.[provider] ?? {};
     if (typeof values !== "object" || Array.isArray(values) ||
         Object.entries(values).some(([account, home]) =>
-          !account.trim() || !validOptions({ ...agentDefaults, account }) ||
+          account !== account.trim() || !account || !validOptions({ ...agentDefaults, account }) ||
           typeof home !== "string" || !isAbsolute(home))) {
       throw new Error("Use account names and absolute profile folder paths in agent-accounts.json.");
     }
+    const labels = Object.keys(values).map((name) => name.toLowerCase());
+    if (new Set(labels).size !== labels.length || labels.includes("current cli sign-in"))
+      throw new Error("Give each CLI account a distinct name in agent-accounts.json.");
     return values;
   }
 
   return {
+    report(profile) {
+      return reports.get(profile);
+    },
+    recordUsage(profile, usage) {
+      reports.delete(profile);
+      if (!usage) return;
+      reports.set(profile, { ...usage, time: Date.now() });
+      if (reports.size > 64) reports.delete(reports.keys().next().value);
+    },
     async list(provider) {
       return Object.keys(await profiles(provider));
     },
@@ -65,6 +98,12 @@ export function agentAccounts(directory) {
         const path = values[account];
         const info = await lstat(path, { bigint: true }).catch(() => null);
         if (info?.isDirectory()) {
+          for (const [other, folder] of Object.entries(values)) {
+            if (other === account) continue;
+            const entry = await lstat(folder, { bigint: true }).catch(() => null);
+            if (entry?.dev === info.dev && entry.ino === info.ino)
+              throw new Error("Use a separate profile folder for each CLI account.");
+          }
           const identity = { path, device: String(info.dev), inode: String(info.ino) };
           if (!expected || (expected.path === path && expected.device === identity.device &&
               expected.inode === identity.inode)) return identity;

@@ -66,7 +66,11 @@ async function exercise(width) {
           },
         });
         bridge.ipcMain.handle("syl:fedora", () => ({ error: "Offline" }));
+        const profileKey = (name === "sender" ? "a" : "b").repeat(64);
+        bridge.ipcMain.handle("syl:accounts", (_, provider, label) =>
+          label === undefined ? { accounts: [] } : { profile: profileKey });
         bridge.ipcMain.handle("syl:agent", (_, turn) => {
+          assert.equal(turn.options.profile, profileKey);
           if (name === "receiver") incoming.push(turn);
           return { answer: "Received " + turn.text };
         });
@@ -158,6 +162,7 @@ async function exercise(width) {
         assert.ok(rows.some((r) => r.draft === "Keep my local draft"));
         const received = rows.find((r) => !r.chat.unsent).chat;
         assert.equal(received.project, project);
+        assert.equal(received.agent?.profile, undefined);
         assert.deepEqual(received.history, requests[0].messages);
         await send(other, "Add a compass");
         assert.equal(incoming.length, 1);

@@ -37,7 +37,7 @@ export function attachHosting({
       changed: notify,
       async validate() {
         try {
-          await checkIdentity(host, initial.route);
+          await checkIdentity(host, initial);
         } catch {
           host.chat.close();
         }
@@ -73,12 +73,12 @@ export function attachHosting({
     owner?.chat.expire();
   }
 
-  async function checkIdentity(host, route) {
+  async function checkIdentity(host, { route, profile: expected }) {
     const { project, provider, options, editable } = route;
     if (project && !isDeepStrictEqual(await verifyGrant(project.root, project.path), project))
       throw new Error();
     const account = await accounts.resolve(provider, options.account);
-    const scope = sessionScope(project, provider, account, options, editable);
+    const scope = sessionScope(project, provider, account, { ...options, profile: expected }, editable);
     const profile = linkedProfile(provider, account);
     if (host.scope && (host.scope !== scope || !isDeepStrictEqual(profile, host.profile))) throw new Error();
     return { scope, provider, account, profile };
@@ -96,7 +96,7 @@ export function attachHosting({
     const host = owner ?? begin(initial);
     const { signal } = host.controller;
     try {
-      const identity = await checkIdentity(host, initial.route);
+      const identity = await checkIdentity(host, initial);
       if (initial.session && initial.session.scope !== identity.scope) throw new Error();
       Object.assign(host, identity);
     } catch {
