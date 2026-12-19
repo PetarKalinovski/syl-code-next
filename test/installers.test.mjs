@@ -3,7 +3,7 @@ import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { chmod, cp, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -164,4 +164,19 @@ test("damaged updates, symlinks and an unrelated launcher cannot replace a worki
   assert.match(one.install([], false), /Refusing to replace/);
   assert.equal(await readFile(bin, "utf8"), "private launcher");
   assert.equal(await active(), one.target);
+});
+
+test("staging keeps every helper a packaged module starts from beside it", async (t) => {
+  const { stage } = await import("../packaging/stage.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "syl-stage-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const staged = await stage(dir, "test");
+  const helpers = [];
+  for (const file of staged.filter((path) => /^(?:desktop|src|prototype|phone)\/[\w.-]+\.m?js$/.test(path))) {
+    const source = await readFile(join(dir, file), "utf8");
+    for (const [, helper] of source.matchAll(/new URL\("\.\/([\w.-]+\.py)", import\.meta\.url\)/g))
+      helpers.push(join(dirname(file), helper));
+  }
+  assert.ok(helpers.includes("src/branch_git.py") && helpers.includes("src/pty_host.py"), helpers.join(", "));
+  for (const helper of helpers) assert.ok(staged.includes(helper), helper + " is missing from the package");
 });
