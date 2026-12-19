@@ -165,6 +165,29 @@ test("the microphone grant requires the focused local page, expires and authoriz
   assert.equal(permits(), false);
 });
 
+test("only the local page's main frame may write sanitized clipboard data", () => {
+  const contents = new EventEmitter();
+  const page = "file:///synthetic/desktop/index.html";
+  let request;
+  contents.isFocused = () => true;
+  contents.mainFrame = { url: page };
+  contents.session = { setPermissionRequestHandler(handler) { request = handler; }, setPermissionCheckHandler() {} };
+  attachDictation({ contents, page, trusted: () => true, ipcMain: { handle() {} } });
+  function permits(patch = {}, who = contents, type = "clipboard-sanitized-write") {
+    let allowed;
+    request(who, type, (value) => { allowed = value; }, { isMainFrame: true, requestingUrl: page, ...patch });
+    return allowed;
+  }
+  assert.equal(permits(), true);
+  assert.equal(permits({ isMainFrame: false }), false);
+  assert.equal(permits({ requestingUrl: "https://example.invalid/" }), false);
+  assert.equal(permits({}, {}), false);
+  assert.equal(permits({}, contents, "clipboard-read"), false);
+  assert.equal(permits({ mediaTypes: ["audio"] }, contents, "media"), false, "Copying grants no microphone");
+  contents.mainFrame.url = "https://example.invalid/";
+  assert.equal(permits(), false);
+});
+
 test("a mapped sign-in pins a turn and account report across labels, remaps, login changes and queued sends", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "syl-account-test-")));
   const env = process.env;
