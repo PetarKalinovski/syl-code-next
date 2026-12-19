@@ -232,7 +232,7 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
       return result;
     },
   });
-  const replies = feed.getElementsByTagName("p");
+  const replies = feed.getElementsByClassName("markdown");
   let previous, lastView, wasUnavailable, lastRoot;
   let renderedTop, feedWidth, feedHeight;
   let enabled = false;
@@ -263,8 +263,8 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
     return previous !== target || feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 64;
   }
 
-  // Each transcript message has one paragraph. A tall streaming reply can
-  // extend above the feed while its newest line is still in view.
+  // Each transcript message has one Markdown block, even when blank. A tall
+  // streaming reply can extend above the feed while its newest line is still in view.
   function inView(index) {
     const reply = replies[index];
     const row = reply?.getBoundingClientRect();
