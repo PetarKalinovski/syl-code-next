@@ -237,6 +237,12 @@ async function exercise(width) {
       await button("Open src/parse.js:2").click();
       await find(".file-preview p").filter({ hasText: /skipped/ }).waitFor();
       await page.keyboard.press("Escape");
+      await field.fill("What changed?");
+      await field.press("Enter");
+      await find("#feed .response").nth(1).waitFor();
+      const followUp = await request();
+      assert.match(followUp.stdin, /Review this change/);
+      assert.doesNotMatch(followUp.stdin, /Unpublished note|hidden input|Unit suite|iVBOR/);
       await click("[data-action=models]");
       await click('[data-value="Claude Code"]');
       // Changing the agent of a chat with replies starts a separate chat.
