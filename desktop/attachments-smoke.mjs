@@ -239,6 +239,8 @@ async function exercise(width) {
       await page.keyboard.press("Escape");
       await click("[data-action=models]");
       await click('[data-value="Claude Code"]');
+      // Changing the agent of a chat with replies starts a separate chat.
+      assert.notEqual((await snapshot()).selected, original);
       await field.fill("Check the next image");
       const [picker] = await Promise.all([page.waitForEvent("filechooser"), button("Attach files").click()]);
       await picker.setFiles({ name: "next.png", mimeType: "image/png", buffer: photo });
@@ -246,11 +248,17 @@ async function exercise(width) {
       assert.match(await find(".file-tray").innerText(), /128 KiB of UTF-8 text/);
       await check("claude-limits");
       await field.press("Enter");
-      await find(".response").nth(1).waitFor();
+      await find("#feed .response").first().waitFor();
       const second = await request();
       assert.ok(second.args.includes("--input-format"));
       assert.equal(JSON.parse(second.stdin).message.content.at(-1).source.data, photo.toString("base64"));
       assert.doesNotMatch(second.stdin, /Unpublished note|hidden input|Unit suite/);
+      await field.fill("Any other notes?");
+      await field.press("Enter");
+      await find("#feed .response").nth(1).waitFor();
+      const third = await request();
+      assert.match(third.stdin, /Check the next image/);
+      assert.doesNotMatch(third.stdin, /iVBOR|Line two|Unpublished note|Unit suite/);
       assert.doesNotMatch(JSON.stringify(await snapshot()), /hidden input|Unpublished note|iVBOR|Unit suite|clipboard\.png/);
       assert.equal(await find(".tool-output pre").last().textContent(), "Line two");
 

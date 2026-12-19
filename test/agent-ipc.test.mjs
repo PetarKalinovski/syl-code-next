@@ -119,9 +119,10 @@ test("read-only staged files recheck the account, reopened folder and profile se
   const { select, send, root, path, reopen, accounts } = await fixture(t);
   const bin = await installEditFixture(root);
   process.env.PATH = bin;
-  const profile = join(root, "profile");
+  const profile = join(root, "profile"), other = join(root, "other");
   await mkdir(profile);
-  await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ Codex: { Work: profile, Other: profile } }));
+  await mkdir(other);
+  await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ Codex: { Work: profile, Other: other } }));
   const target = { editable: false, options: { ...agentDefaults, account: "Work" } };
   const { scope } = await select(target);
   const request = { ...target, files, expectedScope: scope };
