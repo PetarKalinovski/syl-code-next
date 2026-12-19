@@ -120,6 +120,8 @@ async function exercise(width) {
       await click(".task-panel [data-cancel]");
       await task("Verify distances").waitFor({ state: "detached" });
       assert.ok(jobs[1].signal.aborted);
+      await find("nav [data-action=open]").filter({ hasText: "Review the trail" }).click();
+      await nav();
       await find('nav [data-action=close][aria-label*="Review the trail"]').click();
       const delegate = find("header [data-action=delegate]");
       assert.equal(await delegate.count(), 0);
@@ -132,6 +134,8 @@ async function exercise(width) {
       await hide();
       await click(compact ? "header [data-action=new]" : "#new");
       await input.fill("Other chat stays in focus");
+      const trailState = async () => (await snapshot()).rows.find((r) => r.chat.title === "Review the trail").sidebar;
+      assert.ok(!(await trailState())?.unread, "The parent was read before the task finished");
       jobs[2].resolve({ answer: "Trail map verified" });
       await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("syl:workspace")).rows
         .some((r) => r.chat.history.some((m) => m.text === "Trail map verified")));
@@ -139,7 +143,11 @@ async function exercise(width) {
       assert.ok(await input.evaluate((el) => document.activeElement === el));
       await nav();
       assert.equal((await snapshot()).rows.find((r) => r.chat.title === "Review the trail").settled, false);
-      await find('nav [data-action=open]').filter({ hasText: "Review the trail" }).click();
+      const trail = find("nav [data-action=open]").filter({ hasText: "Review the trail" });
+      assert.equal(await trail.locator(".unread").count(), 1, "A delivered task result marks its chat unread");
+      await trail.click();
+      await nav();
+      assert.equal(await trail.locator(".unread").count(), 0, "Opening the chat reads the result");
       await hide();
       assert.equal(await input.inputValue(), "Unsent parent note");
       await find("#feed").getByText("Trail map verified", { exact: true }).waitFor();
@@ -147,12 +155,26 @@ async function exercise(width) {
       await click('[data-value="Ask to edit"]');
       await spawn("Improve the map");
       await task("Improve the map").filter({ hasText: "Needs approval" }).waitFor();
+      const showing = async (category) => {
+        await find("#chat-filter").selectOption(category);
+        const list = await find("nav").innerText();
+        await find("#chat-filter").selectOption("");
+        return list;
+      };
+      for (const category of ["approval", "waiting"]) {
+        const list = await showing(category);
+        assert.match(list, /Review the trail[\s\S]*Improve the map/, "A task waiting for approval appears under " + category);
+        assert.doesNotMatch(list, /Other chat stays in focus/);
+      }
+      assert.doesNotMatch(await showing("running"), /Review the trail/);
       await task("Improve the map").click();
       await check("approval");
       assert.equal(confirmed.length, 0);
       await click(".task-panel [data-confirm]");
       await find(".task-panel").waitFor({ state: "detached" });
       await task("Improve the map").filter({ hasText: "Working" }).waitFor();
+      assert.match(await showing("running"), /Review the trail[\s\S]*Improve the map/, "A working task appears under Running");
+      assert.doesNotMatch(await showing("approval"), /Review the trail/);
       assert.equal(confirmed.length, 1);
       assert.equal(jobs[3].editable, true);
       await writeFile(join(jobs[3].cwd, "notes.txt"), "Edited in a task");
