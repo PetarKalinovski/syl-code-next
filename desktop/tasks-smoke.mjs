@@ -12,7 +12,7 @@ async function exercise(width) {
   const jobs = [], confirmed = [], sent = [];
   const workProfile = "a".repeat(64), personalProfile = "b".repeat(64);
   let signIn = workProfile;
-  const reply = Promise.withResolvers();
+  const reply = Promise.withResolvers(), held = Promise.withResolvers();
   const compact = width < 680;
   try {
     await writeFile(pending, "incomplete");
@@ -37,6 +37,7 @@ async function exercise(width) {
         bridge.ipcMain.handle("syl:agent", (_, request) => {
           sent.push(request);
           if (request.text === "One more question") return reply.promise;
+          if (request.text === "Keep the parent busy") return held.promise;
           const link = request.text === "Review the trail" ? " [notes](notes.txt)" : "";
           return { answer: "Reply to " + request.text + link, scope: signIn };
         });
@@ -120,6 +121,8 @@ async function exercise(width) {
       await click(".task-panel [data-cancel]");
       await task("Verify distances").waitFor({ state: "detached" });
       assert.ok(jobs[1].signal.aborted);
+      await find("nav [data-action=open]").filter({ hasText: "Review the trail" }).click();
+      await nav();
       await find('nav [data-action=close][aria-label*="Review the trail"]').click();
       const delegate = find("header [data-action=delegate]");
       assert.equal(await delegate.count(), 0);
@@ -132,6 +135,8 @@ async function exercise(width) {
       await hide();
       await click(compact ? "header [data-action=new]" : "#new");
       await input.fill("Other chat stays in focus");
+      const trailState = async () => (await snapshot()).rows.find((r) => r.chat.title === "Review the trail").sidebar;
+      assert.ok(!(await trailState())?.unread, "The parent was read before the task finished");
       jobs[2].resolve({ answer: "Trail map verified" });
       await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("syl:workspace")).rows
         .some((r) => r.chat.history.some((m) => m.text === "Trail map verified")));
@@ -139,7 +144,11 @@ async function exercise(width) {
       assert.ok(await input.evaluate((el) => document.activeElement === el));
       await nav();
       assert.equal((await snapshot()).rows.find((r) => r.chat.title === "Review the trail").settled, false);
-      await find('nav [data-action=open]').filter({ hasText: "Review the trail" }).click();
+      const trail = find("nav [data-action=open]").filter({ hasText: "Review the trail" });
+      assert.equal(await trail.locator(".unread").count(), 1, "A delivered task result marks its chat unread");
+      await trail.click();
+      await nav();
+      assert.equal(await trail.locator(".unread").count(), 0, "Opening the chat reads the result");
       await hide();
       assert.equal(await input.inputValue(), "Unsent parent note");
       await find("#feed").getByText("Trail map verified", { exact: true }).waitFor();
@@ -147,12 +156,26 @@ async function exercise(width) {
       await click('[data-value="Ask to edit"]');
       await spawn("Improve the map");
       await task("Improve the map").filter({ hasText: "Needs approval" }).waitFor();
+      const showing = async (category) => {
+        await find("#chat-filter").selectOption(category);
+        const list = await find("nav").innerText();
+        await find("#chat-filter").selectOption("");
+        return list;
+      };
+      for (const category of ["approval", "waiting"]) {
+        const list = await showing(category);
+        assert.match(list, /Review the trail[\s\S]*Improve the map/, "A task waiting for approval appears under " + category);
+        assert.doesNotMatch(list, /Other chat stays in focus/);
+      }
+      assert.doesNotMatch(await showing("running"), /Review the trail/);
       await task("Improve the map").click();
       await check("approval");
       assert.equal(confirmed.length, 0);
       await click(".task-panel [data-confirm]");
       await find(".task-panel").waitFor({ state: "detached" });
       await task("Improve the map").filter({ hasText: "Working" }).waitFor();
+      assert.match(await showing("running"), /Review the trail[\s\S]*Improve the map/, "A working task appears under Running");
+      assert.doesNotMatch(await showing("approval"), /Review the trail/);
       assert.equal(confirmed.length, 1);
       assert.equal(jobs[3].editable, true);
       await writeFile(join(jobs[3].cwd, "notes.txt"), "Edited in a task");
@@ -169,6 +192,12 @@ async function exercise(width) {
       await notice.waitFor({ state: "hidden" });
       await task("Improve the map").waitFor({ state: "detached" });
       await find("#feed").getByText("Added map notes", { exact: true }).waitFor();
+      await nav();
+      // The narrow sidebar covered the chat when the first delivery saved the result.
+      assert.equal(await trail.locator(".unread").count(), compact ? 1 : 0,
+        compact ? "A result delivered behind the sidebar stays unread" : "A result shown in the open chat is already read");
+      await trail.click();
+      await hide();
       const child = find("#feed .response").filter({ hasText: "Added map notes" });
       assert.equal(await child.locator("[data-file]").count(), 0, "Task links must not preview the parent checkout");
       assert.match(await child.locator(".markdown").innerText(), /\[notes\]\(notes\.txt\)/);
@@ -193,6 +222,52 @@ async function exercise(width) {
 
       await spawn("Wait for my approval");
       await task("Wait for my approval").filter({ hasText: "Needs approval" }).waitFor();
+      await hide();
+      const unsent = await input.inputValue();
+      await input.fill("Keep the parent busy");
+      await input.press("Enter");
+      await find(".working").waitFor();
+      await nav();
+      for (const category of ["running", "approval"])
+        assert.match(await showing(category), /Review the trail[\s\S]*Wait for my approval/, "Its own reply and its task both count under " + category);
+      await hide();
+      held.resolve({ answer: "Parent reply finished", scope: signIn });
+      await find("#feed").getByText("Parent reply finished", { exact: true }).waitFor();
+      await input.fill(unsent);
+      await nav();
+      assert.equal(await trail.locator(".unread").count(), 0, "The parent is read before it closes");
+      await find('nav [data-action=close][aria-label*="Review the trail"]').click();
+      await task("Wait for my approval").waitFor({ state: "detached" });
+      await hide();
+      await click(compact ? "header [data-action=new]" : "#new");
+      await nav();
+      await click("[data-action=closed]");
+      await task("Wait for my approval").click();
+      await find(".task-panel textarea").fill("Wait for my approval");
+      await click(".task-panel [data-go]");
+      await find(".task-panel").waitFor({ state: "detached" });
+      await nav();
+      await click("[data-action=closed]");
+      const back = await task("Wait for my approval").filter({ hasText: "Needs approval" }).waitFor({ timeout: 4000 })
+        .then(() => true, () => false);
+      assert.ok(back, "A closed parent returns to the list when its task asks for approval again");
+      assert.equal(await trail.locator(".unread").count(), 1, "A closed parent comes back unread when its task asks again");
+      assert.match(await showing("approval"), /Review the trail[\s\S]*Wait for my approval/);
+      await trail.click();
+      await nav();
+      await find('nav [data-action=close][aria-label*="Review the trail"]').click();
+      await find("#compose .notice").filter({ hasText: "Closed" }).waitFor();
+      await click("[data-action=closed]");
+      await task("Wait for my approval").click();
+      await find(".task-panel textarea").fill("Wait for my approval");
+      await click(".task-panel [data-go]");
+      await find(".task-panel").waitFor({ state: "detached" });
+      await nav();
+      await click("[data-action=closed]");
+      await task("Wait for my approval").filter({ hasText: "Needs approval" }).waitFor();
+      await hide();
+      assert.doesNotMatch(await find("#compose .notice").innerText(), /Closed/, "The chat on screen is shown as reopened");
+      assert.equal(await find("header [data-action=delegate]").count(), 1);
       await hide();
       await restart();
       await find("#feed").getByText(/Task interrupted/).waitFor();

@@ -10,7 +10,7 @@ import { agentDefaults } from "../src/agent-options.mjs";
 import { taskFixture, git } from "../desktop/task-fixture.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
 import { attachTasks } from "../desktop/task-ipc.mjs";
-import { deliverTask } from "../src/task-data.mjs";
+import { deliverTask, newlyWaiting, stages, taskActivity } from "../src/task-data.mjs";
 import { createTaskStore, createWorkspaceStore } from "../src/workspace.mjs";
 
 async function setup(t, editable = false, approve = () => true, linked = false) {
@@ -76,6 +76,24 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
   };
   return { chat, project, snapshot, profile, store, pending, controller, options, runs, decisions, call, wait, start, invoke, launchEnv };
 }
+
+test("each task stage counts as waiting for the user, running or neither", () => {
+  const expected = {
+    starting: "running", approval: "approval", confirming: "approval", working: "running",
+    redirecting: "running", stopping: "running", complete: null, failed: null, canceled: null,
+  };
+  assert.deepEqual([...stages.keys()].sort(), Object.keys(expected).sort());
+  for (const [stage, activity] of Object.entries(expected)) assert.equal(taskActivity({ stage }), activity, stage);
+});
+
+test("only a task that starts waiting for the user counts as a new approval request", () => {
+  const before = [{ id: "a", stage: "approval" }, { id: "b", stage: "working" }, { id: "c", stage: "redirecting" },
+    { id: "d", stage: "approval" }];
+  const after = [{ id: "a", stage: "approval" }, { id: "b", stage: "approval" }, { id: "c", stage: "approval" },
+    { id: "d", stage: "confirming" }, { id: "e", stage: "approval" }, { id: "f", stage: "working" }];
+  assert.deepEqual(newlyWaiting(before, after).map((task) => task.id), ["b", "c", "e"]);
+  assert.deepEqual(newlyWaiting(after, after), []);
+});
 
 test("parallel tasks inherit the parent, isolate real branches and keep the result exactly once through reload", async (t) => {
   const { start, wait, runs, project, call, invoke, store, snapshot, chat, decisions, options, profile } = await setup(t);

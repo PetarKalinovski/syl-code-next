@@ -325,13 +325,23 @@ compact.addEventListener("change", () => {
 });
 syncSidebar();
 
+const taskParent = (task) => session.snapshot().find((row) => isTaskParent(row.chat, task))?.chat;
 const tasks = window.sylTasks && taskList({
   api: window.sylTasks, redraw: sidebar, save: saveWorkspace,
+  // A closed parent hides its task rows, so bring it back like an incoming reply.
+  // An open parent already lists the task as needing approval.
+  needsApproval(task) {
+    const parent = taskParent(task);
+    if (!parent || !isClosed(parent)) return;
+    incoming(parent);
+    saveWorkspace();
+    if (parent === current) refreshTurn(parent);
+  },
   saveResult(task) {
-    const parent = session.snapshot().find((row) => isTaskParent(row.chat, task))?.chat;
+    const parent = taskParent(task);
     if (!parent) throw new Error("Restore the original workspace to save this result. It remains in pending-tasks.json.");
     if (deliverTask(parent, task)) {
-      if (isClosed(parent)) session.reopen(parent);
+      incoming(parent);
       if (parent === current) refreshTurn(parent);
     }
     return saveWorkspace();
@@ -432,9 +442,10 @@ function sidebar() {
     const source = filter ? [...all, ...settled] : showClosed ? settled : all;
     const items = source.filter((chat) => {
       const work = workByChat.get(chat);
-      const activity = work?.label === "Approval" ? "approval" : work?.active ? "running" : null;
+      const own = work?.label === "Approval" ? "approval" : work?.active ? "running" : null;
       const state = stateOf(chat);
-      if (!includesChat(category, state, activity)) return false;
+      if (![own, ...tasks?.activities(chat) ?? []].some((activity) => includesChat(category, state, activity)))
+        return false;
       return !filter || matchesChat(words, [chat.title, state.alias, displayName(state, "", chat.unsent),
         importedGroup(chat)?.name, chat.project || "No project", machine(chat).name,
         session.draft(chat), work?.active?.text], work?.items.length ? [...work.items, ...chat.history] : chat.history);

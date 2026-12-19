@@ -8,6 +8,17 @@ export const stages = new Map([
 
 export const finished = ({ stage }) => ["complete", "failed", "canceled"].includes(stage);
 
+// Review and the access confirmation both wait for the user.
+export function taskActivity(task) {
+  if (task.stage === "approval" || task.stage === "confirming") return "approval";
+  return finished(task) ? null : "running";
+}
+
+export function newlyWaiting(previous, next) {
+  const waiting = new Set(previous.filter((task) => taskActivity(task) === "approval").map((task) => task.id));
+  return next.filter((task) => taskActivity(task) === "approval" && !waiting.has(task.id));
+}
+
 export function validTask(task) {
   return task && typeof task === "object" &&
     Object.keys(task).every((key) => ["id", "parent", "parentKey", "provider", "instruction", "stage", "folder", "answer"].includes(key)) &&
