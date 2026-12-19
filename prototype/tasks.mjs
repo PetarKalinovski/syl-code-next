@@ -1,4 +1,4 @@
-import { finished, isTaskParent, stages } from "../src/task-data.mjs";
+import { finished, isTaskParent, stages, taskActivity } from "../src/task-data.mjs";
 import { escape, icon } from "./icons.mjs";
 import { quietMode } from "./sidebar.mjs";
 
@@ -13,7 +13,7 @@ function location(folder) {
     <span>${escape(folder.path)}</span><small>Started from ${escape(folder.base.slice(0, 10))}</small></div>` : "";
 }
 
-export function taskList({ api, redraw, saveResult, save }) {
+export function taskList({ api, redraw, saveResult, save, needsApproval }) {
   let revision = -1, list = [], viewer;
   let warning = "";
   const pending = new Set();
@@ -35,7 +35,9 @@ export function taskList({ api, redraw, saveResult, save }) {
   function refresh(view, retryFailed = false) {
     if (view.revision < revision || (view.revision === revision && !retryFailed)) return;
     revision = view.revision;
+    const waiting = new Set(list.filter((task) => taskActivity(task) === "approval").map((task) => task.id));
     list = view.tasks;
+    for (const task of list) if (taskActivity(task) === "approval" && !waiting.has(task.id)) needsApproval(task);
     warning = view.warning;
     for (const id of failures.keys()) if (!list.some((task) => task.id === id)) failures.delete(id);
     for (const task of list) if (finished(task) && (retryFailed || !failures.has(task.id))) deliver(task);
@@ -171,12 +173,5 @@ export function taskList({ api, redraw, saveResult, save }) {
     dialog.showModal();
     if (!id) field.focus();
   }
-  // Review and the access confirmation both wait for the user.
-  function activity(chat) {
-    const own = tasks(chat);
-    if (own.some((task) => task.stage === "approval" || task.stage === "confirming")) return "approval";
-    return own.some((task) => !finished(task)) ? "running" : null;
-  }
-
-  return { rows, open, activity };
+  return { rows, open, activities: (chat) => tasks(chat).map(taskActivity).filter(Boolean) };
 }
