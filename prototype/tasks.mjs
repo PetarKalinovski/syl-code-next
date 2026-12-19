@@ -1,5 +1,6 @@
 import { finished, isTaskParent, stages } from "../src/task-data.mjs";
 import { escape, icon } from "./icons.mjs";
+import { quietMode } from "./sidebar.mjs";
 
 export function taskReceipt(task) {
   if (!task) return "";
@@ -78,8 +79,8 @@ export function taskList({ api, redraw, saveResult, save }) {
   load();
   const tasks = (chat) => list.filter((task) => isTaskParent(chat, task));
   function rows(chat) {
-    return tasks(chat).map((task) => `<button class="child-row" data-action="task" data-id="${task.id}">
-      ${icon("branch", 14)}<span class="clip">${escape(task.instruction.trim().slice(0, 80))}</span>
+    return tasks(chat).map((task, i) => `<button class="child-row" data-action="task" data-id="${task.id}">
+      ${icon("branch", 14)}<span class="clip">${escape(quietMode() ? "Task " + (i + 1) : task.instruction.trim().slice(0, 80))}</span>
       <small>${finished(task) ? "Save result" : stages.get(task.stage)}</small></button>`).join("");
   }
 
