@@ -574,12 +574,22 @@ try {
     assert.doesNotMatch((await calls()).at(-1).input, /no project|Keep the chat here/);
     const afterSignOut = (await calls()).length;
     await net.phone(owner.context().browser(), await invite(), async (page) => {
-      await select(page, "textarea").fill("Decline this request");
+      const long = "Review the packing list with these notes.\n" + "More detail from the route.\n".repeat(24) +
+        "Last instruction beyond the original preview <b>keep this</b>";
+      await select(page, "textarea").fill(long);
       await click(page, "[data-submit]");
       await act("#review-linked");
       await select(owner, "#linked-approval h2").filter({ hasText: "Allow this request?" }).waitFor();
+      const preview = select(owner, "#linked-approval pre");
+      assert.equal(await preview.textContent(), long);
+      assert.equal(await preview.locator("b").count(), 0);
+      assert.ok(await preview.evaluate((node) => node.scrollHeight > node.clientHeight));
+      await preview.focus();
+      await preview.press("End");
+      await owner.waitForFunction(() => document.querySelector("#linked-approval pre").scrollTop > 0);
       await act("#linked-approval [data-decline]");
       await status(page, "Declined");
+      assert.equal(await select(page, "textarea").inputValue(), long);
       assert.equal((await calls()).length, afterSignOut);
       await select(page, "textarea").fill("Check the forecast for the coastal walk");
       await click(page, "[data-submit]");
@@ -593,9 +603,35 @@ try {
       assert.equal((await calls()).length, afterSignOut);
       assert.ok(net.routes.at(-1).signal.aborted);
     });
-    console.log("Full linked prompt, device withdrawal during approval and a profile change before launch passed. No live accounts, devices or Tailscale routes.");
+    console.log("With no verifiable sign-in, the full linked prompt, Decline and a profile change before launch passed. No live accounts, devices or Tailscale routes.");
 
     await rm(join(defaults, "auth.json"));
+    for (const exit of ["withdraw", "stop sharing", "revoke sender"]) {
+      await net.phone(owner.context().browser(), await invite(), async (page) => {
+        const before = (await calls()).length;
+        await select(page, "textarea").fill("Never launch: " + exit);
+        await click(page, "[data-submit]");
+        await act("#review-linked");
+        await select(owner, "#linked-approval .check-login").filter({ hasText: "sign-in" }).waitFor();
+        const pending = permissions.at(-1).signal;
+        if (exit === "withdraw") {
+          await click(page, "[data-disconnect]");
+          await click(page, "[data-leave]");
+        } else if (exit === "stop sharing") {
+          await act("#linked-approval [data-end]");
+          await status(page, /Sharing ended|Connection lost/);
+        } else {
+          await act("#linked-approval [data-revoke]");
+          await act(".change-access [type=submit]");
+          await status(page, /Sharing ended|Connection lost|Access/);
+        }
+        await select(owner, "#linked-approval").waitFor({ state: "detached" });
+        assert.equal(pending.aborted, true, exit);
+        assert.equal((await calls()).length, before, exit);
+      });
+      await select(owner, "#app:not(.sharing)").waitFor();
+    }
+    console.log("With no verifiable sign-in, withdrawing, stopping sharing or revoking the sender during approval prevented the launch.");
     await net.phone(owner.context().browser(), await invite(), async (page) => {
       const before = (await calls()).length;
       await writeFile(hold, "");

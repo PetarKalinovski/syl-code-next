@@ -37,7 +37,6 @@ async function fixture(t, previous = () => { throw new Error("Unexpected resume"
   const accounts = agentAccounts(root);
   const trusted = {};
   const approvals = [];
-  const waiting = once(contents, "approval");
   let checks = 0;
   let pause;
   attachAgents({
@@ -52,9 +51,10 @@ async function fixture(t, previous = () => { throw new Error("Unexpected resume"
       return access.verifyGrant(...args);
     },
     previous,
-    approve(info, signal, text) {
+    // Local turns never ask. A recorded request fails the test's approvals check.
+    approve(info) {
       approvals.push(info);
-      return new Promise((decide) => contents.emit("approval", { decide, signal, text }));
+      return false;
     },
   });
   const request = {
@@ -72,7 +72,7 @@ async function fixture(t, previous = () => { throw new Error("Unexpected resume"
     handlers["syl:agent"](sender, { ...request, turnId: randomUUID(), ...patch });
   const select = (patch, sender = trusted) => handlers["syl:file-scope"](sender, { ...request, ...patch });
   const stop = (turnId, id = request.id, sender = trusted) => handlers["syl:stop"](sender, id, turnId);
-  return { root, path, accounts, handlers, trusted, approvals, events, waiting, send, select, stop, contents, hold,
+  return { root, path, accounts, handlers, trusted, approvals, events, send, select, stop, contents, hold,
     reopen: () => access.perform("open", root, path), grant: () => access.verifyGrant(root, path) };
 }
 
@@ -640,6 +640,27 @@ test("saved sessions require the same sign-in and verified project, including on
   assert.equal(reply.scope, scope);
   assert.ok((await calls())[0].includes("resume " + id));
 });
+
+for (const [label, legacy] of [["Ask to edit", true], ["the read-only default", false]]) {
+  test("an Auto chat starts over a session saved under " + label + " and refuses any other identity", async (t) => {
+    let saved;
+    const { root, send, grant } = await fixture(t, () => saved);
+    const id = randomUUID();
+    const calls = await installCodex(root, id);
+    const { sessionScope } = await import("../desktop/agent-ipc.mjs");
+    const project = await grant();
+    const options = { ...agentDefaults, remember: true };
+    saved = { id: randomUUID(), scope: sessionScope(project, "Codex", undefined, options, legacy) };
+    for (const changed of [{ options: { ...options, model: "other" } }, { editable: "full", options }]) {
+      assert.match((await send(changed)).error, /fresh session/);
+    }
+    await assert.rejects(calls(), { code: "ENOENT" });
+    const reply = await send({ options, history: [{ role: "user", text: "Earlier question" }] });
+    assert.equal(reply.answer, "Ready");
+    assert.deepEqual(reply.session, { id, scope: sessionScope(project, "Codex", undefined, options, "auto") });
+    assert.doesNotMatch((await calls())[0], /resume/);
+  });
+}
 
 test("local profiles stay provider-specific and unavailable paths never become default sign-ins", async (t) => {
   const { accounts, root, path, handlers, trusted } = await fixture(t);

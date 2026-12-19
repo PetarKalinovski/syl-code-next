@@ -403,6 +403,19 @@ test("Claude streams visible UTF-8 before finishing, omitting thinking, tools an
     ]);
   });
 
+test("Claude progress names commands, web access and other tools instead of calling them file reads", async (t) => {
+  const { install, send } = fixture(t);
+  const tool = (name) => stream({ type: "content_block_start", content_block: { type: "tool_use", name, input: {} } });
+  const names = ["Bash", "Read", "WebSearch", "mcp__notes__search", "Edit", "WebFetch", "Agent"];
+  install("claude", emit(init, ...names.map(tool), result));
+  const progress = [];
+  await send({ provider: "Claude Code", editable: "full", onProgress: (event) => progress.push(event) });
+  assert.deepEqual(progress.map(({ action }) => action), [
+    "Running a command", "Reading files", "Searching the web", "Using tools", "Editing files",
+    "Reading a web page", "Using tools",
+  ]);
+});
+
 test("aborting while Codex is still writing stops subsequent progress", { timeout: 10_000 }, async (t) => {
   const { install, send } = fixture(t);
   install("codex", emit(

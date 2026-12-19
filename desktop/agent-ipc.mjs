@@ -20,6 +20,13 @@ export function sessionScope(project, provider, account, options, editable) {
   return identifyTurn(project, provider, account, options, editable).scope;
 }
 
+// Sessions saved before Auto recorded edit access as true or false. An Auto
+// chat starts such a session over instead of refusing to send.
+export function legacySession(project, provider, account, options, editable, session) {
+  return editable === "auto" && validSession(session) &&
+    [true, false].some((old) => sessionScope(project, provider, account, options, old) === session.scope);
+}
+
 function localChat(input) {
   return input?.machineId === "local" && typeof input.id === "string" && /^(chat|draft)-[1-9][0-9]*$/.test(input.id);
 }
@@ -165,8 +172,9 @@ export function attachAgents({
         signal.throwIfAborted();
         if (!allowed) return { error: "Request declined.", declined: true };
       }
-      const prior = options.remember ? await previous(id) : undefined;
+      const saved = options.remember ? await previous(id) : undefined;
       signal.throwIfAborted();
+      const prior = legacySession(grant, provider, account, options, editable, saved) ? undefined : saved;
       if (prior && (!validSession(prior) || prior.scope !== scope)) {
         return { error: "The project or sign-in changed. Start a fresh session in agent settings." };
       }

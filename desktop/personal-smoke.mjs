@@ -134,6 +134,7 @@ async function exercise(width) {
       await usage.filter({ hasText: "Remaining limit unknown" }).waitFor();
       assert.ok(!await remember.isChecked());
       assert.equal(await apply.innerText(), "Start new chat");
+      assert.match(await find("#agent-settings .separate").innerText(), /new chat starts in Auto/);
       await shot("separate-chat");
       await apply.click();
       assert.equal(await draft.inputValue(), "");
@@ -148,6 +149,7 @@ async function exercise(width) {
       assert.equal(individual.account, personal);
       assert.doesNotMatch(individual.input, /work|release|build/i);
       assert.ok(!individual.args.includes("resume"));
+      assert.ok(individual.edit && individual.args.includes("--approve-for-me"), "The new chat launched in Auto");
       await settings();
       assert.match(await usage.innerText(), /456 input/);
       assert.match(await usage.innerText(), /Remaining limit unknown/);

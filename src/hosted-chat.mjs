@@ -185,8 +185,9 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
     return {
       revision, title: chat.title.slice(0, 256), ...(retained ? { sameMessages: true } : history),
       project: project ? folderLabel(project.path) ?? "/" : "No project",
-      // Linked clients, including older versions, accept only a boolean here.
-      agent: [provider, options.model].filter(Boolean).join(" · "), editable: Boolean(editable),
+      // Older clients accept only a boolean and promise host approval for true.
+      // A writable mode is sent as text, so they refuse it instead.
+      agent: [provider, options.model].filter(Boolean).join(" · "), editable,
       busy: Boolean(chat.busy || pending), receipt: device.receipt ?? null, expiresAt: device.expiresAt,
     };
   }

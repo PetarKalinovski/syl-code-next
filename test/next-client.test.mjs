@@ -91,3 +91,9 @@ test("the desktop assigns independent local handles and never returns the bearer
   assert.equal((await invoke(contents, "read", b.id)).error, "ended");
   assert.equal(urls.some((url) => url.endsWith("/reply")), false);
 });
+
+test("a linked view names its access, and an unknown access level is refused", async () => {
+  const join = (editable) => joinChat(link, async () => Response.json({ token, view: { ...view, editable } }));
+  for (const editable of [false, true, "auto", "full"]) assert.equal((await join(editable)).view.editable, editable);
+  for (const editable of ["Full access", "true", null, undefined]) assert.ok((await join(editable)).error, String(editable));
+});

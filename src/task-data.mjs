@@ -14,11 +14,6 @@ export function taskActivity(task) {
   return finished(task) ? null : "running";
 }
 
-export function newlyWaiting(previous, next) {
-  const waiting = new Set(previous.filter((task) => taskActivity(task) === "approval").map((task) => task.id));
-  return next.filter((task) => taskActivity(task) === "approval" && !waiting.has(task.id));
-}
-
 export function validTask(task) {
   return task && typeof task === "object" &&
     Object.keys(task).every((key) => ["id", "parent", "parentKey", "provider", "instruction", "stage", "folder", "answer"].includes(key)) &&

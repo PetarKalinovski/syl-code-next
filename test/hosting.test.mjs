@@ -232,6 +232,20 @@ test("a different account folder or permissions revokes access before the agent 
   }
 });
 
+test("sharing accepts a session saved before Auto and still refuses an unrelated one", async (t) => {
+  const grant = { path: "/workspace/notes", root: "/workspace", device: "1", inode: "23" };
+  for (const legacy of [true, false, "stale"]) {
+    const { snapshot, invite, profile } = fixture(t);
+    const { chat } = snapshot.rows[0];
+    const options = { ...chat.agent, profile: undefined };
+    const scope = legacy === "stale" ? "0".repeat(64) : sessionScope(grant, "Codex", profile, options, legacy);
+    chat.agentSession = { id: randomUUID(), scope };
+    const result = await invite();
+    if (legacy === "stale") assert.match(result.error, /agent account/);
+    else assert.deepEqual(result, {}, String(legacy));
+  }
+});
+
 function isolatedLogin(t, provider) {
   const dir = realpathSync(mkdtempSync(pathJoin(tmpdir(), "syl-linked-login-")));
   const env = process.env;

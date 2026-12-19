@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { chatToHost, hostedChat } from "../src/hosted-chat.mjs";
 import { hostHttp } from "../src/host-http.mjs";
 import { linkedProfile } from "./agent-accounts.mjs";
-import { sessionScope } from "./agent-ipc.mjs";
+import { legacySession, sessionScope } from "./agent-ipc.mjs";
 import { serveTailnet } from "./tailnet-serve.mjs";
 
 export function attachHosting({
@@ -97,7 +97,9 @@ export function attachHosting({
     const { signal } = host.controller;
     try {
       const identity = await checkIdentity(host, initial);
-      if (initial.session && initial.session.scope !== identity.scope) throw new Error();
+      const { project, options, editable } = initial.route;
+      if (initial.session && initial.session.scope !== identity.scope && !legacySession(project, identity.provider,
+        identity.account, { ...options, profile: initial.profile }, editable, initial.session)) throw new Error();
       Object.assign(host, identity);
     } catch {
       host.chat.close();

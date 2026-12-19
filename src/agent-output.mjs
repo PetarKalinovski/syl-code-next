@@ -2,6 +2,12 @@ import { toolOutput } from "./tools.mjs";
 import { readUsage, readLimit } from "./agent-usage.mjs";
 import { validSessionId } from "./agent-options.mjs";
 
+const claudeActions = {
+  Read: "Reading files", Glob: "Reading files", Grep: "Reading files",
+  Edit: "Editing files", Write: "Editing files", NotebookEdit: "Editing files",
+  Bash: "Running a command", WebSearch: "Searching the web", WebFetch: "Reading a web page",
+};
+
 // Keep provider tool arguments, raw commands, stderr and thinking out of progress.
 export function agentOutput({ provider, persist, sessionId, onProgress, onFileEdit, onTool, signal }) {
   const edits = new Map();
@@ -94,10 +100,7 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (type === "content_block_delta" && delta?.type === "text_delta") text(delta.text);
     if (type === "content_block_start") {
       if (block?.type === "text") text(block.text);
-      if (block?.type === "tool_use") {
-        const edit = block.name === "Edit" || block.name === "Write";
-        progress({ action: edit ? "Editing files" : "Reading files" });
-      }
+      if (block?.type === "tool_use") progress({ action: claudeActions[block.name] ?? "Using tools" });
     }
   }
 

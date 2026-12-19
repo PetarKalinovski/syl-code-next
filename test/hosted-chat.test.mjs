@@ -65,7 +65,7 @@ test("clients see saved messages and labels only, even with a busy or queued tur
   const { join, inbox, call } = fixture(t, snapshot);
   const { view, token } = await join();
   assert.deepEqual(view, {
-    revision: 1, title: "Weather", busy: true, earlier: false, editable: true, receipt: null, expiresAt: 28_800_000,
+    revision: 1, title: "Weather", busy: true, earlier: false, editable: "auto", receipt: null, expiresAt: 28_800_000,
     project: "Cloud", agent: "Codex · gpt",
     messages: [{ role: "user", text: "Will it rain?" }, { role: "assistant", text: "Yes." }],
   });

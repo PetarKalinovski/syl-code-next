@@ -237,7 +237,7 @@ Click the computer name above a local chat to open **Computers**.
 
 Check the source, destination, title and text in the preview. For longer chats the last 10 messages are selected by default. You can choose the last two or all the loaded messages. **All** covers only the text available when you opened the preview. A saved chat can be incomplete, and older gateways may omit who wrote an automated message. Review the text before you use it.
 
-**Create local chat** makes a separate read-only conversation on this computer. The default is **No project**. Choose an existing local project explicitly or attach one later. Check the full path, especially if several folders have the same name. The original and its drafts stay in place. Future messages stay separate. The selected agent gets recent history only when you send a message.
+**Create local chat** makes a separate conversation on this computer. The default is **No project**, which is read only. Choose an existing local project explicitly or attach one later. In a project the copy starts in **Auto**, so the agent can edit files and run commands that its classifier allows. Check the full path, especially if several folders have the same name. The original and its drafts stay in place. Future messages stay separate. The selected agent gets recent history only when you send a message.
 
 A `.sylchat` file stores the title, text and speaker roles as unencrypted JSON. Treat it as private and only open files you trust. Drafts, project settings, credentials, attachments and permissions aren’t added to a copy. Anything written in a message or the title, including sensitive text, travels with it. The limits are 2 MiB, 4,096 messages and 512 UTF-16 code units for the title. Choose fewer messages if your selection is too large. Use a new filename when saving.
 
@@ -278,21 +278,21 @@ Run `node desktop/connections-smoke.mjs` for the manager at desktop and phone wi
 
 Run `node desktop/legacy-smoke.mjs` with Node’s built-in SQLite support to check preview, import, undo, repeat import, restart and folder selection against a temporary database in headless Chromium.
 
-Run `node desktop/sidebar-smoke.mjs` to check sidebar filters, quiet mode, approval, focus, Close and Reopen with temporary profiles and simulated computers at desktop and narrow widths.
+Run `node desktop/sidebar-smoke.mjs` to check sidebar filters, quiet mode, linked approval, focus, Close and Reopen with temporary profiles and simulated computers at desktop and narrow widths.
 
-Run `node desktop/host-smoke.mjs` for a direct link between two isolated desktops and a phone-sized browser. It checks the original session and folder, work without a project, approval, lost replies, draft isolation, per-device access, canceling a link and revoking a sender during approval. The test uses headless Chromium, a loopback server, simulated HTTPS forwarding and a CLI stand-in. It never starts Tailscale.
+Run `node desktop/host-smoke.mjs` for a direct link between two isolated desktops and a phone-sized browser. It checks the original session and folder, linked edits running in the chat's own mode, work without a project, lost replies, draft isolation, per-device access and canceling a link. With an unverifiable sign-in it checks the full prompt in the approval dialog, Decline, withdrawal, stopping sharing and revoking a sender during approval. The test uses headless Chromium, a loopback server, simulated HTTPS forwarding and a CLI stand-in. It never starts Tailscale.
 
 After `pnpm run build:phone`, use `pnpm run smoke:handoff` to download a phone copy, continue from a simulated Fedora gateway, and transfer files between two isolated desktop profiles. The checks use a simulated share sheet and native dialog stand-ins.
 
-Run `node desktop/queue-smoke.mjs` to exercise concurrent chats at two widths. It checks the prompts received by isolated CLI stand-ins, ordering, per-message consent, replacement, retry and recovery after reload.
+Run `node desktop/queue-smoke.mjs` to exercise concurrent chats at two widths. It checks the prompts received by isolated CLI stand-ins, ordering, Auto follow-ups without approval, replacement, retry and recovery after reload.
 
 Run `node desktop/branch-smoke.mjs` to check branch review at desktop and narrow widths. It creates a temporary Git conflict, compares both sides, checks recovery files and tests automatic branch deletion settings, stale checks, denied decisions and verified closure with a GitHub CLI stand-in and simulated confirmation.
 
 Run `node desktop/review-smoke.mjs` to try both providers with stand-ins and real temporary files. It checks the diff, line comments, explanations, undo, conflict protection, staged edits and reload at two window widths.
 
-Run `node desktop/terminal-smoke.mjs` for a headless coding session. It checks out a local Git fixture, approves an edit by a CLI stand-in, and uses an interactive `/bin/sh` to inspect the diff and check the file. It also exercises resize, project switching, interruption, exit and restart.
+Run `node desktop/terminal-smoke.mjs` for a headless coding session. It checks out a local Git fixture, lets a CLI stand-in edit in Auto, and uses an interactive `/bin/sh` to inspect the diff and check the file. It also exercises resize, project switching, interruption, exit and restart.
 
-Run `node desktop/edit-smoke.mjs` to check editing, refusal, cancellation, session resumption and retry in temporary projects. It substitutes the CLI programs and the approval dialog.
+Run `node desktop/edit-smoke.mjs` to check Read only, Auto and Full access launches, cancellation, session resumption and retry in temporary projects. It substitutes the CLI programs.
 
 Run `node desktop/clone-smoke.mjs` to test GitHub search, cancellation, conflicts, a local Git clone and restoration in headless Chromium. It uses a temporary Git configuration, a GitHub CLI stand-in and a simulated Electron bridge.
 

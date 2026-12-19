@@ -325,15 +325,6 @@ syncSidebar();
 const taskParent = (task) => session.snapshot().find((row) => isTaskParent(row.chat, task))?.chat;
 const tasks = window.sylTasks && taskList({
   api: window.sylTasks, redraw: sidebar, save: saveWorkspace,
-  // A closed parent hides its task rows, so bring it back like an incoming reply.
-  // An open parent already lists the task as needing approval.
-  needsApproval(task) {
-    const parent = taskParent(task);
-    if (!parent || !isClosed(parent)) return;
-    incoming(parent);
-    saveWorkspace();
-    if (parent === current) refreshTurn(parent);
-  },
   saveResult(task) {
     const parent = taskParent(task);
     if (!parent) throw new Error("Restore the original workspace to save this result. It remains in pending-tasks.json.");
