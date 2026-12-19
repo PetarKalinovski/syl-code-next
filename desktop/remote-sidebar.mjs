@@ -21,20 +21,28 @@ export function mountRemotes({ app, api, sidebar, notice, enter, back, localName
   const computers = hosts.map(([machineId, label, image]) =>
     ({ machineId, label, image, nickname: names[machineId] ?? "" }));
   const drafts = new Map();
-  const states = new Map();
+  const environments = new Map();
   function stateOf(host, chatId) {
-    const id = key(ref(host, chatId));
-    if (!states.has(id)) states.set(id, {});
-    return states.get(id);
+    // All chats share the host sequence across reconnects. Only the chat
+    // itself owns its unread marks, pending text and visibility.
+    const id = JSON.stringify([host.machineId, host.environmentId]);
+    if (!environments.has(id)) environments.set(id, { chats: new Map(), list: {} });
+    const { chats, list } = environments.get(id);
+    if (!chats.has(chatId)) chats.set(chatId, { list });
+    return chats.get(chatId);
   }
 
   function receiveCatalog(host, catalog) {
     host.catalog = catalog;
-    for (const chat of catalog.chats) {
+    function observe(chat) {
       const visible = selected?.host === host && selected.ref.connectionId === host.connectionId &&
         selected.ref.chatId === chat.id && !selected.error && selected.view && isVisibleChat();
       observeRemote(stateOf(host, chat.id), chat, visible);
     }
+    // The list is sorted by recency. Apply the snapshot before any newer
+    // events in the same delivery advance this computer's shared sequence.
+    for (const chat of catalog.chats) if (chat.snapshotSequence !== undefined) observe(chat);
+    for (const chat of catalog.chats) if (chat.snapshotSequence === undefined) observe(chat);
   }
 
   const panel = remotePanel(app, { change, edit, send, viewportChanged });

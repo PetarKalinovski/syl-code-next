@@ -344,6 +344,51 @@ test("exact list events leave no slot for an earlier edit, but a real gap still 
   }
 });
 
+test("an ID-only list event leaves room for its own text, unless the transcript already covered it", () => {
+  for (const text of ["", "Partial"]) for (const messageId of ["a", "c"]) {
+    for (const delivery of ["before", "after", "through"]) {
+      const state = {};
+      const first = { id: "a", text, sequence: 15 };
+      const row = (chat) => observeRemote(state, { closed: true, ...chat }, false);
+      row({});
+      if (delivery !== "before") observeTranscript(state, [first], { visible: false, through: 15 });
+      row({ messageId, messageSequence: 16 });
+      row({ messageId: "d", messageSequence: 17, messageRevision: "d" });
+      if (delivery !== "after") observeTranscript(state, [first],
+        { visible: false, through: delivery === "through" ? 17 : 15 });
+      const last = { messageId: "b", messageRevision: "b", snapshotSequence: 18 };
+      row(last);
+      markRead(state);
+      hideHere(state);
+      row({ ...last, activity: "running" });
+      const messages = ["a", "d", "b"].map((id) => ({ id, text: id === "a" ? "Final" : id, snapshotSequence: 20 }));
+      observeTranscript(state, messages, { visible: false, opening: true });
+      const later = messageId === "c" || delivery === "through";
+      assert.deepEqual([hasUnread(state), Boolean(state.surfaced)], [later, later], messageId + " " + delivery);
+      row({ messageId: "a", messageRevision: "Final", messageSequence: 20 });
+      assert.ok(hasUnread(state) && state.surfaced, "a later confirmation still counts");
+    }
+  }
+});
+
+test("adjacent events in other chats count only within the same environment after reconnecting", () => {
+  for (const same of [true, false]) for (const gap of [true, false]) {
+    const list = {};
+    const state = { list };
+    const other = { list: same ? list : {} };
+    observeRemote(state, { closed: true, messageId: "a", messageRevision: "Initial", messageSequence: 15 }, false);
+    observeTranscript(state, [{ id: "a", text: "Initial", sequence: 15 }], { visible: true });
+    observeRemote(other, { messageId: "a", messageSequence: 17, firstMessageSequence: gap ? 17 : 16 }, false);
+    observeRemote(state, { closed: true, messageId: "b", messageRevision: "B", snapshotSequence: 18 }, false);
+    markRead(state);
+    hideHere(state);
+    observeTranscript(state, [{ id: "a", text: "Edited", snapshotSequence: 20 },
+      { id: "b", text: "B", snapshotSequence: 20 }], { visible: false, opening: true });
+    const later = same && !gap;
+    assert.deepEqual([hasUnread(state), Boolean(state.surfaced)], [later, later]);
+  }
+});
+
 test("a list naming only the last new reply does not make other appended rows history", () => {
   for (const catalogFirst of [true, false]) for (const snapshot of [true, false]) {
     for (const choice of ["none", "read", "hide", "both"]) {

@@ -959,8 +959,19 @@ async function exercise(width) {
 
       console.log(width, "A mixed edit and reply stayed read and hidden after a status update. A later edit resurfaced unread.");
 
-      for (const first of ["thread", "catalog", "after reply", "after status", "after list"]) {
+      const otherChange = () => {
+        const { thread, messages } = fedora.histories.get("other");
+        const sequence = ++fedora.shell.snapshotSequence;
+        thread.title = "New note " + sequence;
+        thread.updatedAt = new Date(Date.parse(source.thread.updatedAt) + 1000).toISOString();
+        thread.latestVisibleMessage = { id: randomUUID(), role: "assistant", threadId: thread.id, text: thread.title };
+        messages.push(thread.latestVisibleMessage);
+        return { kind: "thread.updated", location: "active", sequence, thread };
+      };
+      for (const first of ["thread", "catalog", "after reply", "after status", "after list", "after ID", "after reconnect"]) {
         const both = first.startsWith("after");
+        const reconnect = first === "after reconnect";
+        const idOnly = first === "after ID";
         if (!both) {
           await on(mac, "open").click();
           await feed.getByText(/MacBook has the latest route/).waitFor();
@@ -977,20 +988,41 @@ async function exercise(width) {
         if (both) {
           await hide();
           await transcript(original);
-          if (first !== "after list") fedora.shell.snapshotSequence += 2;
-          if (first === "after list") announceRevision(...revisions("Intervening", "Intervening list reply"));
-          else if (first === "after reply") await transcript(...revisions("Intervening reply"));
-          else {
-            socket("thread").chunk({ kind: "event", sequence: ++fedora.shell.snapshotSequence,
-              event: { threadId: "chat-1", type: "run.updated", payload: run } });
-            await feed.getByText("Working…", { exact: true }).waitFor();
+          if (first === "after list") {
+            announceRevision(...revisions("Intervening", "Intervening list reply"));
+          } else if (idOnly) {
+            edited.text += " covered by Mark read";
+            const { id, role, threadId } = edited;
+            announceRevision({ sequence: ++fedora.shell.snapshotSequence, payload: { id, role, threadId } });
+          } else if (reconnect) {
+            const update = otherChange();
+            socket("shell").chunk(update);
+            await nav();
+            await on(fedora, "open", "other").filter({ hasText: update.thread.title }).waitFor();
+            await on(mac, "open").click();
+            await feed.getByText(/MacBook has the latest route/).waitFor();
+            await nav();
+            await on(fedora, "disconnect").click();
+            await on(fedora, "connect").waitFor();
+          } else {
+            fedora.shell.snapshotSequence += 2;
+            if (first === "after reply") await transcript(...revisions("Intervening reply"));
+            else {
+              socket("thread").chunk({ kind: "event", sequence: ++fedora.shell.snapshotSequence,
+                event: { threadId: "chat-1", type: "run.updated", payload: run } });
+              await feed.getByText("Working…", { exact: true }).waitFor();
+            }
           }
           await nav();
         }
         const [reply] = revisions("Next reply " + first);
         source.thread.latestVisibleMessage = reply.payload;
         source.thread.activityRunStatus = "running";
-        socket("shell").chunk({ kind: "snapshot", snapshot: fedora.shell });
+        if (first === "after list") {
+          // A newer update sorts the other chat above this snapshot in the same delivery.
+          socket("shell").chunk({ kind: "snapshot", snapshot: structuredClone(fedora.shell) }, otherChange());
+        } else if (reconnect) await on(fedora, "connect").click();
+        else socket("shell").chunk({ kind: "snapshot", snapshot: fedora.shell });
         await remote(fedora).filter({ hasText: "Working" }).waitFor();
         await markAndHide();
         source.thread.activityRunStatus = "waiting";
@@ -999,14 +1031,27 @@ async function exercise(width) {
         await remote(fedora).filter({ hasText: "Waiting for input" }).waitFor();
         assert.equal(await on(fedora, "reopen").count(), 1);
         const release = await deferRead(on(fedora, "open"), true);
-        edited.text += " during reopen";
-        const update = { sequence: ++fedora.shell.snapshotSequence, payload: edited };
+        if (!idOnly) edited.text += " during reopen";
+        const update = !idOnly && { sequence: ++fedora.shell.snapshotSequence, payload: edited };
         if (first === "catalog") {
           announceRevision(update);
           await unread.waitFor({ state: "attached" });
         }
         release();
         await feed.getByText(edited.text, { exact: true }).waitFor({ state: "attached" });
+        if (idOnly) {
+          assert.ok(await focused(rename));
+          await esc();
+          await search.fill("Field notes");
+          assert.deepEqual([await unread.count(), await on(fedora, "reopen").count()], [0, 1],
+            "An earlier ID-only announcement could be the text covered by Mark read and Hide here");
+          await search.fill("");
+          assert.equal(await remote(fedora).count(), 0);
+          await menu(remote(mac));
+          await rename.fill("Keep editing on Mac");
+          edited.text += " changed again";
+          await transcript({ sequence: ++fedora.shell.snapshotSequence, payload: edited });
+        }
         assert.equal(await unread.count(), 1, "An edit after the snapshot must surface (" + first + ")");
         if (first === "after list") await check("after-list");
         if (first === "thread" || first === "after reply") {
@@ -1021,7 +1066,7 @@ async function exercise(width) {
         assert.equal(commands.length, priorCommands);
       }
       delete source.thread.activityRunStatus;
-      console.log(width, "An earlier edit resurfaced in both feed orders, including after a reply seen only in the list.");
+      console.log(width, "An earlier edit resurfaced in both feed orders and across reconnects. ID-only updates kept prior choices.");
 
       for (const first of ["thread", "catalog", "batch"]) {
         const id = randomUUID();
