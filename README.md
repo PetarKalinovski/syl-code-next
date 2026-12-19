@@ -33,6 +33,16 @@ On a Mac, you can also double-click [Syl Code Next.command](desktop/Syl%20Code%2
 
 The project picker manages folders on this computer. Local chats, drafts, closed chats, recent projects and the last local selection return on the next launch. Created directories remain on disk.
 
+### Import a copy from Syl Code
+
+Quit the old app and make a separate, complete copy of `statev2.sqlite`. Use a consistent offline backup if the database still has a write-ahead log. Keep that original backup. Choose **Projects → Add → Import from Syl Code** in Next and select the copy. The preview reads the file without changing it. Expand a chat to read its opening messages. Check the new projects, closed count and recovery location before you choose **Import copies**.
+
+The copies live on this computer. Imported messages stay visible for reference. Syl includes only the conversation you start here in new agent prompts. Paste a passage into a new message to share it with the agent. When you explicitly share a chat with another device, its recent messages can include the imported text. Project names are labels only. Use **Change project** on a chat to attach a folder yourself. A parent link opens the imported parent when both chats are available. Look under **Closed** for closed and archived conversations. Importing the same records again leaves your edits and reopened chats alone. It adds new conversations without synchronizing changes to existing ones.
+
+The import includes saved user and assistant text, including attachment captions. It skips deleted records, unfinished messages, automated prompts, files, provider sessions, account settings and permissions. Chat text can itself contain private information. The import handles up to 64 MiB of text and 200,000 records per copy.
+
+Use **Undo import** before dismissing the confirmation. Next also saves a private, unencrypted `workspace-before-import-….json` in its profile before adding any copies. For later recovery, quit Next, set aside your current `workspace.json`, then copy the recovery file to `workspace.json` in the same folder. This restores the entire earlier workspace, including drafts and folder choices. Keep subsequent changes separately.
+
 ### Use the project terminal
 
 Select a local project and open **Toggle terminal** in the chat header. The drawer runs an interactive shell on the computer shown beside the project name. Shell commands use your normal account permissions, independently of the agent’s access setting. The shell can change files outside your project.
@@ -237,6 +247,8 @@ After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exerc
 ## Check the prototype
 
 Run `node desktop/connections-smoke.mjs` for the manager at desktop and phone widths. It checks gateway and saved-list status, nicknames, timed access, lost connections, explicit disconnect and draft recovery with simulated hosts.
+
+Run `node desktop/legacy-smoke.mjs` with Node’s built-in SQLite support to check preview, import, undo, repeat import, restart and folder selection against a temporary database in headless Chromium.
 
 Run `node desktop/host-smoke.mjs` for a direct link between two isolated desktops and a phone-sized browser. It checks the original session and folder, work without a project, approval, lost replies, draft isolation, per-device access, canceling a link and revoking a sender during approval. The test uses headless Chromium, a loopback server, simulated HTTPS forwarding and a CLI stand-in. It never starts Tailscale.
 

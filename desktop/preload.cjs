@@ -47,6 +47,13 @@ contextBridge.exposeInMainWorld("sylTransfers", {
   },
 });
 
+contextBridge.exposeInMainWorld("sylLegacy", {
+  preview: (token) => ipcRenderer.invoke("syl:legacy", "preview", token),
+  sample: (token, index) => ipcRenderer.invoke("syl:legacy", "sample", token, index),
+  prepare: (token) => ipcRenderer.invoke("syl:legacy", "prepare", token),
+  cancel: (token) => ipcRenderer.invoke("syl:legacy", "cancel", token),
+});
+
 contextBridge.exposeInMainWorld("sylChatFiles", {
   open: () => ipcRenderer.invoke("syl:chat-file", "open"),
   save: (copy) => ipcRenderer.invoke("syl:chat-file", "save", copy),
