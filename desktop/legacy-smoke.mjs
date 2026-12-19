@@ -263,6 +263,12 @@ async function exercise(width) {
       await open("Check the inlet");
       const originalCount = await find(".response").count();
       await input.press("Enter");
+      // The draft was restored by a restart, so personal controls asks for the sign-in first.
+      await find("#agent-settings[open] .apply").filter({ hasText: "Verify sign-in" }).click();
+      await find("#agent-settings[open]").waitFor({ state: "detached" });
+      assert.throws(() => readFileSync(join(bin, "calls")), { code: "ENOENT" });
+      assert.equal(await input.inputValue(), "Look at tomorrow’s tides");
+      await input.press("Enter");
       await find(".response").nth(originalCount).waitFor();
       const sentRequests = readFileSync(join(bin, "calls"), "utf8").trim().split("\n").map(JSON.parse);
       assert.equal(sentRequests.length, 1);

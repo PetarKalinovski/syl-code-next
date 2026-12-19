@@ -36,8 +36,9 @@ async function exercise(width) {
         bridge.saved = controller.saving;
         bridge.ipcMain.handle("syl:agent", (_, request) => {
           sent.push(request);
-          return request.text === "One more question"
-            ? reply.promise : { answer: "Reply to " + request.text + " [notes](notes.txt)", scope: signIn };
+          if (request.text === "One more question") return reply.promise;
+          const link = request.text === "Review the trail" ? " [notes](notes.txt)" : "";
+          return { answer: "Reply to " + request.text + link, scope: signIn };
         });
       },
     }, async ({ page, capture, snapshot, restart }) => {
