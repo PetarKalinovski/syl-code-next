@@ -615,6 +615,14 @@ async function exercise(width) {
       console.log(width, "Earlier reply dots at bottom, at top and after both reopen orders", editDots);
       assert.deepEqual(editDots, [1, 0, 1, 1]);
 
+      const revealReply = async (row) => {
+        await row.evaluate((node) => new Promise((done) => {
+          node.closest("#remote-feed").addEventListener("scroll", () => done(), { once: true });
+          node.scrollIntoView({ block: "center" });
+        }));
+        await checkVisible(row);
+        assert.equal(await unread.count(), 0, "The earlier reply has been seen");
+      };
       for (const reopen of [false, true]) for (const catalogFirst of [true, false]) {
         await nav();
         const release = await deferRead(on(fedora, "open"), false);
@@ -640,12 +648,7 @@ async function exercise(width) {
         const box = await row.boundingBox();
         assert.ok(box.y + box.height < (await feed.boundingBox()).y);
         assert.equal(await unread.count(), 1, "The first reply must stay unread in " + title);
-        await row.evaluate((node) => new Promise((done) => {
-          node.closest("#remote-feed").addEventListener("scroll", () => done(), { once: true });
-          node.scrollIntoView({ block: "center" });
-        }));
-        await checkVisible(row);
-        assert.equal(await unread.count(), 0, "Both replies have been seen in " + title);
+        await revealReply(row);
       }
       console.log(width, "A list with only the last reply kept the first reply unread until scrolled into view.");
 
@@ -677,6 +680,23 @@ async function exercise(width) {
         assert.equal(await unread.count(), 0, "A " + reason + " resize revealed the edit without scrolling");
       }
       console.log(width, "Clearing a draft and enlarging the window revealed the edited reply without scrolling.");
+
+      await nav();
+      await on(fedora, "open").click();
+      await feed.locator("article").waitFor();
+      const [empty] = revisions("");
+      const [tail] = revisions("Later directions\n".repeat(60) + "End of directions");
+      assert.equal(await transcript(empty, tail), 0, "A blank row has no text to read");
+      empty.payload.text = "First text above the directions";
+      const firstDots = await transcript({ sequence: ++fedora.shell.snapshotSequence, payload: empty.payload });
+      const filled = feed.getByText(empty.payload.text, { exact: true });
+      const filledBox = await filled.boundingBox();
+      assert.ok(filledBox.y + filledBox.height < (await feed.boundingBox()).y);
+      assert.equal(firstDots, 1, "First text in a known blank reply is new even above a later reply");
+      await check("first-text");
+      await revealReply(filled);
+      await check("first-text-read");
+      console.log(width, "The first text in an earlier blank reply stayed unread until it came into view.");
 
       const slowRead = async ({ thread, messages }, change, { hidden = true, retry, first = "thread" }) => {
         const button = on(fedora, "open", thread.id);
@@ -939,7 +959,7 @@ async function exercise(width) {
 
       console.log(width, "A mixed edit and reply stayed read and hidden after a status update. A later edit resurfaced unread.");
 
-      for (const first of ["thread", "catalog", "after reply", "after status"]) {
+      for (const first of ["thread", "catalog", "after reply", "after status", "after list"]) {
         const both = first.startsWith("after");
         if (!both) {
           await on(mac, "open").click();
@@ -957,8 +977,9 @@ async function exercise(width) {
         if (both) {
           await hide();
           await transcript(original);
-          fedora.shell.snapshotSequence += 2;
-          if (first === "after reply") await transcript(...revisions("Intervening reply"));
+          if (first !== "after list") fedora.shell.snapshotSequence += 2;
+          if (first === "after list") announceRevision(...revisions("Intervening", "Intervening list reply"));
+          else if (first === "after reply") await transcript(...revisions("Intervening reply"));
           else {
             socket("thread").chunk({ kind: "event", sequence: ++fedora.shell.snapshotSequence,
               event: { threadId: "chat-1", type: "run.updated", payload: run } });
@@ -987,6 +1008,7 @@ async function exercise(width) {
         release();
         await feed.getByText(edited.text, { exact: true }).waitFor({ state: "attached" });
         assert.equal(await unread.count(), 1, "An edit after the snapshot must surface (" + first + ")");
+        if (first === "after list") await check("after-list");
         if (first === "thread" || first === "after reply") {
           delete source.thread.activityRunStatus;
           source.thread.status = "running";
@@ -999,7 +1021,7 @@ async function exercise(width) {
         assert.equal(commands.length, priorCommands);
       }
       delete source.thread.activityRunStatus;
-      console.log(width, "An earlier edit resurfaced in both feed orders, including after an intervening reply or status.");
+      console.log(width, "An earlier edit resurfaced in both feed orders, including after a reply seen only in the list.");
 
       for (const first of ["thread", "catalog", "batch"]) {
         const id = randomUUID();

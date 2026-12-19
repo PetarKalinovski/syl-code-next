@@ -81,12 +81,14 @@ function rememberMessage(state, id, revision, source, eventSequence, snapshotSeq
   }
   const before = sequence === undefined ? previous?.revision : undefined;
   const since = eventSequence ?? (previous?.sequence ?? -1) + 1;
+  const beforeSnapshot = source === "catalog" && state.listEnd === snapshotSequence - 1
+    ? state.listStart : snapshotSequence;
   messages.set(id, {
-    revision, sequence, since, snapshotSequence, source, before,
+    revision, sequence, since, snapshotSequence, beforeSnapshot, source, before,
     initialPlaceholder: !state.known && !revision, baseline: !state.known || previous?.baseline,
   });
-  // The first text of an ID-only announcement is still the announced message.
-  return !previous || previous.revision || (previous.initialPlaceholder && (state.loaded || source === "catalog"))
+  // An empty transcript row has a known revision. An ID-only announcement doesn't.
+  return !previous || previous.revision !== undefined || (previous.initialPlaceholder && (state.loaded || source === "catalog"))
     ? "new" : "unchanged";
 }
 
@@ -135,8 +137,16 @@ export function observeTranscript(state, messages, { visible, inView, through, o
   const announced = anchor?.source === "catalog" && (!anchor.revision || anchor.revision === (last.revision ?? last.text));
   for (let index = 0; index < messages.length; index++) {
     const { id, text, revision = text, sequence, snapshotSequence } = messages[index];
-    if (!id || !text?.trim()) continue;
+    if (!id) continue;
     const prior = state.messages?.get(id);
+    if (!text?.trim()) {
+      // A blank can establish the row's position without reading or replacing
+      // a newer announcement that already names its text.
+      if (!prior?.revision && through >= (prior?.sequence ?? -1)) {
+        (state.messages ??= new Map()).set(id, { revision: "", source: "thread", sequence: through, baseline: true });
+      }
+      continue;
+    }
     const unknown = !prior || (prior.initialPlaceholder && sequence === undefined);
     const history = !hasBaseline || (index < boundary && unknown);
     const change = rememberMessage(state, id, revision, "thread", sequence, snapshotSequence);
@@ -159,7 +169,7 @@ export function observeTranscript(state, messages, { visible, inView, through, o
           if (snapshotSequence > end) entry.coveredThrough = end;
           if (at > end) at = end;
         } else if (prior?.source === "thread" && snapshotSequence > anchor.snapshotSequence &&
-                   entry.since < anchor.snapshotSequence) {
+                   entry.since < anchor.beforeSnapshot) {
           entry.coveredThrough = anchor.snapshotSequence;
           at = entry.coveredThrough;
         }
@@ -181,7 +191,15 @@ export function observeRemote(state, chat, visible) {
   if (!chat.closed) delete state.surfaced;
   const approvalId = chat.activity === "approval" ? chat.pending?.id : undefined;
   const approval = approvalId && approvalId !== state.approvalId;
-  function announce({ messageId, messageRevision, messageSequence, snapshotSequence }) {
+  function announce({ messageId, messageRevision, messageSequence, firstMessageSequence, snapshotSequence }) {
+    // Only a contiguous run of exact announcements rules out an earlier edit.
+    // A higher snapshot number alone says nothing about the missing positions.
+    const start = firstMessageSequence ?? messageSequence;
+    const end = messageSequence ?? snapshotSequence - 1;
+    if (start !== undefined && end > (state.listEnd ?? -1)) {
+      state.listStart = start <= state.listEnd + 1 ? Math.min(state.listStart, start) : start;
+      state.listEnd = end;
+    }
     const change = rememberMessage(state, messageId, messageRevision, "catalog", messageSequence, snapshotSequence);
     if (!state.known || change !== "new") return;
     newMessage(state, messageId, messageSequence ?? snapshotSequence, chat.closed);

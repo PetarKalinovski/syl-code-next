@@ -316,6 +316,34 @@ test("a later transcript confirms unchanged text through intervening replies and
   }
 });
 
+test("exact list events leave no slot for an earlier edit, but a real gap still can", () => {
+  for (const gap of [null, 16, 17, 18]) for (const batch of [false, true]) {
+    for (const changed of [false, true]) {
+      const state = {};
+      const update = (messageId, messageSequence) => ({ messageId, messageRevision: messageId, messageSequence });
+      observeRemote(state, { closed: true, ...update("a", 15) }, false);
+      observeTranscript(state, [{ id: "a", text: "a", sequence: 15 }], { visible: true });
+      const others = [16, 17, 18].filter((n) => n !== gap).map((n) => update(String(n), n));
+      const last = { closed: true, messageId: "b", messageRevision: "b", snapshotSequence: 19 };
+      if (!batch) for (const item of others) observeRemote(state, { closed: true, ...item }, false);
+      observeRemote(state, batch ? { ...last, earlierMessages: others } : last, false);
+      markRead(state);
+      hideHere(state);
+      observeRemote(state, { ...last, activity: "running" }, false);
+      const rows = ["a", ...others.map((item) => item.messageId), "b"].map((id) => ({
+        id, text: id === "a" && changed ? "Edited" : id, snapshotSequence: 21,
+      }));
+      observeTranscript(state, rows, { visible: false, opening: true });
+      const later = changed && gap === null;
+      assert.deepEqual([hasUnread(state), Boolean(state.surfaced)], [later, later], "gap " + gap);
+      if (changed) {
+        observeRemote(state, { closed: true, messageId: "a", messageRevision: "Edited", messageSequence: gap ?? 21 }, false);
+        assert.deepEqual([hasUnread(state), Boolean(state.surfaced)], [later, later]);
+      }
+    }
+  }
+});
+
 test("a list naming only the last new reply does not make other appended rows history", () => {
   for (const catalogFirst of [true, false]) for (const snapshot of [true, false]) {
     for (const choice of ["none", "read", "hide", "both"]) {
@@ -524,6 +552,40 @@ test("an empty first snapshot does not hide the first real text under its catalo
   assert.equal(hasUnread(state), false);
   observeTranscript(state, [{ id, text: "Finished" }], { visible: false });
   assert.ok(hasUnread(state));
+});
+
+test("first text on an earlier blank row is new, even behind a later reply", () => {
+  for (const blank of ["", "  \n"]) for (const snapshot of [false, true]) {
+    for (const order of ["thread", "catalog", "id only", "no list"]) {
+      const state = {};
+      const initial = { id: "start", text: "Old", snapshotSequence: 10 };
+      observeRemote(state, { closed: true, messageId: initial.id, messageRevision: initial.text, snapshotSequence: 10 }, false);
+      observeTranscript(state, [initial], { visible: true });
+      if (order === "id only") observeRemote(state, { closed: true, messageId: "a", messageSequence: 15 }, false);
+      const last = { id: "b", text: "Last", sequence: 16 };
+      const pending = [initial, { id: "a", text: blank }, last];
+      observeTranscript(state, pending, { visible: false, through: 16 });
+      observeRemote(state, { closed: true, messageId: "b", messageRevision: last.text, snapshotSequence: 16 }, false);
+      markRead(state);
+      hideHere(state);
+      observeTranscript(state, pending, { visible: false, through: 16 });
+      assert.ok(!hasUnread(state) && !state.surfaced);
+      const confirm = () => observeRemote(state,
+        { closed: true, messageId: "a", messageRevision: "First", messageSequence: 17 }, false);
+      if (order === "catalog") confirm();
+      const view = [initial, { id: "a", text: "First", sequence: 17 }, last];
+      observeTranscript(state, snapshot ? view.map(({ id, text }) => ({ id, text, snapshotSequence: 18 })) : view,
+        { visible: true, opening: snapshot, inView: (index) => index === 2 });
+      assert.ok(hasUnread(state) && state.surfaced, "unseen first text must bring the chat back");
+      if (order === "thread") confirm();
+      assert.ok(hasUnread(state));
+      readVisible(state, (index) => index === 1);
+      assert.ok(!hasUnread(state));
+      hideHere(state);
+      confirm();
+      assert.ok(!hasUnread(state) && !state.surfaced);
+    }
+  }
 });
 
 test("remote revisions survive switching readers and resolve only on new delivery", () => {

@@ -24,6 +24,7 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
   let config, catalog, serialized;
   const revisions = new Map();
   const batch = new Map();
+  let firstMessageSequence, lastMessageSequence, beforeSnapshot;
 
   function publish() {
     if (!config) return;
@@ -40,9 +41,12 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
           changed = true;
         }
         if (!chat.messageId) continue;
-        const at = revisions.get("messages:" + chat.id);
-        if (at === undefined) chat.snapshotSequence = shell.snapshotSequence;
-        else chat.messageSequence = at;
+        const timing = revisions.get("messages:" + chat.id);
+        if (timing) Object.assign(chat, timing);
+        else {
+          chat.snapshotSequence = shell.snapshotSequence;
+          if (beforeSnapshot !== undefined) chat.firstMessageSequence = beforeSnapshot;
+        }
       }
       batch.clear();
     }
@@ -58,6 +62,9 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
     if (snapshot.snapshotSequence < latest) return false;
     shell = snapshot;
     latest = shell.snapshotSequence;
+    // All chats on this host share one sequence. Preserve the run immediately
+    // before a snapshot, even when another chat consumed those positions.
+    beforeSnapshot = lastMessageSequence === latest - 1 ? firstMessageSequence : undefined;
     revisions.clear();
     return true;
   }
@@ -88,13 +95,16 @@ export async function remoteHost(session, { signal, onCatalog, onClose }, Socket
       const before = shell.threads.find((row) => row?.id === id)?.latestVisibleMessage;
       if (!next) revisions.delete("messages:" + id);
       else if (next.id !== before?.id || next.text !== before?.text) {
-        revisions.set("messages:" + id, at);
         // A shell chunk publishes once. Keep the final revision of each ID
-        // until then so an edit followed by a new reply isn't lost.
+        // and account for contiguous events even when they share an ID.
         const message = catalogMessage(session, next);
         if (message) {
+          if (at !== lastMessageSequence && at !== lastMessageSequence + 1) firstMessageSequence = at;
+          lastMessageSequence = at;
+          const timing = firstMessageSequence < at ? { firstMessageSequence, messageSequence: at } : { messageSequence: at };
+          revisions.set("messages:" + id, timing);
           if (!batch.has(id)) batch.set(id, new Map());
-          batch.get(id).set(message.messageId, { ...message, messageSequence: at });
+          batch.get(id).set(message.messageId, { ...message, ...timing });
         }
       }
       if (remove) batch.delete(id);

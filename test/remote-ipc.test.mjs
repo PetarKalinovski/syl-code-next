@@ -229,11 +229,64 @@ test("one catalog update retains each changed reply once without sending earlier
   const [earlier] = current().earlierMessages;
   assert.equal(earlier.messageId, "a");
   assert.equal(earlier.messageSequence, first.sequence);
+  assert.equal(earlier.firstMessageSequence, partial.sequence);
+  assert.doesNotMatch(JSON.stringify(current()), /private partial|private final|private reply/);
   assert.ok(earlier.messageRevision && earlier.messageRevision !== current().messageRevision);
   thread.latestVisibleMessage = second.thread.latestVisibleMessage;
   thread.title = "Later title";
   fedora.emit(thread);
   assert.equal(current().earlierMessages, undefined, "a later status or title update cannot replay the batch");
+});
+
+test("a collapsed list update covers only the uninterrupted run of message events", async (t) => {
+  const { connect, fedora, deliveries } = setup(t);
+  await connect(fedora);
+  const { thread } = fedora.histories.get("chat-1");
+  const shell = [...fedora.sockets].find((socket) => socket.stream === "shell");
+  const edit = (text) => ({
+    kind: "thread.updated", location: "active", sequence: ++fedora.shell.snapshotSequence,
+    thread: { ...thread, latestVisibleMessage: { id: "c", role: "assistant", text } },
+  });
+  const first = edit("one");
+  const second = edit("two");
+  const latest = edit("three");
+  shell.chunk(first, second, latest);
+  const current = () => deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
+  assert.equal(current().earlierMessages, undefined);
+  assert.equal(current().messageSequence, latest.sequence);
+  assert.equal(current().firstMessageSequence, first.sequence);
+  fedora.shell.snapshotSequence++;
+  const afterGap = edit("four");
+  shell.chunk(afterGap, edit("five"));
+  assert.equal(current().firstMessageSequence, afterGap.sequence);
+  const renamed = edit("five");
+  renamed.thread.title = "Renamed";
+  shell.chunk(renamed, edit("six"));
+  assert.equal(current().firstMessageSequence, undefined);
+});
+
+test("a snapshot accounts for adjacent list events in another chat on the same computer", async (t) => {
+  const { connect, fedora, deliveries } = setup(t);
+  await connect(fedora);
+  const { thread } = fedora.histories.get("chat-1");
+  const other = fedora.histories.get("other").thread;
+  const shell = [...fedora.sockets].find((socket) => socket.stream === "shell");
+  const snapshot = (text) => {
+    thread.latestVisibleMessage = { id: "b", role: "assistant", text };
+    fedora.shell.snapshotSequence++;
+    shell.chunk({ kind: "snapshot", snapshot: fedora.shell });
+    return deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
+  };
+  other.latestVisibleMessage = { id: "c", role: "assistant", text: "Partial" };
+  fedora.emit(other);
+  const first = fedora.shell.snapshotSequence;
+  other.latestVisibleMessage.text = "Complete";
+  fedora.emit(other);
+  assert.equal(snapshot("New reply").firstMessageSequence, first);
+  other.latestVisibleMessage.text += "!";
+  fedora.emit(other);
+  fedora.shell.snapshotSequence++;
+  assert.equal(snapshot("Later reply").firstMessageSequence, undefined);
 });
 
 test("metadata in the same shell batch does not move a reply past its thread delivery", async (t) => {
