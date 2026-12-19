@@ -429,7 +429,7 @@ async function exercise(width) {
           assert.equal(await unread.count(), 1, "The announcement is pending before delivery");
           await deliver();
           const { y, height } = await feed.boundingBox();
-          const reply = await feed.locator(".response p").last().boundingBox();
+          const reply = await feed.locator(".response .markdown").last().boundingBox();
           if (mode === "scrolled") {
             assert.equal(await feed.evaluate((node) => node.scrollTop), 70);
             assert.ok(reply.y >= y + height, "The new reply is below the feed");
@@ -631,6 +631,8 @@ async function exercise(width) {
           await feed.locator("article").waitFor();
         }
         const title = "Batch " + (reopen ? "on reopen" : "while open") + (catalogFirst ? " list first" : " text first");
+        // Markdown splits this reply into several paragraphs. Read state follows messages.
+        const [notes] = revisions("Survey notes\n\nTide table\n\nWind log");
         const [first] = revisions("Earlier reply in " + title);
         const [latest] = revisions("Later notes\n".repeat(60) + title);
         const announce = async () => {
@@ -641,7 +643,7 @@ async function exercise(width) {
         };
         if (catalogFirst) await announce();
         if (reopen) release();
-        else await transcript(first, latest);
+        else await transcript(notes, first, latest);
         const row = feed.getByText(first.payload.text, { exact: true });
         await row.waitFor({ state: "attached" });
         if (!catalogFirst) await announce();
@@ -774,7 +776,7 @@ async function exercise(width) {
       for (const start of ["", "Partial", "Some text"]) {
         await hide();
         const id = randomUUID();
-        const replies = find("#remote-feed .response p");
+        const replies = find("#remote-feed .response .markdown");
         const previousCount = await replies.count();
         fedora.append("chat-1", "assistant", start, id);
         await replies.nth(previousCount).waitFor({ state: "attached" });
