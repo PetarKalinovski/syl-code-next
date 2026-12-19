@@ -1,3 +1,5 @@
+import { includesChat, pinnedFirst } from "../src/sidebar.mjs";
+import { displayName, entryId, isVisibleChat, markers, menuButton, quietMode } from "../prototype/sidebar.mjs";
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { folderLabel } from "../src/projects.mjs";
@@ -22,15 +24,30 @@ function confirmRevoke(host, { id, name }, pending = false) {
   });
 }
 
-function confirmLinked(host) {
+function confirmLinked(host, button, notice) {
   let active;
+  function clear() {
+    active = null;
+    button.hidden = true;
+    notice();
+  }
   host.onApproval((request) => {
     if (request.canceled) {
-      if (active?.id === request.id) active.dialog.close();
+      if (active?.id === request.id) {
+        active.dialog?.close();
+        clear();
+      }
       return;
     }
+    active = { ...request };
+    button.hidden = false;
+    notice();
+  });
+  button.onclick = () => {
+    const request = active;
+    if (!request || request.dialog) return;
     const dialog = document.createElement("dialog");
-    active = { id: request.id, dialog };
+    request.dialog = dialog;
     dialog.id = "linked-approval";
     dialog.setAttribute("aria-labelledby", "linked-request-title");
     dialog.innerHTML = `
@@ -61,13 +78,13 @@ function confirmLinked(host) {
     get("[data-allow]").onclick = () => dialog.close("allow");
     dialog.onclose = () => {
       revoking?.close();
-      if (active?.dialog === dialog) active = null;
+      if (active === request) clear();
       dialog.remove();
       host.decide(request.id, dialog.returnValue === "allow");
     };
     document.body.append(dialog);
     dialog.showModal();
-  });
+  };
 }
 
 function showDevices(list, state, host) {
@@ -106,10 +123,10 @@ function showDevices(list, state, host) {
   list.replaceChildren(...rows);
 }
 
-export function chatLinks({ app, sidebar, shareable, enter, leave, back, copyHere }) {
+export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back, copyHere }) {
   const connections = new Map();
   const host = window.sylHost;
-  confirmLinked(host);
+  confirmLinked(host, app.querySelector("#review-linked"), notice);
   const links = window.sylLinks;
   let sharing;
   let current;
@@ -127,10 +144,15 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back, copyHer
     current = null;
   }
 
+  function refreshTitle() {
+    if (current) current.panel.querySelector("h1").textContent = displayName(current.state, current.view.title);
+  }
+
   function select(id) {
     const target = connections.get(id);
     if (!target) return;
     leave();
+    delete target.state.unread;
     current = target;
     enter();
     // A compact drawer leaves hidden panels inert until they rejoin the app.
@@ -145,8 +167,13 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back, copyHer
       }, {
         desktop: true,
         copyHere,
-        onView(view) {
+        onView(view, messagesChanged, following) {
+          if (messagesChanged || (view.receipt?.status === "approval" && target.view.receipt?.status !== "approval")) {
+            target.closed = false;
+            if (current !== target || !isVisibleChat() || (messagesChanged && !following)) target.state.unread = true;
+          }
           target.view = view;
+          if (current === target) refreshTitle();
           sidebar();
         },
         changed(badge, online) {
@@ -161,6 +188,7 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back, copyHer
         },
       });
     }
+    refreshTitle();
     const scroll = target.panel.querySelector(".link-scroll");
     scroll.scrollTop = scroll.scrollHeight;
     sidebar();
@@ -217,7 +245,7 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back, copyHer
       const source = sharing ?? chat;
       const full = sharing?.devices >= maxLinkedDevices;
       get(".link-source").hidden = !source;
-      get(".link-source strong").textContent = source?.title ?? "";
+      get(".link-source strong").textContent = quietMode() ? "Shared chat" : source?.title ?? "";
       get(".link-source small").textContent = !sharing ? "" : sharing.starting ? "Starting…" :
         sharing.devices + (sharing.devices === 1 ? " device" : " devices");
       const editable = sharing?.editable ?? (chat?.project && chat.mode === "Ask to edit");
@@ -262,11 +290,11 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back, copyHer
       update();
     };
     stop.onclick = () => host.stop();
-    for (const { id, label, view, panel } of connections.values()) {
+    for (const { id, label, view, panel, state } of connections.values()) {
       const row = document.createElement("div");
       row.className = "linked-device";
       row.innerHTML = `<div><strong></strong><small></small></div><button></button>`;
-      row.querySelector("strong").textContent = view.title;
+      row.querySelector("strong").textContent = displayName(state, view.title);
       row.querySelector("small").textContent = label;
       const button = row.querySelector("button");
       const leave = panel.querySelector("[data-disconnect]");
@@ -301,7 +329,7 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back, copyHer
         input.focus();
         return;
       }
-      connections.set(response.id, { ...response, panel: document.createElement("main") });
+      connections.set(response.id, { ...response, panel: document.createElement("main"), state: {}, closed: false });
       dialog.close();
       select(response.id);
     };
@@ -318,28 +346,47 @@ export function chatLinks({ app, sidebar, shareable, enter, leave, back, copyHer
     if (!chat && !sharing) input.focus();
   }
 
-  function list(filter, closed) {
+  function list(filter, closed, category) {
     let html = "";
-    if (!filter && !closed && (!current || sharing)) {
+    const results = filter || closed || category;
+    if (!results && (!current || sharing)) {
       html += `<button class="connect link-action" data-remote="links" aria-haspopup="dialog">
         ${icon("link", 17)}${sharing ? "Manage sharing" : "Link a chat"}
         <small>${sharing ? sharing.devices + " linked" : "Share or join"}</small></button>`;
     }
-    for (const { id, label, view, badge } of connections.values()) {
-      if (filter ? !matchesChat(terms(filter), [label, view.title, view.project], view.messages) : closed) continue;
-      html += `<div class="row remote-row linked-row">
-        <button data-remote="linked" data-entry="${id}" aria-current="${current?.id === id}">
-          <span><span class="clip">${escape(view.title)}</span>
-          <small class="clip">${escape(label)} · ${escape(view.project)}</small></span>
-          ${badge ? `<em>${badge}</em>` : ""}
+    for (const entry of pinnedFirst([...connections.values()], (target) => target.state)) {
+      const { id, label, view, badge, state, online } = entry;
+      const activity = !online ? null : view.receipt?.status === "approval" ? "approval" :
+        view.busy ? "running" : null;
+      if (!includesChat(category, state, activity)) continue;
+      const title = displayName(state, view.title);
+      if (filter ? !matchesChat(terms(filter), [label, view.title, title, state.alias, view.project], view.messages)
+        : closed !== entry.closed) continue;
+      const action = entry.closed ? "reopen" : "close";
+      const hint = activity === "approval" ? "Approval" : badge;
+      html += `<div class="row remote-row linked-row" data-key="${entryId(state)}">
+        <button data-remote="linked" data-entry="${escape(id)}" aria-current="${current?.id === id}">
+          <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>
+          <small class="clip">${escape(label)} · ${escape(view.project)}${entry.closed ? " · Closed" : ""}</small></span>
+          ${hint ? `<em>${hint}</em>` : ""}
         </button>
+        <button class="row-action" data-remote="linked-${action}" data-entry="${escape(id)}"
+          aria-label="${entry.closed ? "Reopen" : "Close"} ${escape(title)} here" title="Only on this computer">
+          ${icon(action, 17)}</button>${menuButton(state, title)}
       </div>`;
     }
-    if (!filter && !closed && connections.size) html += '<div class="connect-label">Syl Connect</div>';
+    if (!results && connections.size) html += '<div class="connect-label">Syl Connect</div>';
     return html;
   }
   return {
-    list, hide, manage, select,
+    list, hide, manage, select, refreshTitle,
+    setClosed(id, closed) {
+      const target = connections.get(id);
+      if (!target) return;
+      target.closed = closed;
+      sidebar();
+    },
+    get closed() { return [...connections.values()].filter((entry) => entry.closed).length; },
     get count() { return connections.size; },
     get online() { return [...connections.values()].filter((entry) => entry.online).length; },
     get sharing() { return Boolean(sharing); },

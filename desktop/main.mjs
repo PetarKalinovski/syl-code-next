@@ -53,7 +53,9 @@ else
         partition: "syl-local",
       },
     });
+    let quiet = false;
     app.on("second-instance", () => {
+      if (quiet) return;
       if (win.isMinimized()) win.restore();
       win.show();
       win.focus();
@@ -114,10 +116,11 @@ else
           } catch (error) {
             loadError = error.message;
           }
+          quiet = Boolean(saved?.quiet);
           access = projectAccess(saved?.grants);
           event.returnValue = {
             value: saved
-              ? { projects: saved.projects, rows: saved.rows, selected: saved.selected, legacyProjects: saved.legacyProjects }
+              ? { projects: saved.projects, rows: saved.rows, selected: saved.selected, legacyProjects: saved.legacyProjects, quiet }
               : null,
             error: loadError,
           };
@@ -128,6 +131,7 @@ else
         // Revoke access even when the updated workspace cannot be written.
         tasks.saving(snapshot);
         const data = { ...snapshot, version: 1, grants: access.remember(snapshot.projects) };
+        quiet = snapshot.quiet === true;
         store.save(data);
         // Check delegated results before waking readers of the shared history.
         tasks.saved(data);
@@ -170,7 +174,7 @@ else
     attachLegacyImport({ win, contents, trusted, dialog, ipcMain, profile, load: store.load });
     const { reserveProject } = attachAgents({
       contents, trusted, ipcMain,
-      verifyGrant, accounts, hosting,
+      verifyGrant, accounts, hosting, quiet: () => quiet,
       previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
       async confirmUndo({ project, path, remove }) {
         const { response } = await dialog.showMessageBox(win, {

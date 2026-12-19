@@ -65,6 +65,12 @@ function allows(models, projectId, instanceId, model) {
   );
 }
 
+export function catalogMessage(session, message) {
+  if (!validChatId(message?.id) || !["user", "assistant"].includes(message.role)) return;
+  const messageRevision = session.messageRevision?.(message);
+  return { messageId: message.id, ...(messageRevision && { messageRevision }) };
+}
+
 export function remoteCatalog(session, shell, config) {
   const environment = config?.environment;
   const os = session?.machineId === "petars-macbook-pro" ? "darwin" : "linux";
@@ -106,6 +112,11 @@ export function remoteCatalog(session, shell, config) {
   }
   visible.sort((a, b) => b.updated - a.updated);
   const chats = visible.map(({ thread: t }) => {
+    const approval = validChatId(t.pendingRuntimeRequest?.id) &&
+      ["command", "permission", "file-read", "file-change", "mcp-elicitation"].includes(t.pendingRuntimeRequest.kind);
+    const running = ["queued", "preparing", "starting", "running"];
+    const status = t.activityRunStatus ?? t.status;
+    const activity = approval ? "approval" : status === "waiting" ? "waiting" : running.includes(status) ? "running" : null;
     const { id, title, projectId, modelSelection: { instanceId, model } } = t;
     const runtimeMode = modes.includes(t.runtimeMode) ? t.runtimeMode : null;
     const interactionMode = ["default", "plan"].includes(t.interactionMode) ? t.interactionMode : null;
@@ -116,6 +127,8 @@ export function remoteCatalog(session, shell, config) {
     return {
       ...(pending && { pending }),
       id, title, projectId: projectId === scratchId ? null : projectId,
+      ...catalogMessage(session, t.latestVisibleMessage),
+      ...(activity && { activity }),
       worktreePath: t.worktreePath, closed: t.settledOverride === "settled",
       instanceId, model, runtimeMode, interactionMode,
       readOnly: !runtimeMode || !interactionMode || !allows(models, projectId, instanceId, model),

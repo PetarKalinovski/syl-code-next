@@ -38,7 +38,7 @@ export class TurnQueue {
     if (this.active?.stopping) return "Stopping";
     if (this.active?.action === "Waiting for approval") return "Approval";
     if (this.active) return "Working";
-    if (this.status === "Failed" || this.status === "Stopped") return this.status;
+    if (this.status === "Failed" || this.status === "Stopped" || this.status === "Declined") return this.status;
     return this.paused ? "Paused" : this.status;
   }
 
@@ -83,7 +83,7 @@ export class TurnQueue {
   finish(turn, response, draft) {
     if (!turn || this.active !== turn) return;
     this.active = null;
-    const { answer, stopped, error, scope } = response;
+    const { answer, stopped, declined, error, scope } = response;
     if (turn.stopping || this.editing || !scope || !answer) this.pause();
     if (turn.replacement && stopped && !answer && scope) {
       this.items.unshift({ text: turn.replacement });
@@ -95,7 +95,7 @@ export class TurnQueue {
       this.pause();
     }
     if (!answer) {
-      this.status = stopped ? "Stopped" : "Failed";
+      this.status = stopped ? "Stopped" : declined ? "Declined" : "Failed";
       this.error = error || "No complete answer. Check the project before retrying.";
       // The sender keeps a failed linked message. A local retry would duplicate it.
       if (turn.fromLink) return { draft };

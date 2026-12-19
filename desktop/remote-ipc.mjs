@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { UploadFailed } from "../src/attachments.mjs";
 import { remoteFiles } from "./remote-files.mjs";
 import { remoteMedia } from "./media-ipc.mjs";
@@ -19,6 +20,18 @@ const uncertain = { error: "Delivery unconfirmed. Check the chat before retrying
 
 export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, request = fetch, Socket, approveFile, approveMedia }) {
   const hosts = new Map();
+  // Compare shell and transcript updates across reconnects without exposing previews.
+  const key = randomBytes(32);
+  const revisions = new WeakMap();
+  function messageRevision(message) {
+    if (!revisions.has(message)) {
+      const { text } = message;
+      revisions.set(message, typeof text === "string" && text.trim()
+        ? createHmac("sha256", key).update(text).digest("base64url") : undefined);
+    }
+    return revisions.get(message);
+  }
+
   const nicknames = profile && createComputerNamesStore(profile);
   let origin;
   try {
@@ -185,7 +198,8 @@ export function attachRemotes({ contents, trusted, ipcMain, profile, hostname, r
         return { error: "Open Syl Code and connect Syl Connect on this computer, then try again." };
       }
       host.machine = machine;
-      host.session = await pairing.connect(machine, signal);
+      // The client already checks this connection's access. Keep that check.
+      host.session = { ...await pairing.connect(machine, signal), messageRevision };
       signal.throwIfAborted();
       host.live = await remoteHost(host.session, {
         signal,

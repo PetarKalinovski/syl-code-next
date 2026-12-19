@@ -1,4 +1,5 @@
 import { machineSource } from "../src/phone-labels.mjs";
+import { quietMode } from "./sidebar.mjs";
 import { icon, escape } from "./icons.mjs";
 import { reviewCopy } from "./handoff.mjs";
 import { transferDialog } from "./transfer.mjs";
@@ -115,8 +116,8 @@ export function showComputers(currentChat, continueHere, openHere, manage, conne
         machine.chats
           .filter((c) => matchesChat(q, [c.label, c.project || "No project", "Fedora", "fedora-1", machine.fullLabel]))
           .map(
-            (c) =>
-              `<button data-chat="${escape(c.id)}"><span><span class="clip">${escape(c.label)}</span>
+            (c, i) =>
+              `<button data-chat="${escape(c.id)}"><span><span class="clip">${quietMode() ? "Chat " + (i + 1) : escape(c.label)}</span>
         <small class="clip">${escape(c.project || "No project")}</small></span>${icon("right", 15)}</button>`,
           )
           .join("") ||

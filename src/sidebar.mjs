@@ -1,0 +1,226 @@
+export function validAlias(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 100 &&
+    value === value.trim() && value.isWellFormed() && !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(value);
+}
+
+export function pinnedFirst(rows, state) {
+  const first = [], rest = [];
+  for (const row of rows) (state(row)?.pinned ? first : rest).push(row);
+  return first.concat(rest);
+}
+
+export function includesChat(filter, state, activity) {
+  switch (filter) {
+    case "pinned": return Boolean(state?.pinned);
+    case "unread": return hasUnread(state);
+    case "running": return activity === "running";
+    case "waiting": return activity === "waiting" || activity === "approval";
+    case "approval": return activity === "approval";
+    default: return true;
+  }
+}
+
+export function hasUnread(state) {
+  return Boolean(state?.unread || state?.unseenMessages?.size);
+}
+
+export function markRead(state) {
+  delete state.unread;
+  delete state.unseenMessages;
+  delete state.pendingRows;
+  if (state.latestSequence !== undefined) state.readThrough = state.latestSequence;
+}
+
+export function hideHere(state) {
+  delete state.surfaced;
+  state.hiddenThrough = state.latestSequence;
+}
+
+export function markUnread(state) {
+  state.unread = true;
+  // A successful remote read can clear only marks made before it started.
+  if (state.known) state.unreadVersion = (state.unreadVersion ?? 0) + 1;
+}
+
+// Both feeds use the same host sequence, but they can arrive in either order
+// and a single transcript batch can skip several intermediate revisions.
+function rememberMessage(state, id, revision, source, eventSequence, snapshotSequence) {
+  if (!id) return "unchanged";
+  const messages = state.messages ??= new Map();
+  const previous = messages.get(id);
+  // An explicit choice covers earlier IDs even if their transcript arrives later.
+  const at = eventSequence ?? snapshotSequence;
+  if (at > (state.latestSequence ?? -1)) state.latestSequence = at;
+  const sequence = revision ? at : undefined;
+  if (previous) {
+    if (!revision) return "unchanged";
+    // An exact event or a newer list naming this row as the latest reply
+    // can resolve an edit we provisionally attributed to earlier history.
+    const confirmedAt = source === "catalog" ? at : eventSequence;
+    if (revision === previous.revision && confirmedAt > previous.coveredThrough) {
+      previous.since = eventSequence ?? previous.coveredThrough + 1;
+      previous.sequence = Math.max(confirmedAt, previous.sequence);
+      delete previous.coveredThrough;
+      return "new";
+    }
+    if (sequence < previous.sequence) {
+      // A snapshot may include status changes after the reply. Only the matching
+      // text within its revision's range can satisfy that announcement.
+      if (source !== "thread" || sequence < previous.since || revision !== previous.revision) return "older";
+    }
+    if (previous.source !== source) {
+      if (sequence === undefined && previous.before === revision) return "older";
+      if (sequence !== undefined && sequence === previous.sequence && source === "catalog") return "older";
+    }
+    if (revision === previous.revision) {
+      if (sequence > previous.sequence) previous.sequence = sequence;
+      if (previous.source !== source) delete previous.before;
+      if (source === "thread") previous.source = source;
+      return "unchanged";
+    }
+  }
+  const before = sequence === undefined ? previous?.revision : undefined;
+  const since = eventSequence ?? (previous?.sequence ?? -1) + 1;
+  const beforeSnapshot = source === "catalog" && state.list?.end === snapshotSequence - 1
+    ? state.list.start : snapshotSequence;
+  messages.set(id, {
+    revision, sequence, since, snapshotSequence, beforeSnapshot, source, before, idOnlyAt: previous?.idOnlyAt,
+    initialPlaceholder: !state.known && !revision, baseline: !state.known || previous?.baseline,
+  });
+  // An empty transcript row has a known revision. An ID-only announcement doesn't.
+  return !previous || previous.revision !== undefined || (previous.initialPlaceholder && (state.loaded || source === "catalog"))
+    ? "new" : "unchanged";
+}
+
+const afterChoice = (sequence, through) => through === undefined || sequence === undefined || sequence > through;
+
+function newMessage(state, id, sequence, closed) {
+  const entry = state.messages.get(id);
+  // A late confirmation cannot move text past the snapshot that contained it.
+  const at = sequence > entry.snapshotSequence ? entry.snapshotSequence : sequence;
+  if (afterChoice(at, state.readThrough) && !entry.seen) (state.unseenMessages ??= new Set()).add(id);
+  if (closed && state.closed && afterChoice(at, state.hiddenThrough)) state.surfaced = true;
+}
+
+export function readVisible(state, inView) {
+  if (!state.pendingRows?.size) return false;
+  const wasUnread = hasUnread(state);
+  for (const [id, index] of state.pendingRows) {
+    const entry = state.messages.get(id);
+    // A newer announcement can supersede the row between render and scroll.
+    if (entry.source !== "thread" || (inView && !inView(index))) continue;
+    entry.seen = true;
+    state.unseenMessages?.delete(id);
+    state.pendingRows.delete(id);
+  }
+  return wasUnread !== hasUnread(state);
+}
+
+export function observeTranscript(state, messages, { visible, inView, through, opening, unreadVersion }) {
+  const wasUnread = hasUnread(state);
+  const wasSurfaced = state.surfaced;
+  state.pendingRows?.clear();
+  // The list can announce just the last reply in a batch. Only the previous
+  // transcript (or initial list on first open) separates backfill from appends.
+  const lastKnown = messages.findLastIndex(({ id }) => state.messages?.has(id));
+  const hasBaseline = state.loaded || lastKnown >= 0;
+  const lastBaseline = messages.findLastIndex(({ id }) => state.messages?.get(id)?.baseline);
+  const boundary = state.loaded || lastBaseline >= 0 ? lastBaseline : lastKnown;
+  const baseline = state.messages?.get(messages[boundary]?.id);
+  const priorThrough = baseline?.sequence ?? baseline?.snapshotSequence;
+  through ??= messages.reduce((max, row) => Math.max(max, row.sequence ?? row.snapshotSequence ?? -1), -1);
+  if (through > (state.latestSequence ?? -1)) state.latestSequence = through;
+  // A full catalog dates only its last message. It can cover a change to old
+  // history, but cannot override a separate announcement for an earlier row.
+  const last = messages[lastKnown];
+  const anchor = state.messages?.get(last?.id);
+  const announced = anchor?.source === "catalog" && (!anchor.revision || anchor.revision === (last.revision ?? last.text));
+  for (let index = 0; index < messages.length; index++) {
+    const { id, text, revision = text, sequence, snapshotSequence } = messages[index];
+    if (!id) continue;
+    const prior = state.messages?.get(id);
+    if (!text?.trim()) {
+      // A blank can establish the row's position without reading or replacing
+      // a newer announcement that already names its text.
+      if (!prior?.revision && through >= (prior?.sequence ?? -1)) {
+        (state.messages ??= new Map()).set(id, {
+          revision: "", source: "thread", sequence: through, baseline: true, idOnlyAt: prior?.idOnlyAt,
+        });
+      }
+      continue;
+    }
+    const unknown = !prior || (prior.initialPlaceholder && sequence === undefined);
+    const history = !hasBaseline || (index < boundary && unknown);
+    const change = rememberMessage(state, id, revision, "thread", sequence, snapshotSequence);
+    if (change === "older") continue;
+    const entry = state.messages.get(id);
+    entry.baseline = true;
+    // Even a run update confirms the text that was still in the transcript.
+    if (through > entry.sequence) entry.sequence = through;
+    if (history && snapshotSequence > priorThrough) {
+      // A wider page supplies missing history, but a separate event can still
+      // identify a later edit to one of those rows.
+      entry.coveredThrough = priorThrough;
+    } else if (!history && change === "new") {
+      let at = sequence ?? snapshotSequence;
+      if (index < lastKnown && announced) {
+        // The first snapshot can already include a later edit to an append.
+        // Keep the cutoff until that row's own announcement dates the text.
+        if (!prior && (sequence === undefined || sequence <= last.sequence)) {
+          const end = anchor.snapshotSequence ?? anchor.sequence ?? anchor.since;
+          if (snapshotSequence > end) entry.coveredThrough = end;
+          if (at > end) at = end;
+        } else if (prior?.source === "thread" && snapshotSequence > anchor.snapshotSequence &&
+                   (entry.since < anchor.beforeSnapshot ||
+                    (entry.since <= prior.idOnlyAt && prior.idOnlyAt < anchor.snapshotSequence))) {
+          entry.coveredThrough = anchor.snapshotSequence;
+          at = entry.coveredThrough;
+        }
+      }
+      newMessage(state, id, at, state.closed);
+    }
+    if (!entry.seen && (state.unseenMessages?.has(id) || entry.coveredThrough !== undefined))
+      (state.pendingRows ??= new Map()).set(id, index);
+  }
+  state.loaded = true;
+  if (visible) readVisible(state, inView);
+  if (opening && visible && state.unreadVersion === unreadVersion) delete state.unread;
+  return wasSurfaced !== state.surfaced || wasUnread !== hasUnread(state);
+}
+
+// Shell updates include routing changes and title edits. Only a new message
+// or request for approval should bring a closed conversation back.
+export function observeRemote(state, chat, visible) {
+  if (!chat.closed) delete state.surfaced;
+  const approvalId = chat.activity === "approval" ? chat.pending?.id : undefined;
+  const approval = approvalId && approvalId !== state.approvalId;
+  function announce({ messageId, messageRevision, messageSequence, firstMessageSequence, snapshotSequence }) {
+    // Only a contiguous run of exact announcements rules out an earlier edit.
+    // A higher snapshot number alone says nothing about the missing positions.
+    const start = firstMessageSequence ?? messageSequence;
+    const end = messageSequence ?? snapshotSequence - 1;
+    const list = state.list ??= {};
+    if (start !== undefined && end > (list.end ?? -1)) {
+      list.start = start <= list.end + 1 ? Math.min(list.start, start) : start;
+      list.end = end;
+    }
+    const change = rememberMessage(state, messageId, messageRevision, "catalog", messageSequence, snapshotSequence);
+    // An ID without text reserves this position for that reply. Its own
+    // edit may belong here unless a transcript confirms the older text.
+    if (messageId && !messageRevision && messageSequence !== undefined) {
+      const entry = state.messages.get(messageId);
+      if (messageSequence > (entry.idOnlyAt ?? -1)) entry.idOnlyAt = messageSequence;
+    }
+    if (!state.known || change !== "new") return;
+    newMessage(state, messageId, messageSequence ?? snapshotSequence, chat.closed);
+  }
+  chat.earlierMessages?.forEach(announce);
+  announce(chat);
+  if (state.known && approval) {
+    if (!visible) markUnread(state);
+    if (chat.closed && state.closed) state.surfaced = true;
+  }
+  state.known = true;
+  state.closed = chat.closed;
+  state.approvalId = approvalId;
+}

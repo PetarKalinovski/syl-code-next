@@ -52,6 +52,7 @@ test("only the opt-in build requests GitHub names and writes them to an owner-on
   assert.equal(existsSync(path("args")), false);
   assert.equal(existsSync(personal), false);
   const original = readFileSync(shared, "utf8");
+  assert.equal(sample.stdout, `dist/syl.html ${Buffer.byteLength(original)} bytes\n`);
   assert.match(original, /window.repositories = null/);
 
   writeFileSync(personal, "old file", { mode: 0o644 });

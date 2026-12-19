@@ -96,6 +96,60 @@ nav section { margin-bottom: 16px }
 #shelf button { color: #b9b7c5 }
 #shelf span { color: var(--dim); font-size: 12px; background: #ffffff0a; padding: 1px 7px; border-radius: 6px }
 
+aside .find { margin-bottom: 2px }
+.chat-filters, .chat-filters label, .chat-filters button {
+  display: flex; align-items: center; gap: 5px; color: var(--dim); font-size: 12px;
+}
+.chat-filters { flex: none; margin: 0 0 12px; justify-content: space-between }
+.chat-filters label, .chat-filters button { min-height: 32px; padding-inline: 8px; border-radius: 8px }
+.chat-filters select { background: transparent; border: 0; color: inherit; font: inherit; cursor: pointer }
+.chat-filters label:focus-within { outline: 2px solid var(--lilac); outline-offset: -2px }
+.chat-filters select:focus { outline: none }
+.chat-filters label:hover { background: var(--hover) }
+.chat-filters [aria-pressed=true], .chat-filters label:has(.filtered) { color: #dfd6ff; background: #b89aff1b }
+#review-linked[hidden] { display: none }
+#review-linked { color: #f2bc8a; background: #efb58f16; padding: 9px 10px; margin-bottom: 8px; justify-content: center }
+#app:has(#review-linked:not([hidden])) [data-action=show] { color: #f2bc8a }
+.row .row-name { display: flex; align-items: center; gap: 5px }
+@media (min-width: 681px) and (hover: hover) and (not (any-pointer: coarse)) {
+  .row .row-action { width: 28px }
+}
+.row .unread { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #c6b5ff }
+.row .pinned { display: flex; color: var(--lilac) }
+.row-name:has(.unread) .clip { color: var(--ink); font-weight: 570 }
+.row :is([data-action=open], [data-remote=open], [data-remote=linked]) { gap: 5px }
+.row [data-action=chat-options] { order: 1 }
+.row :is([data-action=close], [data-action=reopen], [data-remote=close], [data-remote=reopen],
+  [data-remote=linked-close], [data-remote=linked-reopen]) { order: 2 }
+#chat-options { width: min(330px, 94vw); padding: 14px; max-height: calc(100dvh - 16px) }
+#chat-options .heading { margin: 0 0 4px; color: var(--ink); font-size: 15px }
+#chat-options .option { gap: 10px; height: 42px }
+#chat-options .option svg { margin-left: 0; color: var(--lilac) }
+#chat-options label { display: block; margin: 10px 8px 4px; font-size: 13px; color: #d5d3de }
+#chat-options input {
+  display: block; border: 1px solid #ffffff24; background: #1c1c21; border-radius: 8px; padding: 9px;
+  color: var(--ink); font-size: 16px; width: 100%; margin-top: 7px;
+}
+#chat-options p { font-size: 12px; color: var(--dim); padding: 0 9px }
+#chat-options [role=alert] { color: #f2bc8a }
+#chat-options footer { display: flex; margin: 14px 6px 4px; gap: 6px }
+#chat-options footer button { min-height: 40px; padding: 0 12px; color: var(--dim) }
+#chat-options [data-save] { margin-left: auto; background: var(--lilac); color: #292139 }
+@media (max-width: 680px), (any-pointer: coarse) {
+  .chat-filters label, .chat-filters button { font-size: 14px; min-height: 44px }
+  .chat-filters select { min-height: 42px }
+}
+.computers-title { flex-wrap: wrap }
+.computers-title [data-remote=home] { max-width: 100% }
+@media (min-width: 681px) and (max-width: 1000px) {
+  .chat-filters label, .chat-filters button { padding-inline: 4px; gap: 3px }
+  .chat-filters label svg { display: none }
+}
+@media (max-height: 480px) {
+  .chat-filters { margin-bottom: 2px }
+  #shelf { padding-block: 4px }
+}
+
 main { flex: 1; min-width: 0; display: flex; flex-direction: column; --pad: clamp(24px,4vw,74px) }
 header { padding: 0 24px 0 30px; height: 64px; gap: 8px; flex: none; border-bottom: 1px solid var(--line) }
 .identity { flex: 1; min-width: 0; gap: 10px }

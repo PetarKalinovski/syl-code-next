@@ -3,7 +3,7 @@ import { commandReview } from "./phone-approval.mjs";
 import { LiveAccessDenied } from "./phone-pairing.mjs";
 import { openStream } from "./live-stream.mjs";
 import {
-  remoteCatalog, replyRoute, sameDestination, launchPayload, confirmsLaunch, confirmsFirstTurn,
+  catalogMessage, remoteCatalog, replyRoute, sameDestination, launchPayload, confirmsLaunch, confirmsFirstTurn,
 } from "./remote-catalog.mjs";
 
 export class LaunchUnconfirmed extends Error {
@@ -24,13 +24,34 @@ export async function remoteHost(session, { signal, onCatalog, onTransition, onC
   if (!sequence(latest)) throw changed();
   let config, catalog, serialized;
   const revisions = new Map();
+  const batch = new Map();
+  let firstMessageSequence, lastMessageSequence, beforeSnapshot;
 
   function publish() {
     if (!config) return;
     const next = remoteCatalog(session, shell, config);
     // remoteCatalog produces JSON records in a fixed key order in both clients.
     const value = JSON.stringify(next);
-    if (serialized !== value) {
+    let changed = serialized !== value;
+    if (session.messageRevision) {
+      for (const chat of next.chats) {
+        const updates = batch.get(chat.id);
+        updates?.delete(chat.messageId);
+        if (updates?.size) {
+          chat.earlierMessages = [...updates.values()];
+          changed = true;
+        }
+        if (!chat.messageId) continue;
+        const timing = revisions.get("messages:" + chat.id);
+        if (timing) Object.assign(chat, timing);
+        else {
+          chat.snapshotSequence = shell.snapshotSequence;
+          if (beforeSnapshot !== undefined) chat.firstMessageSequence = beforeSnapshot;
+        }
+      }
+      batch.clear();
+    }
+    if (changed) {
       serialized = value;
       catalog = next;
       onCatalog(next);
@@ -42,6 +63,9 @@ export async function remoteHost(session, { signal, onCatalog, onTransition, onC
     if (snapshot.snapshotSequence < latest) return false;
     shell = snapshot;
     latest = shell.snapshotSequence;
+    // All chats on this host share one sequence. Preserve the run immediately
+    // before a snapshot, even when another chat consumed those positions.
+    beforeSnapshot = lastMessageSequence === latest - 1 ? firstMessageSequence : undefined;
     revisions.clear();
     return true;
   }
@@ -78,6 +102,26 @@ export async function remoteHost(session, { signal, onCatalog, onTransition, onC
     const key = collection + ":" + id;
     if (at <= shell.snapshotSequence || at < revisions.get(key)) return false;
     revisions.set(key, at);
+    if (!project && session.messageRevision) {
+      // A later title or status change in the same batch is not a new reply.
+      const next = record?.latestVisibleMessage;
+      const before = shell.threads.find((row) => row?.id === id)?.latestVisibleMessage;
+      if (!next) revisions.delete("messages:" + id);
+      else if (next.id !== before?.id || next.text !== before?.text) {
+        // A shell chunk publishes once. Keep the final revision of each ID
+        // and account for contiguous events even when they share an ID.
+        const message = catalogMessage(session, next);
+        if (message) {
+          if (at !== lastMessageSequence && at !== lastMessageSequence + 1) firstMessageSequence = at;
+          lastMessageSequence = at;
+          const timing = firstMessageSequence < at ? { firstMessageSequence, messageSequence: at } : { messageSequence: at };
+          revisions.set("messages:" + id, timing);
+          if (!batch.has(id)) batch.set(id, new Map());
+          batch.get(id).set(message.messageId, { ...message, ...timing });
+        }
+      }
+      if (remove) batch.delete(id);
+    }
     latest = Math.max(latest, at);
     const rows = shell[collection].filter((row) => row?.id !== id);
     if (!remove) rows.push(record);

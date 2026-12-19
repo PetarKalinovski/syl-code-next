@@ -2,6 +2,7 @@ import { fileNames, markdown, messageActions, toolDetails } from "../prototype/m
 import { fileTray } from "../prototype/attachments.mjs";
 import { frameTime } from "../src/attachments.mjs";
 import { mediaButtons, mediaViewer, readOnlyFeedback } from "./media-viewer.mjs";
+import { displayName } from "../prototype/sidebar.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { replyRoute, sameDestination } from "../src/remote-catalog.mjs";
 
@@ -141,7 +142,7 @@ export function feedbackAttachment(event, current, stage) {
   };
 }
 
-export function remotePanel(app, { change, edit, send, api, reconnect, annotate, changed }) {
+export function remotePanel(app, { change, edit, send, api, reconnect, annotate, changed, viewportChanged }) {
   let shown, dismissPreview;
   function closePreview() {
     dismissPreview?.();
@@ -231,7 +232,9 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
       return result;
     },
   });
+  const replies = feed.getElementsByTagName("p");
   let previous, lastView, wasUnavailable, lastRoot;
+  let renderedTop, feedWidth, feedHeight;
   let enabled = false;
 
   const update = (el, html) => {
@@ -256,6 +259,39 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
     if (!event.repeat && !submit.disabled) send();
   });
 
+  function followsLatest(target) {
+    return previous !== target || feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 64;
+  }
+
+  // Each transcript message has one paragraph. A tall streaming reply can
+  // extend above the feed while its newest line is still in view.
+  function inView(index) {
+    const reply = replies[index];
+    const row = reply?.getBoundingClientRect();
+    const clip = feed.getBoundingClientRect();
+    if (!row?.height || !clip.height || row.bottom > clip.bottom + 1) return false;
+    if (row.height <= clip.height) return row.top >= clip.top - 1;
+    return row.bottom - clip.top >= parseFloat(getComputedStyle(reply).lineHeight);
+  }
+
+  feed.addEventListener("scroll", () => {
+    if (renderedTop === feed.scrollTop) return;
+    renderedTop = feed.scrollTop;
+    viewportChanged();
+  });
+
+  function measureFeed() {
+    const { clientWidth, clientHeight } = feed;
+    const changed = feedWidth !== clientWidth || feedHeight !== clientHeight;
+    feedWidth = clientWidth;
+    feedHeight = clientHeight;
+    return changed;
+  }
+
+  new ResizeObserver(() => {
+    if (previous && measureFeed()) viewportChanged();
+  }).observe(feed);
+
   function render(target) {
     shown = target;
     if (!main.isConnected) {
@@ -268,14 +304,14 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
     const { list, chat, fresh, projectId, models, selected, current, block } = state;
     const locked = Boolean(draft.pending || draft.attempt);
     const fixed = locked || Boolean(draft.files?.length);
-    const jump = previous !== target || feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 64;
-    const title = fresh ? "New chat" : chat?.title ?? original.title;
+    const jump = followsLatest(target);
+    const title = displayName(target.state, fresh ? "New chat" : chat?.title ?? original.title, fresh);
     const folder = fresh ? draft.workspaceRoot : state.destination?.worktreePath ?? state.destination?.workspaceRoot;
     update(find("header"), `
       <button class="square" data-action="show" aria-label="Show chats">${icon("panel", 20)}</button>
       <div class="identity">
         <span class="project-link clip" title="${escape(folder ?? "")}">${escape(projectName(list, projectId))}</span>
-        <h1 class="clip">${escape(title)}</h1>
+        <h1 class="clip"></h1>
         <div class="location"><button class="host" data-remote="machines" title="Show computers">
           <b class="dot ${current ? "" : "off"}"></b>${label}${icon("down", 14)}</button></div>
       </div>
@@ -284,6 +320,8 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
       <button class="square" data-action="computer" aria-haspopup="dialog" aria-label="Open Pi screen" title="Open Pi screen">${icon("desktop", 19)}</button>
       <button class="square" data-action="new" aria-label="New chat on ${label}" ${!current ? "disabled" : ""}>
         ${icon("write", 19)}</button>`);
+    const heading = find("h1");
+    if (heading.textContent !== title) heading.textContent = title;
     const unavailable = !current || Boolean(target.error);
     viewer.update(target, !unavailable && !fresh && sameDestination(target.reader, state.destination));
     const root = previewRoot(target, state);
@@ -314,7 +352,13 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
     if (input.value !== draft.text) input.value = draft.text;
     enabled = !tray.render() && !locked && !block;
     resize();
-    if (jump) feed.scrollTop = feed.scrollHeight;
+    if (jump) {
+      feed.scrollTop = feed.scrollHeight;
+      renderedTop = feed.scrollTop;
+    }
+    // The first resize notification can arrive after a covering dialog closes.
+    // The delivery itself already checks visibility at this size.
+    if (previous !== target || lastView !== view) measureFeed();
     if (previous !== target) {
       if (matchMedia("(max-width: 680px)").matches) find('[data-action="show"]').focus({ preventScroll: true });
       else input.focus();
@@ -326,7 +370,7 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
   }
 
   return {
-    render, blocked: tray.render, closePreview, revokeMedia: viewer.revoke,
+    render, inView, blocked: tray.render, closePreview, revokeMedia: viewer.revoke,
     remove() { closePreview(); viewer.remove(); main.remove(); previous = shown = null; },
   };
 }

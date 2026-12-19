@@ -18,7 +18,7 @@ export function runningControls(model, access, stopping) {
     <button data-action="send" class="send queue-send" title="Queue a follow-up" disabled>Queue ${icon("arrow", 16)}</button>`;
 }
 
-export function queueMarkup(work) {
+export function queueMarkup(work, quiet = false) {
   if (!work?.items.length) return "";
   const action = work.paused ? "Resume" : "Pause";
   return `<section class="follow-ups" aria-label="Follow-ups">
@@ -28,9 +28,9 @@ export function queueMarkup(work) {
     </div>
     <ol>${work.items.map(({ text }, index) => `
       <li><span>${index + 1}</span>
-        <button class="queue-edit" data-action="queue-edit" data-index="${index}" title="${escape(text)}"
-                aria-label="Edit follow-up ${index + 1}, ${escape(text.slice(0, 100))}">
-          <span class="clip">${escape(text)}</span>${icon("write", 16)}
+        <button class="queue-edit" data-action="queue-edit" data-index="${index}" title="${quiet ? "Edit follow-up" : escape(text)}"
+                aria-label="Edit follow-up ${index + 1}${quiet ? "" : ", " + escape(text.slice(0, 100))}">
+          <span class="clip">${quiet ? "Queued message" : escape(text)}</span>${icon("write", 16)}
         </button>
         <button class="square" data-action="queue-remove" data-index="${index}" aria-label="Remove follow-up ${index + 1}" title="Remove">${icon("close", 17)}</button>
       </li>`).join("")}</ol>

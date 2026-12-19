@@ -42,7 +42,7 @@ export function confirms(message, attempt) {
     confirmsFiles(message.files, attempt.files);
 }
 
-function timeline(threadId, route, mediaRoot) {
+function timeline(threadId, route, mediaRoot, messageRevision) {
   let selection;
   let sequence;
   let title;
@@ -59,7 +59,7 @@ function timeline(threadId, route, mediaRoot) {
     return true;
   }
 
-  function message(m) {
+  function message(m, snapshot = false) {
     if (m?.threadId !== threadId || !m.id) throw invalid();
     if (m.role !== "user" && m.role !== "assistant") return;
     if (typeof m.text !== "string" || typeof m.id !== "string") throw invalid();
@@ -67,8 +67,10 @@ function timeline(threadId, route, mediaRoot) {
     const author = m.role === "user" && m.createdBy === "agent" ? "Agent" : undefined;
     const files = messageFiles(m);
     const media = route ? messageMedia(m, mediaRoot) : [];
+    const revision = messageRevision?.(m);
+    const position = revision && (snapshot ? { snapshotSequence: sequence } : { sequence });
     messages.set(m.id, { id: m.id, role: m.role, text: m.text, author,
-      ...(files.length && { files }), ...(media.length && { media }) });
+      ...(files.length && { files }), ...(media.length && { media }), ...(revision && { revision, ...position }) });
   }
 
   function run(r) {
@@ -107,7 +109,7 @@ function timeline(threadId, route, mediaRoot) {
     runs.clear();
     tools.clear();
     if (Array.isArray(p.turnItems)) p.turnItems.forEach(tool);
-    p.messages.forEach(message);
+    for (const m of p.messages) message(m, true);
     p.runs.forEach(run);
   }
 
@@ -152,8 +154,11 @@ function timeline(threadId, route, mediaRoot) {
     const status =
       states.find((s) => ["waiting", "preparing", "starting", "running", "queued"].includes(s)) ??
       states.at(-1);
-    return { title, partial, messages: Array.from(messages.values()), status,
-      ...(tools.size && { tools: Array.from(tools.values()) }) };
+    return {
+      title, partial, messages: Array.from(messages.values()), status,
+      ...(tools.size && { tools: Array.from(tools.values()) }),
+      ...(messageRevision && { through: sequence }),
+    };
   }
 
   return { reset, apply, view, selection: () => selection, tool: (id) => tools.get(id) };
@@ -169,7 +174,7 @@ export async function openChat(
 ) {
   if (session.machineId !== machineId || !validChatId(chatId)) throw invalid();
   signal.throwIfAborted();
-  const model = timeline(chatId, route, mediaRoot);
+  const model = timeline(chatId, route, mediaRoot, session.messageRevision);
   const snapshot = await session.snapshot(chatId, signal);
   signal.throwIfAborted();
   model.reset(snapshot);

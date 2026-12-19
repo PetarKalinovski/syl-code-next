@@ -116,11 +116,11 @@ export async function headlessDesktop({
     const restart = async () => {
       const saved = await snapshot();
       store.save({ ...saved, version: 1, grants: access.remember(saved.projects) });
-      const { grants, rows, selected, projects, legacyProjects } = store.load();
+      const { grants, rows, selected, projects, legacyProjects, quiet } = store.load();
       access = projectAccess(grants);
       contents.emit("did-start-navigation", { isMainFrame: true });
       await page.evaluate((data) => sessionStorage.setItem("syl:workspace", JSON.stringify(data)),
-        { rows, selected, projects, legacyProjects });
+        { rows, selected, projects, legacyProjects, quiet });
       await page.reload();
       await page.locator("#compose textarea").waitFor();
     };
@@ -128,7 +128,7 @@ export async function headlessDesktop({
       const output = process.env.SYL_SCREENSHOTS;
       if (!output) return;
       await mkdir(output, { recursive: true });
-      await page.screenshot({ path: join(output, width + "-" + name + ".png") });
+      await page.screenshot({ path: join(output, width + "-" + name + ".png"), animations: "disabled" });
     };
     await page.goto(origin + "/desktop/index.html");
     await page.locator("#compose textarea").waitFor();

@@ -32,7 +32,7 @@ function fileScope({ machineId, id, provider }, grant, account, session, env) {
 }
 
 export function attachAgents({
-  contents, trusted, verifyGrant, ipcMain, accounts, approve, previous, confirmUndo, hosting,
+  contents, trusted, verifyGrant, ipcMain, accounts, approve, previous, confirmUndo, hosting, quiet,
 }) {
   const reviews = attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo });
   const turns = new Map();
@@ -56,6 +56,14 @@ export function attachAgents({
     const target = turn.agent ?? turn.controller;
     if (target.signal.aborted) return false;
     target.abort();
+    return true;
+  });
+  ipcMain.handle("syl:review-turn", (event, id, turnId) => {
+    if (!trusted(event)) return false;
+    const turn = turns.get(id);
+    if (!turn?.review || turn.turnId !== turnId || turn.controller.signal.aborted) return false;
+    turn.review();
+    delete turn.review;
     return true;
   });
   ipcMain.handle("syl:accounts", async (event, provider, label) => {
@@ -154,7 +162,14 @@ export function attachAgents({
       checkFiles();
       signal.throwIfAborted();
       if (editable || link?.confirmLogin) {
-        onProgress({ action: "Waiting for approval" });
+        // Reviewing only brings up the normal native question. The renderer
+        // cannot grant file access, even when quiet mode delays the dialog.
+        if (!link && quiet?.()) {
+          const review = new Promise((resolve) => { turn.review = resolve; });
+          onProgress({ action: "Waiting for approval", deferred: true });
+          signal.throwIfAborted();
+          await Promise.race([once(signal, "abort"), review]);
+        } else onProgress({ action: "Waiting for approval" });
         signal.throwIfAborted();
         const allowed = await Promise.race([
           once(signal, "abort"),

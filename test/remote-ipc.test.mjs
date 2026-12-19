@@ -134,6 +134,178 @@ test("timed access is enforced before dispatch, including when a project check o
   assert.equal(calls.filter((c) => c.path.endsWith("/pair-machine")).length, 3);
 });
 
+test("catalog and reader compare the same text without exposing previews, including on reconnect", async (t) => {
+  const { call, open, connect, fedora, deliveries } = setup(t);
+  const source = fedora.histories.get("chat-1");
+  const last = source.messages.at(-1);
+  source.thread.latestVisibleMessage = last;
+  const ref = await connect(fedora);
+  const selected = await open(ref);
+  const previous = selected.view.messages.at(-1);
+  assert.ok(previous.revision);
+  assert.equal(previous.snapshotSequence, fedora.shell.snapshotSequence);
+  assert.equal(previous.sequence, undefined);
+  assert.equal(previous.text, last.text);
+  await call("leave", selected.selection);
+  last.text = "private updated text";
+  fedora.emit(source.thread);
+  const next = deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
+  assert.ok(next.messageRevision);
+  assert.notEqual(next.messageRevision, previous.revision);
+  assert.equal(next.messageSequence, fedora.shell.snapshotSequence);
+  assert.doesNotMatch(JSON.stringify(next), /private/);
+  source.thread.title = "Updated title";
+  fedora.emit(source.thread);
+  const renamed = deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
+  assert.equal(renamed.title, source.thread.title);
+  assert.equal(renamed.messageSequence, next.messageSequence);
+  await call("disconnect", ref);
+  const reopened = await open(await connect(fedora));
+  assert.equal(reopened.view.messages.at(-1).revision, next.messageRevision);
+  assert.equal(reopened.view.messages.at(-1).text, last.text);
+});
+
+test("a run update advances transcript coverage without redating a reply", async (t) => {
+  const { fedora, connect, open, deliveries } = setup(t);
+  const { view } = await open(await connect(fedora));
+  assert.equal(view.through, fedora.shell.snapshotSequence);
+  fedora.append("chat-1", "assistant", "First edit");
+  const reply = deliveries.at(-1).view.messages.at(-1);
+  assert.equal(reply.sequence, fedora.shell.snapshotSequence);
+  const thread = [...fedora.sockets].find((s) => s.stream === "thread");
+  const run = { id: "run", threadId: "chat-1", status: "running" };
+  thread.chunk({ kind: "event", sequence: ++fedora.shell.snapshotSequence,
+    event: { type: "run.updated", threadId: run.threadId, payload: run } });
+  const current = deliveries.at(-1).view;
+  assert.equal(current.through, reply.sequence + 1);
+  assert.deepEqual(current.messages.at(-1), reply);
+});
+
+test("a shell snapshot reports coverage separately from the sequence of a reply", async (t) => {
+  const { connect, fedora, deliveries } = setup(t);
+  await connect(fedora);
+  const { thread } = fedora.histories.get("chat-1");
+  thread.latestVisibleMessage = { id: "reply", role: "assistant", text: "Trail" };
+  thread.activityRunStatus = "running";
+  fedora.shell.snapshotSequence += 2;
+  const shell = [...fedora.sockets].find((s) => s.stream === "shell");
+  shell.chunk({ kind: "snapshot", snapshot: fedora.shell });
+  const current = () => deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
+  const snapshot = current();
+  assert.equal(snapshot.messageSequence, undefined);
+  assert.equal(snapshot.snapshotSequence, fedora.shell.snapshotSequence);
+  thread.title = "Renamed";
+  fedora.emit(thread);
+  assert.equal(current().snapshotSequence, snapshot.snapshotSequence);
+  assert.equal(current().messageSequence, undefined);
+  thread.latestVisibleMessage.text += " notes";
+  fedora.emit(thread);
+  assert.equal(current().messageSequence, fedora.shell.snapshotSequence);
+  assert.equal(current().snapshotSequence, undefined);
+  thread.latestVisibleMessage = { id: "no-text", role: "assistant" };
+  fedora.shell.snapshotSequence++;
+  shell.chunk({ kind: "snapshot", snapshot: fedora.shell });
+  assert.equal(current().messageId, "no-text");
+  assert.equal(current().snapshotSequence, fedora.shell.snapshotSequence);
+  assert.equal(current().messageSequence, undefined, "an ID alone cannot date the text");
+});
+
+test("one catalog update retains each changed reply once without sending earlier text", async (t) => {
+  const { connect, fedora, deliveries } = setup(t);
+  await connect(fedora);
+  const { thread } = fedora.histories.get("chat-1");
+  const shell = [...fedora.sockets].find((socket) => socket.stream === "shell");
+  const edit = (id, text) => ({
+    kind: "thread.updated", location: "active", sequence: ++fedora.shell.snapshotSequence,
+    thread: { ...thread, latestVisibleMessage: { id, role: "assistant", text } },
+  });
+  const partial = edit("a", "private partial");
+  const first = edit("a", "private final");
+  const second = edit("b", "private reply");
+  shell.chunk(partial, first, second);
+  const current = () => deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
+  assert.equal(current().messageSequence, second.sequence);
+  assert.equal(current().earlierMessages.length, 1);
+  const [earlier] = current().earlierMessages;
+  assert.equal(earlier.messageId, "a");
+  assert.equal(earlier.messageSequence, first.sequence);
+  assert.equal(earlier.firstMessageSequence, partial.sequence);
+  assert.doesNotMatch(JSON.stringify(current()), /private partial|private final|private reply/);
+  assert.ok(earlier.messageRevision && earlier.messageRevision !== current().messageRevision);
+  thread.latestVisibleMessage = second.thread.latestVisibleMessage;
+  thread.title = "Later title";
+  fedora.emit(thread);
+  assert.equal(current().earlierMessages, undefined, "a later status or title update cannot replay the batch");
+});
+
+test("a collapsed list update covers only the uninterrupted run of message events", async (t) => {
+  const { connect, fedora, deliveries } = setup(t);
+  await connect(fedora);
+  const { thread } = fedora.histories.get("chat-1");
+  const shell = [...fedora.sockets].find((socket) => socket.stream === "shell");
+  const edit = (text) => ({
+    kind: "thread.updated", location: "active", sequence: ++fedora.shell.snapshotSequence,
+    thread: { ...thread, latestVisibleMessage: { id: "c", role: "assistant", text } },
+  });
+  const first = edit("one");
+  const second = edit("two");
+  const latest = edit("three");
+  shell.chunk(first, second, latest);
+  const current = () => deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
+  assert.equal(current().earlierMessages, undefined);
+  assert.equal(current().messageSequence, latest.sequence);
+  assert.equal(current().firstMessageSequence, first.sequence);
+  fedora.shell.snapshotSequence++;
+  const afterGap = edit("four");
+  shell.chunk(afterGap, edit("five"));
+  assert.equal(current().firstMessageSequence, afterGap.sequence);
+  const renamed = edit("five");
+  renamed.thread.title = "Renamed";
+  shell.chunk(renamed, edit("six"));
+  assert.equal(current().firstMessageSequence, undefined);
+});
+
+test("a snapshot accounts for adjacent list events in another chat on the same computer", async (t) => {
+  const { connect, fedora, deliveries } = setup(t);
+  await connect(fedora);
+  const { thread } = fedora.histories.get("chat-1");
+  const other = fedora.histories.get("other").thread;
+  const shell = [...fedora.sockets].find((socket) => socket.stream === "shell");
+  const snapshot = (text) => {
+    thread.latestVisibleMessage = { id: "b", role: "assistant", text };
+    fedora.shell.snapshotSequence++;
+    shell.chunk({ kind: "snapshot", snapshot: fedora.shell });
+    return deliveries.at(-1).catalog.chats.find((row) => row.id === "chat-1");
+  };
+  other.latestVisibleMessage = { id: "c", role: "assistant", text: "Partial" };
+  fedora.emit(other);
+  const first = fedora.shell.snapshotSequence;
+  other.latestVisibleMessage.text = "Complete";
+  fedora.emit(other);
+  assert.equal(snapshot("New reply").firstMessageSequence, first);
+  other.latestVisibleMessage.text += "!";
+  fedora.emit(other);
+  fedora.shell.snapshotSequence++;
+  assert.equal(snapshot("Later reply").firstMessageSequence, undefined);
+});
+
+test("metadata in the same shell batch does not move a reply past its thread delivery", async (t) => {
+  const { connect, open, fedora, deliveries } = setup(t);
+  await open(await connect(fedora));
+  const { thread } = fedora.histories.get("chat-1");
+  const shell = [...fedora.sockets].find((socket) => socket.stream === "shell");
+  const latestVisibleMessage = { id: "same", role: "assistant", text: "The next part" };
+  const event = (title) => ({
+    kind: "thread.updated", location: "active", sequence: ++fedora.shell.snapshotSequence,
+    thread: { ...thread, title, latestVisibleMessage },
+  });
+  const update = event("Original");
+  shell.chunk(update, event("Renamed"));
+  const chat = deliveries.at(-1).catalog.chats.find((c) => c.id === thread.id);
+  assert.equal(chat.title, "Renamed");
+  assert.equal(chat.messageSequence, update.sequence);
+});
+
 test("a timed session rejects the first socket event after sleep even before timers run", async (t) => {
   let now = Date.now();
   t.mock.method(Date, "now", () => now);

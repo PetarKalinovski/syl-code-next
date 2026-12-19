@@ -7,7 +7,7 @@
 }
 .turn-status[data-state="Finished"] { color: #97d6be }
 .turn-status:is([data-state="Failed"], [data-state="Approval"]) { color: #f2bc8a }
-.turn-status:is([data-state="Stopped"], [data-state="Paused"]) { color: var(--dim) }
+.turn-status:is([data-state="Stopped"], [data-state="Paused"], [data-state="Declined"]) { color: var(--dim) }
 #compose [hidden], #message-dialog [hidden] { display: none }
 #bottom { min-height: 0; overflow-y: auto; flex-shrink: 0; max-height: calc(100dvh - 110px) }
 #app:has(#terminal:not([hidden])) #bottom { flex-shrink: 1 }

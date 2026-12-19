@@ -7,6 +7,9 @@ export const escape = (value) =>
     .replaceAll("\r", "&#13;");
 const paths = {
   mic: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/>',
+  pin: '<path d="m15 3 6 6-4 1-4 5v4l-8-8h4l5-4 1-4zM9 15l-6 6"/>',
+  filter: '<path d="M3 5h18M6 12h12M9 19h6"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   link: '<path d="m9 15 6-6M7 10l-2 2a5 5 0 0 0 7 7l2-2m3-3 2-2a5 5 0 0 0-7-7l-2 2"/>',
   home: '<path d="m3 10 9-7 9 7v10h-6v-7H9v7H3z"/>',
   repository: '<path d="M5 18V6q0-3 3-3h11v14H8a2 2 0 0 0 0 4h11v-4M9 3v14"/>',
