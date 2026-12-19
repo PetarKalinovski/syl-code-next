@@ -243,6 +243,7 @@ async function exercise(width) {
       const followUp = await request();
       assert.match(followUp.stdin, /Review this change/);
       assert.doesNotMatch(followUp.stdin, /Unpublished note|hidden input|Unit suite|iVBOR/);
+      assert.ok(!followUp.args.includes("--image"), "A follow-up must not resend earlier images");
       await click("[data-action=models]");
       await click('[data-value="Claude Code"]');
       // Changing the agent of a chat with replies starts a separate chat.
