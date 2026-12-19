@@ -171,5 +171,12 @@ export function taskList({ api, redraw, saveResult, save }) {
     dialog.showModal();
     if (!id) field.focus();
   }
-  return { rows, open };
+  // Review and the access confirmation both wait for the user.
+  function activity(chat) {
+    const own = tasks(chat);
+    if (own.some((task) => task.stage === "approval" || task.stage === "confirming")) return "approval";
+    return own.some((task) => !finished(task)) ? "running" : null;
+  }
+
+  return { rows, open, activity };
 }

@@ -331,7 +331,7 @@ const tasks = window.sylTasks && taskList({
     const parent = session.snapshot().find((row) => isTaskParent(row.chat, task))?.chat;
     if (!parent) throw new Error("Restore the original workspace to save this result. It remains in pending-tasks.json.");
     if (deliverTask(parent, task)) {
-      if (isClosed(parent)) session.reopen(parent);
+      incoming(parent);
       if (parent === current) refreshTurn(parent);
     }
     return saveWorkspace();
@@ -432,7 +432,9 @@ function sidebar() {
     const source = filter ? [...all, ...settled] : showClosed ? settled : all;
     const items = source.filter((chat) => {
       const work = workByChat.get(chat);
-      const activity = work?.label === "Approval" ? "approval" : work?.active ? "running" : null;
+      const delegated = tasks?.activity(chat);
+      const activity = work?.label === "Approval" || delegated === "approval" ? "approval"
+        : work?.active || delegated ? "running" : null;
       const state = stateOf(chat);
       if (!includesChat(category, state, activity)) return false;
       return !filter || matchesChat(words, [chat.title, state.alias, displayName(state, "", chat.unsent),
