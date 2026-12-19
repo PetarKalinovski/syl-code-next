@@ -551,7 +551,7 @@ function composer() {
         const draft = workFor(current);
         const target = localTarget(current);
         return {
-          draft, target: JSON.stringify(target), localProvider: target.provider, locked: Boolean(draft.active),
+          draft, target: fileKey(current), localProvider: target.provider, locked: Boolean(draft.active),
           allow: !draft.active && !draft.items.length, busy: draft.active?.withFiles,
           label: [machine(current).name, current.title, current.project ?? "No project", modelFor(current),
             current.agent?.account, current.agent?.model, accessFor(current)].filter(Boolean),
@@ -976,6 +976,13 @@ function localTarget(chat) {
   };
 }
 
+// The first send binds the verified sign-in. The host checks that profile
+// itself, so binding it must not make staged files look misdirected.
+function fileKey(chat) {
+  const { profile, ...options } = settingsFor(chat);
+  return JSON.stringify({ ...localTarget(chat), options });
+}
+
 async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false) {
   const work = workFor(chat);
   if (chat === current) speech?.cancel();
@@ -1011,11 +1018,11 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
       const prior = navigation;
       delete work.fileError;
       const { scope } = await prepare(work.fileTarget.scope);
-      if (!scope || work.fileTarget.key !== JSON.stringify(target))
+      if (!scope || work.fileTarget.key !== fileKey(chat))
         throw new Error("Check the project and account, then select the files again.");
       expectedScope = scope;
       const selected = () => navigation === prior && current === chat && !remote?.active &&
-        !turn.stopping && work.active === turn && JSON.stringify(localTarget(chat)) === work.fileTarget.key;
+        !turn.stopping && work.active === turn && fileKey(chat) === work.fileTarget.key;
       files = await readFiles(work, {
         current: selected, update: tray.render, read: (file) => prepare(file.arrayBuffer()),
       });
