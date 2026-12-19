@@ -20,6 +20,10 @@ export function attachDictation({ contents, ipcMain, trusted, page, now = Date.n
   });
   contents.session.setPermissionCheckHandler(() => false);
   contents.session.setPermissionRequestHandler((sender, permission, reply, details) => {
+    // Copy code writes sanitized text from the app's own page. Chromium also requires focus.
+    if (permission === "clipboard-sanitized-write")
+      return reply(sender === contents && details?.isMainFrame === true &&
+        details.requestingUrl === page && contents.mainFrame.url === page);
     const allow = Boolean(grant && now() < grant.expires && sender === contents &&
       permission === "media" && details?.isMainFrame === true && details.requestingUrl === page &&
       contents.mainFrame.url === page && contents.isFocused() &&
