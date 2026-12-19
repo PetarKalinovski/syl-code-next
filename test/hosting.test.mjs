@@ -75,7 +75,7 @@ function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
     assert.deepEqual(await invite(contents, options), {});
     const { host, signal } = events.at(-1);
     const link = parseNextLink(clipboard.at(-1));
-    const { token, view } = await host.request("join", link.token, {}, signal);
+    const { token, view } = await host.request("join", link.token, { accessLevels: true }, signal);
     return { token, view, host, signal };
   }
   async function remote(client) {
@@ -232,17 +232,20 @@ test("a different account folder or permissions revokes access before the agent 
   }
 });
 
-test("sharing accepts a session saved before Auto and still refuses an unrelated one", async (t) => {
+test("a chat whose session predates Auto is shared only after a message replaces that session", async (t) => {
   const grant = { path: "/workspace/notes", root: "/workspace", device: "1", inode: "23" };
-  for (const legacy of [true, false, "stale"]) {
-    const { snapshot, invite, profile } = fixture(t);
+  for (const saved of [true, false, "stale", "auto"]) {
+    const { snapshot, invite, profile, events } = fixture(t);
     const { chat } = snapshot.rows[0];
     const options = { ...chat.agent, profile: undefined };
-    const scope = legacy === "stale" ? "0".repeat(64) : sessionScope(grant, "Codex", profile, options, legacy);
+    const scope = saved === "stale" ? "0".repeat(64) : sessionScope(grant, "Codex", profile, options, saved);
     chat.agentSession = { id: randomUUID(), scope };
     const result = await invite();
-    if (legacy === "stale") assert.match(result.error, /agent account/);
-    else assert.deepEqual(result, {}, String(legacy));
+    if (saved === "auto") assert.deepEqual(result, {});
+    else {
+      assert.match(result.error, saved === "stale" ? /agent account/ : /Send one message/, String(saved));
+      assert.equal(events.length, 0);
+    }
   }
 });
 
@@ -393,7 +396,7 @@ test("a key is checked again if it was used, replaced or withdrawn during valida
   const { invite, events, clipboard } = fixture(t);
   assert.deepEqual(await invite(), {});
   const { host, signal } = events[0];
-  const open = (key) => host.request("join", key, {}, signal);
+  const open = (key) => host.request("join", key, { accessLevels: true }, signal);
   const pending = open(parseNextLink(clipboard[0]).token);
   const key = host.invite();
   assert.deepEqual(await pending, { error: "ended" });

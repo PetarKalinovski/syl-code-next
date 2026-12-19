@@ -30,6 +30,7 @@ test("exchange the fragment once and use only the replacement capability for thi
   assert.deepEqual(await client.reply({ ...message, project: "/", machineId: "pi" }), { view, error: "stale" });
   await client.leave();
   assert.deepEqual(calls.map(({ url }) => url), ["join", "view", "reply", "leave"].map((s) => origin + "/api/" + s));
+  assert.deepEqual(JSON.parse(calls[0].body), { accessLevels: true });
   assert.deepEqual(JSON.parse(calls[2].body), { ...message, known: 1 });
   for (const [i, call] of calls.entries()) {
     assert.equal(call.headers.Authorization, "Bearer " + (i ? token : invite));

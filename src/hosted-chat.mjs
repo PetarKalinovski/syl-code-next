@@ -8,6 +8,7 @@ import { validTaskMessage } from "./task-data.mjs";
 const secret = () => randomBytes(32).toString("base64url");
 const ended = { error: "ended" };
 const invalid = { error: "invalid" };
+const outdated = { error: "outdated" };
 
 export function chatToHost(snapshot, id) {
   const row = snapshot?.rows.find(({ chat }) => chat.id === id);
@@ -246,6 +247,9 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
       if (expire() || !recognized(action, key)) return ended;
     }
     if (action === "join") {
+      // An older client shows a writable chat as host-approved. Turn it away
+      // before it uses the invitation or a device slot.
+      if (chat.route.editable && body.accessLevels !== true) return outdated;
       const { name, minutes } = invitation;
       invitation = undefined;
       const token = secret();

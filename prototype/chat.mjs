@@ -711,7 +711,7 @@ function menu(kind) {
     ${agents && kind === "models" && hasContent(current)
       ? '<p class="mode-note">Switching agents starts a separate chat on this computer.</p>' : ""}
     ${local && kind === "mode" ? `<p class="mode-note">${current.project
-        ? "Syl asks before each message that can change project files."
+        ? "Auto: the agent’s own check approves each action. Full access: nothing is checked. Read only: the agent can only read files."
         : "Choose a project to enable editing."}</p>` : ""}
     ${
       kind === "machines"

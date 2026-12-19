@@ -51,6 +51,7 @@ async function fixture(t, previous = () => { throw new Error("Unexpected resume"
       return access.verifyGrant(...args);
     },
     previous,
+    confirmUndo: () => true,
     // Local turns never ask. A recorded request fails the test's approvals check.
     approve(info) {
       approvals.push(info);
@@ -295,6 +296,41 @@ for (const change of ["project", "account", "neither"]) {
     }
   });
 }
+
+test("a Claude notebook edit and a subagent's edit appear in change review and can be undone", async (t) => {
+  const { root, path, send, handlers, trusted } = await fixture(t);
+  const notebook = join(path, "notes.ipynb");
+  const plan = join(path, "plan.txt");
+  await writeFile(notebook, '{"cells": []}\n');
+  await writeFile(plan, "Original plan\n");
+  const use = (id, name, input, parent) => ({ type: "assistant", ...(parent && { parent_tool_use_id: parent }),
+    message: { content: [{ type: "tool_use", id, name, input }] } });
+  const done = (id, parent) => ({ type: "user", ...(parent && { parent_tool_use_id: parent }),
+    message: { content: [{ type: "tool_result", tool_use_id: id }] } });
+  const lines = [
+    [use("book", "NotebookEdit", { notebook_path: notebook }), done("book")],
+    [use("agent", "Agent", {}), use("sub", "Edit", { file_path: plan }, "agent"), done("sub", "agent"),
+      { type: "result", subtype: "success", is_error: false, result: "Done" }],
+  ].map((events) => events.map((event) => JSON.stringify(event)));
+  // Each file changes before the tool result that reports it.
+  await writeFile(join(root, "claude"), `#!${process.execPath}
+const fs = require("node:fs");
+fs.readFileSync(0);
+const [first, second] = ${JSON.stringify(lines)};
+fs.writeFileSync(${JSON.stringify(notebook)}, '{"cells": ["new"]}\\n');
+for (const line of first) console.log(line);
+fs.writeFileSync(${JSON.stringify(plan)}, "Subagent plan\\n");
+for (const line of second) console.log(line);
+`, { mode: 0o700 });
+  const reply = await send({ provider: "Claude Code", editable: "auto" });
+  assert.equal(reply.answer, "Done");
+  assert.deepEqual(reply.review.files, [{ path: "notes.ipynb", kind: "Modified" }, { path: "plan.txt", kind: "Modified" }]);
+  for (const index of [0, 1]) {
+    assert.deepEqual(await handlers["syl:review"](trusted, "undo", reply.review.token, index, { root, path }), { undone: true });
+  }
+  assert.equal(await readFile(notebook, "utf8"), '{"cells": []}\n');
+  assert.equal(await readFile(plan, "utf8"), "Original plan\n");
+});
 
 test("a valid turn ID is required and every progress update identifies the turn", async (t) => {
   const { send, events, root } = await fixture(t);

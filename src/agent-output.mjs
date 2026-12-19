@@ -67,16 +67,17 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   }
 
   function claude(event) {
-    if (event.parent_tool_use_id != null) return;
-    if (event.session_id !== undefined) identify(event.session_id);
+    // A subagent's events name its parent tool. Only its file edits count here.
+    const nested = event.parent_tool_use_id != null;
+    if (!nested && event.session_id !== undefined) identify(event.session_id);
     // Match a completed tool result to its original path. Stream previews can
     // be partial, fail or be cancelled before any write.
     if ((onTool || onFileEdit) && Array.isArray(event.message?.content)) {
       for (const block of event.message.content) {
-        if (event.type === "assistant" && block?.type === "tool_use" &&
-            ["Read", "Glob", "Grep", "Write", "Edit"].includes(block.name) && typeof block.id === "string" && block.id) {
-          tools.set(block.id, block.name);
-          if (onFileEdit && ["Write", "Edit"].includes(block.name)) edits.set(block.id, block.input?.file_path);
+        if (event.type === "assistant" && block?.type === "tool_use" && typeof block.id === "string" && block.id) {
+          if (!nested && ["Read", "Glob", "Grep", "Write", "Edit"].includes(block.name)) tools.set(block.id, block.name);
+          if (onFileEdit && ["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(block.name))
+            edits.set(block.id, block.input?.file_path ?? block.input?.notebook_path);
         }
         if (event.type === "user" && block?.type === "tool_result" && tools.has(block.tool_use_id)) {
           const output = toolOutput(tools.get(block.tool_use_id) + " output", block.content);
@@ -89,6 +90,7 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
         }
       }
     }
+    if (nested) return;
     if (event.type === "result") {
       complete = true;
       if (event.subtype === "success" && event.is_error === false) answer = event.result;

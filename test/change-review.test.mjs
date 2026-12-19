@@ -37,23 +37,25 @@ test("Codex reports only completed file changes before the end of a turn", () =>
   ]), ["private 🌱.js", "other"]);
 });
 
-test("Claude matches tool IDs and ignores failed, incomplete, nested and read operations", () => {
+test("Claude matches tool IDs, includes notebook and subagent edits and ignores failed, incomplete and read operations", () => {
   const call = (id, name) => ({
-    type: "tool_use", id, name, input: { file_path: "/private/" + id, content: "private" },
+    type: "tool_use", id, name,
+    input: { [name === "NotebookEdit" ? "notebook_path" : "file_path"]: "/private/" + id, content: "private" },
   });
   const result = (id, failed) => ({ type: "tool_result", tool_use_id: id, is_error: failed });
   assert.deepEqual(stream("Claude Code", [
     { type: "assistant", message: { content: [
       call("edit", "Edit"), call("fail", "Edit"), call("read", "Read"), call("new", "Write"),
-      call("unconfirmed", "Write"),
+      call("unconfirmed", "Write"), call("book", "NotebookEdit"),
     ] } },
-    { type: "assistant", parent_tool_use_id: "task", message: { content: [call("nested", "Write")] } },
+    { type: "assistant", parent_tool_use_id: "task", message: { content: [call("nested", "Write"), call("look", "Read")] } },
     { type: "user", message: { content: [
       result("read"), result("fail", true), result("fail"), result("new"), result("edit", false),
-      result("nested"), result("edit"),
+      result("edit"), result("book"),
     ] } },
+    { type: "user", parent_tool_use_id: "task", message: { content: [result("look"), result("nested")] } },
     { type: "result", subtype: "success", is_error: false, result: "Done" },
-  ]), ["/private/new", "/private/edit"]);
+  ]), ["/private/new", "/private/edit", "/private/book", "/private/nested"]);
 });
 
 test("line diffs preserve numbering across hunks, missing newlines and empty files", () => {

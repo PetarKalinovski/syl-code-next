@@ -250,7 +250,7 @@ async function exercise(width) {
       await find(".link-result").filter({ hasText: "Copied" }).waitFor();
       await click("#chat-links [data-close]");
       await hide();
-      const guest = await owner.request("join", invitation, {});
+      const guest = await owner.request("join", invitation, { accessLevels: true });
       await input.focus();
       const text = "Private change from another device";
       await owner.request("reply", guest.token, { version: guest.view.revision, id: randomUUID(), text });

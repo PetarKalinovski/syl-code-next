@@ -95,15 +95,22 @@ export function attachHosting({
     if (!owner && initial.turnSource) return { error: "Wait for the reply to finish before sharing this chat." };
     const host = owner ?? begin(initial);
     const { signal } = host.controller;
+    let legacy = false;
     try {
       const identity = await checkIdentity(host, initial);
-      const { project, options, editable } = initial.route;
-      if (initial.session && initial.session.scope !== identity.scope && !legacySession(project, identity.provider,
-        identity.account, { ...options, profile: initial.profile }, editable, initial.session)) throw new Error();
+      if (initial.session && initial.session.scope !== identity.scope) {
+        // The next message replaces a session saved before Auto. A link bound
+        // to it now would end when that message saves the new session.
+        const { project, options, editable } = initial.route;
+        legacy = legacySession(project, identity.provider, identity.account,
+          { ...options, profile: initial.profile }, editable, initial.session);
+        throw new Error();
+      }
       Object.assign(host, identity);
     } catch {
       host.chat.close();
-      return { error: "Check this chat’s folder and agent account before sharing." };
+      return { error: legacy ? "Send one message in this chat first so it starts its new session, then share it."
+        : "Check this chat’s folder and agent account before sharing." };
     }
     try {
       signal.throwIfAborted();

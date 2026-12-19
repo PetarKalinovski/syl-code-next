@@ -42,6 +42,9 @@ async function exercise(width) {
       const mode = () => click("[data-action=mode]");
       const access = async (value) => {
         await mode();
+        const note = await page.locator(".mode-note").innerText();
+        assert.match(note, /Full access: nothing is checked/);
+        assert.doesNotMatch(note, /asks before/);
         await click(`[data-value="${value}"]`);
       };
       const settings = async () => {

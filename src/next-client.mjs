@@ -79,7 +79,7 @@ export async function joinChat(link, request = fetch, signal) {
     }
   }
 
-  const joined = await call("join", {});
+  const joined = await call("join", { accessLevels: true });
   if (joined.error) return joined;
   return {
     label: new URL(origin).hostname.split(".")[0], view: joined.view,

@@ -29,7 +29,9 @@ function fixture(t, snapshot = saved()) {
     now: () => now, dispatch: (request) => inbox.push(request), changed() {}, stop() { stops++; },
   });
   t.after(host.close);
-  const call = (action, key, body = {}) => host.request(action, key, body, new AbortController().signal);
+  // Current clients declare that they can show access levels when they join.
+  const call = (action, key, body = action === "join" ? { accessLevels: true } : {}) =>
+    host.request(action, key, body, new AbortController().signal);
   return {
     host, inbox, call, snapshot, stops: () => stops, update: () => host.update(current()),
     advance: (minutes) => { now += minutes * 60_000; },
@@ -57,6 +59,23 @@ test("only an active local chat with its original folder grant qualifies", () =>
   row.settled = true;
   assert.equal(chatToHost(snapshot, "chat-1"), undefined);
   assert.equal(chatToHost(null, "chat-1"), undefined);
+});
+
+test("a client that can't show access levels joins only Read only chats and keeps the link unused", async (t) => {
+  const { host, call } = fixture(t);
+  const invitation = host.invite();
+  // An older client sends an empty join body.
+  assert.deepEqual(await call("join", invitation, {}), { error: "outdated" });
+  assert.equal(host.count, 0);
+  assert.ok(host.access().invitation, "the refused join used up the invitation");
+  const joined = await call("join", invitation);
+  assert.equal(joined.view.editable, "auto");
+  assert.equal(host.count, 1);
+  const readOnly = saved();
+  readOnly.rows[0].chat.mode = "Read only";
+  const older = fixture(t, readOnly);
+  assert.equal((await older.call("join", older.host.invite(), {})).view.editable, false);
+  assert.equal(older.host.count, 1);
 });
 
 test("clients see saved messages and labels only, even with a busy or queued turn", async (t) => {
