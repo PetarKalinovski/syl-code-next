@@ -1,0 +1,71 @@
+.computers-title [data-remote=connections] { margin-left: auto }
+.computers-title [data-remote=home] { padding-inline: 5px; white-space: nowrap }
+.computer .group .square, .connect small { flex: none }
+#computers [data-connections] { gap: 9px; min-height: 44px; padding: 0 11px; width: 100% }
+#computers [data-connections] svg { color: var(--lilac) }
+#computers [data-connections] svg:last-child { margin-left: auto }
+#connections, .change-access {
+  width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 20px;
+  overflow-y: auto; overscroll-behavior: contain;
+}
+#connections [hidden] { display: none }
+#connections .heading { padding: 0; margin: -4px -4px 12px 0 }
+#connections h2, .change-access h2 { font-size: 18px; font-weight: 570; color: var(--ink); margin: 0 }
+#connections strong { font-weight: 550 }
+#connections .gateway, .host-name, .host-detail, .connection-actions, .change-access footer {
+  display: flex; align-items: center; gap: 8px;
+}
+#connections .gateway, .host-detail { justify-content: space-between }
+#connections .gateway { background: #ffffff06; padding: 12px; border-radius: 12px; margin-bottom: 4px }
+#connections .gateway div { overflow-wrap: anywhere }
+#connections small { display: block; color: #b5b2c1; font-size: 13px }
+#connections [data-refresh], #connections [data-links] { color: var(--lilac); min-height: 38px; padding-inline: 8px; flex: none }
+#connections section { padding-block: 10px 14px; border-bottom: 1px solid var(--line) }
+.host-name { gap: 7px }
+.host-name > svg { color: var(--lilac) }
+.host-name .square { margin-left: -4px }
+.availability { font-size: 13px; color: #c3c0cb; margin-left: auto; flex: none }
+#connections [data-state=error] { color: #f1ceab }
+#connections [data-state=live], #connections [data-state=available] { color: #a1dcc6 }
+.connection-actions { flex: none }
+.connection-actions button, .change-access footer button {
+  min-width: 86px; padding: 0 12px; min-height: 38px; background: var(--hover); justify-content: center;
+}
+.connection-actions button { color: var(--lilac); background: #ba9ffb16; font-size: 13px }
+.connection-actions select[hidden] + button { color: #f2c7bb; background: var(--hover) }
+.connection-actions button:enabled:hover { background: #c8b9f928 }
+#connections button:disabled { opacity: .55 }
+#connections select, .invite-options select {
+  color: #dedce9; background: #1c1c21; border: 0; border-radius: 8px; padding: 0 7px;
+  min-height: 38px; font: inherit; font-size: 13px; cursor: pointer;
+}
+#connections p, .change-access p { margin: 14px 0 0; font-size: 13px; color: #bdbacb }
+#connections [data-links] { width: 100%; margin: 10px 0 -5px; padding-left: 0 }
+#connections [data-links] svg:last-child { margin-left: auto }
+.change-access { width: min(380px, calc(100vw - 24px)); overflow-wrap: anywhere }
+.change-access [role=alert] { color: #f1ceab }
+.change-access [role=alert]:empty { display: none }
+.change-access input, .invite-options input {
+  width: 100%; border-radius: 9px; min-width: 0; padding-inline: 11px; background: #1c1c21; height: 40px;
+}
+.change-access input { margin-top: 14px }
+.change-access footer { margin-top: 18px; justify-content: flex-end }
+.change-access button[type=submit] { background: var(--lilac); color: #292139 }
+.change-access button[type=button] { background: transparent }
+@media (max-width: 680px) {
+  #connections, .change-access { padding: 16px }
+  #connections .square { width: 40px; height: 42px }
+  #connections .heading button, #connections [data-links], #connections [data-refresh],
+  .connection-actions button, .change-access footer button, #connections select { min-height: 44px }
+  .change-access input, .invite-options input { font-size: 16px; height: 44px }
+}
+@media (max-width: 515px) {
+  .host-detail { align-items: stretch; flex-direction: column }
+  .connection-actions { justify-content: flex-end }
+  .connection-actions select { flex: 1; min-width: 0 }
+  #connections section { padding-block: 4px 12px }
+  .host-name { gap: 5px }
+  .host-name .availability { font-size: 12px }
+  #connections .gateway { padding: 9px }
+  #connections .gateway button { padding-inline: 2px }
+}

@@ -1,5 +1,6 @@
 import { createSidebar, listChats, reopenChat, settleChat } from "./chats.mjs";
 import { resolveChatDestination } from "./destination.mjs";
+import { encodeHandoff } from "./handoff.mjs";
 
 function draftKey(ref) {
   return ref == null ? null : JSON.stringify([ref.machineId, ref.id]);
@@ -15,13 +16,14 @@ function chatIndex(sidebar, ref) {
 export function createSession({ machines, chats, localMachineId }) {
   let sidebar = createSidebar(chats);
   const drafts = new Map();
-  let serial = 0;
 
-  function newId() {
+  function newId(machineId) {
+    const ids = new Set(sidebar.map(({ chat }) => chat.id));
+    let serial = 0;
     let id;
     do {
       id = `chat-${++serial}`;
-    } while (sidebar.some(({ chat }) => chat.id === id));
+    } while (ids.has(id) || drafts.has(draftKey({ machineId, id })));
     return id;
   }
 
@@ -74,6 +76,64 @@ export function createSession({ machines, chats, localMachineId }) {
       sidebar[index].chat = chat;
       return { ok: true, chat };
     },
+    importCopies(rows, persist) {
+      const additions = rows.map(({ chat, settled }) => ({ chat, settled }));
+      function commit(next, failure) {
+        const previous = sidebar;
+        sidebar = next;
+        try {
+          if (persist()) return;
+        } catch {
+          // The renderer can lose its connection to the workspace during a save.
+        }
+        sidebar = previous;
+        throw new Error(failure);
+      }
+      commit([...sidebar, ...additions], "Couldn’t save the imported copies. Check free space and permissions.");
+      // Keep unrelated replies that arrived while the confirmation dialog was open.
+      return () => {
+        const added = new Set(additions);
+        const remaining = sidebar.filter((row) => !added.has(row));
+        if (sidebar.length - remaining.length !== additions.length || additions.some(({ chat }, i) =>
+          chat !== rows[i].chat || drafts.has(draftKey(chat))))
+          throw new Error("An imported chat changed. Your copies are still here.");
+        commit(remaining, "Couldn’t undo the import. The copies are still here.");
+      };
+    },
+    continueHere(copy, beforeAdd, project = null) {
+      const destination = resolveChatDestination({
+        machines,
+        selection: { machineId: localMachineId, source: "local" },
+        project,
+      });
+      if (!destination.ok) return destination;
+      if (project !== null && (typeof project.path !== "string" || !project.path.trim()))
+        return { ok: false, error: "Choose a local project or No project." };
+
+      let validated;
+      try {
+        validated = JSON.parse(encodeHandoff(copy));
+      } catch (error) {
+        return { ok: false, error: error.message };
+      }
+      const chat = {
+        id: newId(destination.machineId),
+        machineId: destination.machineId,
+        project: project?.path ?? null,
+        title: validated.title,
+        history: validated.messages,
+      };
+      try {
+        beforeAdd?.(chat);
+      } catch {
+        return {
+          ok: false,
+          error: "Couldn’t save the new chat. Check free space and permissions, then try again.",
+        };
+      }
+      sidebar.unshift(...createSidebar([chat]));
+      return { ok: true, chat };
+    },
     send({ ref = null, selection, project, text, model }) {
       if (typeof text !== "string" || !text.trim()) {
         return { ok: false, error: "Write a message before sending." };
@@ -106,7 +166,7 @@ export function createSession({ machines, chats, localMachineId }) {
       const chat = previous
         ? { ...previous, history: [...previous.history, message] }
         : {
-            id: newId(),
+            id: newId(destination.machineId),
             machineId: destination.machineId,
             project: project?.path ?? project?.name ?? null,
             title: text.trim().match(/^.{1,72}/u)[0],

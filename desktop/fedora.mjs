@@ -1,6 +1,6 @@
 import { BrowserWindow, ipcMain, session } from "electron";
 import { restrictFedora } from "./fedora-network.mjs";
-import { FedoraGatewayError, fedoraConnection, gatewayHost } from "../src/fedora.mjs";
+import { FedoraAccessDenied, FedoraGatewayError, fedoraConnection, gatewayHost } from "../src/fedora.mjs";
 
 export function attachFedora(parent, trusted, profile) {
   let gateway;
@@ -45,13 +45,13 @@ export function attachFedora(parent, trusted, profile) {
     if (opening) throw new Error("Fedora is already opening.");
     opening = true;
     try {
-      const destination = await gateway.destination(id);
+      const getDestination = await gateway.prepareDestination(id);
       if (parent.isDestroyed()) return;
       const win = fedoraWindow(gateway.origin);
       try {
         await gateway.signIn((url, options) => remote.fetch(url, options));
         if (win.isDestroyed()) return;
-        await win.loadURL(destination);
+        await win.loadURL(getDestination());
         win.show();
         win.focus();
       } catch (error) {
@@ -75,7 +75,7 @@ export function attachFedora(parent, trusted, profile) {
       }
       throw new Error("Choose another Fedora action.");
     } catch (error) {
-      return { error: error.message };
+      return { error: error.message, denied: error instanceof FedoraAccessDenied };
     }
   });
 }

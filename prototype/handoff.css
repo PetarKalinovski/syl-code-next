@@ -1,0 +1,89 @@
+dialog.handoff {
+  --accent:var(--lilac,var(--lavender));
+  --subtle:var(--dim,var(--muted));
+  padding:22px;
+  width:min(480px,calc(100vw - 24px));
+  max-width:none;
+  max-height:calc(100dvh - 32px);
+  color:var(--ink,var(--text));
+  background:#26262e;
+  border:1px solid #ffffff19;
+  border-radius:20px;
+  box-shadow:0 24px 100px #0005;
+  overflow:auto;
+}
+.handoff::backdrop { background:#080810a6 }
+.handoff[open] { display:flex; flex-direction:column }
+.handoff button { font:inherit; font-size:14px; border-radius:10px; justify-content:center; padding:0 14px; min-height:44px }
+.copy-route,.copy-options,.copy-actions,.copy-options div { display:flex; align-items:center; gap:8px; flex:none }
+.copy-route { color:var(--subtle); font-size:13px; font-weight:500 }
+.copy-route span { min-width:0; overflow-wrap:anywhere; text-wrap:balance }
+.copy-route strong { color:var(--accent); font-weight:560; flex:none; overflow-wrap:anywhere; max-width:65%; text-align:right }
+.handoff h2 { margin:9px 0 14px; font-size:21px; line-height:1.3; letter-spacing:-.4px; font-weight:560; overflow-wrap:anywhere }
+.copy-options { margin-bottom:10px; justify-content:space-between; font-size:13px; color:var(--subtle); flex-wrap:wrap }
+.copy-options div:not(:empty) { gap:2px; background:#18181e; border-radius:10px; padding:3px }
+.copy-options button { padding:0 12px; min-height:32px; font-size:13px; border-radius:7px; transition:none }
+.copy-options button[aria-pressed=true] { background:#3c364e; color:#ebdfff }
+.copy-history { min-height:92px; max-height:min(304px,39dvh); overflow:auto; overscroll-behavior:contain; border:1px solid var(--line); background:#1d1d24; border-radius:13px; padding:14px 16px }
+.copy-history:empty,.copy-error:empty { display:none }
+.copy-history p { font-size:14px; line-height:1.5; overflow-wrap:anywhere; margin:0 }
+.copy-history p+p { margin-top:16px }
+.copy-history b { display:block; color:var(--accent); font-size:12px; font-weight:540; margin-bottom:4px }
+.copy-history span { display:block; white-space:pre-wrap }
+.copy-note,.copy-error { font-size:13px; color:var(--subtle); line-height:1.5; margin:14px 0 0; overflow-wrap:anywhere }
+.copy-error { color:#f1ceab }
+.copy-actions { margin-top:16px; justify-content:flex-end }
+.copy-actions [data-cancel] { color:var(--subtle) }
+.copy-actions [data-confirm] { color:#282238; background:var(--accent); font-weight:560 }
+.copy-actions button:disabled { opacity:.5 }
+.copy-actions button:not(:disabled):hover { filter:brightness(1.06) }
+@media (max-width:540px) {
+  dialog.handoff { padding:17px }
+  .copy-options button { min-height:42px; padding:0 10px }
+  .copy-actions { justify-content:space-between }
+  .copy-actions button { padding:0 12px }
+  .copy-history { padding:12px 14px }
+}
+@media (max-height:430px) {
+  dialog.handoff { padding:12px; max-height:calc(100dvh - 12px) }
+  .handoff h2 { font-size:17px; margin:4px 0 }
+  .copy-actions,.copy-note { margin-top:6px }
+  .copy-options { margin-bottom:4px }
+  .copy-history { min-height:54px }
+}
+.handoff h2:focus { outline:none }
+.copy-project { display:block; flex:none; color:var(--dim); font-size:13px; margin:0 0 12px }
+.copy-project select, #transfer input {
+  width:100%; display:block; padding:0 10px; min-width:0; height:44px;
+  font:inherit; color:var(--ink); background:#1c1c21; border-radius:10px; border:1px solid var(--line);
+}
+.copy-project select { margin-top:5px; text-overflow:ellipsis }
+.copy-project small:not(:empty) { display:block; margin-top:5px; overflow-wrap:anywhere; color:var(--dim) }
+body:has(.handoff[open]) #transfer, body:has(.handoff[open]) #transfer::backdrop { opacity:0 }
+#computers [data-transfer] { width:100%; gap:9px; min-height:44px; padding:0 11px }
+#computers [data-transfer] svg { color:var(--lilac) }
+#computers [data-transfer] svg:last-child { margin-left:auto }
+#transfer { width:min(450px,calc(100vw - 24px)); padding:20px; max-height:calc(100dvh - 24px); overflow:auto }
+#transfer .heading { padding:0; margin:0 0 6px }
+#transfer h2, #transfer h3 { margin:0; color:var(--ink); font-size:18px; font-weight:570 }
+#transfer h3 { font-size:15px; margin-bottom:5px }
+#transfer p { color:var(--dim); line-height:1.5; font-size:13px; overflow-wrap:anywhere }
+#transfer p[role=status]:not(:empty) { color:#e1d7ff; margin-top:15px }
+#transfer section { margin-top:16px; border-top:1px solid var(--line); padding-top:15px }
+#transfer section p { margin-bottom:12px }
+#transfer section div:not([hidden]) { display:flex; gap:8px }
+#transfer section button { padding:0 13px; background:#b99cf81a; color:#dbcfff; min-height:44px; justify-content:center }
+#transfer section button:enabled:hover { background:#b99cf82e }
+#transfer [data-inbox] button { width:100% }
+#transfer section button:disabled { opacity:.5 }
+#transfer [hidden] { display:none }
+#transfer [data-stop] { margin-top:8px; background:transparent; color:var(--dim) }
+@media (max-height:660px) {
+  #computers[open] { display:block; overflow-y:auto }
+  #computers #remote-body { display:block }
+}
+.copy-actions [data-share] { background:#ffffff0b }
+@media (max-width:370px) {
+  .copy-actions:has([data-share]) { gap:4px }
+  .copy-actions:has([data-share]) button { padding:0 9px }
+}

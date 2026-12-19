@@ -1,0 +1,73 @@
+body:has(.feedback[open]) .media-viewer { opacity: 0 }
+.feedback {
+  --pad: 18px; padding: 0; width: min(940px, 95vw); max-height: 95dvh;
+  background: #202027; border-radius: 16px; overscroll-behavior: contain;
+}
+.feedback::backdrop { background: #09090eb3 }
+.feedback .feedback-title, .feedback-tools, .feedback footer, .feedback-origin, .feedback-marks {
+  display: flex; align-items: center; gap: 10px;
+}
+.feedback [hidden] { display: none }
+.feedback-title { padding: 12px var(--pad); min-height: 54px }
+.feedback-title strong { flex: none; font-size: 15px; font-weight: 560 }
+.feedback-title .clip { margin-left: auto; color: var(--dim); font-size: 13px }
+.feedback-title time {
+  flex: none; padding: 3px 8px; border-radius: 6px; font: 13px ui-monospace, monospace;
+  background: #b99cf81a; color: #dbcfff;
+}
+.feedback:has([role=alert]:not(:empty)) { --warning: 48px }
+.feedback:has(.feedback-files:not(:empty)) { --warning: 210px }
+.feedback fieldset { border: 0; padding: 0 var(--pad); margin: 7px 0 0; min-width: 0; font-size: 13px }
+.feedback legend { padding: 0 0 5px }
+.feedback-files { overflow-y: auto; max-height: 120px; border-radius: 9px; background: #18181e }
+.feedback-files label { display: flex; align-items: center; gap: 9px; cursor: pointer; min-height: 40px; padding: 0 10px }
+.feedback-files label:hover { background: #ffffff08 }
+.feedback-files input { flex: none; width: 17px; height: 17px; margin: 0; accent-color: var(--lilac) }
+.feedback-files span { flex: none; color: var(--dim); margin-left: auto }
+.feedback-stage { display: grid; place-items: center; container-type: inline-size; background: #101014 }
+.feedback-stage canvas {
+  --max: clamp(150px, 100dvh - 308px - var(--warning, 0px), 510px);
+  width: min(100cqw, var(--max) * var(--ratio)); height: auto; object-fit: fill;
+  cursor: crosshair; touch-action: none; user-select: none;
+}
+.feedback-edit { padding: 6px var(--pad) 0 }
+#feedback-keys { display: none; font-size: 13px; color: var(--lilac) }
+.feedback:has(canvas:focus-visible) #feedback-keys { display: block; padding-top: 4px }
+.feedback-tools { min-height: 50px; color: var(--dim); font-size: 13px }
+.feedback-marks { flex: 1; min-width: 0; overflow-x: auto; gap: 5px; padding-block: 4px }
+.feedback button { flex: none; justify-content: center; min-height: 38px; padding: 0 10px; gap: 6px }
+.feedback .feedback-marks button {
+  width: 36px; min-height: 36px; border-radius: 50%; font-weight: 600;
+  color: var(--ink); border: 1px solid #ffffff23; font-variant-numeric: tabular-nums;
+}
+.feedback .feedback-marks [aria-pressed=true] {
+  background: #ffcf72; border-color: #ffcf72; color: #29211b;
+}
+.feedback .remove { color: #ffbbae }
+.feedback textarea {
+  border: 1px solid #ffffff24; border-radius: 12px; background: #2a2a33;
+  padding: 10px 12px; font-size: 15px;
+}
+.feedback textarea:focus { border-color: #b99cf8aa }
+.feedback [role=alert]:not(:empty) { padding: 9px var(--pad) 0; font-size: 13px; color: #ffcda6 }
+.feedback footer { padding: 14px var(--pad); gap: 6px }
+.feedback-origin { margin-right: auto; gap: 8px; color: var(--lilac); font-size: 13px; min-width: 0 }
+.feedback-origin .clip { color: var(--dim) }
+.feedback .cancel { color: var(--dim) }
+.feedback .add { color: #292139; background: var(--lilac); padding: 0 14px; font-weight: 560 }
+.feedback .add:hover:enabled { background: #d9ceff }
+.feedback .add:disabled { opacity: .47 }
+@media (max-width: 600px) {
+  .feedback { --pad: 12px; max-width: calc(100vw - 16px) }
+  .feedback-stage canvas { --max: clamp(140px, 100dvh - 350px - var(--warning, 0px), 480px) }
+  .feedback-title strong { font-size: 14px }
+  .feedback-tools { gap: 4px; min-height: 59px }
+  .feedback-marks { gap: 2px }
+  .feedback .feedback-marks button { width: 44px; min-height: 44px }
+  .feedback button { min-height: 44px }
+  .feedback textarea { font-size: 16px }
+  .feedback-files label { min-height: 44px }
+  .feedback-files { max-height: 132px }
+  .feedback footer { flex-wrap: wrap; justify-content: end; padding-block: 12px; gap: 10px }
+  .feedback-origin { flex: 1 0 100% }
+}

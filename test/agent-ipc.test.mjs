@@ -1,0 +1,653 @@
+import assert from "node:assert/strict";
+import { ChildProcess } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { EventEmitter, once } from "node:events";
+import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { agentAccounts } from "../desktop/agent-accounts.mjs";
+import { attachAgents } from "../desktop/agent-ipc.mjs";
+import { installEditFixture } from "../desktop/edit-fixture.mjs";
+import { TurnQueue } from "../src/turn-queue.mjs";
+import { projectAccess } from "../desktop/projects.mjs";
+import { agentDefaults } from "../src/agent-options.mjs";
+
+async function fixture(t, previous = () => { throw new Error("Unexpected resume"); }) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "syl-grants-")));
+  const environment = process.env;
+  process.env = { HOME: root, PATH: root, TMPDIR: root };
+  t.after(() => {
+    process.env = environment;
+    return rm(root, { recursive: true, force: true });
+  });
+  const path = join(root, "project");
+  await mkdir(path);
+  const access = projectAccess();
+  await access.choose(root);
+  await access.perform("open", root, path);
+  const contents = new EventEmitter();
+  const events = [];
+  contents.send = (name, data) => {
+    events.push([name, data]);
+    contents.emit(name, data);
+  };
+  const handlers = {};
+  const accounts = agentAccounts(root);
+  const trusted = {};
+  const approvals = [];
+  const waiting = once(contents, "approval");
+  attachAgents({
+    contents, accounts,
+    trusted: (event) => event === trusted,
+    ipcMain: { handle: (name, method) => { handlers[name] = method; } },
+    verifyGrant: access.verifyGrant,
+    previous,
+    approve(info, signal, text) {
+      approvals.push(info);
+      return new Promise((decide) => contents.emit("approval", { decide, signal, text }));
+    },
+  });
+  const request = {
+    id: "chat-1", machineId: "local", provider: "Codex", project: { root, path },
+    editable: true, history: [], text: "Edit the page",
+  };
+  const send = (patch, sender = trusted) =>
+    handlers["syl:agent"](sender, { ...request, turnId: randomUUID(), ...patch });
+  const select = (patch, sender = trusted) => handlers["syl:file-scope"](sender, { ...request, ...patch });
+  const stop = (turnId, id = request.id, sender = trusted) => handlers["syl:stop"](sender, id, turnId);
+  return { root, path, accounts, handlers, trusted, approvals, events, waiting, send, select, stop, contents,
+    reopen: () => access.perform("open", root, path), grant: () => access.verifyGrant(root, path) };
+}
+
+async function installCodex(root, sessionId = randomUUID()) {
+  const record = join(root, "calls");
+  await writeFile(join(root, "codex"), `#!/bin/sh
+while IFS= read -r line; do :; done
+printf '%s\\n' "$*" >> "$PATH/calls"
+printf '%s\\n' '{"type":"thread.started","thread_id":"${sessionId}"}' \
+  '{"type":"item.completed","item":{"type":"agent_message","text":"Ready"}}' '{"type":"turn.completed"}'
+`, { mode: 0o700 });
+  return async () => (await readFile(record, "utf8")).trim().split("\n");
+}
+
+const files = [{ name: "note.txt", type: "file", mimeType: "text/plain", sizeBytes: 3, bytes: Buffer.from("abc") }];
+
+test("staged files require a trusted local chat or draft and its own selection scope", async (t) => {
+  const { select, send, root, contents, approvals } = await fixture(t);
+  const bin = await installEditFixture(root);
+  process.env.PATH = bin;
+  const target = { editable: false, id: "draft-2" };
+  const { scope } = await select(target);
+  assert.match(scope, /^[a-f0-9]{64}$/);
+  contents.on("approval", ({ decide }) => decide(false));
+  for (const patch of [
+    { id: "chat-2" }, { id: "draft-1" }, { machineId: "pi" }, { project: null },
+    { provider: "Claude Code" }, { editable: true }, { options: { ...agentDefaults, model: "other" } },
+    { options: { ...agentDefaults, effort: "medium" } }, { options: { ...agentDefaults, remember: true } },
+    { expectedScope: undefined }, { expectedScope: "" }, { linkTicket: "unrelated" },
+  ]) assert.ok((await send({ ...target, files, expectedScope: scope, ...patch })).error, JSON.stringify(patch));
+  assert.deepEqual(approvals, []);
+  await assert.rejects(access(join(bin, "calls")), { code: "ENOENT" });
+  assert.deepEqual(await select(target, {}), {});
+  for (const patch of [{ id: undefined }, { id: "other" }, { machineId: "pi" }])
+    assert.deepEqual(await select({ ...target, ...patch }), {});
+  const result = await send({ ...target, files, expectedScope: scope });
+  assert.equal(result.answer, "Read only");
+  assert.match(JSON.parse(await readFile(join(bin, "calls"), "utf8")).input, /"contents":"abc"/);
+});
+
+test("staged files cannot use or replace the normal saved session scope", async (t) => {
+  let prior;
+  const { select, send, root } = await fixture(t, () => prior);
+  process.env.PATH = await installEditFixture(root);
+  const target = { editable: false, options: { ...agentDefaults, remember: true } };
+  const first = await send(target);
+  prior = first.session;
+  assert.ok(prior);
+  const { scope } = await select(target);
+  assert.ok((await send({ ...target, files, expectedScope: first.scope })).error);
+  assert.ok((await send({ ...target, expectedScope: scope })).error);
+  const result = await send({ ...target, files, expectedScope: scope });
+  assert.equal(result.answer, "Read only");
+  assert.deepEqual(result.session, first.session);
+  assert.equal(result.scope, first.scope);
+});
+
+test("read-only staged files recheck the account, reopened folder and profile settings before launch", async (t) => {
+  const { select, send, root, path, reopen, accounts } = await fixture(t);
+  const bin = await installEditFixture(root);
+  process.env.PATH = bin;
+  const profile = join(root, "profile"), other = join(root, "other");
+  await mkdir(profile);
+  await mkdir(other);
+  await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ Codex: { Work: profile, Other: other } }));
+  const target = { editable: false, options: { ...agentDefaults, account: "Work" } };
+  const { scope } = await select(target);
+  const request = { ...target, files, expectedScope: scope };
+  assert.ok((await send({ ...request, options: { ...target.options, account: "Other" } })).error);
+  await rename(path, path + "-old");
+  await mkdir(path);
+  await reopen();
+  assert.ok((await send(request)).error);
+  const next = await select(target);
+  const resolve = accounts.resolve;
+  accounts.resolve = async (provider, label, expected) => {
+    const result = await resolve(provider, label, expected);
+    if (expected) await writeFile(join(profile, "config.toml"), "fixture");
+    return result;
+  };
+  assert.match((await send({ ...request, expectedScope: next.scope })).error, /select the files again/i);
+  await assert.rejects(access(join(bin, "calls")), { code: "ENOENT" });
+  accounts.resolve = resolve;
+  const fresh = await select(target);
+  assert.equal((await send({ ...request, expectedScope: fresh.scope })).answer, "Read only");
+  assert.equal(JSON.parse(await readFile(join(bin, "calls"), "utf8")).account, profile);
+});
+
+for (const [provider, account, directory, cache] of [
+  ["Codex", "", ".codex", "auth.json"], ["Claude Code", "Work", "profile", ".credentials.json"],
+]) {
+  for (const timing of ["after selection", "during approval"]) {
+    for (const change of ["changed", "removed"]) {
+      test(provider + " blocks staged files when the login is " + change + " " + timing, async (t) => {
+        const { root, path, select, send, waiting, approvals, contents } = await fixture(t);
+        const bin = await installEditFixture(root);
+        process.env.PATH = bin;
+        await writeFile(join(path, ".fixture"), bin);
+        const profile = join(root, directory);
+        const login = join(profile, cache);
+        await mkdir(profile);
+        if (account) await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ [provider]: { [account]: profile } }));
+        await writeFile(login, "fixture");
+        const target = { provider, options: { ...agentDefaults, account } };
+        const selection = await select(target);
+        assert.deepEqual(Object.keys(selection), ["scope"]);
+        assert.match(selection.scope, /^[a-f0-9]{64}$/);
+        const update = () => change === "removed" ? rm(login) : writeFile(login, "different fixture");
+        if (timing === "after selection") {
+          await update();
+          contents.on("approval", ({ decide }) => decide(true));
+        }
+        const pending = send({ ...target, files, expectedScope: selection.scope });
+        if (timing === "during approval") {
+          const [{ decide }] = await waiting;
+          await update();
+          decide(true);
+        }
+        const result = await pending;
+        await assert.rejects(access(join(bin, "calls")), { code: "ENOENT" });
+        assert.equal(approvals.length, timing === "during approval" ? 1 : 0);
+        assert.match(result.error, /select the files again/i);
+        assert.equal(result.interrupted, false);
+      });
+    }
+  }
+}
+
+test("untrusted, remote, ungranted and projectless edit requests cannot reach approval", async (t) => {
+  const { send, approvals, handlers, root, events } = await fixture(t);
+  assert.match((await send({}, {})).error, /computer/);
+  assert.match((await handlers["syl:accounts"]({}, "Claude Code")).error, /local/);
+  for (const patch of [
+    { machineId: "pi" }, { machineId: "fedora" }, { project: null }, { editable: "true" },
+    { provider: "other" }, { project: { root, path: root } },
+    { options: { ...agentDefaults, model: "--override" } },
+    { options: { ...agentDefaults, account: "unknown" } },
+    { options: { ...agentDefaults, accountHome: "/etc" } },
+    { editable: false, project: null, options: { ...agentDefaults, remember: true } },
+  ]) assert.ok((await send(patch)).error);
+  assert.deepEqual(approvals, []);
+  assert.deepEqual(events, []);
+});
+
+test("a pending approval authorizes one unchanged directory and refuses a second run", async (t) => {
+  const { send, events, approvals, waiting, path } = await fixture(t);
+  const turnId = randomUUID();
+  const pending = send({ turnId });
+  const [{ decide }] = await waiting;
+  assert.match((await send()).error, /Wait/);
+  assert.deepEqual(approvals, [{ cwd: path, account: "", provider: "Codex" }]);
+  await rename(path, path + "-old");
+  await mkdir(path);
+  decide(true);
+  assert.match((await pending).error, /changed/);
+  assert.deepEqual(events, [["syl:progress", { id: "chat-1", turnId, action: "Waiting for approval" }]]);
+});
+
+for (const change of ["symlink", "replacement", "remapped"]) {
+  test("changing the selected account during approval blocks launch — " + change, async (t) => {
+    const { root, send, waiting } = await fixture(t);
+    const profile = join(root, "profile");
+    const other = join(root, "other");
+    const config = join(root, "agent-accounts.json");
+    const called = join(root, "called");
+    await mkdir(profile);
+    await mkdir(other);
+    await writeFile(config, JSON.stringify({ Codex: { Work: profile } }));
+    await writeFile(join(root, "codex"), '#!/bin/sh\n: > "$PATH/called"\nexit 1\n', { mode: 0o700 });
+    const run = send({ options: { ...agentDefaults, account: "Work" } });
+    const [{ decide }] = await waiting;
+    if (change === "remapped") {
+      await writeFile(config, JSON.stringify({ Codex: { Work: other } }));
+    } else {
+      await rename(profile, profile + "-old");
+      if (change === "symlink") await symlink(other, profile);
+      else await mkdir(profile);
+    }
+    decide(true);
+    const result = await run;
+    await assert.rejects(access(called), { code: "ENOENT" });
+    assert.match(result.error, /account profile/);
+  });
+}
+
+for (const change of ["project", "account", "neither"]) {
+  test("launch after the final account lookup when the replaced directory is " + change, async (t) => {
+    const { root, path, send, waiting, accounts } = await fixture(t);
+    const profile = join(root, "profile");
+    const called = join(root, "called");
+    await mkdir(profile);
+    await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ Codex: { Work: profile } }));
+    await writeFile(join(root, "codex"), '#!/bin/sh\n: > "$PATH/called"\nexit 1\n', { mode: 0o700 });
+    const resolve = accounts.resolve;
+    let lookups = 0;
+    accounts.resolve = async (...args) => {
+      const result = await resolve(...args);
+      if (++lookups === 2 && change !== "neither") {
+        const target = change === "project" ? path : profile;
+        await rename(target, target + "-before");
+        await mkdir(target);
+      }
+      return result;
+    };
+    const pending = send({ options: { ...agentDefaults, account: "Work" } });
+    const [{ decide }] = await waiting;
+    decide(true);
+    const { error } = await pending;
+    assert.equal(lookups, 2);
+    if (change === "neither") {
+      await access(called);
+    } else {
+      await assert.rejects(access(called), { code: "ENOENT" });
+      assert.match(error, /changed/);
+    }
+  });
+}
+
+test("a valid turn ID is required and every progress update identifies the turn", async (t) => {
+  const { send, events, root } = await fixture(t);
+  const calls = await installCodex(root);
+  const request = { editable: false, project: null };
+  for (const turnId of [undefined, null, "turn-1", 42]) {
+    assert.ok((await send({ ...request, turnId })).error);
+  }
+  const turnId = randomUUID();
+  const first = await send({ ...request, turnId });
+  assert.equal(first.answer, "Ready");
+  assert.match(first.scope, /^[a-f0-9]{64}$/);
+  assert.equal(first.session, undefined);
+  assert.deepEqual(events, [
+    ["syl:progress", { id: "chat-1", turnId, action: "Working" }],
+    ["syl:progress", { id: "chat-1", turnId, reset: true, delta: "Ready" }],
+  ]);
+  const second = await send({ ...request, expectedScope: first.scope });
+  assert.equal(second.answer, "Ready");
+  assert.equal(second.scope, first.scope);
+  assert.equal((await calls()).length, 2);
+});
+
+for (const provider of ["Codex", "Claude Code"]) {
+  for (const failure of [false, true]) {
+    test(provider + " preserves a projectless " + (failure ? "failure" : "reply") + " when stopped during cleanup", async (t) => {
+      const { root, send, stop } = await fixture(t);
+      const bin = await installEditFixture(root);
+      process.env.PATH = bin;
+      if (failure) await writeFile(join(bin, "fail"), "");
+      const work = new TurnQueue();
+      const turn = work.begin("Check the page");
+      const spawn = ChildProcess.prototype.spawn;
+      let accepted;
+      t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+        const result = spawn.call(this, options);
+        this.once("spawn", () => this.once("close", () => {
+          work.stop(turn, "Replacement");
+          accepted = stop(turn.turnId);
+        }));
+        return result;
+      });
+      const response = await send({ turnId: turn.turnId, text: turn.text, provider, project: null, editable: false });
+      assert.equal(accepted, false);
+      assert.equal(response.stopped, undefined);
+      if (failure) assert.match(response.error, /couldn’t reply/);
+      else assert.equal(response.answer, "Read only");
+      assert.deepEqual(work.finish(turn, response, ""), { draft: "Replacement" });
+      assert.deepEqual(work.snapshot(), failure ? { queue: [turn.text] } : {});
+    });
+  }
+}
+
+for (const provider of ["Codex", "Claude Code"]) {
+  for (const outcome of ["success", "failure", "cancellation"]) {
+    test(provider + " releases a replacement only on confirmed cancellation — " + outcome, async (t) => {
+      const { root, send, stop } = await fixture(t);
+      const bin = await installEditFixture(root);
+      process.env.PATH = bin;
+      const cancelled = outcome === "cancellation";
+      if (cancelled) await writeFile(join(bin, "hold"), "");
+      if (outcome === "failure") await writeFile(join(bin, "fail"), "");
+      const work = new TurnQueue();
+      const turn = work.begin("Original");
+      let accepted, exit;
+      const spawn = ChildProcess.prototype.spawn;
+      t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+        const result = spawn.call(this, options);
+        const replace = () => {
+          if (!work.stop(turn, "Replacement")) return;
+          accepted = stop(turn.turnId);
+        };
+        if (!cancelled) {
+          // Model a successful signal request that loses to a natural exit.
+          // Keep the real CLI's output and exit status, even if exit precedes data.
+          const kill = process.kill;
+          t.mock.method(process, "kill", (pid, signal) =>
+            pid === -this.pid && signal === "SIGKILL" ? true : kill(pid, signal));
+          this.once("exit", replace);
+        }
+        this.stdout.once("data", replace);
+        this.once("exit", (code, signal) => { exit = [code, signal]; });
+        return result;
+      });
+      const response = await send({ turnId: turn.turnId, text: turn.text, provider, project: null, editable: false });
+      assert.equal(accepted, true);
+      const result = work.finish(turn, response, "");
+      if (cancelled) {
+        assert.deepEqual(exit, [null, "SIGKILL"]);
+        assert.equal(response.stopped, true);
+        assert.deepEqual(result, { draft: "", advance: true, scope: response.scope });
+        assert.deepEqual(work.snapshot().queue, ["Replacement"]);
+        assert.equal(work.finish(turn, response, ""), undefined);
+      } else {
+        assert.deepEqual(exit, [outcome === "success" ? 0 : 3, null]);
+        assert.deepEqual(result, { draft: "Replacement" });
+        assert.equal(response.stopped, undefined);
+        if (outcome === "success") assert.equal(response.answer, "Read only");
+        else {
+          assert.match(response.error, /couldn’t reply/);
+          assert.deepEqual(work.snapshot().queue, [turn.text]);
+          assert.equal(work.paused, true);
+        }
+      }
+    });
+  }
+}
+
+// CLI launchers can exit before a worker closes its inherited stdout.
+async function holdOutput(bin, provider, failure) {
+  const file = join(bin, provider === "Codex" ? "codex" : "claude");
+  const release = join(bin, "release");
+  const worker = `
+    const fs = require("node:fs");
+    const gate = process.argv[1];
+    const watcher = fs.watch(require("node:path").dirname(gate), check);
+    function check() { if (fs.existsSync(gate)) watcher.close(); }
+    check();
+    setTimeout(() => process.exit(1), 5000).unref();
+  `;
+  const cli = await readFile(file, "utf8");
+  await writeFile(file, cli + `
+    require("node:child_process").spawn(process.execPath,
+      ["-e", ${JSON.stringify(worker)}, ${JSON.stringify(release)}],
+      { stdio: ["ignore", "inherit", "ignore"] }).unref();
+    process.exitCode = ${failure ? 1 : 0};
+  `);
+  return () => writeFile(release, "");
+}
+
+for (const provider of ["Codex", "Claude Code"]) {
+  for (const failure of [false, true]) {
+    test(provider + " keeps the chat busy after exit " + Number(failure) + " while stdout is held", async (t) => {
+      const { root, send, stop } = await fixture(t);
+      const bin = await installEditFixture(root);
+      process.env.PATH = bin;
+      const release = await holdOutput(bin, provider, failure);
+      const work = new TurnQueue();
+      const turn = work.begin("Check the page");
+      const exited = Promise.withResolvers();
+      let closed = false;
+      const spawn = ChildProcess.prototype.spawn;
+      t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+        const result = spawn.call(this, options);
+        this.once("exit", exited.resolve);
+        this.once("close", () => { closed = true; });
+        return result;
+      });
+      const request = { provider, project: null, editable: false };
+      const run = send({ ...request, turnId: turn.turnId, text: turn.text });
+      try {
+        assert.equal(await Promise.race([exited.promise, run]), Number(failure));
+        await setImmediate();
+        assert.equal(closed, false);
+        assert.match((await send(request)).error, /Wait/);
+        work.stop(turn, "Replacement");
+        assert.equal(stop(turn.turnId), false);
+      } finally {
+        await release();
+        await run;
+      }
+      const response = await run;
+      assert.equal(closed, true);
+      assert.equal(response.stopped, undefined);
+      if (failure) assert.match(response.error, /couldn’t reply/);
+      else assert.equal(response.answer, "Read only");
+      assert.deepEqual(work.finish(turn, response, ""), { draft: "Replacement" });
+      assert.deepEqual(work.snapshot(), failure ? { queue: [turn.text] } : {});
+    });
+  }
+}
+
+for (const timing of ["before exit notification", "during file comparison"]) {
+  test("a stop " + timing + " keeps the completed edit and its review", async (t) => {
+    const { send, stop, waiting, root } = await fixture(t);
+    await writeFile(join(root, "codex"), `#!/bin/sh
+while IFS= read -r line; do :; done
+echo "done" > note.txt
+echo '{"type":"item.completed","item":{"type":"file_change","status":"completed","changes":[{"path":"note.txt","kind":"add"}]}}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Changed"}}'
+echo '{"type":"turn.completed"}'
+`, { mode: 0o700 });
+    const turnId = randomUUID();
+    let accepted;
+    const spawn = ChildProcess.prototype.spawn;
+    t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+      const result = spawn.call(this, options);
+      if (timing === "before exit notification" && this.spawnfile === join(root, "codex"))
+        this.once("exit", () => { accepted = stop(turnId); });
+      if (timing === "during file comparison" && this.spawnargs.at(-1) === "changes")
+        this.once("spawn", () => { accepted = stop(turnId); });
+      return result;
+    });
+    const run = send({ turnId });
+    const [{ decide }] = await waiting;
+    decide(true);
+    const response = await run;
+    assert.equal(accepted, timing === "before exit notification");
+    assert.equal(response.answer, "Changed");
+    assert.equal(response.stopped, undefined);
+    assert.deepEqual(response.review.files, [{ path: "note.txt", kind: "Added" }]);
+  });
+}
+
+test("only the trusted, matching turn stops consent, and stale consent cannot authorize its successor", async (t) => {
+  const { send, stop, waiting, contents, root, events } = await fixture(t);
+  await installCodex(root);
+  const turnId = randomUUID();
+  const pending = send({ turnId });
+  const [old] = await waiting;
+  assert.equal(old.text, "Edit the page");
+  assert.equal(stop(turnId, "chat-1", {}), false);
+  assert.equal(stop(turnId, "chat-2"), false);
+  assert.equal(stop(undefined), false);
+  assert.equal(stop(randomUUID()), false);
+  assert.equal(old.signal.aborted, false);
+  assert.equal(stop(turnId), true);
+  assert.equal(stop(turnId), false);
+  assert.equal(old.signal.aborted, true);
+  const result = await pending;
+  assert.equal(result.stopped, true);
+  assert.equal(result.interrupted, false);
+  assert.match(result.scope, /^[a-f0-9]{64}$/);
+  assert.match(result.error, /Stopped/);
+  assert.doesNotMatch(result.error, /edits before retrying/);
+
+  const next = once(contents, "approval");
+  const second = send({ expectedScope: result.scope, text: "Edit something else" });
+  const [current] = await next;
+  assert.equal(current.text, "Edit something else");
+  old.decide(true);
+  assert.equal(stop(turnId), false);
+  assert.equal(current.signal.aborted, false);
+  current.decide(false);
+  assert.equal((await second).declined, true);
+  assert.equal(events.length, 2);
+  await assert.rejects(access(join(root, "calls")), { code: "ENOENT" });
+});
+
+test("stopping a running edit warns about possible changes and holds the chat until exit", async (t) => {
+  const { send, stop, contents, root, path, events, waiting } = await fixture(t);
+  const bin = await installEditFixture(root);
+  process.env.PATH = bin;
+  await writeFile(join(path, ".fixture"), bin);
+  await writeFile(join(bin, "hold"), "");
+  const turnId = randomUUID();
+  const running = send({ turnId });
+  const [{ decide }] = await waiting;
+  const working = once(contents, "syl:progress");
+  decide(true);
+  assert.deepEqual(await working, [{ id: "chat-1", turnId, action: "Working" }]);
+  assert.equal(stop(turnId), true);
+  assert.equal(stop(turnId), false);
+  assert.match((await send()).error, /Wait/);
+  const result = await running;
+  assert.equal(result.interrupted, true);
+  assert.equal(result.stopped, true);
+  assert.match(result.error, /Stopped.*edits before retrying/);
+  assert.equal(events.length, 2);
+  await rm(join(bin, "hold"));
+  const approval = once(contents, "approval");
+  const retry = send({ expectedScope: result.scope });
+  const [next] = await approval;
+  assert.equal(stop(turnId), false);
+  next.decide(true);
+  const reply = await retry;
+  assert.equal(reply.answer, "Updated sample.txt");
+  assert.equal(await readFile(join(path, "sample.txt"), "utf8"), "Codex edit");
+  assert.equal(reply.scope, result.scope);
+  assert.equal(reply.stopped, undefined);
+});
+
+for (const reason of ["did-start-navigation", "destroyed", "render-process-gone"]) {
+  test(reason + " invalidates pending consent without reporting an explicit stop", async (t) => {
+    const { send, stop, contents, waiting, events } = await fixture(t);
+    const turnId = randomUUID();
+    const pending = send({ turnId });
+    const [{ decide, signal }] = await waiting;
+    contents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+    contents.emit("did-start-navigation", { isMainFrame: false });
+    assert.equal(signal.aborted, false);
+    contents.emit(reason, { isMainFrame: true });
+    assert.equal(stop(turnId), false);
+    assert.match((await send()).error, /Wait/);
+    decide(true);
+    const result = await pending;
+    assert.match(result.error, /Stopped/);
+    assert.equal(result.stopped, undefined);
+    assert.equal(result.abandoned, true);
+    assert.equal(events.length, 1);
+  });
+}
+
+for (const change of ["reopened replacement project", "remapped account"]) {
+  test("queued edits stop before consent or launch after a " + change, async (t) => {
+    const { send, root, path, contents, approvals, reopen } = await fixture(t);
+    const calls = await installCodex(root);
+    const profile = join(root, "profile");
+    const config = join(root, "agent-accounts.json");
+    await mkdir(profile);
+    await writeFile(config, JSON.stringify({ Codex: { Work: profile } }));
+    contents.on("approval", ({ decide }) => decide(true));
+    const options = { ...agentDefaults, account: "Work" };
+    const first = await send({ options });
+    assert.equal(first.answer, "Ready");
+    if (change === "remapped account") {
+      const other = join(root, "other");
+      await mkdir(other);
+      await writeFile(config, JSON.stringify({ Codex: { Work: other } }));
+    } else {
+      await rename(path, path + "-old");
+      await mkdir(path);
+      await reopen();
+    }
+    const result = await send({ options, expectedScope: first.scope });
+    assert.match(result.error, /changed/);
+    assert.equal(result.scope, undefined);
+    assert.equal(approvals.length, 1);
+    assert.equal((await calls()).length, 1);
+  });
+}
+
+test("queued requests must keep the same provider, project, permissions and agent options", async (t) => {
+  const { root, send, approvals, contents } = await fixture(t);
+  const calls = await installCodex(root);
+  contents.on("approval", ({ decide }) => decide(false));
+  const { scope } = await send({ editable: false });
+  for (const change of [
+    { project: null }, { provider: "Claude Code" }, { editable: true },
+    { options: { ...agentDefaults, model: "other" } },
+    { options: { ...agentDefaults, effort: "medium" } },
+    { options: { ...agentDefaults, remember: true } },
+    { expectedScope: null }, { expectedScope: "" },
+  ]) {
+    const result = await send({ editable: false, expectedScope: scope, ...change });
+    assert.match(result.error, /changed/);
+  }
+  assert.equal(approvals.length, 0);
+  assert.equal((await calls()).length, 1);
+});
+
+test("saved sessions require the same sign-in and verified project, including on upgrade", async (t) => {
+  const id = randomUUID();
+  const { root, path, send, grant } = await fixture(t, () => ({ scope, id }));
+  const { device, inode } = await grant();
+  const fields = [path, device, inode, "Codex", null, "", "", "", false];
+  let scope = createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+  const calls = await installCodex(root, id);
+  const request = { editable: false, options: { ...agentDefaults, remember: true } };
+  assert.match((await send(request)).error, /fresh session/);
+  await assert.rejects(calls(), { code: "ENOENT" });
+  const { sessionScope } = await import("../desktop/agent-ipc.mjs");
+  scope = sessionScope({ path, device, inode }, "Codex", undefined, request.options, false);
+  const reply = await send(request);
+  assert.equal(reply.answer, "Ready");
+  assert.deepEqual(reply.session, { scope, id });
+  assert.equal(reply.scope, scope);
+  assert.ok((await calls())[0].includes("resume " + id));
+});
+
+test("local profiles stay provider-specific and unavailable paths never become default sign-ins", async (t) => {
+  const { accounts, root, path, handlers, trusted } = await fixture(t);
+  const file = join(root, "agent-accounts.json");
+  assert.deepEqual(await accounts.list("Codex"), []);
+  await writeFile(file, JSON.stringify({ Codex: { Team: path } }));
+  assert.deepEqual(await handlers["syl:accounts"](trusted, "Codex"), { accounts: ["Team"] });
+  assert.equal((await accounts.resolve("Codex", "Team")).path, path);
+  await assert.rejects(accounts.resolve("Claude Code", "Team"), /unavailable/);
+  await rename(path, path + "-old");
+  await symlink(path + "-old", path);
+  await assert.rejects(accounts.resolve("Codex", "Team"), /unavailable/);
+  await writeFile(file, JSON.stringify({ Codex: { secret: "../escape" } }));
+  await assert.rejects(accounts.list("Codex"), /absolute/);
+  await writeFile(file, "private invalid config");
+  await assert.rejects(accounts.list("Codex"), (error) => !error.message.includes("private"));
+});

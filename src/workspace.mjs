@@ -1,3 +1,7 @@
+import { validTask, validTaskMessage } from "./task-data.mjs";
+import { validAlias } from "./sidebar.mjs";
+import { validOptions, validSession, validSessionId } from "./agent-options.mjs";
+import { computers, connectionName } from "./connection-options.mjs";
 import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -17,9 +21,10 @@ function decimal(value) {
   return typeof value === "string" && /^\d+$/.test(value);
 }
 
-function validMessage(message) {
+function validMessage(message, parent) {
   return (
-    fields(message, ["role", "text", "provider"]) &&
+    fields(message, ["role", "text", "provider", "task"]) &&
+    (message.task === undefined || validTaskMessage(message, parent)) &&
     (message.provider === undefined || ["Codex", "Claude Code"].includes(message.provider)) &&
     typeof message.text === "string" &&
     (message.role === "user" || message.role === "assistant")
@@ -28,13 +33,16 @@ function validMessage(message) {
 
 function validChat(chat, projects) {
   if (
-    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent"]) ||
+    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "taskKey", "legacy"]) ||
     chat.machineId !== "local" ||
     typeof chat.id !== "string" ||
     typeof chat.title !== "string" ||
     (chat.project !== null && !projects.has(chat.project)) ||
     (chat.model !== undefined && typeof chat.model !== "string") ||
     (chat.mode !== undefined && typeof chat.mode !== "string") ||
+    (chat.agent !== undefined && (!validOptions(chat.agent) || (chat.agent.remember && !chat.project))) ||
+    (chat.taskKey !== undefined && (chat.unsent || !validSessionId(chat.taskKey))) ||
+    (chat.agentSession !== undefined && (!chat.agent?.remember || !chat.project || chat.unsent || !validSession(chat.agentSession))) ||
     !Array.isArray(chat.history)
   )
     return false;
@@ -43,14 +51,55 @@ function validChat(chat, projects) {
   return (
     chat.unsent === undefined &&
     /^chat-[1-9]\d*$/.test(chat.id) &&
-    chat.history.length > 0 &&
-    chat.history.every(validMessage)
+    (chat.history.length > 0 || chat.legacy !== undefined) &&
+    chat.history.every((m) => validMessage(m, chat))
   );
+}
+
+function validPrompt(text) {
+  return typeof text === "string" && text.trim().length > 0;
+}
+
+function legacyKey(value) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+
+function validImports(value) {
+  const projects = new Set();
+  const chats = new Set();
+  if (value.legacyProjects !== undefined) {
+    if (!Array.isArray(value.legacyProjects)) return false;
+    for (const p of value.legacyProjects) {
+      if (!fields(p, ["name", "key"]) || !legacyKey(p.key) || projects.has(p.key) ||
+          typeof p.name !== "string" || !p.name.trim() || p.name.length > 4096 ||
+          !p.name.isWellFormed() || /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(p.name)) return false;
+      projects.add(p.key);
+    }
+  }
+  for (const { chat } of value.rows) {
+    const item = chat.legacy;
+    if (item === undefined) continue;
+    if (chat.unsent || !fields(item, ["key", "project", "parent", "importedMessages"]) ||
+        !Number.isSafeInteger(item.importedMessages) || item.importedMessages < 0 ||
+        item.importedMessages > chat.history.length ||
+        !legacyKey(item.key) || chats.has(item.key) || !projects.has(item.project) ||
+        item.parent === item.key) return false;
+    chats.add(item.key);
+  }
+  return value.rows.every(({ chat }) => chat.legacy?.parent == null || chats.has(chat.legacy.parent));
+}
+
+function validSidebar(state) {
+  return fields(state, ["alias", "pinned", "unread"]) &&
+    (state.alias === undefined || validAlias(state.alias)) &&
+    (state.pinned === undefined || state.pinned === true) &&
+    (state.unread === undefined || state.unread === true);
 }
 
 function validWorkspace(value) {
   if (
-    !fields(value, ["version", "projects", "rows", "selected", "grants"]) ||
+    !fields(value, ["version", "projects", "rows", "selected", "grants", "legacyProjects", "quiet"]) ||
+    (value.quiet !== undefined && typeof value.quiet !== "boolean") ||
     value.version !== 1 ||
     !Array.isArray(value.projects) ||
     !Array.isArray(value.grants) ||
@@ -84,21 +133,44 @@ function validWorkspace(value) {
   const ids = new Set();
   for (const row of value.rows) {
     if (
-      !fields(row, ["chat", "settled", "draft"]) ||
+      !fields(row, ["chat", "settled", "draft", "inFlight", "queue", "sidebar"]) ||
+      (row.sidebar !== undefined && !validSidebar(row.sidebar)) ||
+      (row.queue !== undefined && (!Array.isArray(row.queue) || !row.queue.length || !row.queue.every(validPrompt))) ||
       typeof row.settled !== "boolean" ||
       typeof row.draft !== "string" ||
       !validChat(row.chat, projects) ||
-      (row.chat.unsent && (row.settled || (!row.draft && row.chat.id !== value.selected))) ||
+      (row.inFlight !== undefined && !validPrompt(row.inFlight) &&
+        (row.chat.unsent || !fields(row.inFlight, ["source"]) || row.inFlight.source !== "link")) ||
+      (row.chat.unsent && (row.settled || (!row.draft && !row.inFlight && !row.queue && row.chat.id !== value.selected))) ||
       ids.has(row.chat.id)
     )
       return false;
     ids.add(row.chat.id);
   }
-  return ids.has(value.selected);
+  return ids.has(value.selected) && validImports(value);
 }
 
 export function createWorkspaceStore(profileDirectory) {
-  const file = join(profileDirectory, "workspace.json");
+  return profileStore(profileDirectory, "workspace", validWorkspace,
+    "Cannot save an invalid workspace. Check the chat and project data.");
+}
+
+export function createTaskStore(profileDirectory) {
+  const valid = (rows) => Array.isArray(rows) && rows.every(validTask) &&
+    new Set(rows.map((record) => record.id)).size === rows.length;
+  return profileStore(profileDirectory, "pending-tasks", valid, "Check pending task data.");
+}
+
+export function createComputerNamesStore(profileDirectory) {
+  const allowed = computers.map(([id]) => id);
+  const valid = (names) => fields(names, allowed) &&
+    Object.values(names).every((name) => name && name === connectionName(name));
+  return profileStore(profileDirectory, "computer-names", valid, "Check the computer names and try again.");
+}
+
+function profileStore(profileDirectory, name, valid, invalid) {
+  const filename = name + ".json";
+  const file = join(profileDirectory, filename);
 
   function load() {
     let bytes;
@@ -114,34 +186,34 @@ export function createWorkspaceStore(profileDirectory) {
     } catch (error) {
       if (error.code === "ENOENT") return null;
       if (error.code === "ELOOP") {
-        throw new Error("Replace the workspace.json symbolic link with a regular file.");
+        throw new Error("Replace the " + filename + " symbolic link with a regular file.");
       }
-      throw new Error("Cannot read workspace.json. Check the file and its permissions.");
+      throw new Error("Cannot read " + filename + ". Check the file and its permissions.");
     }
 
     try {
       const value = isUtf8(bytes) && JSON.parse(bytes.toString());
-      if (validWorkspace(value)) return value;
+      if (valid(value)) return value;
     } catch {
       // Parse errors can include private chat text.
     }
     throw new Error(
-      "Invalid or unsupported workspace.json. Back it up and restore a valid file before restarting.",
+      "Invalid or unsupported " + filename + ". Back it up and restore a valid file before restarting.",
     );
   }
 
   function save(snapshot) {
-    // A direct save or damage since the last load must not replace an unreadable workspace.
+    // A direct save or damage since the last load must not replace an unreadable file.
     load();
     let json;
     try {
       json = JSON.stringify(snapshot);
-      if (!validWorkspace(JSON.parse(json))) throw new Error();
+      if (!valid(JSON.parse(json))) throw new Error();
     } catch {
-      throw new Error("Cannot save an invalid workspace. Check the chat and project data.");
+      throw new Error(invalid);
     }
 
-    const temporary = join(profileDirectory, ".workspace-" + randomUUID() + ".tmp");
+    const temporary = join(profileDirectory, "." + name + "-" + randomUUID() + ".tmp");
     try {
       fs.writeFileSync(temporary, json, { flag: "wx", mode: 0o600, flush: true });
       fs.renameSync(temporary, file);
@@ -154,7 +226,7 @@ export function createWorkspaceStore(profileDirectory) {
         }
       }
       throw new Error(
-        "Cannot save workspace.json. Check free space and folder permissions, then try again.",
+        "Cannot save " + filename + ". Check free space and folder permissions, then try again.",
       );
     }
   }

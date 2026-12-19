@@ -1,0 +1,38 @@
+.project-terminal {
+  position: relative;
+  flex: none;
+  max-height: 64dvh;
+  background: #15151a;
+  border-top: 1px solid var(--line);
+  padding: 0 14px 10px;
+}
+.project-terminal:not([hidden]) { display: flex; flex-direction: column }
+.terminal-grip {
+  position: absolute; inset: -4px 0 auto; z-index: 1; height: 9px;
+  cursor: ns-resize; touch-action: none;
+}
+.terminal-grip:is(:hover,:focus-visible)::before {
+  content: ""; display: block; margin: 3px auto; width: 52px;
+  height: 3px; background: var(--lilac); border-radius: 2px;
+}
+.terminal-bar {
+  display: flex; align-items: center; flex: none; min-height: 42px; gap: 9px;
+  color: var(--dim); font-size: 12px;
+}
+.terminal-bar > svg { color: var(--lilac) }
+.terminal-host { flex: none }
+.terminal-project { color: var(--ink); font-weight: 540 }
+.terminal-project::before { content: "·"; color: var(--faint); margin-right: 9px }
+.terminal-state { margin-left: auto; white-space: nowrap; color: #f1ceab }
+.shell-action { min-height: 30px; padding: 0 8px; color: var(--lilac); flex: none }
+.shell-action:disabled { display: none }
+.terminal-note:not(:empty) { margin: 0 0 6px; color: #f1ceab; font-size: 13px }
+.shell-display { flex: 1; min-height: 0; overflow: hidden }
+.shell-display .xterm { height: 100% }
+.shell-display .xterm-viewport { background-color: #15151a }
+@media (max-width: 680px) {
+  .project-terminal { padding: 0 9px 7px }
+  .terminal-bar { gap: 5px }
+  .shell-action { min-height: 38px }
+  .terminal-project::before { margin-right: 5px }
+}

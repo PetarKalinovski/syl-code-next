@@ -80,7 +80,8 @@ try {
   await draft.fill("Keep this draft");
   await nativeChoice(null);
   await openPicker();
-  assert.equal(await picker.locator("[data-host], [data-view=clone]").count(), 0);
+  assert.equal(await picker.locator("[data-host]").count(), 0);
+  assert.ok(await picker.locator("[data-view=clone]").isVisible());
   await click("[data-view=create]");
   await ready();
   assert.ok(await picker.locator("[data-view=create]").isVisible());

@@ -1,0 +1,29 @@
+.child-row { width: 100%; min-width: 0; padding: 6px 6px 6px 21px; gap: 6px; color: var(--dim); font-size: 12px; min-height: 33px }
+.child-row .clip { flex: 1 }
+.child-row small { color: var(--lilac); font-size: 11px }
+.task-panel { width: min(500px, 94vw); padding: 17px; max-height: 94dvh; overflow: auto }
+.task-panel [hidden] { display: none }
+.task-panel .heading { justify-content: space-between; margin: 0 0 10px; color: var(--ink) }
+.task-panel h2 { font-size: 17px; font-weight: 550; margin: 0 }
+.task-details, .task-receipt { overflow-wrap: anywhere; color: var(--dim); font-size: 13px }
+.task-details p, .task-receipt p { margin: 8px 0; white-space: pre-wrap; max-height: 31dvh; overflow: auto }
+.task-details p:first-child { color: var(--ink); font-size: 14px }
+.task-details small, .task-location small { font-size: 12px; color: var(--dim) }
+.task-location { display: grid; gap: 4px; min-width: 0; font-size: 12px; padding: 11px; background: #1c1c21; border-radius: 9px; margin: 10px 0 }
+.task-panel label { display: block; margin-top: 16px; color: var(--dim); font-size: 13px }
+.task-panel textarea { background: #1c1c21; border-radius: 9px; color: var(--ink); width: 100%; display: block; padding: 10px; margin-top: 5px; font-size: 14px; resize: vertical }
+.task-actions { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; margin-top: 14px }
+.task-actions button { min-height: 38px; padding: 8px 10px; font-size: 13px }
+.task-actions [data-cancel] { margin-right: auto }
+.task-actions [data-go], .task-actions [data-confirm] { background: var(--lilac); color: #271d36; font-weight: 550 }
+.task-actions [data-go]:disabled { background: var(--hover); color: var(--dim) }
+.task-note:not(:empty) { color: #f2be94; margin-top: 10px; font-size: 13px }
+#task-notice:not([hidden]) { display: flex; align-items: center; gap: 8px; padding: 6px 8px; color: #f1ceab; font-size: 13px; overflow-wrap: anywhere }
+#task-notice button { flex-shrink: 0; color: var(--lilac); padding: 8px; min-height: 38px }
+.task-receipt { padding: 6px 0 }
+.task-receipt summary { color: var(--lilac); cursor: pointer; padding: 5px 0 }
+.task-receipt summary svg { vertical-align: -2px; margin-right: 6px }
+@media (max-width:680px) {
+  .child-row, .task-actions button, #task-notice button { min-height: 44px }
+  .task-panel textarea { font-size: 16px }
+}

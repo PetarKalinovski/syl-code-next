@@ -2,9 +2,18 @@
 
 A fresh start for Syl Code. Chat across your machines with explicit control of where work runs.
 
+## Install or update a local build
+
+Quit Syl Code Next before updating. Use a build from a trusted source. In the folder containing the installers, check the file you plan to use against `SHA256SUMS`. The app uses a separate profile from Syl Code. Keep private exports and recovery files outside the installation folder.
+
+- **Mac with Apple silicon**. Open `Syl-Code-Next-mac-arm64.pkg` to install or replace **Syl Code Next** in Applications. This development build has an ad hoc app signature. The package is unsigned and unnotarized, so macOS may block installation. On a development Mac you can also run from source below.
+- **Fedora x86-64**. Extract `syl-code-next-fedora-x64.tar.gz`, open its folder and run `python3 install.py` as your own user. Open **Syl Code Next** from Applications or run `~/.local/bin/syl-code-next`. Run the installer from a newer build to switch versions. To return to the previous build, run `python3 install.py --rollback`. Only the application changes. Your profile stays in place.
+
+Updates are manual. To produce both builds on a Mac, install the locked dependencies and Playwright Chromium, then run `pnpm run package` from a clean commit. The packager checks the Electron downloads. You can supply a directory of the exact archives in `SYL_ELECTRON_ZIPS`. The output goes into `dist/installers` under the commit ID. Run `pnpm run smoke:package` to inspect both packages, install Fedora files into a temporary home and open the packaged interfaces in headless Chromium.
+
 ## Start the desktop app
 
-Use Node.js 22.12 or newer and pnpm 12. Folder creation and its tests also use the standard library in `/usr/bin/python3` (available with the command line developer tools on macOS). From the repository root run the following commands.
+Use Node.js 22.12 or newer and pnpm 12. Folder creation, cloning and the local terminal use the standard library in `/usr/bin/python3` (available with the command line developer tools on macOS). From the repository root run the following commands.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -18,28 +27,273 @@ On a Mac, you can also double-click [Syl Code Next.command](desktop/Syl%20Code%2
 
 - **Open folder** uses the current folder without writing to it.
 - **Create & enter** plans a subfolder. Repeat to go deeper. **Create project** or Enter in the name field creates the selected path on this computer. Only the last folder becomes a project. Cancel before confirming to leave the disk and draft unchanged.
+- **Clone from Git** searches the repositories available to the signed-in GitHub CLI account on this computer, including shared and organization repositories. Use **Refresh** after changing accounts. **Use a Git URL** also works when listing is unavailable. A GitHub selection or `owner/repo` uses the GitHub CLI sign-in when available. An explicit HTTPS or `git@host:path` address keeps the normal Git credentials. Leave credentials out of the URL.
+- Choose a parent folder, adjust the new folder name and check the full path before you press **Clone repository**. You can cancel a running clone. Git needs noninteractive access to the remote. If prompted to check access, set up `gh auth login` for GitHub or your usual Git or SSH credentials for that host outside Syl, then try again.
 - If the app encounters a conflict, it stops without overwriting existing files. A failure partway through can leave already-created folders on disk. The picker skips symbolic links. Avoid directories other processes are actively replacing.
 
-The desktop prototype works only with local folders. Chats, drafts, closed chats, recent projects and the last selection return on the next launch. The terminal is still a simulation. Created directories remain on disk.
+The project picker manages folders on this computer. Local chats, drafts, closed chats, recent projects and the last local selection return on the next launch. Created directories remain on disk.
+
+### Import a copy from Syl Code
+
+Quit the old app and make a separate, complete copy of `statev2.sqlite`. Use a consistent offline backup if the database still has a write-ahead log. Keep that original backup. Choose **Projects → Add → Import from Syl Code** in Next and select the copy. The preview reads the file without changing it. Expand a chat to read its opening messages. Check the new projects, closed count and recovery location before you choose **Import copies**.
+
+The copies live on this computer. Imported messages stay visible for reference. Syl includes only the conversation you start here in new agent prompts. Paste a passage into a new message to share it with the agent. When you explicitly share a chat with another device, its recent messages can include the imported text. Project names are labels only. Use **Change project** on a chat to attach a folder yourself. A parent link opens the imported parent when both chats are available. Look under **Closed** for closed and archived conversations. Importing the same records again leaves your edits and reopened chats alone. It adds new conversations without synchronizing changes to existing ones.
+
+The import includes saved user and assistant text, including attachment captions. It skips deleted records, unfinished messages, automated prompts, files, provider sessions, account settings and permissions. Chat text can itself contain private information. The import handles up to 64 MiB of text and 200,000 records per copy.
+
+Use **Undo import** before dismissing the confirmation. Next also saves a private, unencrypted `workspace-before-import-….json` in its profile before adding any copies. For later recovery, quit Next, set aside your current `workspace.json`, then copy the recovery file to `workspace.json` in the same folder. This restores the entire earlier workspace, including drafts and folder choices. Keep subsequent changes separately.
+
+### Keep track of background work
+
+Use **…** beside a saved chat to rename it, pin it within its group or mark it unread. Open the chat to clear a manual mark. In a connected chat, the dot stays until you see each new or edited reply. Scroll up to read an edit to an earlier reply, or choose **Mark read** to clear the dot for the whole chat.
+
+Use **All chats** to filter by pinned, unread or running chats. **Waiting** includes chats that need input or approval. Choose **Approval** to see only permission requests. Combine a filter with search. **Esc** closes the current dialog first, then clears the search and filter before hiding the compact sidebar.
+
+Names are private labels. Copies and linked devices keep the original title. Local labels, pins and unread marks survive a restart. Choices for connected chats last for this desktop session. Closing a joined link hides its row here and keeps the connection and draft. Use **Disconnect** to leave it.
+
+A new answer or approval request can return a closed chat to the list without switching away from your work. If a connected computer still reports **Closed on host**, choose **Reopen chat** there before replying. Syl waits for that choice before changing the host.
+
+Turn on **Quiet mode** before sharing your screen. It hides titles and message previews in lists and queued follow-ups. The open conversation, draft, computer and project remain visible. Choose **Review edit request** to bring up the usual approval question. **Review linked request** shows the full message from a linked device. Approvals still apply to one message at a time.
+
+### Use the project terminal
+
+Select a local project and open **Toggle terminal** in the chat header. The drawer runs an interactive shell on the computer shown beside the project name. Shell commands use your normal account permissions, independently of the agent’s access setting. The shell can change files outside your project.
+
+- Toggle the drawer with **Ctrl + backtick** or hide it with its × button. Open it again to return to the same shell and scrollback. Chats in the same project share a shell. Selecting another project keeps the previous one running.
+- Drag the top edge to resize, or focus it and use the arrow keys. Use Control+C to interrupt a foreground command.
+- To finish, type `exit` or use **End shell** and confirm. **Restart** starts a fresh shell. Reloading or closing the app ends its terminal sessions. Terminal output stays out of the saved chat. Your shell may keep its own command history.
+
+Opening the terminal requires a verified project on this computer. If you replace a project folder, use **Open folder** to select the replacement. End the original shell and choose **Restart** to open the new directory. A live Fedora window uses its own host. The offline demo only simulates shell commands.
 
 ### Ask a coding agent
 
-Choose **Codex** or **Claude Code** below the message field. Install and sign in to the corresponding CLI on this computer first. This build uses its default model in read-only mode. It was tested with Codex CLI 0.177.1 and Claude Code 2.1.308. The launcher searches Homebrew, the local user bin directory and your PATH.
+Install and sign in to the Codex or Claude Code CLI on this computer. Choose an agent under the message field. Open **Account, model & Syl context** in the same menu to override the CLI defaults. Use a model ID and an effort level supported by that account. Changing the provider, account, model or reasoning effort in a working chat starts a separate read-only chat on the same computer and project. Your previous conversation, drafts and queue stay together.
 
-Send starts a fresh CLI process in the selected project. Without a project it starts in a private temporary folder on this computer. The selected service receives your new text, up to 20 recent messages from this chat (up to 32,768 characters), and context its CLI gathers. Switching providers or projects keeps the same chat history. Start a new chat to keep contexts separate. The temporary folder sets the working directory. It does not isolate the CLI from all files it can read.
+When a recovered message has no verified sign-in, check the selected CLI profile and choose **Verify sign-in**. Review the draft or queue, then choose **Send** or **Resume**. Verifying alone sends nothing.
 
-Switch chats while an answer is pending or use **Stop** to cancel. Completed replies stay with the original chat. If a request fails, is stopped or the app closes, your message remains a draft for retry. No request is sent automatically on restart.
+**Read only** is the default. With a project selected, choose **Ask to edit** and send your message. Check the agent and directory in the confirmation before you allow this one turn. Approval lets Codex change files and run commands in its workspace sandbox, or lets Claude Code read and edit project files using its restricted file tools. If you decline, Syl returns the message to the composer or puts it first in the paused queue if you have another draft or follow-up. Changing the project or agent returns to read-only access. Only open projects you trust. These launches skip custom Codex configuration and execution rules, and disable extra Claude tools and MCP servers. The selected CLI can still apply its managed restrictions.
 
-The desktop stores this data as plain text in `workspace.json` in its own user profile, with owner-only file permissions. On macOS this is `~/Library/Application Support/Syl Code Next/`. If a project folder was replaced or moved, use **Open folder** to choose it again. A damaged or newer workspace pauses saving and keeps the original file. Back it up and restore a valid copy before restarting. The [offline demo](prototype/README.md) still includes sample machines and the Git picker.
+Without a project, the CLI starts in a private temporary folder on this computer. This sets its working directory. It does not isolate the CLI from all files it can read. Use **Syl context for this chat** to send just your message, include the previous pair or include up to 20 recent messages. Syl limits earlier messages to 32,768 characters. The CLI can also gather its own context. Changing the project keeps this chat’s history and resets edit permission.
 
-## Connect to Fedora
+In a project, enable **Resume the CLI session** in agent settings to keep a session in the CLI’s local history. Subsequent messages use the recorded session ID. The CLI receives the new message and retains its own context. Changing permissions or projects starts a fresh session. Shorter context choices turn off session reuse. **Start fresh next time** and **Save settings** forget the link to the current session. The chat remains in Syl and the old session remains with the CLI.
 
-Click the computer name in the chat header to open **Computers**. Search by chat or project. Selecting a chat loads a read-only copy from the Syl Connect gateway. You can read that copy when Fedora is offline as long as your Mac can reach the gateway. Saved copies can be incomplete or older than the live chat.
+You can switch chats as work progresses. The sidebar shows which chat is working, waiting for approval, finished or needs attention. Only completed replies and their prompts join the saved history.
 
-Click **Open live on Fedora** to continue in the existing Fedora Syl Code client. This opens a separate window with its own session. The first connection pairs this Mac with Fedora. Syl Connect and Syl Code must be running on Fedora. The Mac keeps its local draft. The live Fedora client manages its own providers and project choices. Close its window to return to your Mac workspace.
+#### Optional accounts
 
-Use the dedicated desktop profile’s `syl-connect-host` file for the bare Tailscale hostname of your existing gateway. No scheme, port, URL path or secret belongs in this file. The app requests the machine list only when you open Computers, refresh it or request live access. The gateway lists saved chats on port 8894. Only Fedora’s entry and its existing bridge on port 8897 are used. The new client keeps the live Fedora session in a separate Chromium partition. No local project contents or Mac drafts are sent to this gateway.
+The default uses your CLI sign-in. For multiple accounts, prepare separate signed-in CLI profiles and put their labels and absolute directories in `agent-accounts.json` in the Syl Code Next user profile. The directories correspond to `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. Keep tokens and passwords out of this file.
+
+```json
+{
+  "Codex": { "Work": "/absolute/path/to/work-codex" },
+  "Claude Code": { "Personal": "/absolute/path/to/personal-claude" }
+}
+```
+
+Open the account menu again to refresh the list. If a selected profile disappears, choose a different one before sending. Authentication and any keychain integration remain with the installed CLI.
+
+The desktop stores local workspace data as plain text in `workspace.json` in its own user profile, with owner-only file permissions. On macOS this is `~/Library/Application Support/Syl Code Next/`. If a project folder was replaced or moved, use **Open folder** to choose it again. A damaged or newer workspace pauses saving and keeps the original file. Back it up and restore a valid copy before restarting. The [offline demo](prototype/README.md) still includes sample machines and the Git picker.
+
+### Direct work during a reply
+
+Keep typing while Codex or Claude Code works. **Enter** or **Queue** adds a follow-up to this chat. **Shift + Enter** adds a line break. Follow-ups run in order after the preceding reply finishes. Each editable message needs its own approval.
+
+- Select a queued message to edit it, or use its **×** to remove it. **Pause** holds the queue while the current reply continues. If the reply finishes during an edit, the queue waits for you.
+- **Stop** cancels the current reply. To change direction, type a new message and choose **Stop & send**. The current CLI connections take one prompt at a time. Syl sends the replacement only after it confirms cancellation. Other follow-ups stay paused. If the original run finishes or fails first, the replacement stays unsent.
+- If an edit is declined, a run fails or you stop it, look for the unfinished prompt in the composer or at the front of the paused queue. Check the files before retrying. Edits already made stay on disk. **Resume** sends the queue in order and leaves the text in the composer alone.
+
+Closing a chat pauses queued follow-ups. Switching chats lets them continue. Restarting Syl restores unfinished messages locally with sending paused. Review the queue before resuming, especially if the agent may have finished work just before the interruption.
+
+### Delegate a task
+
+In a saved local chat with a Git project, choose **Delegate a task**. If prompted, check the account, choose **Verify sign-in**, then choose **Delegate a task** again. Verification alone starts no task and sends no messages.
+
+Write instructions and choose **Start task**. Each task starts on a new branch in a separate working folder at the current commit. Commit any changes the child needs first. The child receives the task instructions and uses the parent’s sign-in and access limits. It starts without the parent’s conversation history.
+
+Select a task beneath its parent in the sidebar. **Redirect** stops the current attempt and keeps the files for the next one. **Review edits** opens the approval for that task. **Cancel task** stops further work and keeps the working folder. Expand the result in the parent chat to see the branch and folder. You decide what to bring back into your project.
+
+If saving fails, restore access to the profile and choose **Retry tasks**. If you moved the original workspace, restore it before retrying. Syl keeps the result for the original chat in `pending-tasks.json`. Opening a saved result or restarting Syl won’t run the task again.
+
+When Syl can’t verify that the task uses the shared chat’s sign-in, sharing ends. You can review the result locally and share the chat again.
+
+### Review changes from a reply
+
+After an approved edit, choose **3 files changed** under the answer. The count reflects the files Syl could compare. Choose a file to see its changes. Close the review or press **Esc** to return to the answer.
+
+- Select a line, write a comment and choose **Add to draft**, or choose **Explain this**. Syl appends the file, line number and an excerpt to the draft in that chat. Check it before you send.
+- **Undo file** asks before restoring the file’s text and ordinary permissions from before the turn. This keeps your earlier unstaged edits, leaves the Git index alone and removes a newly added file. New directories remain. Avoid editing the same file during a turn because the comparison may include your work too. Syl stops if the file or its folder has changed since the review was captured.
+
+The desktop keeps up to 16 reviews in memory until you reload or quit. Snapshots stay out of saved chats, exports and agent prompts. Excerpts you add to a draft follow the usual draft and message rules.
+
+Only successful Codex file changes and Claude Code Edit or Write operations are included. Shell commands may change other files. Syl compares local UTF-8 text files up to 256 KiB each, skipping links, hidden files, common secrets and generated folders. Large projects or overlapping edits can leave an incomplete review. Check your project for any remaining changes.
+
+### Review a branch or pull request
+
+Open the top folder of a trusted local Git checkout and choose **Review branch and pull request** near Terminal. Open a task’s working folder as its own project to review that branch. **Refresh review** checks again. Esc returns to the chat and keeps the draft.
+
+- **Working tree** shows local edits, including staged files. Without a matching pull request, the card also compares committed files with the named base when that ref is available locally. It never fetches or publishes a branch. The file list shows up to 100 local paths, excluding edits inside submodules.
+- For a local merge conflict, choose **Compare sides**. **Use current** keeps the checked-out branch’s version. **Use incoming** takes the other branch’s version. Confirm to replace and stage the whole file. Syl leaves the merge unfinished. For manual recovery, copy the path shown after staging. The private Git recovery folder keeps the original working copy in `working` and the two versions in `current` and `incoming`. Copy the text you need back to the project and stage it again before committing. Keep these copies before removing a task folder. Use an editor for rebases, deleted files, links, hidden files, binary files and other changes that can’t be safely compared.
+- With one matching GitHub.com origin, Syl uses the local `gh` sign-in to read the pull request for this branch. **Review merge** requires a clean checkout, matching commits, passing checks and an independent approval. A GitHub reviewer must have write access and be distinct from the author and owner. A matching local repo-flow review can also qualify. The owner must independently confirm who produced that local review. Local checks qualify when GitHub reports no checks.
+- Syl checks that automatic branch deletion is off before offering a merge and again before merging. If GitHub reports that it’s on or can’t confirm it’s off, Syl blocks the merge. Syl never changes repository settings.
+- Only the signed-in personal repository owner can confirm a direct merge commit. Check the repository, pull request, branch, target and commits, then tick the authorization box and confirm. Syl refreshes the pull request, account and check results just before merging. GitHub guarantees that the head commit still matches. The target branch, account or repository settings can change between requests. Syl verifies who merged the pull request, both parents of the merge commit and whether the pull request closed. If the result is uncertain, check GitHub before taking any further action. Large or incomplete reviews, forks and organization merges need a separate review on GitHub. Syl never retries a merge automatically.
+
+## Work on another computer
+
+### Link a Next chat directly
+
+Keep Syl Code Next open on the Mac or Fedora computer that owns the chat. This route works independently of the previous Syl Code app, Syl Connect and the Pi. Local chats work with sharing off.
+
+1. Connect both devices to your tailnet. On the host, set up [Tailscale Serve with HTTPS](https://tailscale.com/docs/features/tailscale-serve). Next uses the [Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli/serve) to start a temporary private route on port 8899 when you copy a link. Leave this port free. If setup fails, check `tailscale serve status` and your tailnet permissions.
+2. Open a saved, active local Codex or Claude Code chat and wait for any current reply to finish. Choose **Computers → Link a chat** in the sidebar. Check the chat and permissions, give the device a name if you like, choose 15 minutes, 1 hour, 4 hours or 8 hours and select **Copy private link**. The clock starts when the link opens. All devices share the original eight-hour host limit.
+3. Open the link in a browser on your phone. On a second desktop, choose **Link a chat**, paste the link under **Open a link** and select **Open**. Each link works once for up to ten minutes. Copying another replaces any unused link. You can link up to eight devices to one chat.
+4. Check the computer and project above the messages. Send your reply when the host is free. Work stays on that computer, including for **No project**. For **Ask to edit**, select **Review linked request** on the host, read the full message and choose **Allow once** or **Decline**. If the sign-in can’t be verified, even a read-only request requires approval. The sending device shows when the host needs your decision.
+
+**Treat the link like a password.** Anyone who can reach it and use it first can read recent messages and ask the agent to work with the host’s files. Share only with your own devices. The client receives up to 60 saved text messages within a size limit. Drafts and queued prompts stay private until they become saved messages. The terminal and file review stay on the host.
+
+**Reconnect** checks delivery without sending. If needed, **Retry** uses the same message ID. After a failure, check for edits before sending again. Linked devices keep their drafts and access in memory. Use a new link after closing or reloading the page.
+
+Choose **Disconnect** before closing a phone tab. When the host receives the disconnect, it cancels pending requests and approvals from that device. Work already running can continue on the host. The browser tries to disconnect on exit, but a lost connection or a forced quit can leave a device slot occupied.
+
+Choose **Manage sharing** on the host to check expiry times, rename a device, cancel an unused link or **Revoke** one device. The name is a private label you assign. Anyone who opens its link first gets that label. You can also choose **Revoke device** while reviewing a request. Revocation or expiry stops that device’s pending requests. Other devices stay linked. Work that has already started can finish on the host.
+
+**Stop sharing** revokes every device and cancels the unused link. Sharing also ends after eight hours, when a save fails, or when you close the chat, change its project or agent settings, reload or quit the host. Reopening a closed chat keeps its history and requires a fresh link.
+
+**Stop sharing before switching accounts.** Next checks the default or named profile folder and the metadata of the [Codex](https://developers.openai.com/codex/auth) or [Claude Code](https://code.claude.com/docs/en/authentication) login cache and configuration when devices join, reconnect or read messages, before starting work and before sharing saved results. It never reads the credential contents. Changing these files can end a link, including after a token refresh.
+
+Some sign-ins, such as those kept in an operating system keychain, can change independently of the profile. When Next can’t verify the sign-in, you approve each linked request on the host. Sending a message on the host or starting a queued follow-up ends sharing automatically. Your local work continues. Copy a fresh link after the reply finishes if you want to share the updated chat.
+
+### Preview media in a live chat
+
+Select an image, audio clip or video in a connected desktop conversation. The first time you open a file from its project, check the computer and folder before granting read access. Media and text previews have separate permissions. Leaving or closing the chat, changing its project folder or disconnecting ends both permissions. Ordinary chat attachments use the existing connection.
+
+Choose **Retry** after an interruption or **Reconnect** after losing the connection. Playback returns to the last position and follows your latest Play or Pause choice, even while a seek was buffering.
+
+If an attachment has changed or the computer can’t verify its original version, close the preview and open it again. For a project file with no version information, choose **Open current file** to inspect it before pressing Play. If the folder or computer changed, check the destination first.
+
+A small image preview and its full view use the same download. Some image formats need the whole file before a preview appears.
+
+To check playback locally, run `node desktop/media-smoke.mjs` with Playwright Chromium and an ffmpeg build that includes libvpx. The check measures time to first frame, bytes and stalls against a simulated host on loopback.
+
+#### Mark an image or video frame
+
+Choose **Annotate** in the preview. Video pauses on the current frame. Tap to mark a point or drag to mark a rectangle. For keyboard control, focus the image and move with the arrow keys. Hold Shift to extend a rectangle and press Enter to mark it. Select a number to edit its note or remove the mark.
+
+**Add to draft** attaches a marked PNG and numbered notes to the original chat. For a video, the notes include the timestamp. If the draft is full, choose which old files to remove and use **Add to draft** again. Nothing is removed until the image fits. Review the draft before sending. Canceling, leaving the chat or losing the connection discards marks you haven’t added.
+
+### Use Syl Connect
+
+Choose **Manage** beside **Computers** in the sidebar, or click the computer name above a local chat and choose **Manage connections**. Opening this panel checks the gateway without pairing. **Refresh** checks again. The pencil sets a nickname in this desktop’s `computer-names.json` profile file. It survives a restart. Clear the nickname to return to the original name.
+
+- **Available** means the gateway reports that live access is available. **Connected** means this desktop has a live session. **Syl Code closed** means the computer answered but its app is closed. **Offline or asleep** means the gateway cannot distinguish those two states. **Status unknown** means it couldn’t confirm the host state.
+- The saved list shows its last reported sync time or age. **Stale** means the list is at least an hour old. Individual messages may be older or missing. A missing or invalid timestamp displays **Sync time unknown**.
+- Select a duration beside the computer and choose **Connect**. The timer starts when the connection succeeds. **Until disconnect** leaves the session open until you disconnect, reload or quit. A network interruption or the host’s own access limit can end any session earlier. Reconnecting starts a new session with the last duration you chose for that computer in this window.
+
+Under **Computers** in the desktop sidebar, choose **Connect** beside Fedora, MacBook or Pi. Connecting loads the live chat list for that computer. Open a chat to read recent messages and reply here. The conversation and the work stay on its host. Check the computer name above the chat and the existing agent’s permissions beside the composer before sending. If the agent needs approval, respond on the host.
+
+- Use **+** beside the computer to start a draft there. Choose a project from that computer or leave **No project** selected. Choose a model and send the first message to create the chat. New chats use **Ask first**. While viewing a remote chat, **New chat** also names and keeps that computer.
+- Use **Search chats** to combine words from a title, project, machine or recent text. The desktop searches local history and the most recent 65,536 characters in up to 12 conversations you’ve opened per live connection. Disconnecting clears that search data. Use **×** beside the chat to close it on the host. **Closed** includes chats from connected computers. Reopen a chat to reply. A host can refuse to close a chat while work is running.
+- Use the power icon to disconnect. This ends the connection in this window. Running work can continue on its host. Remote drafts stay in memory on this desktop until reload or quit. Reconnecting never sends a draft. If delivery is uncertain, check the conversation first. **Retry same message** keeps the original message ID. **Edit draft** starts a new attempt on your next send.
+- If the chat’s folder, agent, model or permissions change, check the new details and select **Use updated chat** before sending. An uncertain message can only be retried at its original destination. If it didn’t arrive and you want to send it to the updated chat, choose **Edit draft** first.
+- Select a local chat or the local computer name beside **Computers** to return. The project terminal, local queue and file review belong to local chats.
+
+The live client uses the existing Syl Code host and Syl Connect. Save the bare Tailscale hostname of the gateway in the desktop profile’s `syl-connect-host` file before starting the app. Omit the scheme, port, path and credentials. The gateway on port 8894 handles pairing and Pi access. Its bridges on 8897 and 8898 reach Fedora and MacBook. Opening the app alone makes no connection. This desktop keeps credentials for the live sidebar in memory and leaves remote messages and drafts out of `workspace.json`.
+
+This view supports text replies and new chats with available standard Codex and Claude Code models. Unsupported agents, including the older Syl provider that redirects work to the Pi, are read-only. Connecting to the Pi itself is an explicit choice.
+
+### View the Pi screen
+
+Choose **Open Pi screen** in the desktop chat header. The Pi uses the Syl Connect gateway hostname in this profile, the Syl app’s HTTPS service and a password-protected TigerVNC screen. Enter the screen password each time you connect. Opening the screen leaves your chat, project and draft where they are.
+
+- Start in **View only**. Choose **Actual size** to inspect a detail and **Fit to window** to see the whole desktop.
+- **Take over** asks the Pi to pause Syl’s desktop controls. After confirmation, you can click and type on Pi. **Give back** stops input immediately and returns to view only. **Esc** closes the screen. Reconnecting starts in view only.
+- Click a field on Pi, then choose **Paste on Pi** to send up to 4 KiB of plain text from this computer. On a compatible Pi screen, Syl sends Ctrl+V once. Check the field before trying again. If the text is still on Pi’s clipboard, click the field and use the app’s Paste command, usually Ctrl+Shift+V in a terminal. Older screens support Latin-1 only and require a manual paste.
+- Copy text inside the Pi app, then choose **Copy from Pi** to replace this computer’s clipboard with that text, up to 64 KiB. Some Pi applications also offer selected text. Syl never syncs the two system clipboards automatically.
+
+Giving back control, hiding the window or losing the connection stops input and cancels pending clipboard reads. A clipboard write already submitted to the operating system can still finish. Wait for it to finish before copying or pasting again, even after reconnecting. If the Pi can’t confirm release, its pause expires within 150 seconds of the last successful renewal.
+
+### Read a saved Fedora conversation
+
+Click the computer name above a local chat to open **Computers**. Search by title or project and select a saved chat. The gateway can show a read-only copy while Fedora is offline. Saved copies can be incomplete or older than the live conversation.
+
+When Fedora is online, **Show live chats** brings its chat list into the sidebar. From a saved copy, **Open live here** opens the corresponding live chat. The separate-window icon opens the previous Fedora client in its own isolated session.
+
+## Send files and read code
+
+Paste a screenshot, drop files over the chat or use **Attach files**. On a phone, choose **Photos** or **Files** in a live chat or a new message. Check the destination and remove any files you don’t need. Add a message and send when ready. If an upload fails, check the destination before retrying. Reconnecting keeps the draft unsent. Reselect files after a reload. Phone draft recovery saves text and a reminder about missing files. If delivery was unconfirmed before a reload, check the chat for both your message and its files. Delete the recovered draft if it arrived. Otherwise, edit the draft and attach the files again before sending a new message.
+
+Choose up to eight files totaling 20 MiB. PNG, JPEG, GIF and WebP images can be up to 10 MiB each. Wait for the local queue to finish before attaching files. For local Claude Code, use supported images or UTF-8 text files totaling up to 128 KiB. Guest links and chat copies carry text only.
+
+Copy code from a fenced block or expand tool output below a response. Select a file reference to read the surrounding lines in the chosen project. Remote previews require separate read access and a host that can refuse symbolic links in every part of a path. On older hosts, open the file on its original computer instead. File previews support UTF-8 text up to 256 KiB. External links and image references in Markdown remain plain text. Local tool details and attachment names disappear on reload.
+
+## Continue on another computer
+
+Click the computer name above a local chat to open **Computers**.
+
+- To work in the original chat, select **Open live here**. Its replies run on Fedora. To create a separate conversation, choose **Continue here** on a saved chat or use the copy icon in a live or linked desktop chat. A saved copy can be used while Fedora is offline.
+- For a direct transfer, on the **receiving desktop** choose **Transfer a copy**, pick an existing local project or **No project**, then **Copy receiving link**. Keep the panel open. Use Tailscale Serve as described above and stop any existing share on this receiver first. The private link shares the folder name and accepts one copy for ten minutes. Only give it to your own device.
+- On the **sending desktop**, open the source chat and choose **Transfer a copy**. Paste the link, select **Review**, check the receiving host and project, select the text, and choose **Send copy**. The sender shares the computer name shown in the review along with the selected text and title. If confirmation is lost, check the receiver or retry the same text with the same link. A different copy needs a new link. On the receiver choose **Review incoming text**, verify the folder and contents, then create the chat. The sender supplies its own name. Check it against your other computer. Closing the receiving panel discards an unaccepted copy.
+- To go between two Syl Code Next desktops, choose **Save this chat**. Transfer the file privately, then choose **Open chat file** on the other computer. These file actions work without a configured gateway.
+- To bring a phone conversation to the desktop, tap the download icon at the top of the conversation. Choose **Download** or use **Share** if your browser supports sharing this file type. Open the resulting file on the desktop with **Open chat file**.
+
+Check the source, destination, title and text in the preview. For longer chats the last 10 messages are selected by default. You can choose the last two or all the loaded messages. **All** covers only the text available when you opened the preview. A saved chat can be incomplete, and older gateways may omit who wrote an automated message. Review the text before you use it.
+
+**Create local chat** makes a separate read-only conversation on this computer. The default is **No project**. Choose an existing local project explicitly or attach one later. Check the full path, especially if several folders have the same name. The original and its drafts stay in place. Future messages stay separate. The selected agent gets recent history only when you send a message.
+
+A `.sylchat` file stores the title, text and speaker roles as unencrypted JSON. Treat it as private and only open files you trust. Drafts, project settings, credentials, attachments and permissions aren’t added to a copy. Anything written in a message or the title, including sensitive text, travels with it. The limits are 2 MiB, 4,096 messages and 512 UTF-16 code units for the title. Choose fewer messages if your selection is too large. Use a new filename when saving.
+
+## Search saved chats across computers
+
+On your desktop choose **Computers → Search saved chats on Pi**, or start a sidebar search and choose **Search saved chats on Pi**. On the phone, start in **Saved chats**. You can also choose **Live chats** and a computer to search its current titles and projects. Both clients include recent text from up to 12 live chats opened on that connection. Disconnect to clear it. Search combines words from the computer, title and project. A redacted work chat can show its listed parent title or an ID suffix to distinguish similar results. These labels leave the original title unchanged.
+
+Select **Search message text** to check up to 12 additional saved conversations at a time. The count shows which chats remain unchecked or unavailable. You can stop, narrow the search or retry unavailable conversations without checking the rest. If the gateway denies this device access, the saved list clears. Refresh to check access again. Search checks text in one saved message at a time. Changing the filters discards the text matches.
+
+Choose a computer or open a chat to check when its list last synced. On a phone, tap the computer above the open conversation. A list timestamp does not guarantee that the text is current. Earlier messages may be missing and saved results do not include attachments. **Continue here** reviews a separate copy. Projects with identical names can be different repositories, so the destination starts at **No project**.
+
+## Continue a chat on your phone
+
+For a direct link from Syl Code Next, follow [Link a Next chat directly](#link-a-next-chat-directly). The following instructions cover the separate Syl Connect chat list.
+
+Run `pnpm run build:phone` and open [the offline phone preview](dist/phone-demo.html). You can filter by machine, search for words from a project and title together, and try **Connect** and **Send**. It only uses sample chats. The preview makes no network requests.
+
+The separate `dist/phone-workspace.html` build is staged for the Syl Connect HTTPS gateway under `/syl-phone/` on port 8894. See [staging and phone checks](phone/WORKSPACE.md) before installing it. Opening a conversation reads its saved copy. The gateway used for development returns up to 400 recent records. The copy may be older than the live chat. When the gateway is reachable you can still read this copy while the computer is offline.
+
+Use **Live chats** to choose a computer and browse **Recent chats**, **Needs you** or **Closed**. Reopen a closed chat on its original computer. **New chat** starts on the computer you choose, with a project or **No project** and an available model. New chats use **Ask first**. To start from a saved chat instead, follow these steps.
+
+1. Choose a chat. Search works with the full computer name or ID, too. Tap the computer at the top to check its full name, the chat and the project. **Show Fedora chats**, for example, clears the search and project filters and lists only Fedora chats. Back keeps your filters. You can draft a message before connecting.
+2. Tap **Connect** to pair this tab with the computer and see its recent live messages. Fedora and Mac need Syl Connect and Syl Code running. The Pi is only used for live work when you choose a Pi chat. Connecting never sends your draft.
+3. Tap the arrow to send. A busy chat queues the reply. Replies use the conversation’s existing provider, project and permissions on that computer. For a Codex command, tap **Review command** and check the computer, folder and exact command before allowing it once or declining. The chat folder can differ from the directory in the command. The phone checks the chat and turn again before responding. If either changes or the command is missing, review it on the host. Handle Claude Code tools and other approvals on the host.
+4. Tap **Live ×** to disconnect, or go Back to the same spot in the results. If delivery is uncertain, reconnect and check the chat. An unchanged retry reuses the message ID until the computer confirms delivery or explicitly declines it. After a confirmed rejection, Send starts a fresh attempt. The app never resends automatically.
+
+By default, drafts disappear on reload. On a private phone, **Drafts → Enable recovery** saves unsent text, its destination and retry IDs unencrypted in browser storage. Use one tab. Delete individual drafts or erase them all under **Drafts**. Reconnecting never sends a draft. Reading positions and pairing keys stay in memory and disappear when you leave the page. The host checks its own permissions and issues a scoped session. The gateway supplies pairing links and the saved chat list. Live messages use the selected host’s protocol 2 connection over the existing Syl Connect bridge on port 8897 for Fedora, 8898 for Mac, or the same gateway origin for Pi. The page does not transfer the workspace.
+
+Building leaves the existing phone link unchanged. Before hosting the new page, check the gateway’s service worker. The development version caches every successful navigation under `/`. The staging helper guards only page navigations under `/syl-phone/` to preserve the existing offline manifest. Activate the updated worker before visiting the new page and check that the original home still loads offline.
+
+After building, run `pnpm run smoke:phone` and `pnpm run smoke:live`. They exercise the offline preview, saved reads and live replies with simulated gateway and host traffic in Chromium at phone sizes. For a second engine, install the matching browser with `pnpm exec playwright install webkit` and append `--webkit` to `pnpm run smoke:phone`, `pnpm run smoke:live` or `pnpm run smoke:handoff`. Phone screenshots use Chromium.
+
+For the cross-device check, run `node phone/build.mjs` and then `node desktop/cross-device-smoke.mjs`. A simulated Fedora chat receives a desktop reply and a phone retry. The check follows a reviewed pair of messages into a separate local chat and verifies the input received by the local CLI stand-in.
 
 ## Check the prototype
 
-Use `node --test` for unit tests and `pnpm run smoke:desktop` for the Electron check. Run `pnpm run smoke:restart` for reload, quit, recovery and profile isolation. Run `pnpm run smoke:agents` for provider selection, project routing, chat switching, failure and cancellation. Run `pnpm run smoke:fedora` for the machine picker, isolated live window and offline behavior using a simulated gateway. These checks use temporary profiles and local stand-ins for the CLIs and folder dialog. They do not need a subscription. The [browser check](prototype/README.md#check-the-demo) exercises the sample file separately.
+Run `node desktop/connections-smoke.mjs` for the manager at desktop and phone widths. It checks gateway and saved-list status, nicknames, timed access, lost connections, explicit disconnect and draft recovery with simulated hosts.
+
+Run `node desktop/legacy-smoke.mjs` with Node’s built-in SQLite support to check preview, import, undo, repeat import, restart and folder selection against a temporary database in headless Chromium.
+
+Run `node desktop/sidebar-smoke.mjs` to check sidebar filters, quiet mode, approval, focus, Close and Reopen with temporary profiles and simulated computers at desktop and narrow widths.
+
+Run `node desktop/host-smoke.mjs` for a direct link between two isolated desktops and a phone-sized browser. It checks the original session and folder, work without a project, approval, lost replies, draft isolation, per-device access, canceling a link and revoking a sender during approval. The test uses headless Chromium, a loopback server, simulated HTTPS forwarding and a CLI stand-in. It never starts Tailscale.
+
+After `pnpm run build:phone`, use `pnpm run smoke:handoff` to download a phone copy, continue from a simulated Fedora gateway, and transfer files between two isolated desktop profiles. The checks use a simulated share sheet and native dialog stand-ins.
+
+Run `node desktop/queue-smoke.mjs` to exercise concurrent chats at two widths. It checks the prompts received by isolated CLI stand-ins, ordering, per-message consent, replacement, retry and recovery after reload.
+
+Run `node desktop/branch-smoke.mjs` to check branch review at desktop and narrow widths. It creates a temporary Git conflict, compares both sides, checks recovery files and tests automatic branch deletion settings, stale checks, denied decisions and verified closure with a GitHub CLI stand-in and simulated confirmation.
+
+Run `node desktop/review-smoke.mjs` to try both providers with stand-ins and real temporary files. It checks the diff, line comments, explanations, undo, conflict protection, staged edits and reload at two window widths.
+
+Run `node desktop/terminal-smoke.mjs` for a headless coding session. It checks out a local Git fixture, approves an edit by a CLI stand-in, and uses an interactive `/bin/sh` to inspect the diff and check the file. It also exercises resize, project switching, interruption, exit and restart.
+
+Run `node desktop/edit-smoke.mjs` to check editing, refusal, cancellation, session resumption and retry in temporary projects. It substitutes the CLI programs and the approval dialog.
+
+Run `node desktop/clone-smoke.mjs` to test GitHub search, cancellation, conflicts, a local Git clone and restoration in headless Chromium. It uses a temporary Git configuration, a GitHub CLI stand-in and a simulated Electron bridge.
+
+Use `node --test` for unit tests and `pnpm run smoke:desktop` for the Electron check. Run `pnpm run smoke:restart` for reload, quit, recovery and profile isolation. Run `pnpm run smoke:agents` for provider selection, project routing, chat switching, failure and cancellation. Run `node desktop/remote-smoke.mjs` for the sidebar, in-window live messages, draft isolation and reconnection at two widths using simulated hosts and headless Chromium. Run `pnpm run smoke:fedora` for the saved picker, isolated live window and offline behavior using a simulated gateway. These checks use temporary profiles and local stand-ins for the CLIs and folder dialog. They do not need a subscription. The [browser check](prototype/README.md#check-the-demo) exercises the sample file separately.

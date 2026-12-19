@@ -96,29 +96,15 @@ export async function createLocalFolders(selectedAbsolutePath) {
 
   // Node's mkdir accepts only a path. Reopen each component with O_NOFOLLOW and
   // issue mkdirat on the parent descriptor so a late symlink swap cannot redirect a write.
-  async function makeDirectory(target) {
-    const args = [
-      "-I",
-      "-S",
-      "-B",
-      "-X",
-      "utf8",
-      mkdirAt,
-      root,
-      String(original.dev),
-      String(original.ino),
-      ...childPath(target).split("/"),
-    ];
+  async function makeDirectory(parts) {
+    const args = ["-I", "-S", "-B", "-X", "utf8", mkdirAt, ...parts];
     const { stdout } = await run("/usr/bin/python3", args).catch(() => {
       throw new Error("Cannot run the folder helper. Check that /usr/bin/python3 is installed.");
     });
-    const code = stdout.trim();
-    if (code === "ENOTDIR")
-      throw new Error("The parent folder changed or is a symbolic link. Choose it again.");
-    if (code !== "OK") accessError({ code });
+    return stdout.trim();
   }
 
-  async function create(existingParent, names) {
+  async function create(existingParent, names, createAt = makeDirectory) {
     const parent = absolute(existingParent);
     if (!Array.isArray(names) || !names.length) throw new Error("Enter a folder name.");
     const chain = [];
@@ -141,7 +127,15 @@ export async function createLocalFolders(selectedAbsolutePath) {
     try {
       for (const name of chain) {
         const target = join(current, name);
-        await makeDirectory(target);
+        const code = await createAt([
+          root,
+          String(original.dev),
+          String(original.ino),
+          ...childPath(target).split("/"),
+        ]);
+        if (code === "ENOTDIR")
+          throw new Error("The parent folder changed or is a symbolic link. Choose it again.");
+        if (code !== "OK") accessError({ code });
         created = true;
         current = await open(target);
       }

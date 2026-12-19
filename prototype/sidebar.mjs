@@ -1,0 +1,137 @@
+import { escape, icon } from "./icons.mjs";
+import { hasUnread, markRead, markUnread, validAlias } from "../src/sidebar.mjs";
+
+export const filters = `
+  <div class="chat-filters">
+    <label>${icon("filter", 15)}
+      <select aria-label="Filter chats" id="chat-filter">
+        <option value="">All chats</option>
+        <option value="pinned">Pinned</option>
+        <option value="unread">Unread</option>
+        <option value="running">Running</option>
+        <option value="waiting">Waiting</option>
+        <option value="approval">Approval</option>
+      </select>
+    </label>
+    <button data-action="quiet" title="Hide chat titles and previews. The open conversation stays visible.">
+      ${icon("moon", 15)}Quiet mode
+    </button>
+  </div>`;
+
+export function quietMode() {
+  return document.getElementById("app").classList.contains("quiet");
+}
+
+export function isVisibleChat() {
+  return document.hasFocus() && !document.hidden && !document.querySelector(".drawer, dialog[open]");
+}
+
+const ids = new WeakMap();
+let serial = 0;
+export function entryId(state) {
+  if (!ids.has(state)) ids.set(state, ++serial);
+  return ids.get(state);
+}
+
+export function displayName(state, title, draft = false) {
+  if (quietMode()) return (draft ? "Draft " : "Chat ") + entryId(state);
+  return state.alias || title;
+}
+
+export function markers(state) {
+  return (hasUnread(state) ? '<b class="unread" role="img" aria-label="Unread"></b>' : "") +
+    (state.pinned ? `<b class="pinned" role="img" aria-label="Pinned">${icon("pin", 13)}</b>` : "");
+}
+
+// Keep the original state when an incoming answer reorders the list under an open dialog.
+const entries = new Map();
+export function resetMenus() {
+  entries.clear();
+}
+
+export function menuButton(state, title, local = false) {
+  const key = entryId(state);
+  entries.set(key, { state, title, local });
+  return `<button class="row-action" data-action="chat-options" data-entry-id="${key}"
+    title="Chat options" aria-label="Chat options for ${escape(title)}" aria-haspopup="dialog">${icon("more", 17)}</button>`;
+}
+
+export function editChat(key, refresh) {
+  const { state, title, local } = entries.get(Number(key));
+  const next = { pinned: !state.pinned, unread: !hasUnread(state) };
+  const dialog = document.createElement("dialog");
+  dialog.id = "chat-options";
+  dialog.setAttribute("aria-label", "Chat options");
+  dialog.innerHTML = `
+    <div class="heading">Chat options<button class="square" data-cancel aria-label="Cancel">${icon("close")}</button></div>
+    <button class="option" data-flag="pinned">${icon("pin", 16)}${next.pinned ? "Pin" : "Unpin"} chat</button>
+    <button class="option" data-flag="unread">${icon("chat", 16)}Mark ${next.unread ? "unread" : "read"}</button>
+    <label>Rename chat<input maxlength="100" autocomplete="off" placeholder="Chat name"></label>
+    <p>${local ? "Only visible on this computer." : "Only for this session on this computer."}</p>
+    <p role="alert"></p>
+    <footer>${state.alias ? "<button data-reset>Reset name</button>" : ""}<button data-save>Save name</button></footer>`;
+  document.body.append(dialog);
+  const input = dialog.querySelector("input");
+  input.value = quietMode() ? "" : title;
+  function commit() {
+    dialog.close();
+    refresh(local);
+  }
+  function rename() {
+    const alias = input.value.trim();
+    if (!validAlias(alias)) {
+      dialog.querySelector("[role=alert]").textContent = "Enter a name on one line.";
+      return input.focus();
+    }
+    state.alias = alias;
+    commit();
+  }
+  input.oninput = () => { dialog.querySelector("[role=alert]").textContent = ""; };
+  input.onkeydown = (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    if (!event.repeat) rename();
+  };
+  dialog.onclick = (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const { flag } = button.dataset;
+    if (flag) {
+      if (flag === "unread") {
+        if (next.unread) markUnread(state);
+        else markRead(state);
+      } else if (next[flag]) state[flag] = true;
+      else delete state[flag];
+      commit();
+    } else if (button.hasAttribute("data-reset")) {
+      delete state.alias;
+      commit();
+    } else if (button.hasAttribute("data-save")) rename();
+    else dialog.close();
+  };
+  dialog.onclose = () => {
+    dialog.remove();
+    if (document.activeElement === document.body && !document.querySelector("dialog[open]")) {
+      const trigger = document.querySelector(`nav [data-entry-id="${key}"]`);
+      (trigger ?? document.querySelector("#chat-filter")).focus({ preventScroll: true });
+    }
+  };
+  dialog.showModal();
+}
+
+export function keepSidebarFocus() {
+  const focus = document.activeElement;
+  if (!focus?.closest("nav, #shelf")) return;
+  const { action, remote, machine, id, index } = focus.dataset;
+  const entry = focus.closest(".row")?.dataset.key;
+  return () => {
+    if (focus.isConnected || document.querySelector("dialog[open]")) return;
+    const parent = entry
+      ? document.querySelector(`nav [data-key="${entry}"]`)
+      : document.querySelector("aside");
+    const next = [...(parent?.querySelectorAll("button") ?? [])].find(({ dataset: data }) =>
+      data.action === action && data.remote === remote && data.machine === machine &&
+      data.id === id && (entry || data.index === index));
+    (next ?? document.querySelector("#chat-filter")).focus({ preventScroll: true });
+  };
+}

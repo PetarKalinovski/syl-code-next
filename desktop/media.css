@@ -1,0 +1,41 @@
+.media-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; white-space: normal }
+.media-list button {
+  max-width: 100%; min-height: 40px; padding: 8px 12px; border-radius: 12px;
+  background: #ffffff09; border: 1px solid #ffffff18; color: var(--ink); font-size: 14px;
+}
+.media-list button:hover { background: #c4b5fa1c }
+.media-list button > svg, .media-list small { color: var(--lilac) }
+.media-list small { flex: none }
+.media-viewer {
+  padding: 0; width: min(940px, 94vw); max-height: 92dvh; overflow: hidden;
+  background: #202027; border-radius: 16px;
+}
+.media-viewer[open] { display: flex; flex-direction: column }
+.media-viewer::backdrop { background: #09090ed6 }
+.media-heading, .media-actions { display: flex; flex: none; align-items: center; gap: 12px }
+.media-heading { min-height: 54px; padding: 6px 12px 6px 20px }
+.media-heading strong { font-weight: 540 }
+.media-heading small { margin-left: auto; flex: none }
+.media-stage {
+  background: #101014; display: grid; place-items: center; min-height: 90px;
+  height: min(60dvh, 570px); overflow: hidden;
+}
+.media-viewer:has(.media-stage:empty) { width: min(510px, 94vw) }
+.media-stage:empty { display: none }
+.media-viewer:has(.media-stage:empty) .media-actions { border-top: 1px solid var(--line); min-height: 80px }
+.media-actions .retry { background: #bfacfa1f; padding-inline: 14px }
+.media-stage:has(audio) { height: 124px }
+.media-stage :is(video, img, canvas) {
+  grid-area: 1 / 1; width: 100%; height: 100%; min-width: 0; min-height: 0;
+  object-fit: contain; object-position: center;
+}
+.media-stage audio { width: min(460px, 92%) }
+.media-actions { min-height: 52px; padding: 6px 14px 6px 20px; color: var(--dim); font-size: 13px }
+.media-actions [role=status] { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.media-actions button { flex: none; color: var(--lilac); min-height: 36px; padding: 0 10px }
+.media-actions [hidden] { display: none }
+@media (max-width: 600px) {
+  .media-list button, .media-actions button, .media-heading button { min-height: 44px }
+  .media-heading, .media-actions { padding-inline: 14px 8px; gap: 6px }
+  .media-stage { height: min(58dvh, 76vw) }
+}

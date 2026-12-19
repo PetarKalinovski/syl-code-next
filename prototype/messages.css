@@ -1,0 +1,84 @@
+.markdown { line-height: 1.58; min-width: 0; overflow-wrap: anywhere }
+.markdown > * { margin: .72em 0 }
+.markdown > :first-child { margin-top: 0 }
+.markdown > :last-child { margin-bottom: 0 }
+.markdown :is(p, blockquote) { white-space: pre-wrap }
+.markdown :is(h2,h3,h4,h5,h6) { font-size: 1.04em; line-height: 1.35; font-weight: 620; letter-spacing: -.01em }
+.markdown h2 { font-size: 1.28em }
+.markdown h3 { font-size: 1.14em }
+.markdown :is(ul,ol) { padding-left: 1.45em }
+.markdown li + li { margin-top: .3em }
+.markdown li::marker { color: #c5b2f6 }
+.markdown hr { border: 0; border-top: 1px solid #ffffff24 }
+.markdown blockquote { border-inline-start: 3px solid #b7a4ea99; padding-inline-start: .9em; color: #d2cfe3 }
+.markdown code, .tool-output pre, .file-preview pre {
+  font: 13px/1.6 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; tab-size: 2;
+}
+.markdown :not(pre) > code { padding: .1em .32em; background: #ffffff12; border-radius: 5px }
+.markdown .file-link {
+  display: inline; padding: 0; min-height: auto; font: inherit; color: #cdbbf9;
+  text-decoration: underline; text-underline-offset: .18em; overflow-wrap: anywhere;
+}
+.code-block, .tool-output {
+  border: 1px solid #ffffff1a; background: #141418; border-radius: 12px;
+  overflow: hidden; max-width: 100%; min-width: 0;
+}
+.code-block > div, .tool-output summary {
+  background: #ffffff08; color: #bdbac9; font-size: 13px; line-height: 1.5;
+}
+.code-block > div { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 14px }
+.code-block button, .file-preview button, .file-row button, .file-error button, .pick-options button {
+  background: none; color: #cdbbf9; font: inherit; border: 0; min-height: 34px; padding: 0 10px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;
+}
+.code-block pre, .tool-output pre {
+  padding: 12px 14px; margin: 0; overflow: auto; max-height: 24rem; white-space: pre; color: #eeecf5;
+}
+.tool-output { margin: .8em 0 }
+.tool-output summary { padding: 10px 14px; cursor: pointer }
+.tool-output pre { white-space: pre-wrap; overflow-wrap: anywhere }
+.file-preview {
+  width: min(90%, 840px); padding: 16px; color: #eeeef5; background: #222228;
+  border: 1px solid #ffffff23; border-radius: 16px; overflow: hidden;
+}
+.file-preview::backdrop { background: #060609ad }
+.file-preview > div { display: flex; align-items: center; justify-content: space-between; overflow-wrap: anywhere }
+.file-preview p { color: #bdbac9; font-size: 13px; overflow-wrap: anywhere }
+.file-preview pre { overflow: auto; max-height: 64dvh; padding: 12px 0; margin: 10px 0 0; background: #141418; border-radius: 10px }
+.file-preview pre:empty { display: none }
+.file-preview pre > * { display: block; min-width: 100%; width: fit-content; padding-right: 16px }
+.file-preview mark { background: #514262; color: inherit }
+.controls .pick-file, #compose .pick-file, .new-compose .pick-file {
+  width: 34px; padding: 0; justify-content: center; flex: none; color: #cbc5da;
+}
+.controls .pick-file svg:first-child { display: block }
+.pick-file:disabled { opacity: .5 }
+.file-tray, .pick-options, .sent-files { font-size: 13px; line-height: 1.4; color: #cbc5da; overflow-wrap: anywhere }
+.file-tray { max-height: min(30vh, 224px); overflow-y: auto; padding: 0 3px 7px; margin-bottom: 6px; border-bottom: 1px solid #ffffff16 }
+.file-target { color: #d4c5fe; unicode-bidi: plaintext; margin: 2px 0 5px }
+.file-target bdi { display: inline-block; max-width: 100%; vertical-align: top }
+.file-row, .sent-files, .sent-files > span { display: flex; align-items: center; gap: 7px }
+.file-row > bdi { flex: 1; min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+.file-row span { color: #a7a3b3; flex: none }
+.file-limits { color: #bab5c8; font-size: 12px; margin-bottom: 2px }
+.file-row button { flex: none; min-width: 34px }
+.file-error { display: flex; flex-wrap: wrap; align-items: center; color: #ffcfaa }
+.file-error button { font-weight: 550 }
+.sent-files { flex-wrap: wrap; margin-top: 8px }
+.sent-files > span { border-radius: 8px; padding: 5px 9px; background: #ffffff0b; min-width: 0 }
+.sent-files svg { flex: none }
+.pick-options { padding-bottom: 6px }
+.pick-options button { min-width: 82px; min-height: 44px }
+@media (max-width: 680px) {
+  .file-row button, .file-error button, .code-block button { min-height: 42px }
+  #reader .pick-file, .new-compose .pick-file { width: 44px }
+  .controls .pick-file { width: 30px }
+  .controls:has(.pick-file) [data-action="models"] { flex: 0 1 auto }
+}
+@media (max-height: 490px) {
+  .file-tray { max-height: min(120px, 36dvh); padding-bottom: 0; margin-bottom: 2px }
+}
+@container (max-height: 500px) {
+  #reader .file-tray, #workspace .file-tray { max-height: clamp(50px, 100cqh - 174px, 140px) }
+  #reader .file-tray:has(+ .pick-options:not([hidden])) { max-height: clamp(34px, 100cqh - 226px, 95px) }
+}

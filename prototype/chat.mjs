@@ -1,4 +1,24 @@
-import { showComputers } from "./computers.mjs";
+import { includesChat, pinnedFirst } from "../src/sidebar.mjs";
+import {
+  displayName, editChat, entryId, filters, isVisibleChat, keepSidebarFocus,
+  markers, menuButton, quietMode, resetMenus,
+} from "./sidebar.mjs";
+import { matchesChat, terms } from "../src/saved-search.mjs";
+import { searchSaved } from "./saved-search.mjs";
+import { clearFiles, fileTray, readFiles } from "./attachments.mjs";
+import { fileNames, markdown, messageActions, toolDetails } from "./messages.mjs";
+import { picked } from "../src/attachments.mjs";
+import { deliverTask, isTaskParent } from "../src/task-data.mjs";
+import { taskList, taskReceipt } from "./tasks.mjs";
+import { TurnQueue } from "../src/turn-queue.mjs";
+import { messageDialog, queueMarkup, runningControls, statusBadge } from "./follow-ups.mjs";
+import { openBranchReview } from "./branch-review.mjs";
+import { rememberReview, reviewAction, openReview } from "./review.mjs";
+import { showComputers, updateExportAvailability } from "./computers.mjs";
+import { reviewCopy } from "./handoff.mjs";
+import { dictation } from "./dictation.mjs";
+import { hasAgentHistory, settingsFor } from "../src/agent-options.mjs";
+import { editAgentSettings } from "./agent-settings.mjs";
 import { createSession } from "../src/session.mjs";
 import {
   machines,
@@ -13,10 +33,15 @@ import { pickProject } from "./project-picker.mjs";
 import { paint } from "./landscape.mjs";
 
 const local = window.sylFolders;
+const shortcuts = !local || local.platform === "darwin"
+  ? { newChat: "⇧ ⌘ O", search: "⌘ K" }
+  : { newChat: "Ctrl+Shift+O", search: "Ctrl+K" };
 const workspace = window.sylWorkspace;
 const loaded = workspace?.load();
 const saved = loaded?.value;
 const restored = saved?.rows ?? [];
+const legacyProjects = new Map(saved?.legacyProjects?.map((p) => [p.key, p]));
+const importedGroup = (chat) => !chat.project && legacyProjects.get(chat.legacy?.project);
 const sent = restored.filter(({ chat }) => !chat.unsent);
 const session = createSession(
   local
@@ -49,34 +74,140 @@ const same = (a, b) => a.id === b.id && a.machineId === b.machineId;
 const isClosed = (chat) => session.list().settled.includes(chat);
 const compact = matchMedia("(max-width: 680px)");
 const agents = window.sylAgents;
-const waiting = new Set();
-const failures = new WeakMap();
+const speech = agents && dictation();
+const workByChat = new WeakMap();
+const preferences = new WeakMap();
+function stateOf(chat) {
+  if (!preferences.has(chat)) preferences.set(chat, {});
+  return preferences.get(chat);
+}
+
+function incoming(chat) {
+  if (!chat.unsent) session.reopen(chat);
+  if (current !== chat || remote?.active || !isVisibleChat() || !followLatest) stateOf(chat).unread = true;
+}
+
+const activeChats = new Map();
+const results = new Map();
+function rememberResult(message, extra) {
+  if (results.size >= 64) results.delete(results.keys().next().value);
+  results.set(message, extra);
+}
+let tray;
+function workFor(chat) {
+  if (!workByChat.has(chat)) workByChat.set(chat, new TurnQueue());
+  return workByChat.get(chat);
+}
+
+function trackDraft(chat) {
+  if (!chat.unsent) return;
+  const work = workByChat.get(chat);
+  if (session.draft(chat) || work?.active || work?.items.length || work?.files) drafts.add(chat);
+  else drafts.delete(chat);
+}
+
+const accessFor = (chat) => chat.project && chat.mode === "Ask to edit" ? "Ask to edit" : "Read only";
+
+agents?.onProgress(({ id, turnId, action, delta, reset, deferred }) => {
+  const chat = activeChats.get(turnId);
+  if (!chat || chat.id !== id) return;
+  const work = workFor(chat);
+  const turn = work.active;
+  if (!turn || turn.turnId !== turnId || turn.stopping) return;
+  const prior = work.label;
+  if (action) turn.action = action;
+  if (prior !== work.label) {
+    if (work.label === "Approval") {
+      turn.deferred = deferred;
+      incoming(chat);
+      saveWorkspace();
+    }
+    sidebar();
+    if (current === chat) notice();
+  }
+  if (reset) turn.partial = "";
+  if (delta) turn.partial += delta;
+  if (current !== chat || turn.scheduled) return;
+  turn.scheduled = true;
+  requestAnimationFrame(() => {
+    turn.scheduled = false;
+    if (current !== chat || work.active !== turn || turn.stopping || !$(".working")) return;
+    $(".working small").textContent = modelFor(chat) + " · " + turn.action;
+    $(".partial").textContent = turn.partial;
+    if (followLatest) goToLatest();
+  });
+});
 const models = agents ? ["Codex", "Claude Code"] : ["Sonnet 4.6", "GPT-5.5", "Opus 4.7"];
 const modelFor = (chat) => (models.includes(chat.model) ? chat.model : models[0]);
 const periods = { Morning: "sun", Evening: "dusk", Night: "moon" };
 const folded = new Set();
 const drafts = new Set();
+const unverifiedWork = new WeakSet();
 const log = new Map();
 let serial = 0;
-for (const { chat, settled: closed, draft } of restored) {
+for (const row of restored) {
+  const { chat, settled: closed } = row;
+  if (row.sidebar) preferences.set(chat, { ...row.sidebar });
   if (closed && !chat.unsent) session.settle(chat);
-  if (chat.unsent && draft) drafts.add(chat);
-  session.setDraft(chat, draft);
+  // A cancelled CLI may have recorded more than our last completed answer.
+  if (row.inFlight) delete chat.agentSession;
+  const work = workFor(chat);
+  if (!chat.agent?.profile && (row.draft || row.inFlight || row.queue?.length)) unverifiedWork.add(work);
+  session.setDraft(chat, work.restore(row));
+  trackDraft(chat);
 }
 let current;
 let computer = local ? "local" : chats[0].machineId;
 let period = "Evening";
 let showClosed = false;
 let terminalOpen = false;
+let drawer;
+let loadDrawer;
 let query = "";
 let rows = [];
+let remote;
+let navigation = 0;
+
+export function registerRemote(mount) {
+  remote = mount({
+    app: $("#app"), api: window.sylRemote, localName: local.machine, sidebar,
+    newChatShortcut: shortcuts.newChat,
+    notice() {
+      if (workByChat.get(current)?.active?.fromLink) notice();
+    },
+    copyHere: (source) => reviewCopy({ ...source, to: local.machine, commit: continueHere, projects }),
+    shareable: () => !remote?.active && !current.unsent && !isClosed(current) ? current : null,
+    showChats() {
+      resetSearch();
+      sidebar();
+      toggleNav(true);
+    },
+    enter() {
+      speech?.cancel();
+      navigation++;
+      terminalOpen = false;
+      terminal();
+      resetSearch();
+      if ($("#app").classList.contains("drawer")) toggleNav(false);
+      $("main").hidden = true;
+    },
+    back: () => openChat(current),
+  });
+  sidebar();
+}
+
+export function registerTerminal(loader) {
+  loadDrawer = loader;
+}
 
 $("#app").innerHTML = `
   <div id="scrim" data-action="hide"></div>
   <aside aria-label="Chats">
     <div class="brand"><i>Syl</i><small>${local ? "Local" : "Demo"}</small>${button("hide", "Hide chats", "panel", 19)}</div>
-    <button id="new" data-action="new">${icon("write", 17)}New chat<kbd>⇧ ⌘ O</kbd></button>
-    <label class="find">${icon("search", 17)}<input id="search" type="search" placeholder="Search chats" aria-label="Search chats"><kbd>⌘ K</kbd></label>
+    <button id="new" data-action="new">${icon("write", 17)}New chat<kbd>${shortcuts.newChat}</kbd></button>
+    <label class="find">${icon("search", 17)}<input id="search" type="search" placeholder="Search chats" aria-label="Search chats"><kbd>${shortcuts.search}</kbd></label>
+    ${filters}
+    <button id="review-linked" hidden>Review linked request</button>
     <nav aria-label="Conversations"></nav>
     <div id="shelf"></div>
   </aside>
@@ -84,28 +215,85 @@ $("#app").innerHTML = `
     <header></header>
     <section id="feed" aria-label="Messages" tabindex="0"></section>
     <div id="bottom">${workspace ? '<div id="saving" role="alert" class="column"></div>' : ""}<div id="compose" class="column"></div></div>
-    <section id="terminal" aria-label="Demo terminal" hidden></section>
+    <section id="terminal" class="${local ? "project-terminal" : "demo-terminal"}" aria-label="${local ? "Project terminal" : "Demo terminal"}" hidden></section>
   </main>
   <dialog id="options"></dialog>
   <dialog id="zoom" aria-label="Welcome screen preview"></dialog>`;
 
+$("#app").classList.toggle("quiet", Boolean(saved?.quiet));
+$("#chat-filter").onchange = () => sidebar();
+
+const messages = $("#feed");
+messageActions(messages, {
+  async read(ref) {
+    const chat = current;
+    const project = projectOf(chat);
+    if (!project || !agents) return;
+    const result = await agents.file({ path: project.path, root: project.root }, ref);
+    if (current !== chat || remote?.active) return;
+    return { ...result, label: local.machine + " · " + project.path };
+  },
+});
+let followLatest = true;
+function goToLatest() {
+  followLatest = true;
+  messages.scrollTop = messages.scrollHeight;
+}
+if (agents) {
+  messages.addEventListener("scroll", () => {
+    followLatest = messages.scrollTop + messages.clientHeight >= messages.scrollHeight - 60;
+  });
+  new ResizeObserver(() => {
+    if (followLatest && workByChat.get(current)?.active) goToLatest();
+  }).observe(messages);
+}
+
 let saveTimer;
-function saveWorkspace() {
+let saveFailed = false;
+let saveRevision = 0;
+function saveWorkspace(incoming = null) {
   if (!workspace || loaded.error) return;
+  saveFailed = true;
+  saveRevision++;
   clearTimeout(saveTimer);
   saveTimer = undefined;
   const unsent = new Set(drafts);
-  if (current.unsent) unsent.add(current);
+  if (current.unsent && !incoming) unsent.add(current);
+  for (const chat of unsent) {
+    const work = workByChat.get(chat);
+    if ((chat !== current || incoming) && !session.draft(chat) && !work?.active && !work?.items.length)
+      unsent.delete(chat);
+  }
   const snapshot = {
+    ...(legacyProjects.size && { legacyProjects: [...legacyProjects.values()] }),
+    ...(quietMode() && { quiet: true }),
     projects: projects.map(({ path, root }) => ({ path, root })),
     rows: [
       ...Array.from(unsent, (chat) => ({ chat, settled: false, draft: session.draft(chat) })),
+      ...(incoming ? [{ chat: incoming, settled: false, draft: "" }] : []),
       ...session.snapshot(),
-    ],
-    selected: current.id,
+    ].map((row) => {
+      const state = preferences.get(row.chat);
+      return {
+        ...row, ...workByChat.get(row.chat)?.snapshot(),
+        ...(state && Object.keys(state).length && { sidebar: state }),
+      };
+    }),
+    selected: incoming?.id ?? current.id,
   };
-  const { error } = workspace.save(snapshot);
-  $("#saving").textContent = error ? "Changes aren’t saved. " + error : "";
+  let reason = "Try again before closing Syl.";
+  try {
+    const result = workspace.save(snapshot);
+    if (result && Object.getPrototypeOf(result) === Object.prototype && Reflect.ownKeys(result).length === 0) {
+      saveFailed = false;
+    } else if (typeof result?.error === "string" && result.error.trim()) {
+      reason = result.error;
+    }
+  } catch {
+    // A disconnected bridge can throw instead of returning a workspace error.
+  }
+  $("#saving").textContent = saveFailed ? "Changes aren’t saved. " + reason : "";
+  return !saveFailed;
 }
 
 if (workspace) {
@@ -121,14 +309,14 @@ function syncSidebar() {
     ? $("#app").classList.contains("drawer")
     : !$("#app").classList.contains("collapsed");
   $("aside").inert = !open;
-  $("main").inert = mobile && open;
+  for (const main of document.querySelectorAll("main")) main.inert = mobile && open;
 }
 
 function toggleNav(visible) {
   if (compact.matches) $("#app").classList.toggle("drawer", visible);
   else $("#app").classList.toggle("collapsed", !visible);
   syncSidebar();
-  $(visible ? "#new" : '[data-action="show"]').focus();
+  $(visible ? "#new" : 'main:not([hidden]) [data-action="show"]')?.focus();
 }
 
 compact.addEventListener("change", () => {
@@ -137,35 +325,77 @@ compact.addEventListener("change", () => {
 });
 syncSidebar();
 
+const tasks = window.sylTasks && taskList({
+  api: window.sylTasks, redraw: sidebar, save: saveWorkspace,
+  saveResult(task) {
+    const parent = session.snapshot().find((row) => isTaskParent(row.chat, task))?.chat;
+    if (!parent) throw new Error("Restore the original workspace to save this result. It remains in pending-tasks.json.");
+    if (deliverTask(parent, task)) {
+      if (isClosed(parent)) session.reopen(parent);
+      if (parent === current) refreshTurn(parent);
+    }
+    return saveWorkspace();
+  },
+});
+
 function row(chat, closed = false) {
   const id = rows.push(chat) - 1;
   const host = machine(chat);
-  const reference = host.name + (host.online ? "" : " · Offline");
-  const title = chat.unsent ? session.draft(chat).trim().slice(0, 72) || "New chat" : chat.title;
-  const subtitle = [reference, (query || showClosed) && chat.project, closed && !showClosed && "Closed"]
+  const reference = host.name + (host.online ? "" : " · Offline") + (chat.legacy ? " · Imported" : "");
+  const work = workByChat.get(chat);
+  const prompt = work?.active?.text || session.draft(chat) || work?.items[0]?.text || work?.files?.[0]?.name || "";
+  const state = stateOf(chat);
+  const title = displayName(state, chat.unsent ? prompt.trim().slice(0, 72) || "New chat" : chat.title, chat.unsent);
+  const badge = statusBadge(work, session.draft(chat));
+  const project = quietMode() && chat.project ? folderLabel(chat.project) : importedGroup(chat)?.name ?? chat.project;
+  const subtitle = [reference, (query || showClosed || $("#chat-filter").value) && project, closed && !showClosed && "Closed"]
     .filter(Boolean)
     .join(" · ");
   const action = closed ? "reopen" : "close";
   const label = closed ? "Reopen" : "Close";
-  return `<div class="row">
-    <button data-action="open" data-index="${id}" aria-current="${same(current, chat)}"
+  return `<div class="row" data-key="${entryId(state)}">
+    <button data-action="open" data-index="${id}" aria-current="${!remote?.active && same(current, chat)}"
         title="${escape(title)} · ${reference}">
-      <span><span class="clip">${escape(title)}</span><small>${escape(subtitle)}</small></span>
-      ${waiting.has(chat) ? "<em>Working</em>" : session.draft(chat) ? "<em>Draft</em>" : `<time>${chat.age ?? "Now"}</time>`}
+      <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span><small>${escape(subtitle)}</small>${badge}</span>
+      ${badge ? "" : session.draft(chat) || work?.files ? "<em>Draft</em>" : chat.legacy ? "" : `<time>${chat.age ?? "Now"}</time>`}
     </button>
     ${
       chat.unsent
         ? ""
         : `<button class="row-action" data-action="${action}" data-index="${id}"
-      title="${label} chat" aria-label="${label} ${escape(title)} on ${host.name}">${icon(action, 17)}</button>`
+      title="${label} chat" aria-label="${label} ${escape(title)} on ${host.name}">${icon(action, 17)}</button>${menuButton(state, title, true)}`
     }
-  </div>`;
+  </div>${tasks?.rows(chat) ?? ""}`;
+}
+
+function importedProjects(active) {
+  if (!legacyProjects.size) return "";
+  const groups = new Map();
+  for (const chat of active) {
+    const project = importedGroup(chat);
+    if (!project) continue;
+    if (!groups.has(project)) groups.set(project, []);
+    groups.get(project).push(chat);
+  }
+  return [...legacyProjects.values()].map((project, index) => {
+    const chats = groups.get(project) ?? [];
+    const closed = folded.has(project);
+    return `<section class="legacy-project">
+      <div class="group tone3">
+        <button data-action="fold-import" data-index="${index}" aria-expanded="${!closed}">
+          ${icon("archive", 17)}<span class="project-label"><span class="clip">${escape(project.name)}</span>
+          <small>Imported · No folder</small></span>${icon(closed ? "right" : "down", 13)}
+        </button>
+      </div>
+      ${closed ? "" : `<div class="tree">${chats.map((c) => row(c)).join("") || "<small>All caught up</small>"}</div>`}
+    </section>`;
+  }).join("");
 }
 
 function group(project, index, active) {
   const title = project?.name ?? "No project";
   const members = active.filter((c) =>
-    project ? c.project === project.path && c.machineId === project.machineId : c.project === null,
+    project ? c.project === project.path && c.machineId === project.machineId : c.project === null && !importedGroup(c),
   );
   const closed = folded.has(project);
   const duplicates = project
@@ -187,52 +417,72 @@ function group(project, index, active) {
 }
 
 function sidebar() {
+  const restoreFocus = keepSidebarFocus();
+  resetMenus();
   rows = [];
+  const category = $("#chat-filter").value;
+  $("#chat-filter").classList.toggle("filtered", Boolean(category));
+  $('[data-action="quiet"]').setAttribute("aria-pressed", String(quietMode()));
   const { active, settled } = session.list();
-  const all = [...drafts, ...active];
+  const all = pinnedFirst([...drafts, ...active], stateOf);
   const filter = query.trim().toLowerCase();
-  if (filter || showClosed) {
-    const items = filter
-      ? [...all, ...settled].filter((c) =>
-          [c.title, c.project, machine(c).name, session.draft(c), ...c.history.map((m) => m.text)].some(
-            (value) => value?.toLowerCase().includes(filter),
-          ),
-        )
-      : settled;
+  const extra = remote?.list(filter, showClosed, category);
+  if (filter || showClosed || category) {
+    const words = terms(filter);
+    const source = filter ? [...all, ...settled] : showClosed ? settled : all;
+    const items = source.filter((chat) => {
+      const work = workByChat.get(chat);
+      const activity = work?.label === "Approval" ? "approval" : work?.active ? "running" : null;
+      const state = stateOf(chat);
+      if (!includesChat(category, state, activity)) return false;
+      return !filter || matchesChat(words, [chat.title, state.alias, displayName(state, "", chat.unsent),
+        importedGroup(chat)?.name, chat.project || "No project", machine(chat).name,
+        session.draft(chat), work?.active?.text], work?.items.length ? [...work.items, ...chat.history] : chat.history);
+    });
     const closed = new Set(settled);
     $("nav").innerHTML = `<div class="results">
-      <div class="group"><strong>${filter ? "All results" : "Closed chats"}</strong>${button("back", "Show active chats", "close", 15)}</div>
-      ${items.map((chat) => row(chat, closed.has(chat))).join("") || "<p>No chats found</p>"}</div>`;
+      <div class="group"><strong>${filter ? "All results" : showClosed ? "Closed chats" : "Active chats"}</strong>${button("back", "Show active chats", "close", 15)}</div>
+      ${extra?.coverage ? `<small class="live-coverage" role="status">${escape(extra.coverage)}</small>` : ""}
+      ${filter && window.sylRemote?.savedList ? `<button class="search-saved" data-action="search-saved" aria-haspopup="dialog">${icon("search", 16)}Search saved chats on Pi</button>` : ""}
+      ${(items.map((chat) => row(chat, closed.has(chat))).join("") + (extra?.html ?? "")) || "<p>No chats found</p>"}</div>`;
   } else {
-    $("nav").innerHTML = `<div class="projects-line">Projects
+    $("nav").innerHTML = `<div class="projects-line">Projects${remote?.active ? " · " + escape(local.machine) : ""}
       <button data-action="add-project" aria-label="Add project" aria-haspopup="dialog">${icon("plus", 15)}Add</button>
-    </div>${[...projects, null].map((p, i) => group(p, i, all)).join("")}`;
+    </div>${[...projects, null].map((p, i) => group(p, i, all)).join("")}${importedProjects(all)}${extra?.html ?? ""}`;
   }
   $("#shelf").innerHTML = `<button data-action="closed" aria-pressed="${showClosed}">
     ${icon(showClosed ? "chat" : "archive", 17)}${showClosed ? "Active chats" : "Closed"}
-    <span>${showClosed ? all.length : settled.length}</span></button>`;
+    <span>${showClosed ? all.length + (extra?.active ?? 0) : settled.length + (extra?.closed ?? 0)}</span></button>`;
+  restoreFocus?.();
 }
 
 function header() {
+  const turn = workByChat.get(current)?.active;
   const host = machine(current);
   $("header").innerHTML = `
     ${button("show", "Show chats", "panel", 20)}
     <div class="identity">
       ${
-        current.unsent
+        current.unsent && !turn
           ? ""
-          : `<button class="project-link" ${waiting.has(current) ? "disabled" : ""} data-action="attach" aria-haspopup="dialog"
+          : `<button class="project-link" ${turn ? "disabled" : ""} data-action="attach" aria-haspopup="dialog"
          title="${escape(current.project ?? "Change project")}" aria-label="Change project, ${escape(current.project ?? "No project")}">
         <span class="clip">${escape(folderLabel(current.project) ?? "No project")}</span>${icon("right", 14)}
       </button>`
       }
-      <h1 class="clip">${escape(current.title)}</h1>
+      <h1 class="clip">${escape(displayName(stateOf(current), current.unsent && turn ? turn.text.trim().slice(0, 72) : current.title, current.unsent))}</h1>
       <div class="location"><button class="host" data-action="${local ? "computers" : "machines"}" aria-haspopup="dialog">
         <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${icon("down", 14)}
       </button></div>
     </div>
+    ${tasks && current.project && !current.unsent && !isClosed(current) ?
+      button("delegate", "Delegate a task", "branch", 18) : ""}
+    ${window.sylBranches && projectOf(current) && current.machineId === "local"
+      ? button("branch-review", "Review branch and pull request", "repository", 19) : ""}
+    ${window.sylComputer ? `<button class="square" data-action="computer" aria-haspopup="dialog" aria-label="Open Pi screen" title="Open Pi screen">${icon("desktop", 19)}</button>` : ""}
     ${button("terminal", "Toggle terminal", "terminal", 19)}
     ${button("new", "New chat", "write", 19)}`;
+  if (local) updateTerminalTrigger();
 }
 
 function preview(enlarged = false) {
@@ -255,7 +505,7 @@ function preview(enlarged = false) {
 }
 
 function feed() {
-  const running = waiting.has(current);
+  const running = workByChat.get(current)?.active;
   if (current.unsent && !running) {
     $("#feed").innerHTML = `<div class="empty">
       <i>What’s on your mind?</i>
@@ -263,29 +513,40 @@ function feed() {
         ${local ? "" : `<button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>`}
         <button data-action="projects" title="${escape(current.project ?? "Choose project")}">${icon("folder")}<span class="clip">${escape(folderLabel(current.project) ?? (local ? "Choose project" : "No project"))}</span>${icon("down", 14)}</button>
       </div>
-    <small>${local ? "The selected agent receives your message and recent chat history." : "Demo · Messages stay in this tab"}</small></div>`;
+    <small>${local ? "Choose an account and Syl context in agent settings." : "Demo · Messages stay in this tab"}</small></div>`;
     return;
   }
   $("#feed").innerHTML = `<article class="column">${current.history
-    .map(({ role, text, provider }, i) => {
-      if (role === "user") return `<p class="sent">${escape(text)}</p>`;
+    .map(({ role, text, provider, task }, i) => {
+      const extra = results.get(current.history[i]);
+      // Task answers refer to a separate checkout outside the parent project's grant.
+      const root = agents && !task ? current.project : null;
+      if (role === "user") return `<div class="sent">${markdown(text, root)}${fileNames(extra?.files)}</div>`;
       return `<div class="response">
       <div class="byline"><i>Syl</i>${local ? "<small>" + escape(provider ?? "Assistant") + "</small>" : `<time>${current.age} ago</time>`}</div>
-      <p>${escape(text)}</p>
+      ${markdown(text, root)}${toolDetails(extra?.tools)}
+      ${taskReceipt(task)}
+      ${reviewAction(current, i, running)}
       ${same(current, chats[0]) && i === 1 ? preview() : ""}
     </div>`;
     })
     .join("")}
-  ${running ? `<p class="sent">${escape(session.draft(current))}</p><div class="byline working" role="status"><i>Syl</i><small>${modelFor(current)} is working…</small></div>` : !local && current.history.at(-1).role === "user" ? '<small class="receipt">Demo · Saved in this tab only</small>' : ""}
+  ${running ? `<p class="sent">${running.fromLink && quietMode() ? "Linked message" : escape(running.text)}</p><div class="byline working" role="status"><i>Syl</i><small>${modelFor(current)} · ${escape(running.stopping ? "Stopping" : running.action)}</small></div><p class="partial">${escape(running.partial)}</p>` : !local && current.history.at(-1).role === "user" ? '<small class="receipt">Demo · Saved in this tab only</small>' : ""}
   </article>`;
   if ($("article canvas")) paint($("article canvas"), period);
 }
 
 function resizeComposer() {
-  const input = $("textarea");
+  const input = $("#compose textarea");
   input.style.height = "auto";
   if (input.scrollHeight) input.style.height = input.scrollHeight + "px";
-  $(".send").disabled = !waiting.has(current) && !input.value.trim();
+  const turn = workByChat.get(current)?.active;
+  const send = $(".send");
+  send.disabled = Boolean(tray?.render() || turn?.stopping || turn?.withFiles) || !input.value.trim();
+  if (turn) {
+    $('#compose [data-action="replace"]').hidden = send.disabled;
+    $(".run-agent").hidden = !send.disabled;
+  }
 }
 
 function notice(error) {
@@ -294,34 +555,102 @@ function notice(error) {
   const status = $("#compose .notice");
   let message = closed ? "Reply to reopen this chat." : "";
   if (!host.online) message = `${host.name} is offline. Your draft stays here.`;
-  status.textContent = (closed ? "Closed · " : "") + (error ?? failures.get(current) ?? message);
+  const work = workByChat.get(current);
+  if (work?.error && work.error !== work.fileError) message = work.error;
+  status.textContent = (closed ? "Closed · " : "") + (error ?? message);
+  if (current.legacy && !error && !work?.active && !work?.error) {
+    if (status.textContent) status.append(" ");
+    status.append(current.legacy.importedMessages ? "Imported messages stay out of prompts." : "Imported copy · No message text");
+    if (current.legacy.parent) {
+      const link = document.createElement("button");
+      link.dataset.action = "legacy-parent";
+      link.textContent = "Open parent chat";
+      status.append(" · ", link);
+    }
+  }
+  const turn = work?.active;
+  if (turn?.deferred && !turn.stopping)
+    status.insertAdjacentHTML("beforeend", ' <button data-action="review-turn">Review edit request</button>');
+  if (turn?.fromLink && !$("#review-linked").hidden)
+    status.insertAdjacentHTML("beforeend", ' <button data-action="review-linked">Review linked request</button>');
   if (!host.online) {
     status.insertAdjacentHTML("beforeend", ' <button data-action="machines">Connection</button>');
   }
 }
 
+function idleControls() {
+  const agentLabel = [current.agent?.account, modelFor(current), current.agent?.model, current.agent?.effort]
+    .filter(Boolean).join(" · ");
+  return `
+        <button data-action="models" title="${escape(agentLabel)}">${icon("model", 17)}<span class="clip">${escape(agentLabel)}</span>${icon("down", 14)}</button>
+        ${local ? `<button data-action="mode">${icon("shield", 16)}${accessFor(current)}${icon("down", 14)}</button>` : `<button data-action="mode">${icon("shield", 16)}${escape(current.mode ?? "Ask first")}${icon("down", 14)}</button>`}
+        ${agents ? button("dictate", "Dictate a draft", "mic", 18) : ""}
+        <button data-action="send" class="send" title="${local ? "Send" : "Send demo message"}" aria-label="Send">${icon("arrow", 21)}</button>`;
+}
+
 function composer() {
-  const running = waiting.has(current);
-  $("#compose").innerHTML = `
+  const work = workByChat.get(current);
+  const turn = work?.active;
+  const root = $("#compose");
+  if (!root.firstChild) root.innerHTML = `
     <div class="notice" role="status"></div>
+    <div class="outbox"></div>
     <div class="composer">
-      <textarea rows="1" placeholder="Message Syl…" aria-label="Message Syl"></textarea>
-      <div class="controls">
-        <button data-action="models" ${running ? "disabled" : ""}>${icon("model", 17)}${escape(modelFor(current))}${icon("down", 14)}</button>
-        ${local ? `<span class="permissions">${icon("shield", 16)}Read only</span>` : `<button data-action="mode">${icon("shield", 16)}${escape(current.mode ?? "Ask first")}${icon("down", 14)}</button>`}
-        <button data-action="send" class="send" title="${running ? "Stop" : local ? "Send" : "Send demo message"}" aria-label="${running ? "Stop" : "Send"}">${running ? '<span class="stop"></span>' : icon("arrow", 21)}</button>
-      </div>
+      <textarea rows="1" aria-label="Message Syl"></textarea>
+      <div class="controls"></div>
     </div>`;
+  if (agents && !tray) {
+    tray = fileTray({
+      box: root.querySelector(".composer"), retry: send,
+      state() {
+        const draft = workFor(current);
+        const target = localTarget(current);
+        return {
+          draft, target: fileKey(current), localProvider: target.provider, locked: Boolean(draft.active),
+          allow: !draft.active && !draft.items.length, busy: draft.active?.withFiles,
+          label: [machine(current).name, current.title, current.project ?? "No project", modelFor(current),
+            current.agent?.account, current.agent?.model, accessFor(current)].filter(Boolean),
+        };
+      },
+      changed() {
+        const draft = workFor(current);
+        if (draft.files && !draft.fileTarget.scope)
+          draft.fileTarget.scope = agents.fileScope(localTarget(current)).catch(() => ({}));
+        updateQueue();
+      },
+    });
+  }
   notice();
-  $("textarea").disabled = running;
-  $("textarea").value = running ? "" : session.draft(current);
-  if (running) $("textarea").placeholder = "Waiting for a reply…";
+  $(".outbox").innerHTML = queueMarkup(work, quietMode());
+  const controls = $("#compose .controls");
+  controls.classList.toggle("running", Boolean(turn));
+  controls.innerHTML = turn
+    ? runningControls(modelFor(current), accessFor(current), turn.stopping)
+    : idleControls();
+  const input = $("#compose textarea");
+  input.readOnly = Boolean(turn?.withFiles);
+  input.placeholder = turn?.withFiles ? "Sending files…" : turn ? "Write a follow-up…" : "Message Syl…";
+  if (input.value !== session.draft(current)) input.value = session.draft(current);
   resizeComposer();
+}
+
+function updateTerminalTrigger() {
+  const trigger = $('header [data-action="terminal"]');
+  trigger.setAttribute("aria-controls", "terminal");
+  trigger.setAttribute("aria-expanded", String(terminalOpen));
+  trigger.setAttribute("aria-keyshortcuts", "Control+`");
+  trigger.title = "Toggle terminal (Ctrl+`)";
 }
 
 function terminal() {
   const el = $("#terminal");
   el.hidden = !terminalOpen;
+  if (local) {
+    updateTerminalTrigger();
+    if (terminalOpen) drawer.show(machine(current), projectOf(current));
+    else drawer?.hide();
+    return;
+  }
   if (!terminalOpen) {
     el.replaceChildren();
     return;
@@ -364,7 +693,8 @@ function menu(kind) {
       host.name,
     ],
     models: [local ? "Choose an agent" : "Demo model", models, modelFor(current)],
-    mode: ["Demo permissions", ["Ask first", "Allow edits", "Read only"], current.mode ?? "Ask first"],
+    mode: local ? ["Project access", ["Read only", "Ask to edit"], accessFor(current)] :
+      ["Demo permissions", ["Ask first", "Allow edits", "Read only"], current.mode ?? "Ask first"],
   };
   const [title, items, selected] = choices[kind];
   dialog.setAttribute("aria-label", title);
@@ -372,13 +702,20 @@ function menu(kind) {
     ${items
       .map((item, i) => {
         const m = kind === "machines" && session.machines()[i];
-        return `<button class="option" data-action="select" data-kind="${kind}" data-index="${i}" data-value="${item}">
+        return `<button class="option" data-action="select" data-kind="${kind}" data-index="${i}" data-value="${item}"
+          ${local && item === "Ask to edit" && !current.project ? "disabled" : ""}>
         ${m ? icon(m.icon) : ""}${item}
         ${m ? `<small>${m.online ? "Online" : "Offline"}</small>` : ""}
         ${item === selected && (current.unsent || !m) ? icon("check", 16) : ""}
       </button>`;
       })
       .join("")}
+    ${local && kind === "models" ? '<button class="connection" data-action="agent-settings">Account, model &amp; Syl context</button>' : ""}
+    ${agents && kind === "models" && hasContent(current)
+      ? '<p class="mode-note">Switching agents starts a separate chat on this computer.</p>' : ""}
+    ${local && kind === "mode" ? `<p class="mode-note">${current.project
+        ? "Syl asks before each message that can change project files."
+        : "Choose a project to enable editing."}</p>` : ""}
     ${
       kind === "machines"
         ? `<button class="connection" data-action="connection">
@@ -391,32 +728,57 @@ function menu(kind) {
 
 function resetSearch() {
   query = "";
+  $("#chat-filter").value = "";
   $("#search").value = "";
   showClosed = false;
 }
 
 function focusChatRow(index = 0) {
-  ($('.row [data-action="open"][data-index="' + index + '"]') ?? $("#shelf button")).focus();
+  ($('.row [data-action="open"][data-index="' + index + '"]') ??
+    $('.row [data-remote="open"], .row [data-remote="linked"]') ?? $("#shelf button")).focus();
 }
 
-function openChat(chat) {
+async function continueHere(copy, project = null) {
+  if (loaded.error) throw new Error("Restore workspace saving before copying a chat.");
+  if (project) {
+    if (!projects.includes(project) || project.machineId !== "local") throw new Error("Choose a local project.");
+    await local.verify(project.root, project.path);
+  }
+  const result = session.continueHere(copy, (chat) => {
+    if (!saveWorkspace(chat)) throw new Error("Couldn’t save this copy.");
+  }, project);
+  if (!result.ok) throw new Error(result.error);
+  openChat(result.chat, false);
+  return true;
+}
+
+function openChat(chat, persist = true, read = true) {
+  speech?.cancel();
+  navigation++;
+  remote?.leave();
+  $("main").hidden = false;
+  if (read) delete stateOf(chat).unread;
   current = chat;
+  updateExportAvailability(chat);
   if (machine(chat).kind !== "pi") computer = chat.machineId;
   terminalOpen = false;
   if ($("#app").classList.contains("drawer")) toggleNav(false);
-  folded.delete(projectOf(chat));
+  folded.delete(importedGroup(chat) || projectOf(chat));
   resetSearch();
   sidebar();
   header();
   feed();
   terminal();
+  tray?.dispose();
+  tray = null;
+  $("#compose").replaceChildren();
   composer();
-  $("#feed").scrollTop = $("#feed").scrollHeight;
-  if (chat.unsent && !compact.matches) $("textarea").focus();
-  saveWorkspace();
+  goToLatest();
+  if (chat.unsent && !compact.matches) $("#compose textarea").focus();
+  if (persist) saveWorkspace();
 }
 
-function start(machineId = computer, project = null) {
+function start(machineId = computer, project = null, model, agent) {
   let id;
   do {
     id = "draft-" + ++serial;
@@ -426,6 +788,7 @@ function start(machineId = computer, project = null) {
     machineId,
     project,
     title: "New chat",
+    ...(model && { model, agent }),
     history: [],
     unsent: true,
   });
@@ -433,21 +796,32 @@ function start(machineId = computer, project = null) {
 
 async function startFromSidebar(project) {
   if (local && project) {
-    const prior = current;
+    const prior = navigation;
     try {
       await local.verify(project.root, project.path);
     } catch (error) {
-      if (current !== prior) return;
+      if (navigation !== prior) return;
+      if (remote?.active) openChat(current);
       if (compact.matches) toggleNav(false);
       return notice(error.message);
     }
-    if (current !== prior || $("dialog[open]")) return;
+    if (navigation !== prior || $("dialog[open]")) return;
   }
   start(project?.machineId, project?.path);
 }
 
+function resetProjectAccess(chat) {
+  if (!agents) return;
+  delete chat.mode;
+  delete chat.agentSession;
+  if (chat.agent) chat.agent = { ...chat.agent, remember: false };
+}
+
 function setDraftDestination(machineId, project) {
-  if (current.machineId !== machineId || current.project !== project) log.delete(current);
+  if (current.machineId !== machineId || current.project !== project) {
+    log.delete(current);
+    resetProjectAccess(current);
+  }
   const text = session.draft(current);
   session.setDraft(current, "");
   current.machineId = machineId;
@@ -456,10 +830,55 @@ function setDraftDestination(machineId, project) {
   openChat(current);
 }
 
+async function importChats() {
+  const { showImport } = await import("../desktop/legacy-dialog.mjs");
+  let revision;
+  showImport({
+    flush() {
+      if (!workspace || loaded.error) return false;
+      if ((saveFailed || saveTimer !== undefined) && !saveWorkspace()) return false;
+      revision = saveRevision;
+      return true;
+    },
+    add({ projects, rows }) {
+      // A linked reply can arrive while the recovery file is being written.
+      if (revision !== saveRevision || saveTimer !== undefined)
+        throw new Error("The workspace changed. Preview this copy again.");
+      const remember = () => projects.forEach((p) => legacyProjects.set(p.key, p));
+      const forget = () => projects.forEach((p) => legacyProjects.delete(p.key));
+      remember();
+      let undo;
+      try {
+        undo = session.importCopies(rows, saveWorkspace);
+      } catch (error) {
+        forget();
+        throw error;
+      }
+      sidebar();
+      return () => {
+        forget();
+        try {
+          undo();
+        } catch (error) {
+          remember();
+          throw error;
+        }
+        sidebar();
+      };
+    },
+  });
+}
+
 function chooseProject(action) {
   const locked = action === "attach";
-  const fresh = !locked && !current.unsent;
-  if (!fresh && waiting.has(current)) return notice("Stop the reply before changing projects.");
+  const fresh = !locked && (remote?.active || !current.unsent);
+  if (!fresh && workByChat.get(current)?.files) {
+    if ($("#app").classList.contains("drawer")) toggleNav(false);
+    return notice("Remove attachments before changing projects.");
+  }
+  if (!fresh && workByChat.get(current)?.items.length)
+    return notice("Finish or remove queued messages before changing projects.");
+  if (!fresh && workByChat.get(current)?.active) return notice("Stop the reply before changing projects.");
   pickProject({
     machines: session.machines(),
     projects,
@@ -468,6 +887,7 @@ function chooseProject(action) {
     machineId: fresh ? computer : current.machineId,
     selected: fresh ? undefined : current.project,
     locked,
+    importChats: local && window.sylLegacy && action === "add-project" ? importChats : undefined,
     reconnect(id) {
       session.setOnline(id, true);
       sidebar();
@@ -484,15 +904,52 @@ function chooseProject(action) {
       if (fresh) start(machineId, path);
       else if (!locked) setDraftDestination(machineId, path);
       else {
-        if (current.project === path) return saveWorkspace();
+        if (current.project === path) {
+          // A fresh grant can point to a different directory at the same path.
+          if (local && terminalOpen) {
+            drawer.hide();
+            terminal();
+          }
+          return saveWorkspace();
+        }
         const result = session.changeProject(current, project);
         if (!result.ok) return notice(result.error);
         log.delete(current);
+        if (workByChat.has(current)) workByChat.set(result.chat, workFor(current));
+        preferences.set(result.chat, stateOf(current));
+        resetProjectAccess(result.chat);
         openChat(result.chat);
         $(".project-link").focus({ preventScroll: true });
       }
     },
   });
+}
+
+function needsVerification(chat) {
+  const work = workByChat.get(chat);
+  return !chat.agent?.profile && Boolean(chat.agent?.account || work?.items.length || unverifiedWork.has(work));
+}
+
+function configureAgent(chat, verify = needsVerification(chat)) {
+  const provider = modelFor(chat);
+  editAgentSettings({
+    agents, provider, chat, hasContent: hasContent(chat), verify,
+    queued: Boolean(workByChat.get(chat)?.items.length),
+    save(options, separate, forget) {
+      if (current !== chat || remote?.active || workByChat.get(chat)?.active) return;
+      if (separate) return start(chat.machineId, chat.project, provider, options);
+      if (forget) delete chat.agentSession;
+      chat.agent = options;
+      saveWorkspace();
+      composer();
+      $("#compose textarea").focus();
+    },
+  });
+}
+
+function hasContent(chat) {
+  return Boolean((!chat.unsent && hasAgentHistory(chat)) ||
+    session.draft(chat) || workByChat.get(chat)?.items.length);
 }
 
 function select({ kind, index, value }) {
@@ -501,89 +958,285 @@ function select({ kind, index, value }) {
     if (!current.unsent) return start(id);
     return setDraftDestination(id, id === current.machineId ? current.project : null);
   }
-  if (kind === "models") current.model = value;
-  else current.mode = value;
+  if (kind === "models") {
+    if (agents && modelFor(current) !== value) {
+      if (hasContent(current)) return start(current.machineId, current.project, value);
+      delete current.agent;
+      delete current.agentSession;
+      delete current.mode;
+    }
+    current.model = value;
+  } else {
+    if (agents && workByChat.get(current)?.items.length)
+      return notice("Finish or remove queued messages before changing permissions.");
+    if (agents && accessFor(current) !== value) delete current.agentSession;
+    current.mode = value;
+  }
   saveWorkspace();
   composer();
-  $("textarea").focus();
+  $("#compose textarea").focus();
 }
 
-async function send() {
-  const chat = current;
-  if (waiting.has(chat)) {
-    await agents.stop(chat.id);
-    return;
-  }
-  const text = session.draft(chat);
-  if (!text.trim()) return;
-  const project = projectOf(chat);
-  const model = modelFor(chat);
-  let answer;
-  if (agents) {
-    if (chat.project && !project) return notice("Choose this project again.");
-    saveWorkspace();
-    if ($("#saving").textContent) return notice("Restore saving before sending. Your draft is here.");
-    waiting.add(chat);
-    failures.delete(chat);
-    sidebar();
-    header();
-    feed();
-    composer();
-    $("#feed").scrollTop = $("#feed").scrollHeight;
-    try {
-      const response = await agents.run({
-        id: chat.id,
-        machineId: chat.machineId,
-        provider: model,
-        project: project && { path: project.path, root: project.root },
-        history: chat.history,
-        text,
-      });
-      if (response.error) throw new Error(response.error);
-      answer = response.answer;
-    } catch (error) {
-      failures.set(chat, error.message);
-    } finally {
-      waiting.delete(chat);
-    }
-    if (!answer) {
-      if (current === chat) {
-        header();
-        feed();
-        composer();
-        $("textarea").focus();
-      }
-      sidebar();
-      return;
-    }
-  }
+function recordAnswer(chat, text, project, model, response) {
   const result = session.send({
     ref: chat.unsent ? null : chat,
     selection: { machineId: chat.machineId, source: "user" },
-    project,
-    text,
-    model,
+    project, text, model,
   });
-  if (!result.ok) return notice(result.error);
-  if (agents) result.chat.history.push({ role: "assistant", text: answer, provider: model });
+  if (!result.ok) return result;
+  preferences.set(result.chat, stateOf(chat));
+  const next = result.chat;
+  if (response) {
+    if (response.files) rememberResult(next.history.at(-1), { files: response.files });
+    next.history.push({ role: "assistant", text: response.answer, provider: model });
+    if (response.tools) rememberResult(next.history.at(-1), { tools: response.tools });
+    if (response.review) rememberReview(next, response.review);
+    next.agent = chat.agent;
+    next.agentSession = response.session;
+    workByChat.set(next, workFor(chat));
+  }
   drafts.delete(chat);
   session.setDraft(chat, "");
-  result.chat.mode = chat.mode;
+  next.mode = chat.mode;
   if (log.has(chat)) {
-    log.set(result.chat, log.get(chat));
+    log.set(next, log.get(chat));
     log.delete(chat);
   }
-  if (current === chat) {
+  return result;
+}
+
+function refreshTurn(chat, jump = false) {
+  trackDraft(chat);
+  sidebar();
+  if (current !== chat) return;
+  const position = messages.scrollTop;
+  updateExportAvailability(chat);
+  header();
+  feed();
+  composer();
+  if (jump || followLatest) goToLatest();
+  else messages.scrollTop = position;
+}
+
+window.sylHost?.onMessage(({ id, length, ticket, text }) => {
+  const chat = session.list().active.find((row) => row.id === id && row.machineId === "local");
+  // An open picker can replace the chat or reset its session before an answer arrives.
+  const configuring = chat === current && $("#project-picker[open], #options[open], #agent-settings[open]");
+  if (!chat || configuring || needsVerification(chat) || chat.history.length !== length ||
+      workFor(chat).active || workFor(chat).items.length || workFor(chat).files)
+    return window.sylHost.finish(ticket, "declined");
+  runTurn(chat, text, undefined, ticket);
+});
+
+function localTarget(chat) {
+  const project = projectOf(chat);
+  return {
+    machineId: chat.machineId, provider: modelFor(chat), editable: accessFor(chat) === "Ask to edit",
+    id: chat.id, options: chat.agent, project: project && { path: project.path, root: project.root },
+  };
+}
+
+// The first send binds the verified sign-in. The host checks that profile
+// itself, so binding it must not make staged files look misdirected.
+function fileKey(chat) {
+  const { profile, ...options } = settingsFor(chat);
+  return JSON.stringify({ ...localTarget(chat), options });
+}
+
+async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false) {
+  const work = workFor(chat);
+  if (chat === current) speech?.cancel();
+  const turn = work.begin(text, Boolean(linkTicket));
+  if (!turn) return;
+  turn.withFiles = withFiles;
+  activeChats.set(turn.turnId, chat);
+  const project = projectOf(chat);
+  const model = modelFor(chat);
+  refreshTurn(chat, !expectedScope);
+  let response;
+  let requested = false;
+  // File reads can't be aborted. Race each preparation step so a late read
+  // cannot start the next file or update a retry's progress.
+  if (withFiles) turn.fileStop = Promise.withResolvers();
+  const prepare = (task) => turn.fileStop ? Promise.race([task, turn.fileStop.promise]) : task;
+  try {
+    if (chat.project && !project) throw new Error("Choose this project again.");
+    if (!saveWorkspace()) throw new Error("Restore saving before sending.");
+    const options = settingsFor(chat);
+    if (!options.profile) {
+      if (!chat.unsent && hasAgentHistory(chat))
+        throw new Error("This chat predates sign-in checks. Choose an account in agent settings to start a new chat.");
+      const { profile, error } = await agents.accounts(model, options.account);
+      if (!profile) throw new Error(error || "Check your CLI account.");
+      if (turn.stopping || work.active !== turn) throw new Error("Stopped before sending.");
+      chat.agent = { ...options, profile };
+      if (!saveWorkspace()) throw new Error("Restore saving before sending.");
+    }
+    let files;
+    const target = localTarget(chat);
+    if (withFiles) {
+      const prior = navigation;
+      delete work.fileError;
+      const { scope } = await prepare(work.fileTarget.scope);
+      if (!scope || work.fileTarget.key !== fileKey(chat))
+        throw new Error("Check the project and account, then select the files again.");
+      expectedScope = scope;
+      const selected = () => navigation === prior && current === chat && !remote?.active &&
+        !turn.stopping && work.active === turn && fileKey(chat) === work.fileTarget.key;
+      files = await readFiles(work, {
+        current: selected, update: tray.render, read: (file) => prepare(file.arrayBuffer()),
+      });
+      if (!selected()) throw new Error("Stopped before sending. Check your destination.");
+      work.fileProgress = "Sending to " + model + "…";
+      if (current === chat) tray.render();
+      delete turn.fileStop;
+    }
+    requested = true;
+    response = await agents.run({
+      ...target, turnId: turn.turnId, expectedScope, linkTicket, files,
+      history: chat.legacy ? chat.history.slice(chat.legacy.importedMessages) : chat.history, text,
+    });
+    if (withFiles && response.answer) response.files = work.files.map(picked);
+  } catch (error) {
+    response = turn.fileStop && turn.stopping
+      ? { stopped: true, error: "Stopped before sending." }
+      : { error: error.message, interrupted: requested };
+  } finally {
+    activeChats.delete(turn.turnId);
+  }
+  // A retiring renderer must not overwrite recovery data or start another turn.
+  if (work.active !== turn || response.abandoned) return;
+  const draft = session.draft(chat);
+  if (response.interrupted) delete chat.agentSession;
+  if (response.answer) {
+    const result = recordAnswer(chat, text, project, model, response);
+    if (result.ok) {
+      if (current === chat) current = result.chat;
+      chat = result.chat;
+      incoming(chat);
+    } else {
+      response = { error: result.error };
+    }
+  }
+  if (withFiles) {
+    if (response.answer) clearFiles(work);
+    else work.fileError = response.error || "The files weren’t sent.";
+  }
+  const result = work.finish(turn, response, draft);
+  if (!chat.agent?.profile && (result.draft || work.items.length)) unverifiedWork.add(work);
+  session.setDraft(chat, result.draft);
+  if (linkTicket) {
+    const saved = saveWorkspace();
+    const status = !saved ? "unknown" : response.answer ? "sent" : response.stopped ? "stopped" :
+      response.declined ? "declined" : "failed";
+    window.sylHost.finish(linkTicket, status);
+    if (!saved && result.advance) {
+      work.pause();
+      return refreshTurn(chat);
+    }
+  }
+  // A linked receipt saves the finished turn. Keep the follow-up in that snapshot
+  // until it moves directly into the next turn’s in-flight save.
+  if (result.advance) return runTurn(chat, work.items.shift().text, result.scope);
+  refreshTurn(chat);
+  if (!linkTicket) saveWorkspace();
+}
+
+function updateQueue() {
+  trackDraft(current);
+  composer();
+  sidebar();
+  saveWorkspace();
+}
+
+function send() {
+  const chat = current;
+  const text = session.draft(chat);
+  if (!text.trim() || tray?.render()) return;
+  if (!agents) {
+    const result = recordAnswer(chat, text, projectOf(chat), modelFor(chat));
+    if (!result.ok) return notice(result.error);
     openChat(result.chat);
-    $("textarea").focus();
   } else {
-    folded.delete(projectOf(result.chat));
-    sidebar();
+    const work = workFor(chat);
+    if (!work.active && needsVerification(chat)) return configureAgent(chat);
+    if (work.active && (work.files || !work.enqueue(text))) return;
+    session.setDraft(chat, "");
+    if (work.active) updateQueue();
+    else runTurn(chat, text, undefined, undefined, Boolean(work.files));
+  }
+  if (!terminalOpen) $("#compose textarea").focus();
+}
+
+function stopTurn(chat, turn, replacement) {
+  const work = workFor(chat);
+  if (current !== chat || !work.stop(turn, replacement)) return;
+  if (replacement) session.setDraft(chat, "");
+  if (turn.fileStop) return turn.fileStop.reject(new Error("Stopped before sending."));
+  refreshTurn(chat);
+  saveWorkspace();
+  agents.stop(chat.id, turn.turnId).catch(() => {
+    if (work.active !== turn) return;
+    turn.stopping = false;
+    if (turn.replacement) work.items.unshift({ text: turn.replacement });
+    delete turn.replacement;
+    work.pause();
+    work.error = "Couldn’t confirm Stop. Check the current reply before trying again.";
+    refreshTurn(chat);
     saveWorkspace();
+  });
+}
+
+function queueAction(action, index) {
+  const chat = current;
+  const work = workFor(chat);
+  const turn = work.active;
+  if (action === "stop") return stopTurn(chat, turn);
+  if (action === "replace") {
+    const text = session.draft(chat);
+    if (!turn || turn.stopping || !text.trim()) return;
+    return messageDialog(work, text, true, () => stopTurn(chat, turn, text));
+  }
+  if (!work.items.length) return;
+  if (action === "queue-toggle") {
+    if (turn?.stopping) return;
+    if (work.paused) {
+      if (!turn && needsVerification(chat)) return configureAgent(chat);
+      work.paused = false;
+      if (!turn) return runTurn(chat, work.items.shift().text);
+    } else work.pause();
+    updateQueue();
+  } else if (action === "queue-edit") {
+    const item = work.items[index];
+    messageDialog(work, item.text, false, (value) => {
+      item.text = value;
+      updateQueue();
+    });
+  } else if (action === "queue-remove") {
+    work.remove(index);
+    updateQueue();
   }
 }
 
-function toggleTerminal() {
+async function toggleTerminal() {
+  if (remote?.active) return;
+  if (!terminalOpen && local) {
+    const project = projectOf(current);
+    if (!project) return notice("Choose a project to open a terminal on this computer.");
+    if (!machine(current)?.online || current.machineId !== "local") {
+      return notice("This computer is unavailable. Reconnect before opening a terminal.");
+    }
+    const chat = current;
+    if (!drawer) {
+      try {
+        const create = await loadDrawer();
+        if (remote?.active || chat !== current || projectOf(current) !== project || terminalOpen || $("dialog[open]")) return;
+        drawer ??= create($("#terminal"), window.sylTerminal);
+      } catch {
+        return notice("Couldn’t load the terminal. Check the desktop installation.");
+      }
+    }
+  }
   terminalOpen = !terminalOpen;
   terminal();
   if (!terminalOpen) {
@@ -604,6 +1257,8 @@ function changePeriod(name) {
 }
 
 $("#app").addEventListener("click", (event) => {
+  const other = event.target.closest("[data-remote]");
+  if (other) return remote?.act(other);
   const target = event.target.closest("[data-action]");
   if (!target) {
     if (event.target.matches("dialog")) event.target.close();
@@ -611,6 +1266,8 @@ $("#app").addEventListener("click", (event) => {
   }
   const { action, index, name } = target.dataset;
   if (target.closest("#options")) $("#options").close();
+  if (workByChat.get(current)?.files && ["models", "mode", "agent-settings", "select"].includes(action))
+    return notice("Remove attachments before changing the agent or permissions.");
   if (action === "add-project" || action === "attach" || action === "projects")
     return chooseProject(action);
   if (action.startsWith("add-")) {
@@ -618,6 +1275,40 @@ $("#app").addEventListener("click", (event) => {
     return startFromSidebar(project);
   }
   switch (action) {
+    case "quiet":
+      $("#app").classList.toggle("quiet");
+      sidebar();
+      header();
+      composer();
+      if (workByChat.get(current)?.active?.fromLink) feed();
+      remote?.refreshTitles();
+      saveWorkspace();
+      break;
+    case "chat-options":
+      editChat(target.dataset.entryId, (localChat) => {
+        sidebar();
+        if (localChat) {
+          header();
+          saveWorkspace();
+        } else remote?.refreshTitles();
+      });
+      break;
+    case "review-linked":
+      $("#review-linked").click();
+      break;
+    case "review-turn": {
+      const turn = workByChat.get(current)?.active;
+      if (!turn?.deferred || turn.stopping) return;
+      const chat = current;
+      turn.deferred = false;
+      notice();
+      agents.reviewTurn(chat.id, turn.turnId).catch(() => false).then((opened) => {
+        if (opened || workByChat.get(chat)?.active !== turn) return;
+        turn.deferred = true;
+        if (current === chat) notice("Couldn’t open the request. Try again.");
+      });
+      break;
+    }
     case "hide":
       toggleNav(false);
       break;
@@ -628,10 +1319,19 @@ $("#app").addEventListener("click", (event) => {
       openChat(rows[index]);
       break;
     case "new":
+      if (remote?.active) return remote.start();
       start();
       break;
+    case "legacy-parent": {
+      const parent = current.legacy?.parent;
+      const { active, settled } = session.list();
+      const chat = parent && [...active, ...settled].find((c) => c.legacy?.key === parent);
+      if (chat) openChat(chat);
+      break;
+    }
+    case "fold-import":
     case "fold": {
-      const project = projects[index] ?? null;
+      const project = action === "fold-import" ? [...legacyProjects.values()][index] : projects[index] ?? null;
       if (!folded.delete(project)) folded.add(project);
       sidebar();
       break;
@@ -649,11 +1349,17 @@ $("#app").addEventListener("click", (event) => {
     case "reopen": {
       const chat = rows[index];
       const keyboard = target.matches(":focus-visible");
-      if (action === "close") session.settle(chat);
-      else session.reopen(chat);
+      if (action === "close") {
+        workByChat.get(chat)?.pause();
+        session.settle(chat);
+        if (same(current, chat)) composer();
+      } else session.reopen(chat);
       saveWorkspace();
       sidebar();
-      if (same(current, chat)) notice();
+      if (same(current, chat)) {
+        header();
+        notice();
+      }
       if (keyboard) {
         const position = rows.indexOf(chat);
         const next = position < 0 ? Math.min(index, rows.length - 1) : position;
@@ -661,11 +1367,51 @@ $("#app").addEventListener("click", (event) => {
       }
       break;
     }
+    case "review": {
+      const chat = current;
+      if (workByChat.get(chat)?.active) return;
+      openReview(chat, Number(index), projectOf(chat), target, (text) => {
+        if (chat !== current || workByChat.get(chat)?.active) return;
+        const input = $("#compose textarea");
+        if (terminalOpen && !input.getClientRects().length) toggleTerminal();
+        input.value += (input.value ? "\n\n" : "") + text;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        saveWorkspace();
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      });
+      break;
+    }
+    case "delegate":
+      if (!current.agent?.profile) {
+        if (workByChat.get(current)?.active) return notice("Wait for the current reply or stop it before delegating.");
+        return configureAgent(current, true);
+      }
+      tasks?.open({ parent: current, provider: modelFor(current), editable: accessFor(current) === "Ask to edit" });
+      break;
+    case "task":
+      tasks?.open({ id: target.dataset.id });
+      break;
+    case "branch-review":
+      if (!remote?.active) openBranchReview(projectOf(current), target);
+      break;
     case "terminal":
       toggleTerminal();
       break;
+    case "search-saved":
+      searchSaved({ query, projects, commit: continueHere });
+      break;
     case "computers":
-      showComputers();
+      showComputers(() => current, continueHere, remote?.fromSaved, remote?.manage, remote?.connections, projects);
+      break;
+    case "dictate": {
+      const chat = current;
+      const input = $("#compose textarea");
+      speech.start(input, () => chat === current && !remote?.active && !workByChat.get(chat)?.active);
+      break;
+    }
+    case "agent-settings":
+      configureAgent(current);
       break;
     case "mode":
     case "models":
@@ -680,7 +1426,14 @@ $("#app").addEventListener("click", (event) => {
       sidebar();
       header();
       composer();
-      $("textarea").focus();
+      $("#compose textarea").focus();
+      break;
+    case "stop":
+    case "replace":
+    case "queue-edit":
+    case "queue-remove":
+    case "queue-toggle":
+      queueAction(action, Number(index));
       break;
     case "send":
       send();
@@ -707,54 +1460,83 @@ $("#app").addEventListener("input", (event) => {
     showClosed = false;
     sidebar();
   }
-  if (input.matches("textarea")) {
-    if (failures.delete(current)) notice();
+  if (input.matches("#compose textarea")) {
+    const work = workByChat.get(current);
+    const clearStatus = work && !work.active && !work.paused && (work.error || work.status);
+    if (clearStatus) {
+      work.error = "";
+      work.status = "";
+      notice();
+    }
     const prior = session.draft(current);
     session.setDraft(current, input.value);
     if (workspace) {
       clearTimeout(saveTimer);
       saveTimer = setTimeout(saveWorkspace, 350);
     }
-    if (current.unsent) {
-      if (input.value) drafts.add(current);
-      else drafts.delete(current);
-    }
+    trackDraft(current);
     if (
+      clearStatus ||
       Boolean(prior) !== Boolean(input.value) ||
       query ||
-      (current.unsent && prior.slice(0, 72) !== input.value.slice(0, 72))
+      (current.unsent && !work?.active && prior.slice(0, 72) !== input.value.slice(0, 72))
     )
       sidebar();
     resizeComposer();
   }
 });
 
+if (local) {
+  document.addEventListener("keydown", (event) => {
+    if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        event.code !== "Backquote" || event.isComposing || $("dialog[open]")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) toggleTerminal();
+  }, true);
+}
+
 document.addEventListener("keydown", (event) => {
-  if (event.isComposing || $("dialog[open]")) return;
+  if (event.defaultPrevented || event.isComposing || event.target.closest?.(".project-terminal")) return;
   const key = event.key.toLowerCase();
+  if (key === "escape" && event.repeat) return event.preventDefault();
+  if ($("dialog[open]")) {
+    // Chromium otherwise clears the search field instead of canceling the top dialog.
+    const dialog = event.target.closest?.("dialog[open]");
+    if (key === "escape" && event.target.type === "search" && dialog?.requestClose) {
+      event.preventDefault();
+      dialog.requestClose();
+    }
+    return;
+  }
   if ((event.metaKey || event.ctrlKey) && key === "k") {
     event.preventDefault();
     toggleNav(true);
     $("#search").select();
   } else if ((event.metaKey || event.ctrlKey) && event.shiftKey && key === "o") {
     event.preventDefault();
+    if (remote?.active) return remote.start();
     start();
   } else if (key === "escape") {
-    if ((query || showClosed) && !$("aside").inert) {
+    if ((query || showClosed || $("#chat-filter").value) && !$("aside").inert) {
+      event.preventDefault();
       const leavingList = event.target.closest("nav, #shelf");
-      resetSearch();
+      if (query || showClosed) {
+        query = $("#search").value = "";
+        showClosed = false;
+      } else $("#chat-filter").value = "";
       sidebar();
       if (leavingList) focusChatRow();
     } else if ($("#app").classList.contains("drawer")) toggleNav(false);
     else if (terminalOpen) toggleTerminal();
   } else if (key === "enter" && event.target.matches("#terminal input")) {
     runCommand(event.target.value);
-  } else if (key === "enter" && !event.shiftKey && event.target.matches("textarea")) {
+  } else if (key === "enter" && !event.shiftKey && event.target.matches("#compose textarea")) {
     event.preventDefault();
-    if (!$(".send").disabled) send();
+    if (!event.repeat && !$(".send").disabled) send();
   }
 });
 
-if (saved) openChat(restored.find(({ chat }) => chat.id === saved.selected).chat);
+if (saved) openChat(restored.find(({ chat }) => chat.id === saved.selected).chat, true, false);
 else if (local) start();
 else openChat(chats[0]);

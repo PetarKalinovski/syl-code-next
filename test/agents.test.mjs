@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { agentDefaults, effortLevels, validOptions, validSession } from "../src/agent-options.mjs";
 import { runAgent } from "../src/agents.mjs";
 
 function fixture(t) {
@@ -27,7 +28,7 @@ function fixture(t) {
       const fs = require("node:fs");
       const stdin = fs.readFileSync(0, "utf8");
       fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({
-        args: process.argv.slice(2), cwd: process.cwd(), mode: fs.statSync(".").mode & 0o777, stdin,
+        args: process.argv.slice(2), env: process.env, cwd: process.cwd(), mode: fs.statSync(".").mode & 0o777, stdin,
       }));
       ${body}
     `, { mode: 0o700 });
@@ -63,12 +64,13 @@ test("Codex runs read-only in the chosen project, sends context only by stdin an
     { role: "assistant", text: "Blue", provider: "Claude Code" },
   ];
   const text = "--help\n$(echo test) \"🌌\"";
-  assert.equal(await send({ history, text }), "Final 📝");
+  assert.deepEqual(await send({ history, text }), { answer: "Final 📝" });
   const { cwd, args, stdin } = request();
+  assert.match(stdin, /read-only/);
   assert.equal(cwd, project);
   assert.deepEqual(args, [
-    "-a", "never", "exec", "--ephemeral", "--ignore-user-config", "--sandbox", "read-only",
-    "--skip-git-repo-check", "--json", "-",
+    "-a", "never", "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+    "--sandbox", "read-only", "--skip-git-repo-check", "--json", "-",
   ]);
   assert.deepEqual(JSON.parse(stdin.split("\n")[1]), [
     history[0], { role: "assistant", text: "Blue" }, { role: "user", text },
@@ -79,12 +81,12 @@ test("Codex runs read-only in the chosen project, sends context only by stdin an
 test("Claude Code uses read tools only and leaves no scratch project or session behind", async (t) => {
   const { install, send, request } = fixture(t);
   install("claude", emit(result));
-  assert.equal(await send({ provider: "Claude Code", cwd: null }), "Hello!");
+  assert.deepEqual(await send({ provider: "Claude Code", cwd: null }), { answer: "Hello!" });
   const { args, cwd, mode, stdin } = request();
   assert.deepEqual(args, [
     "--restricted", "--strict-mcp-config", "--tools", "Read,Glob,Grep", "--permission-mode",
-    "dontAsk", "--print", "--no-session-persistence", "--output-format", "json",
-    "--disable-slash-commands",
+    "dontAsk", "--permission-prompts", "none", "--print", "--no-session-persistence",
+    "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--disable-slash-commands",
   ]);
   assert.match(stdin, /Hello/);
   assert.equal(mode, 0o700);
@@ -115,7 +117,7 @@ test("refuses unavailable or unrecognized providers and relative projects withou
   fs.writeFileSync(join(project, "node"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
   process.env.PATH = ".:" + process.env.PATH;
   await assert.rejects(send(), /codex.*PATH/);
-  assert.equal(await send({ provider: "Claude Code" }), "Hello!");
+  assert.deepEqual(await send({ provider: "Claude Code" }), { answer: "Hello!" });
   await assert.rejects(send({ provider: "claude" }), /Choose Codex or Claude Code/);
   await assert.rejects(send({ cwd: "." }), /project folder/);
 });
@@ -127,6 +129,7 @@ test("rejects incomplete, failed, malformed and oversized output without exposin
     emit(message, { type: "turn.failed" }, completed),
     emit({ ...message, item: { ...message.item, phase: "commentary" } }, completed),
     'console.log("PRIVATE invalid JSON")',
+    emit(message, completed) + '; process.stdout.write(Buffer.from([0xf0, 0x9f]));',
     emit(message, completed) + '; console.error("PRIVATE error"); process.exitCode = 1;',
   ]) {
     install("codex", body);
@@ -175,3 +178,235 @@ for (const reason of ["abort", "timeout"]) {
     }
   });
 }
+
+const sessionId = "01234567-89ab-4cde-89ab-456789abcdef";
+const thread = { type: "thread.started", thread_id: sessionId };
+const init = { type: "system", subtype: "init", session_id: sessionId };
+const stream = (event) => ({ type: "stream_event", event });
+const delta = (text) => stream({ type: "content_block_delta", delta: { type: "text_delta", text } });
+
+test("session and option validation is shared with the saved chat", () => {
+  assert.equal(validOptions(agentDefaults), true);
+  for (const effort of effortLevels) {
+    assert.equal(validOptions({ model: "model-v1.2", effort, account: "Office 2", remember: true }), true);
+  }
+  for (const extra of [{ account: "/private/home" }, { account: "a".repeat(65) }, { editable: true }]) {
+    assert.equal(validOptions({ ...agentDefaults, ...extra }), false);
+  }
+  const session = { id: sessionId, scope: "0".repeat(64) };
+  assert.equal(validSession(session), true);
+  assert.equal(validSession({ ...session, scope: "" }), false);
+  assert.equal(validSession({ ...session, id: "--last" }), false);
+  assert.equal(validSession({ ...session, accountHome: "." }), false);
+});
+
+test("projectless edit or persistence, untrusted flags and invalid profiles never launch a CLI", async (t) => {
+  const { install, send, project, request } = fixture(t);
+  install("codex", emit(thread, message, completed));
+  install("claude", emit(init, result));
+  const file = join(project, "file");
+  fs.writeFileSync(file, "");
+  for (const provider of ["Codex", "Claude Code"]) {
+    for (const input of [
+      { cwd: null, editable: true }, { cwd: null, persist: true }, { cwd: null, persist: true, sessionId },
+    ]) {
+      await assert.rejects(send({ provider, ...input }), /project folder/);
+    }
+    for (const input of [
+      { model: "--last" }, { model: "a".repeat(129) }, { effort: "high --tools Bash" },
+      { editable: "false" }, { persist: 1 }, { model: ["one"] },
+    ]) {
+      await assert.rejects(send({ provider, ...input }), /settings/);
+    }
+    for (const input of [
+      { sessionId }, { persist: true, sessionId: "--last" }, { persist: true, sessionId: null },
+      { persist: true, sessionId: "" }, { persist: true, sessionId: [sessionId] },
+    ]) {
+      await assert.rejects(send({ provider, ...input }), /saved session/);
+    }
+    for (const accountHome of [null, "", ".", file, join(project, "missing")]) {
+      await assert.rejects(send({ provider, accountHome }), /account folder/);
+    }
+  }
+  assert.throws(request, { code: "ENOENT" });
+});
+
+test("Codex edits in the project only for the approved turn, then resumes read-only by ID", async (t) => {
+  const { install, send, request, project } = fixture(t);
+  install("codex", `
+    const args = process.argv.slice(2);
+    if (args[args.indexOf("--sandbox") + 1] === "workspace-write") fs.writeFileSync("marker", stdin);
+    ${emit(thread, message, completed)}
+  `);
+  const history = [{ role: "user", text: "Older" }];
+  assert.deepEqual(await send({ history, editable: true, persist: true, model: "test/model", effort: "xhigh" }),
+    { answer: "Final 📝", sessionId });
+  const { args, stdin } = request();
+  assert.deepEqual(args, [
+    "-a", "never", "exec", "--ignore-user-config", "--ignore-rules", "--sandbox", "workspace-write",
+    "--skip-git-repo-check", "--json", "--model", "test/model", "-c", 'model_reasoning_effort="xhigh"', "-",
+  ]);
+  assert.match(stdin, /Older/);
+  assert.doesNotMatch(stdin, /read-only/);
+  assert.equal(fs.readFileSync(join(project, "marker"), "utf8"), stdin);
+  assert.deepEqual(await send({ history, persist: true, sessionId, text: "Next" }), { answer: "Final 📝", sessionId });
+  assert.deepEqual(request().args, [
+    "-a", "never", "exec", "--ignore-user-config", "--ignore-rules", "--sandbox", "read-only",
+    "--skip-git-repo-check", "--json", "resume", sessionId, "-",
+  ]);
+  assert.match(request().stdin, /read-only.*\n.*Next/);
+  assert.doesNotMatch(request().stdin, /Older/);
+  assert.equal(fs.readFileSync(join(project, "marker"), "utf8"), stdin);
+});
+
+test("Claude uses restricted file edits and resumes only the specified saved session", async (t) => {
+  const { install, send, request } = fixture(t);
+  const provider = "Claude Code";
+  install("claude", emit(init, { ...result, session_id: sessionId }));
+  assert.deepEqual(await send({ provider, editable: true, model: "sonnet", effort: "high" }), { answer: "Hello!" });
+  assert.deepEqual(request().args, [
+    "--restricted", "--strict-mcp-config", "--tools", "Read,Glob,Grep,Edit,Write", "--permission-mode",
+    "acceptEdits", "--permission-prompts", "none", "--print", "--no-session-persistence",
+    "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--disable-slash-commands",
+    "--model", "sonnet", "--effort", "high",
+  ]);
+  assert.doesNotMatch(request().stdin, /read-only/);
+  const history = [{ role: "assistant", text: "Older" }];
+  assert.deepEqual(await send({ provider, history, persist: true }), { answer: "Hello!", sessionId });
+  assert.match(request().stdin, /Older/);
+  assert.ok(!request().args.includes("--resume"));
+  assert.deepEqual(await send({ provider, history, persist: true, sessionId }), { answer: "Hello!", sessionId });
+  assert.deepEqual(request().args, [
+    "--restricted", "--strict-mcp-config", "--tools", "Read,Glob,Grep", "--permission-mode",
+    "dontAsk", "--permission-prompts", "none", "--print", "--verbose", "--output-format", "stream-json",
+    "--include-partial-messages", "--disable-slash-commands", "--resume", sessionId,
+  ]);
+  assert.doesNotMatch(request().stdin, /Older/);
+  assert.match(request().stdin, /read-only.*\n.*Hello/);
+});
+
+test("named accounts override inherited provider credentials without changing the default", async (t) => {
+  const { install, send, request } = fixture(t);
+  const accountHome = join(process.env.HOME, "Work account");
+  fs.mkdirSync(accountHome);
+  const keys = [
+    "CODEX_HOME", "OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "CLAUDE_CONFIG_DIR",
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
+  ];
+  for (const key of keys) process.env[key] = "INHERITED";
+  install("codex", emit(thread, message, completed));
+  install("claude", emit(result));
+  for (const [provider, variable] of [["Codex", "CODEX_HOME"], ["Claude Code", "CLAUDE_CONFIG_DIR"]]) {
+    await send({ provider, accountHome });
+    const { args, env, stdin } = request();
+    assert.equal(env[variable], accountHome);
+    assert.ok(!JSON.stringify({ args, stdin }).includes(accountHome));
+    for (const key of keys) if (key !== variable) assert.equal(env[key], undefined);
+    await send({ provider });
+    assert.equal(request().env[variable], "INHERITED");
+  }
+});
+
+test("saved turns reject missing, invalid or conflicting identities and withhold unverified progress", async (t) => {
+  const { install, send } = fixture(t);
+  const other = "f" + sessionId.slice(1);
+  const progress = [];
+  for (const [provider, binary, events] of [
+    ["Codex", "codex", [message, completed]],
+    ["Codex", "codex", [{ ...thread, thread_id: "not-a-uuid" }, message, completed]],
+    ["Codex", "codex", [{ ...thread, thread_id: other }, message, completed]],
+    ["Codex", "codex", [thread, { ...message, thread_id: other }, completed]],
+    ["Claude Code", "claude", [delta("PRIVATE"), result]],
+    ["Claude Code", "claude", [{ ...init, session_id: other }, delta("PRIVATE"), result]],
+    ["Claude Code", "claude", [init, { ...delta("PRIVATE"), session_id: other }, result]],
+    ["Claude Code", "claude", [init, { ...result, session_id: other }]],
+  ]) {
+    install(binary, emit(...events));
+    await assert.rejects(send({
+      provider, persist: true, sessionId, onProgress: (event) => progress.push(event),
+    }), /no complete answer/);
+  }
+  assert.deepEqual(progress, []);
+  install("codex", emit(message, completed));
+  await assert.rejects(send({ persist: true }), /no complete answer/);
+});
+
+test("Codex progress replaces commentary and never forwards raw commands or reasoning", async (t) => {
+  const { install, send } = fixture(t);
+  install("codex", emit(
+    thread,
+    { type: "item.started", item: { type: "command_execution", command: "PRIVATE" } },
+    { type: "item.completed", item: { type: "command_execution", aggregated_output: "PRIVATE" } },
+    { type: "item.completed", item: { type: "reasoning", text: "PRIVATE" } },
+    { type: "item.completed", item: { type: "agent_message", phase: "internal", text: "PRIVATE" } },
+    { type: "item.completed", item: { type: "agent_message", phase: "commentary", text: "Checking" } },
+    { type: "item.started", item: { type: "file_change", changes: ["PRIVATE"] } },
+    { type: "item.completed", item: { ...message.item, phase: "final_answer" } },
+    completed,
+  ));
+  const progress = [];
+  assert.deepEqual(await send({ onProgress: (event) => progress.push(event) }), { answer: "Final 📝" });
+  assert.deepEqual(progress, [
+    { action: "Running a command" }, { reset: true, delta: "Checking" },
+    { action: "Editing files" }, { reset: true, delta: "Final 📝" },
+  ]);
+});
+
+test("Claude streams visible UTF-8 before finishing, omitting thinking, tools and subagents",
+  { timeout: 10_000 }, async (t) => {
+    const { install, send, project } = fixture(t);
+    const events = [
+      init,
+      stream({ type: "content_block_start", content_block: { type: "tool_use", name: "Read", input: "PRIVATE" } }),
+      stream({ type: "content_block_delta", delta: { type: "input_json_delta", partial_json: "PRIVATE" } }),
+      stream({ type: "content_block_delta", delta: { type: "thinking_delta", thinking: "PRIVATE" } }),
+      { ...delta("PRIVATE"), parent_tool_use_id: "subagent" },
+      { type: "assistant", message: { content: [{ type: "text", text: "PRIVATE" }] } },
+      delta("Checking"), delta(" 📝"),
+      stream({ type: "message_start" }), delta("Hello"), delta("!"),
+      { ...result, session_id: sessionId },
+    ];
+    const output = events.map((event) => JSON.stringify(event)).join("\r\n");
+    // The child cannot finish until the caller sees the first text. Split the emoji across writes.
+    install("claude", `
+      const bytes = Buffer.from(${JSON.stringify(output)});
+      const split = bytes.indexOf("📝") + 1;
+      fs.watchFile("release", { interval: 20 }, (stat) => {
+        if (!stat.nlink) return;
+        fs.unwatchFile("release");
+        process.stdout.write(bytes.subarray(split));
+      });
+      process.stdout.write(bytes.subarray(0, split));
+    `);
+    const progress = [];
+    const reply = await send({
+      provider: "Claude Code", persist: true, sessionId, signal: AbortSignal.timeout(7000),
+      onProgress(event) {
+        progress.push(event);
+        if (event.delta === "Checking") fs.writeFileSync(join(project, "release"), "");
+      },
+    });
+    assert.deepEqual(reply, { answer: "Hello!", sessionId });
+    assert.deepEqual(progress, [
+      { action: "Reading files" }, { reset: true, delta: "Checking" }, { delta: " 📝" },
+      { reset: true, delta: "Hello" }, { delta: "!" },
+    ]);
+  });
+
+test("aborting while Codex is still writing stops subsequent progress", { timeout: 10_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  install("codex", emit(
+    { type: "item.completed", item: { type: "agent_message", phase: "commentary", text: "Working" } },
+    message,
+  ) + "; setInterval(() => {}, 15000);");
+  const controller = new AbortController();
+  const progress = [];
+  await assert.rejects(send({
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(7000)]),
+    onProgress(event) {
+      progress.push(event);
+      controller.abort();
+    },
+  }), { name: "AbortError" });
+  assert.deepEqual(progress, [{ reset: true, delta: "Working" }]);
+});

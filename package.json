@@ -1,19 +1,31 @@
 {
   "name": "syl-code-next",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "package": "node packaging/build.mjs",
+    "smoke:package": "node packaging/smoke.mjs",
     "build": "node prototype/build.mjs",
     "build:github": "node prototype/build.mjs --github",
+    "build:phone": "node phone/build.mjs",
+    "smoke:phone": "node phone/smoke.mjs",
+    "smoke:live": "node phone/live-smoke.mjs",
     "test": "node --test",
     "smoke": "node prototype/smoke.mjs",
     "desktop": "env -u ELECTRON_RUN_AS_NODE electron desktop/main.mjs",
     "smoke:desktop": "node desktop/smoke.mjs",
     "smoke:restart": "node desktop/restart.mjs",
     "smoke:agents": "node desktop/agent-smoke.mjs",
+    "smoke:handoff": "node desktop/handoff-smoke.mjs",
     "smoke:fedora": "node desktop/fedora-smoke.mjs"
   },
   "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "@novnc/novnc": "1.7.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "diff": "9.0.0",
     "electron": "44.10.1",
     "esbuild": "0.28.2",
     "playwright": "1.64.1"

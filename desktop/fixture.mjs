@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export async function offlineEnv(dir) {
+export async function offlineEnv(dir, { recordPrompts = false } = {}) {
   // Only test executables are on PATH, so a failed setup cannot reach a signed-in CLI.
   const bin = join(dir, "test-tools");
   await mkdir(bin, { recursive: true });
@@ -12,16 +12,18 @@ process.stdin.on("data", (chunk) => { input += chunk; });
 process.stdin.on("end", async () => {
   const claude = process.argv[1].endsWith("/claude");
   const fs = require("node:fs");
+  if (${recordPrompts}) fs.appendFileSync(__dirname + "/prompts", JSON.stringify(input) + "\\n");
   if (process.argv.some(arg=>arg.includes("PRIVATE_TEXT"))) process.exit(4);
   if (input.includes("Wait for release")) {
+    const suffix = Array.from(input.matchAll(/Wait for release(-[0-9]+)?/g)).at(-1)[1] || "";
     const watcher = fs.watch(__dirname, () => {
-      if (fs.existsSync(__dirname + "/release")) {
+      if (fs.existsSync(__dirname + "/release" + suffix)) {
         watcher.close();
         console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Background answer"}}));
         console.log(JSON.stringify({type:"turn.completed",usage:{}}));
       }
     });
-    fs.writeFileSync(__dirname + "/ready", "ok");
+    fs.writeFileSync(__dirname + "/ready" + suffix, "ok");
     return;
   }
   if (input.includes("Wait for stop")) {

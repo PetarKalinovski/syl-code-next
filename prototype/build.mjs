@@ -14,13 +14,14 @@ if (!lstatSync("dist").isDirectory() || isLink(shared) || (github && isLink(pers
 
 const { outputFiles } = await build({
   entryPoints: ["prototype/chat.mjs"],
-  define: { __GITHUB_REPOS__: JSON.stringify(github ? githubRepositories() : null) },
+  define: { __GITHUB_REPOS__: JSON.stringify(github ? await githubRepositories() : null) },
   bundle: true,
   write: false,
   format: "iife",
   target: "es2023",
 });
-const css = await readFile("prototype/styles.css", "utf8");
+const css = (await readFile("prototype/styles.css", "utf8")) +
+  (await readFile("prototype/messages.css", "utf8"));
 const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -37,7 +38,9 @@ const html = `<!doctype html>
 const staging = await mkdtemp("dist/.syl-");
 try {
   await writeFile(`${staging}/index.html`, html, { mode: github ? 0o600 : 0o644 });
-  await rename(`${staging}/index.html`, github ? personal : shared);
+  const target = github ? personal : shared;
+  await rename(`${staging}/index.html`, target);
+  if (!github) console.log(target, Buffer.byteLength(html), "bytes");
 } finally {
   await rm(staging, { recursive: true, force: true });
 }
