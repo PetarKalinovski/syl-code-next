@@ -335,6 +335,7 @@ const tasks = window.sylTasks && taskList({
     if (!parent || !isClosed(parent)) return;
     incoming(parent);
     saveWorkspace();
+    if (parent === current) refreshTurn(parent);
   },
   saveResult(task) {
     const parent = taskParent(task);

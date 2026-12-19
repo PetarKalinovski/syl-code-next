@@ -1,4 +1,4 @@
-import { finished, isTaskParent, stages, taskActivity } from "../src/task-data.mjs";
+import { finished, isTaskParent, newlyWaiting, stages, taskActivity } from "../src/task-data.mjs";
 import { escape, icon } from "./icons.mjs";
 import { quietMode } from "./sidebar.mjs";
 
@@ -35,9 +35,9 @@ export function taskList({ api, redraw, saveResult, save, needsApproval }) {
   function refresh(view, retryFailed = false) {
     if (view.revision < revision || (view.revision === revision && !retryFailed)) return;
     revision = view.revision;
-    const waiting = new Set(list.filter((task) => taskActivity(task) === "approval").map((task) => task.id));
+    const waiting = newlyWaiting(list, view.tasks);
     list = view.tasks;
-    for (const task of list) if (taskActivity(task) === "approval" && !waiting.has(task.id)) needsApproval(task);
+    for (const task of waiting) needsApproval(task);
     warning = view.warning;
     for (const id of failures.keys()) if (!list.some((task) => task.id === id)) failures.delete(id);
     for (const task of list) if (finished(task) && (retryFailed || !failures.has(task.id))) deliver(task);
