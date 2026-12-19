@@ -12,7 +12,7 @@ async function exercise(width) {
   const jobs = [], confirmed = [], sent = [];
   const workProfile = "a".repeat(64), personalProfile = "b".repeat(64);
   let signIn = workProfile;
-  const reply = Promise.withResolvers();
+  const reply = Promise.withResolvers(), held = Promise.withResolvers();
   const compact = width < 680;
   try {
     await writeFile(pending, "incomplete");
@@ -37,6 +37,7 @@ async function exercise(width) {
         bridge.ipcMain.handle("syl:agent", (_, request) => {
           sent.push(request);
           if (request.text === "One more question") return reply.promise;
+          if (request.text === "Keep the parent busy") return held.promise;
           const link = request.text === "Review the trail" ? " [notes](notes.txt)" : "";
           return { answer: "Reply to " + request.text + link, scope: signIn };
         });
@@ -191,6 +192,12 @@ async function exercise(width) {
       await notice.waitFor({ state: "hidden" });
       await task("Improve the map").waitFor({ state: "detached" });
       await find("#feed").getByText("Added map notes", { exact: true }).waitFor();
+      await nav();
+      // The narrow sidebar covered the chat when the first delivery saved the result.
+      assert.equal(await trail.locator(".unread").count(), compact ? 1 : 0,
+        compact ? "A result delivered behind the sidebar stays unread" : "A result shown in the open chat is already read");
+      await trail.click();
+      await hide();
       const child = find("#feed .response").filter({ hasText: "Added map notes" });
       assert.equal(await child.locator("[data-file]").count(), 0, "Task links must not preview the parent checkout");
       assert.match(await child.locator(".markdown").innerText(), /\[notes\]\(notes\.txt\)/);
@@ -215,6 +222,38 @@ async function exercise(width) {
 
       await spawn("Wait for my approval");
       await task("Wait for my approval").filter({ hasText: "Needs approval" }).waitFor();
+      await hide();
+      const unsent = await input.inputValue();
+      await input.fill("Keep the parent busy");
+      await input.press("Enter");
+      await find(".working").waitFor();
+      await nav();
+      for (const category of ["running", "approval"])
+        assert.match(await showing(category), /Review the trail[\s\S]*Wait for my approval/, "Its own reply and its task both count under " + category);
+      await hide();
+      held.resolve({ answer: "Parent reply finished", scope: signIn });
+      await find("#feed").getByText("Parent reply finished", { exact: true }).waitFor();
+      await input.fill(unsent);
+      await nav();
+      assert.equal(await trail.locator(".unread").count(), 0, "The parent is read before it closes");
+      await find('nav [data-action=close][aria-label*="Review the trail"]').click();
+      await task("Wait for my approval").waitFor({ state: "detached" });
+      await hide();
+      await click(compact ? "header [data-action=new]" : "#new");
+      await nav();
+      await click("[data-action=closed]");
+      await task("Wait for my approval").click();
+      await find(".task-panel textarea").fill("Wait for my approval");
+      await click(".task-panel [data-go]");
+      await find(".task-panel").waitFor({ state: "detached" });
+      await nav();
+      await click("[data-action=closed]");
+      const back = await task("Wait for my approval").filter({ hasText: "Needs approval" }).waitFor({ timeout: 4000 })
+        .then(() => true, () => false);
+      assert.ok(back, "A closed parent returns to the list when its task asks for approval again");
+      assert.equal(await trail.locator(".unread").count(), 1, "A closed parent comes back unread when its task asks again");
+      assert.match(await showing("approval"), /Review the trail[\s\S]*Wait for my approval/);
+      await trail.click();
       await hide();
       await restart();
       await find("#feed").getByText(/Task interrupted/).waitFor();

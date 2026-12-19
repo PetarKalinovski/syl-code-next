@@ -10,7 +10,7 @@ import { agentDefaults } from "../src/agent-options.mjs";
 import { taskFixture, git } from "../desktop/task-fixture.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
 import { attachTasks } from "../desktop/task-ipc.mjs";
-import { deliverTask } from "../src/task-data.mjs";
+import { deliverTask, stages, taskActivity } from "../src/task-data.mjs";
 import { createTaskStore, createWorkspaceStore } from "../src/workspace.mjs";
 
 async function setup(t, editable = false, approve = () => true, linked = false) {
@@ -76,6 +76,15 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
   };
   return { chat, project, snapshot, profile, store, pending, controller, options, runs, decisions, call, wait, start, invoke, launchEnv };
 }
+
+test("each task stage counts as waiting for the user, running or neither", () => {
+  const expected = {
+    starting: "running", approval: "approval", confirming: "approval", working: "running",
+    redirecting: "running", stopping: "running", complete: null, failed: null, canceled: null,
+  };
+  assert.deepEqual([...stages.keys()].sort(), Object.keys(expected).sort());
+  for (const [stage, activity] of Object.entries(expected)) assert.equal(taskActivity({ stage }), activity, stage);
+});
 
 test("parallel tasks inherit the parent, isolate real branches and keep the result exactly once through reload", async (t) => {
   const { start, wait, runs, project, call, invoke, store, snapshot, chat, decisions, options, profile } = await setup(t);
