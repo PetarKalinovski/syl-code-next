@@ -66,8 +66,11 @@ export function hostFixture() {
         await route.fulfill({ status: response.status, body: Buffer.from(await response.arrayBuffer()), headers });
       } catch (error) {
         if (!close.signal.aborted) {
+          // After sharing ends, a view poll finds the listener closed, or is reset
+          // when the host closes its remaining connections.
           if (!routeSignal.aborted || req.url() !== origin + "/api/view" ||
-              (error.message !== "Disconnected" && error.code !== "ECONNREFUSED")) errors.push(error.message);
+              (error.message !== "Disconnected" && !["ECONNREFUSED", "ECONNRESET"].includes(error.code)))
+            errors.push(error.message);
           await route.abort();
         }
       }
