@@ -2,6 +2,7 @@ import { includesChat, pinnedFirst } from "../src/sidebar.mjs";
 import { displayName, entryId, isVisibleChat, markers, menuButton, quietMode } from "../prototype/sidebar.mjs";
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
+import { accessFor } from "../src/agent-options.mjs";
 import { folderLabel } from "../src/projects.mjs";
 import { sharedChat } from "../src/shared-chat.mjs";
 import { durations, maxLinkedDevices } from "../src/connection-options.mjs";
@@ -62,7 +63,7 @@ function confirmLinked(host, button, notice) {
     get("small").textContent = "Request from " + request.device.name;
     let revoking;
     get("[data-revoke]").onclick = () => { revoking = confirmRevoke(host, request.device); };
-    get("h2").textContent = request.editable ? "Allow this edit?" : "Allow a read-only reply?";
+    get("h2").textContent = "Allow this request?";
     get("strong").textContent = request.title;
     get(".review-location").textContent = [
       request.provider, request.account || "Current CLI sign-in", request.cwd || "No project",
@@ -70,9 +71,10 @@ function confirmLinked(host, button, notice) {
     if (request.confirmLogin) get(".check-login").textContent =
       "Syl can’t verify the current sign-in. Check the account on this computer before allowing this request.";
     get("pre").textContent = request.text;
-    get(".permissions").textContent = !request.editable ? "The agent will have read-only access." :
-      request.provider === "Codex" ? "Codex can change files and run commands in its workspace sandbox."
-        : "Claude Code can read and edit project files.";
+    get(".permissions").textContent = {
+      auto: "The agent can edit files and run commands. Its own classifier checks each action.",
+      full: "The agent can edit files and run commands without any approval.",
+    }[request.editable] ?? "The agent will have read-only access.";
     get("[data-end]").onclick = () => host.stop();
     get("[data-decline]").onclick = () => dialog.close();
     get("[data-allow]").onclick = () => dialog.close("allow");
@@ -248,11 +250,10 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
       get(".link-source strong").textContent = quietMode() ? "Shared chat" : source?.title ?? "";
       get(".link-source small").textContent = !sharing ? "" : sharing.starting ? "Starting…" :
         sharing.devices + (sharing.devices === 1 ? " device" : " devices");
-      const editable = sharing?.editable ?? (chat?.project && chat.mode === "Ask to edit");
-      get(".link-access").textContent = source ? (folderLabel(source.project) ?? "No project") +
-        (editable ? " · Approve edits here" : " · Read only") : "";
+      const access = sharing ? { auto: "Auto", full: "Full access" }[sharing.editable] ?? "Read only" : chat && accessFor(chat);
+      get(".link-access").textContent = source ? (folderLabel(source.project) ?? "No project") + " · " + access : "";
       get(".link-hint").textContent = source
-        ? "Only use your own devices on Tailscale. Anyone with the link can read recent messages and ask the agent to read files."
+        ? "Only use your own devices on Tailscale. Anyone with the link can read recent messages and send messages that run with this chat’s access."
         : "Open a saved chat on this computer to share it with another device.";
       get(".invite-options").hidden = !source || full;
       name.disabled = duration.disabled = inviting || connecting;

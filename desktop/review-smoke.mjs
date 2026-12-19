@@ -75,7 +75,7 @@ for (const width of [1170, 390]) {
       width, profile: dir, choose: () => project,
       setup(bridge) {
         attachAgents({
-          ...bridge, accounts: agentAccounts(dir), approve: () => true,
+          ...bridge, accounts: agentAccounts(dir), approve: () => assert.fail("A local edit asked for approval"),
           async confirmUndo(data) {
             confirmations.push(data);
             await duringUndo?.();
@@ -92,7 +92,7 @@ for (const width of [1170, 390]) {
       };
       const edit = async () => {
         await click("[data-action=mode]");
-        await click('[data-value="Ask to edit"]');
+        await click('[data-value="Auto"]');
       };
       const links = page.locator(".review-action");
       const panel = page.locator("#change-review");
@@ -198,6 +198,8 @@ for (const width of [1170, 390]) {
       await click("[data-action=models]");
       await click('[data-value="Claude Code"]');
       assert.equal(await draft.inputValue(), "");
+      await click("[data-action=mode]");
+      await click('[data-value="Read only"]');
       await send("Read this first");
       await page.locator(".response").waitFor();
       assert.equal(await links.count(), 0);

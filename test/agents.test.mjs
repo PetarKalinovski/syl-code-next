@@ -208,13 +208,14 @@ test("projectless edit or persistence, untrusted flags and invalid profiles neve
   fs.writeFileSync(file, "");
   for (const provider of ["Codex", "Claude Code"]) {
     for (const input of [
-      { cwd: null, editable: true }, { cwd: null, persist: true }, { cwd: null, persist: true, sessionId },
+      { cwd: null, editable: "auto" }, { cwd: null, editable: "full" },
+      { cwd: null, persist: true }, { cwd: null, persist: true, sessionId },
     ]) {
       await assert.rejects(send({ provider, ...input }), /project folder/);
     }
     for (const input of [
       { model: "--last" }, { model: "a".repeat(129) }, { effort: "high --tools Bash" },
-      { editable: "false" }, { persist: 1 }, { model: ["one"] },
+      { editable: "false" }, { editable: true }, { editable: "Full access" }, { persist: 1 }, { model: ["one"] },
     ]) {
       await assert.rejects(send({ provider, ...input }), /settings/);
     }
@@ -231,20 +232,25 @@ test("projectless edit or persistence, untrusted flags and invalid profiles neve
   assert.throws(request, { code: "ENOENT" });
 });
 
-test("Codex edits in the project only for the approved turn, then resumes read-only by ID", async (t) => {
+test("Codex edits with its own review in Auto, without a sandbox in Full access, then resumes read-only by ID", async (t) => {
   const { install, send, request, project } = fixture(t);
   install("codex", `
     const args = process.argv.slice(2);
-    if (args[args.indexOf("--sandbox") + 1] === "workspace-write") fs.writeFileSync("marker", stdin);
+    if (!args.includes("read-only")) fs.writeFileSync("marker", stdin);
     ${emit(thread, message, completed)}
   `);
   const history = [{ role: "user", text: "Older" }];
-  assert.deepEqual(await send({ history, editable: true, persist: true, model: "test/model", effort: "xhigh" }),
+  assert.deepEqual(await send({ history, editable: "full", text: "Everything" }), { answer: "Final 📝" });
+  assert.deepEqual(request().args, [
+    "exec", "--ephemeral", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--json", "-",
+  ]);
+  assert.match(fs.readFileSync(join(project, "marker"), "utf8"), /Everything/);
+  assert.deepEqual(await send({ history, editable: "auto", persist: true, model: "test/model", effort: "xhigh" }),
     { answer: "Final 📝", sessionId });
   const { args, stdin } = request();
   assert.deepEqual(args, [
-    "-a", "never", "exec", "--ignore-user-config", "--ignore-rules", "--sandbox", "workspace-write",
-    "--skip-git-repo-check", "--json", "--model", "test/model", "-c", 'model_reasoning_effort="xhigh"', "-",
+    "exec", "--approve-for-me", "--skip-git-repo-check", "--json", "--model", "test/model",
+    "-c", 'model_reasoning_effort="xhigh"', "-",
   ]);
   assert.match(stdin, /Older/);
   assert.doesNotMatch(stdin, /read-only/);
@@ -259,18 +265,22 @@ test("Codex edits in the project only for the approved turn, then resumes read-o
   assert.equal(fs.readFileSync(join(project, "marker"), "utf8"), stdin);
 });
 
-test("Claude uses restricted file edits and resumes only the specified saved session", async (t) => {
+test("Claude runs its own auto mode or bypasses permissions, and resumes only the specified saved session", async (t) => {
   const { install, send, request } = fixture(t);
   const provider = "Claude Code";
   install("claude", emit(init, { ...result, session_id: sessionId }));
-  assert.deepEqual(await send({ provider, editable: true, model: "sonnet", effort: "high" }), { answer: "Hello!" });
+  assert.deepEqual(await send({ provider, editable: "auto", model: "sonnet", effort: "high" }), { answer: "Hello!" });
   assert.deepEqual(request().args, [
-    "--restricted", "--strict-mcp-config", "--tools", "Read,Glob,Grep,Edit,Write", "--permission-mode",
-    "acceptEdits", "--permission-prompts", "none", "--print", "--no-session-persistence",
-    "--verbose", "--output-format", "stream-json", "--include-partial-messages", "--disable-slash-commands",
+    "--permission-mode", "auto", "--permission-prompts", "none", "--print", "--no-session-persistence",
+    "--verbose", "--output-format", "stream-json", "--include-partial-messages",
     "--model", "sonnet", "--effort", "high",
   ]);
   assert.doesNotMatch(request().stdin, /read-only/);
+  assert.deepEqual(await send({ provider, editable: "full" }), { answer: "Hello!" });
+  assert.deepEqual(request().args, [
+    "--permission-mode", "bypassPermissions", "--permission-prompts", "none", "--print", "--no-session-persistence",
+    "--verbose", "--output-format", "stream-json", "--include-partial-messages",
+  ]);
   const history = [{ role: "assistant", text: "Older" }];
   assert.deepEqual(await send({ provider, history, persist: true }), { answer: "Hello!", sessionId });
   assert.match(request().stdin, /Older/);

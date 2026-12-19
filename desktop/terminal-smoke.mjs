@@ -18,12 +18,11 @@ for (const width of [1170, 390]) {
     delete process.env.BASH_ENV;
     delete process.env.PROMPT_COMMAND;
     let choice = parent;
-    let approvals = 0;
     await headlessDesktop({
       profile: dir, width, choose: () => choice,
       setup(bridge) {
         attachTerminals(bridge);
-        attachAgents({ ...bridge, accounts: agentAccounts(dir), approve: () => ++approvals === 1 });
+        attachAgents({ ...bridge, accounts: agentAccounts(dir), approve: () => assert.fail("A local edit asked for approval") });
       },
     }, async ({ page, capture, restart, snapshot }) => {
       const click = (selector) => page.locator(selector).click();
@@ -74,10 +73,9 @@ for (const width of [1170, 390]) {
       await writeFile(join(target, ".fixture"), bin);
       await writeFile(join(target, "notes.txt"), "Personal notes");
       await click("[data-action=mode]");
-      await click('[data-value="Ask to edit"]');
+      await click('[data-value="Auto"]');
       await click(".send");
       await page.locator(".response").waitFor();
-      assert.equal(approvals, 1);
       assert.equal(await readFile(join(target, "sample.txt"), "utf8"), "Codex edit");
       await draft.fill("Keep the next question");
       await open();
@@ -90,9 +88,6 @@ for (const width of [1170, 390]) {
       await command("test \"$(cat sample.txt)\" = 'Codex edit' && echo test-$(echo OK)");
       await displayed("test-OK");
       await capture("project-terminal");
-      await click(".send");
-      await page.locator(".notice").filter({ hasText: /declined/i }).waitFor();
-      assert.equal(approvals, 2);
       assert.equal(await page.locator('header [data-action=terminal]').getAttribute("aria-expanded"), "true");
       await displayed("test-OK");
       assert.equal(await draft.inputValue(), "Keep the next question");
@@ -216,7 +211,7 @@ for (const width of [1170, 390]) {
       assert.equal(await page.locator(".sent").count(), 1);
       assert.equal(await readFile(join(target + "-original", "notes.txt"), "utf8"), "Personal notes");
       assert.doesNotMatch(JSON.stringify(await snapshot()), /first-canvas|saved-canvas/);
-      console.log(width, "Real local clone → approved edit fixture → shell diff, file check, declined retry. Paste, Ctrl+C, resize, hide, project isolation, exit, restart, partial input, stale grants during startup and same-path reselection, saved chat and draft passed.");
+      console.log(width, "Real local clone → Auto edit fixture without approval → shell diff, file check, unsent draft kept. Paste, Ctrl+C, resize, hide, project isolation, exit, restart, partial input, stale grants during startup and same-path reselection, saved chat and draft passed.");
     });
   });
 }

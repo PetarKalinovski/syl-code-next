@@ -167,7 +167,7 @@ async function exercise(width) {
         await send(other, "Add a compass");
         assert.equal(incoming.length, 1);
         assert.equal(incoming[0].machineId, "local");
-        assert.equal(incoming[0].editable, false);
+        assert.equal(incoming[0].editable, "auto", "A received copy in a project replies in the default Auto mode");
         assert.equal(incoming[0].project.path, project);
         assert.deepEqual(incoming[0].history, requests[0].messages);
         console.log(width, "private loopback, stop and replace, last two messages, lost receipt, duplicate retry, receiver cancel, replaced project, reload and independent local reply passed.");

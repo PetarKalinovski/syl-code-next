@@ -43,7 +43,7 @@ async function exercise(width) {
         });
         bridge.saved = (data) => { quiet = data.quiet; hosting.saved(data); };
         attachAgents({
-          ...bridge, accounts, hosting, quiet: () => quiet,
+          ...bridge, accounts, hosting,
           approve(info, signal, text) {
             if (info.shared) return hosting.approve(info, signal, text);
             approvals.push(text);
@@ -217,37 +217,32 @@ async function exercise(width) {
       await click("header [data-action=attach]");
       await click("#project-picker [data-view=open]");
       await click("#project-picker .confirm");
-      await click("[data-action=mode]");
-      await click('[data-value="Ask to edit"]');
+      assert.match(await find("[data-action=mode]").innerText(), /Auto/);
+      await writeFile(join(bin, "hold"), "");
       await submit("Check crossing options");
-      await find("[data-action=review-turn]").waitFor();
+      await find(".working").waitFor();
       await submit("Private queued instruction");
       await find(".queue-edit").waitFor();
       assert.doesNotMatch(await find(".outbox").innerHTML(), /Private queued instruction/);
       await click("[data-action=queue-remove]");
       await nav();
-      await filter("approval");
+      await filter("running");
       assert.equal((await titles()).length, 1);
-      assert.deepEqual(approvals, []);
+      for (const waiting of ["approval", "waiting"]) {
+        await filter(waiting);
+        assert.equal((await titles()).length, 0, "An Auto edit in quiet mode waited for " + waiting);
+      }
       assert.equal(await find("dialog[open]").count(), 0);
       assert.doesNotMatch(await find("nav").innerText(), /syl-sidebar-/);
-      await check("approval");
-      await filter("waiting");
-      assert.equal((await titles()).length, 1);
+      await filter("running");
+      await check("auto-working");
       await filter("");
       await hide();
-      await click("[data-action=review-turn]");
-      await find(".notice").filter({ hasText: "declined" }).waitFor();
-      assert.deepEqual(approvals, ["Check crossing options"]);
-      assert.equal(await input.inputValue(), approvals[0]);
-      await nav();
-      const currentBadge = find("nav .row [aria-current=true] .turn-status");
-      assert.equal(await currentBadge.innerText(), "Declined · Draft");
-      await check("declined");
-      await hide();
+      await rm(join(bin, "hold"));
+      await find(".response").filter({ hasText: "Updated sample.txt" }).waitFor();
+      assert.deepEqual(approvals, []);
       await input.fill("Unsent field log");
-      assert.equal(await currentBadge.count(), 0);
-      console.log(width, "Local rename, pin, unread, filters, restart, Esc, preserved draft and caret, and declined approval passed.");
+      console.log(width, "Local rename, pin, unread, filters, restart, Esc, preserved draft and caret, and an Auto edit without approval in quiet mode passed.");
 
       await nav();
       await click('nav [data-remote=links]');

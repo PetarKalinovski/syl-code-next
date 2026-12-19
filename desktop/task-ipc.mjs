@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
 import { isDeepStrictEqual } from "node:util";
 import { runAgent } from "../src/agents.mjs";
 import { profileKey } from "./agent-accounts.mjs";
-import { validSessionId } from "../src/agent-options.mjs";
+import { editAccess, validSessionId } from "../src/agent-options.mjs";
 import { finished, isTaskParent } from "../src/task-data.mjs";
 import { checkTaskFolder, taskFolder } from "../src/task-folder.mjs";
 import { createTaskStore } from "../src/workspace.mjs";
@@ -31,13 +30,13 @@ function destination(snapshot, id) {
   if (!chat.agent?.profile)
     throw new Error("Check the account in agent settings and verify the sign-in before delegating.");
   return {
-    parentKey: chat.taskKey, project, editable: chat.mode === "Ask to edit",
+    parentKey: chat.taskKey, project, editable: editAccess(chat),
     provider: chat.model || "Codex", options: chat.agent,
   };
 }
 
 export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, profile, accounts, hosting,
-  confirm, accountProfile = profileKey, run = runAgent, store = createTaskStore(profile) }) {
+  accountProfile = profileKey, run = runAgent, store = createTaskStore(profile) }) {
   const jobs = new Map();
   let ready = false;
   let listening = true;
@@ -67,8 +66,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
 
   function view() {
     return {
-      revision, warning, tasks: [...jobs.values()].map(({ record, approval }) =>
-        approval ? { ...record, approval } : record),
+      revision, warning, tasks: [...jobs.values()].map(({ record }) => record),
     };
   }
 
@@ -97,9 +95,6 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
 
   function interrupt(job) {
     job.attempt?.abort();
-    job.release?.(false);
-    delete job.release;
-    delete job.approval;
   }
 
   function stop(job, reason) {
@@ -146,30 +141,6 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
       throw new Error("The account sign-in changed. Switch back to this chat’s sign-in or start a new chat.");
   }
 
-  async function allowOnce(job, signal) {
-    const { promise, resolve } = Promise.withResolvers();
-    job.approval = randomUUID();
-    job.release = resolve;
-    job.record.stage = "approval";
-    changedState();
-    const review = await promise;
-    delete job.approval;
-    delete job.release;
-    signal.throwIfAborted();
-    if (!review) return false;
-    job.record.stage = "confirming";
-    changedState();
-    await check(job, signal);
-    const { provider, options } = job.origin;
-    const allowed = await Promise.race([
-      once(signal, "abort"),
-      confirm({ provider, account: options.account, path: job.folder.path,
-        instruction: job.record.instruction, signal }),
-    ]);
-    signal.throwIfAborted();
-    return allowed;
-  }
-
   async function execute(job) {
     const { record, origin } = job;
     const { provider, editable, options } = origin;
@@ -188,14 +159,6 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
         const { signal } = job.attempt;
         job.exited = false;
         try {
-          if (editable) {
-            await check(job, signal);
-            if (!await allowOnce(job, signal)) {
-              signal.throwIfAborted();
-              job.cancel = "Edit access declined.";
-              break;
-            }
-          }
           await check(job, signal);
           record.stage = "working";
           changedState();
@@ -233,8 +196,6 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
         record.stage = "canceled";
         record.answer = job.cancel;
       }
-      delete job.approval;
-      delete job.release;
       jobs.set(record.id, { record, identity: job.identity });
       changedState();
     }
@@ -283,13 +244,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
       if (!canStop(job)) return { error: inactive };
       if (action === "cancel") {
         stop(job, "Task canceled. Any changes remain in its working folder.");
-      } else if (action === "decide") {
-        if (!validSessionId(value.approval) || value.approval !== job.approval ||
-            !job.release || typeof value.allow !== "boolean") return { error: inactive };
-        job.release(value.allow);
-        delete job.approval;
-        delete job.release;
-      } else if (action === "redirect" && ["working", "approval"].includes(record.stage) && instruction(value.text)) {
+      } else if (action === "redirect" && record.stage === "working" && instruction(value.text)) {
         record.instruction = value.text;
         record.stage = "redirecting";
         interrupt(job);

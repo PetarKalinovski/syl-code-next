@@ -45,6 +45,13 @@ test("only an active local chat with its original folder grant qualifies", () =>
   }
   const snapshot = saved();
   const row = snapshot.rows[0];
+  // Saved chats from before Auto said "Ask to edit" or nothing.
+  for (const [mode, editable] of [
+    ["Ask to edit", "auto"], [undefined, "auto"], ["Auto", "auto"], ["Full access", "full"], ["Read only", false],
+  ]) {
+    row.chat.mode = mode;
+    assert.equal(chatToHost(snapshot, "chat-1").route.editable, editable, String(mode));
+  }
   row.chat.project = null;
   assert.equal(chatToHost(snapshot, "chat-1").route.editable, false);
   row.settled = true;

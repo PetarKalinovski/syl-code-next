@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { attachHosting } from "../desktop/hosting.mjs";
@@ -34,7 +34,7 @@ function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
   const grant = project ?? { path: "/workspace/notes", root: "/workspace", device: "1", inode: "23" };
   const chat = {
     id: "chat-1", machineId: "local", title: "Notes", project: grant.path, model: provider,
-    agent: { ...agentDefaults, account: named ? "Work" : "" }, mode: "Ask to edit",
+    agent: { ...agentDefaults, account: named ? "Work" : "" }, mode: "Auto",
     history: [{ role: "user", text: "Check" }, { role: "assistant", text: "Okay" }],
   };
   const snapshot = { selected: chat.id, rows: [{ chat }], grants: [grant] };
@@ -86,7 +86,7 @@ function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
     assert.equal(response.view.receipt.status, "working");
     const { id, ticket, text } = pending.at(-1);
     return { id, linkTicket: ticket, text, turnId: randomUUID(), machineId: "local", provider,
-      project: grant, options: chat.agent, editable: true, history: chat.history };
+      project: grant, options: chat.agent, editable: "auto", history: chat.history };
   }
   const run = (request) => handlers["syl:agent"](contents, request);
   return { bridge, handlers, contents, states, profile, hosting, invite, join, remote, clipboard, events, run, approvals, manage,
@@ -102,7 +102,7 @@ test("hosting requires a trusted invitation and stops even during asynchronous s
   assert.deepEqual(events, []);
   const starting = invite();
   assert.deepEqual(states[0], {
-    id: "chat-1", title: "Notes", project: "/workspace/notes", editable: true, devices: 0, starting: true,
+    id: "chat-1", title: "Notes", project: "/workspace/notes", editable: "auto", devices: 0, starting: true,
   });
   contents.emit("did-start-navigation", { isMainFrame: true });
   assert.ok((await starting).error);
@@ -118,7 +118,7 @@ test("hosting requires a trusted invitation and stops even during asynchronous s
 });
 
 test("only the owner can name and remove a device or cancel its unredeemed link", async (t) => {
-  const { manage, clipboard, invite, join, states, run, approval, remote } = fixture(t);
+  const { manage, clipboard, invite, join, states, run, approval, remote } = await readOnly(t, "Codex");
   const client = await join({ name: "Tablet", minutes: 15 });
   const second = await join();
   const { id, name } = states.at(-1).paired[0];
@@ -134,7 +134,7 @@ test("only the owner can name and remove a device or cancel its unredeemed link"
   assert.deepEqual(await manage("revoke", unused.id), {});
   assert.ok(!JSON.stringify(states).includes(client.token));
   assert.ok(clipboard.every((link) => !JSON.stringify(states).includes(parseNextLink(link).token)));
-  const pending = run(await remote(client));
+  const pending = run({ ...await remote(client), editable: false, project: null });
   const { signal, decide } = await approval;
   assert.deepEqual(await manage("revoke", id), {});
   decide(true);
@@ -144,9 +144,9 @@ test("only the owner can name and remove a device or cancel its unredeemed link"
   assert.ok((await second.host.request("view", second.token, {}, second.signal)).view);
 });
 
-test("stopping sharing while a linked edit awaits approval prevents startup", async (t) => {
-  const { approval, hosting, remote, run, states } = fixture(t);
-  const request = await remote();
+test("stopping sharing while a linked request awaits approval prevents startup", async (t) => {
+  const { approval, hosting, remote, run, states } = await readOnly(t, "Codex");
+  const request = { ...await remote(), editable: false, project: null };
   assert.equal(states.at(-1).devices, 1);
   assert.match((await run({ ...request, text: "Changed" })).error, /expired/);
   const pending = run(request);
@@ -178,10 +178,10 @@ test("leaving before claim cancels only that device's ticket", async (t) => {
 });
 
 test("leaving during approval blocks that launch while a second device stays connected", async (t) => {
-  const { join, remote, run, approval } = fixture(t);
+  const { join, remote, run, approval } = await readOnly(t, "Codex");
   const a = await join();
   const b = await join();
-  const pending = run(await remote(a));
+  const pending = run({ ...await remote(a), editable: false, project: null });
   const { signal, decide } = await approval;
   await a.host.request("leave", a.token, {}, a.signal);
   decide(false);
@@ -193,12 +193,39 @@ test("leaving during approval blocks that launch while a second device stays con
   assert.ok((await b.host.request("view", b.token, {}, b.signal)).view);
 });
 
+for (const [mode, editable, flag] of [
+  ["Auto", "auto", "--approve-for-me"], ["Full access", "full", "--dangerously-bypass-approvals-and-sandbox"],
+]) {
+  test("a verified linked message in " + mode + " runs with the chat's mode without host approval", async (t) => {
+    const { file } = isolatedLogin(t, "Codex");
+    const root = process.env.HOME;
+    const project = pathJoin(root, "notes");
+    mkdirSync(project);
+    const access = projectAccess();
+    await access.choose(root);
+    await access.perform("open", root, project);
+    const grant = await access.verifyGrant(root, project);
+    const bin = await installEditFixture(root);
+    process.env.PATH = bin;
+    writeFileSync(pathJoin(project, ".fixture"), bin);
+    writeFileSync(file, "original");
+    const { run, join, remote, approvals, snapshot } = fixture(t, { named: false, project: grant });
+    snapshot.rows[0].chat.mode = mode;
+    const response = await run({ ...await remote(await join()), editable });
+    assert.deepEqual(approvals, []);
+    assert.equal(response.answer, "Updated sample.txt");
+    assert.equal(readFileSync(pathJoin(project, "sample.txt"), "utf8"), "Codex edit");
+    const [call] = readFileSync(pathJoin(bin, "calls"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    assert.ok(call.args.includes(flag), call.args.join(" "));
+  });
+}
+
 test("a different account folder or permissions revokes access before the agent starts", async (t) => {
-  for (const change of ["profile", "permission"]) {
+  for (const change of ["profile", false, "full"]) {
     const { remote, run, approvals, profile, events } = fixture(t);
     const request = await remote();
     if (change === "profile") profile.inode = "46";
-    else request.editable = false;
+    else request.editable = change;
     assert.equal((await run(request)).stopped, true);
     assert.deepEqual(approvals, []);
     assert.equal(events[0].signal.aborted, true);
@@ -270,7 +297,7 @@ for (const [provider, override] of [["Codex"], ["Codex", "OPENAI_API_KEY"], ["Cl
 }
 
 for (const [provider, queued] of [["Codex", false], ["Claude Code", true]]) {
-  test((queued ? "queued" : "local") + " approval after a login change ends sharing and prevents launch", async (t) => {
+  test((queued ? "queued" : "local") + " turn after a login change ends sharing and prevents launch", async (t) => {
     const { file } = isolatedLogin(t, provider);
     const root = process.env.HOME;
     const project = pathJoin(root, "notes");
@@ -283,20 +310,24 @@ for (const [provider, queued] of [["Codex", false], ["Claude Code", true]]) {
     process.env.PATH = bin;
     writeFileSync(pathJoin(project, ".fixture"), bin);
     writeFileSync(file, "original");
-    const { run, join, approval, hosting, snapshot } = fixture(t, { provider, named: false, project: grant });
+    const { run, join, approvals, hosting, snapshot } = fixture(t, { provider, named: false, project: grant });
     const { host, signal, token } = await join();
     const { chat } = snapshot.rows[0];
     const text = "Local edits in a shared chat";
-    const result = run({
+    // The turn has computed its identity. Change the login before it launches.
+    const checkScope = hosting.checkScope;
+    hosting.checkScope = (...args) => {
+      hosting.checkScope = checkScope;
+      writeFileSync(file, "changed before launch");
+      return checkScope(...args);
+    };
+    const result = await run({
       id: chat.id, turnId: randomUUID(), machineId: "local", provider, text,
-      project: grant, history: chat.history, options: chat.agent, editable: true,
-      expectedScope: queued ? sessionScope(grant, provider, undefined, chat.agent, true) : undefined,
+      project: grant, history: chat.history, options: chat.agent, editable: "auto",
+      expectedScope: queued ? sessionScope(grant, provider, undefined, chat.agent, "auto") : undefined,
     });
-    const choice = await approval;
-    assert.equal(choice.info.shared, undefined);
-    writeFileSync(file, "changed during local approval");
-    choice.decide(true);
-    assert.match((await result).error, /sign-in changed/);
+    assert.deepEqual(approvals, []);
+    assert.match(result.error, /sign-in changed/);
     assert.ok(!existsSync(pathJoin(bin, "calls")));
     assert.ok(signal.aborted, "a link survived the change of sign-in");
     assert.equal(chat.history.length, 2);

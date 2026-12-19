@@ -62,7 +62,7 @@ async function exercise(width) {
     await headlessDesktop({
       profile: root, width, choose: () => project,
       setup(bridge) {
-        attachAgents({ ...bridge, accounts: agentAccounts(root), approve: () => true });
+        attachAgents({ ...bridge, accounts: agentAccounts(root), approve: () => assert.fail("A local turn asked for approval") });
         Object.assign(bridge.contents, {
           mainFrame: { url: pageUrl }, isFocused: () => true,
           session: { setPermissionCheckHandler() {}, setPermissionRequestHandler(check) {
@@ -180,14 +180,14 @@ async function exercise(width) {
       assert.ok(resumed.args.includes(first.chat.agentSession.id));
       assert.doesNotMatch(resumed.input, /weekend/);
       await click("[data-action=mode]");
-      await click('[data-value="Ask to edit"]');
+      await click('[data-value="Full access"]');
       await settings();
       await context.selectOption("none");
       assert.ok(await remember.isDisabled());
       await shot("context");
       await apply.click();
       const { chat } = await selected();
-      assert.equal(chat.mode, "Ask to edit");
+      assert.equal(chat.mode, "Full access");
       assert.equal(chat.machineId, "local");
       assert.equal(chat.project, project);
       assert.equal(chat.agentSession, undefined);
@@ -196,6 +196,7 @@ async function exercise(width) {
       await reply(4);
       const limited = (await calls()).at(-1);
       assert.equal(limited.edit, true);
+      assert.ok(limited.args.includes("--dangerously-bypass-approvals-and-sandbox"));
       assert.ok(!limited.args.includes("resume"));
       assert.deepEqual(JSON.parse(limited.input.split("\n")[1]), [{ role: "user", text: "Read just this message" }]);
       await settings();

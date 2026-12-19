@@ -82,18 +82,6 @@ else
     app.once("will-quit", hosting.stop);
     const tasks = attachTasks({
       contents, trusted, ipcMain, verifyGrant, profile, accounts, hosting, load: store.load,
-      async confirm({ provider, account, path, instruction, signal }) {
-        const { response } = await dialog.showMessageBox(win, {
-          type: "question", signal, defaultId: 0, cancelId: 0,
-          message: "Allow " + provider + " to edit the task folder once?",
-          detail: [path, account || "Current CLI sign-in",
-            provider === "Codex" ? "Codex can change files and run commands in its workspace sandbox." :
-              "Claude Code can read and edit project files.",
-            instruction.slice(0, 1000) + (instruction.length > 1000 ? "…" : "")].join("\n\n"),
-          buttons: ["Decline", "Allow once"],
-        });
-        return response === 1;
-      },
     });
     app.once("will-quit", tasks.stopAll);
     app.once("will-quit", attachTransfers({
@@ -174,7 +162,7 @@ else
     attachLegacyImport({ win, contents, trusted, dialog, ipcMain, profile, load: store.load });
     const { reserveProject } = attachAgents({
       contents, trusted, ipcMain,
-      verifyGrant, accounts, hosting, quiet: () => quiet,
+      verifyGrant, accounts, hosting,
       previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
       async confirmUndo({ project, path, remove }) {
         const { response } = await dialog.showMessageBox(win, {
@@ -186,24 +174,7 @@ else
         });
         return response === 1;
       },
-      async approve(info, signal, text) {
-        if (info.shared) return hosting.approve(info, signal, text);
-        const { provider, account, cwd } = info;
-        const { response } = await dialog.showMessageBox(win, {
-          type: "question", signal,
-          message: "Allow " + provider + " to edit this project for one message?",
-          detail: [cwd, account || "Current CLI sign-in",
-            text.length > 240 ? text.slice(0, 240) + "…" : text,
-            provider === "Codex"
-            ? "Codex can change files and run commands in its workspace sandbox."
-            : "Claude Code can read and edit project files.",
-            "Syl compares local text files in memory so you can review reported edits."].join("\n\n"),
-          buttons: ["Decline", "Allow once"],
-          defaultId: 0,
-          cancelId: 0,
-        });
-        return response === 1;
-      },
+      approve: (info, signal, text) => hosting.approve(info, signal, text),
     });
     attachBranchReviews({ win, contents, trusted, ipcMain, verifyGrant, reserveProject, dialog });
     attachFolders({ win, trusted, dialog, ipcMain, access: () => access });

@@ -27,23 +27,22 @@ async function exercise(width) {
       Codex: { Studio: profile }, "Claude Code": { Studio: profile },
     }));
     Object.assign(process.env, { PATH: bin, HOME: dir, TMPDIR: dir });
-    let approve = false;
     const prompts = [];
     await headlessDesktop({
       profile: dir, width, choose: () => project,
       setup(bridge) {
         attachAgents({
           ...bridge, accounts: agentAccounts(dir),
-          approve: (info) => { prompts.push(info); return approve; },
+          approve: (info) => { prompts.push(info); return false; },
         });
       },
     }, async ({ page, restart, capture, snapshot }) => {
       const click = (selector) => page.locator(selector).click();
       const draft = page.locator("#compose textarea");
       const mode = () => click("[data-action=mode]");
-      const access = async () => {
+      const access = async (value) => {
         await mode();
-        await click('[data-value="Ask to edit"]');
+        await click(`[data-value="${value}"]`);
       };
       const settings = async () => {
         await click("[data-action=models]");
@@ -67,7 +66,8 @@ async function exercise(width) {
       const alert = (pattern) => page.locator(".notice").filter({ hasText: pattern }).waitFor();
 
       await mode();
-      assert.ok(await page.locator('[data-value="Ask to edit"]').isDisabled());
+      assert.ok(await page.locator('[data-value="Auto"]').isDisabled());
+      assert.ok(await page.locator('[data-value="Full access"]').isDisabled());
       await page.keyboard.press("Escape");
       await send("Before choosing a project");
       await waitReply(1);
@@ -79,16 +79,9 @@ async function exercise(width) {
       await click("[data-view=open]");
       await click("#project-picker .confirm");
       await configure("test-model");
-      await access();
-      await send("Change the sample");
-      await alert(/declined/);
-      assert.equal((await calls()).length, 1);
-      assert.equal(await readFile(sample, "utf8"), "Original");
-      assert.equal(await draft.inputValue(), "Change the sample");
-      assert.deepEqual(prompts, [{ provider: "Codex", account: "Studio", cwd: project }]);
-      approve = true;
+      assert.match(await page.locator("[data-action=mode]").innerText(), /Auto/);
       await writeFile(hold, "");
-      await send();
+      await send("Change the sample");
       await page.getByText("Reading the sample", { exact: true }).waitFor();
       assert.equal(await page.locator("header .project-link").getAttribute("title"), project);
       assert.ok(await page.locator("header .project-link").isDisabled());
@@ -116,6 +109,7 @@ async function exercise(width) {
       assert.ok(first.args.some((flag) => flag.includes("high")));
       assert.equal(first.account, profile);
       assert.equal(first.cwd, project);
+      assert.ok(first.args.includes("--approve-for-me"));
       await restart();
       const executable = join(bin, "codex");
       await rename(executable, executable + "-missing");
@@ -129,7 +123,7 @@ async function exercise(width) {
       await rename(executable + "-missing", executable);
       await send();
       await waitReply(2);
-      assert.equal(prompts.length, 4);
+      assert.equal(prompts.length, 0);
       assert.ok((await calls()).at(-1).args.includes("1657dc53-2040-489a-9d79-e66dcd6bc002"));
       await settings();
       await click("#agent-settings .fresh");
@@ -140,9 +134,9 @@ async function exercise(width) {
 
       await click("[data-action=models]");
       await click('[data-value="Claude Code"]');
-      assert.match(await page.locator("[data-action=mode]").innerText(), /Read only/);
+      assert.match(await page.locator("[data-action=mode]").innerText(), /Auto/);
       await configure("sonnet");
-      await access();
+      await access("Full access");
       await writeFile(hold, "");
       await send("Try the other agent");
       await page.getByText("Reading the sample", { exact: true }).waitFor();
@@ -164,6 +158,7 @@ async function exercise(width) {
       assert.equal(other.account, profile);
       assert.doesNotMatch(other.input, /Change the sample|Start fresh|Follow up/);
       assert.ok(other.args.includes("sonnet") && other.args.includes("high"));
+      assert.equal(other.args[other.args.indexOf("--permission-mode") + 1], "bypassPermissions");
       await restart();
       await send("After restart");
       await waitReply(2);
@@ -192,7 +187,8 @@ async function exercise(width) {
       assert.equal(chat.machineId, "local");
       assert.equal(await draft.inputValue(), "Keep this message");
       assert.ok(await page.locator(".controls").evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
-      console.log(width, "Default local read, declined and approved project writes, streamed progress, account/model/effort, both resumptions, preserved retry on missing CLI, explicit reset, Stop, retry, missing profile, replaced project and detached draft passed.");
+      assert.deepEqual(prompts, []);
+      console.log(width, "Default local read, Auto and Full access project writes without approval, streamed progress, account/model/effort, both resumptions, preserved retry on missing CLI, explicit reset, Stop, retry, missing profile, replaced project and detached draft passed.");
     });
   } finally {
     Object.assign(process.env, env);

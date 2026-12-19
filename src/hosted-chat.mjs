@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { settingsFor, validSessionId } from "./agent-options.mjs";
+import { editAccess, settingsFor, validSessionId } from "./agent-options.mjs";
 import { connectionName, durations, maxLinkedDevices } from "./connection-options.mjs";
 import { folderLabel } from "./projects.mjs";
 import { validTaskMessage } from "./task-data.mjs";
@@ -27,7 +27,7 @@ export function chatToHost(snapshot, id) {
     turnSource: row.inFlight && (row.inFlight.source ?? "local"),
     route: {
       project, provider, options,
-      editable: Boolean(project && chat.mode === "Ask to edit"),
+      editable: editAccess(chat),
     },
   };
 }
@@ -185,7 +185,8 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
     return {
       revision, title: chat.title.slice(0, 256), ...(retained ? { sameMessages: true } : history),
       project: project ? folderLabel(project.path) ?? "/" : "No project",
-      agent: [provider, options.model].filter(Boolean).join(" · "), editable,
+      // Linked clients, including older versions, accept only a boolean here.
+      agent: [provider, options.model].filter(Boolean).join(" · "), editable: Boolean(editable),
       busy: Boolean(chat.busy || pending), receipt: device.receipt ?? null, expiresAt: device.expiresAt,
     };
   }
