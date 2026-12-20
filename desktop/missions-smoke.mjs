@@ -13,8 +13,9 @@ import { attachTasks } from "./task-ipc.mjs";
 import { taskTools } from "./task-tools.mjs";
 
 const gitPath = execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim();
-const firstBrief = "Split: alpha | beta\nKeep each change small.";
-const secondBrief = "Split: alpha | beta\nKeep each change small and tested.";
+const firstBrief = "Split: alpha | beta | gamma | delta\nKeep each change small.\nRun the tests after each one.";
+// Shorter, so the card shrinks when it's saved.
+const secondBrief = "Split: alpha | beta | gamma | delta";
 
 async function exercise(width) {
   const { profile, project, cleanup } = await taskFixture();
@@ -69,6 +70,10 @@ async function exercise(width) {
         await dialog.locator("[name=brief]").fill(text);
         await click("#mission-brief .apply");
       };
+      const atBottom = () => {
+        const feed = document.querySelector("#feed");
+        return feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 1;
+      };
       const savedMission = async (id) => (await snapshot()).rows.find((row) => row.chat.id === id)?.chat;
 
       // Add the project through an ordinary chat.
@@ -97,16 +102,22 @@ async function exercise(width) {
       await dialog.locator("[name=brief]").fill(secondBrief);
       await rm(join(bin, "hold"));
       await reply("Merged").waitFor();
+      await page.locator(".task-receipt").nth(3).waitFor();
+      await page.waitForFunction(atBottom);
+      // On phones the four results push the card above the view, where saving adjusts the scroll.
+      if (compact) assert.ok(await page.evaluate(() => document.querySelector("#feed .mission-card").getBoundingClientRect().bottom <=
+        document.querySelector("#feed").getBoundingClientRect().top), "The card should be above the view");
       await click("#mission-brief .apply");
       await dialog.waitFor({ state: "detached" });
       assert.equal(await card.locator("p").textContent(), secondBrief);
-      await page.locator(".task-receipt").nth(1).waitFor();
+      assert.ok(await page.evaluate(atBottom), "Saving a shorter brief moved the latest reply out of view");
       assert.match(await reply("Merged").innerText(), /Merged complete: Wrote alpha\.txt; complete: Wrote beta\.txt/);
       assert.equal(await find("header h1").innerText(), "Ship the notes");
       const kickoff = (await calls()).find((call) => call.text === "Start the mission.");
       assert.deepEqual([kickoff.brief, kickoff.coordinator, kickoff.tools], [firstBrief, true, true]);
       const children = (await calls()).filter((call) => call.text.startsWith("Write "));
-      assert.deepEqual(children.map((call) => [call.brief, call.tools]), [[undefined, false], [undefined, false]]);
+      assert.equal(children.length, 4);
+      assert.ok(children.every((call) => call.brief === undefined && call.tools === false));
       const id = (await snapshot()).selected;
       let mission = await savedMission(id);
       assert.deepEqual([mission.title, mission.mode, mission.mission], ["Ship the notes", "Auto", { brief: secondBrief }]);
@@ -208,7 +219,34 @@ async function exercise(width) {
       await missionRow("Retry later").locator("[data-action=open]").click();
       await hide();
       await card.getByText("Peek").waitFor();
+
+      // Failing again with a rejected attachment, Discard opens a clean chat in the project.
+      await writeFile(join(bin, "fail"), "");
+      await send("Start the mission.");
+      await find(".notice").filter({ hasText: "couldn’t reply" }).waitFor();
+      await rm(join(bin, "fail"));
+      const [empty] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Attach files" }).click()]);
+      await empty.setFiles({ name: "empty.txt", mimeType: "text/plain", buffer: Buffer.alloc(0) });
+      await page.getByText("Choose a nonempty file.").first().waitFor();
       await card.getByRole("button", { name: "Discard" }).click();
+      await card.waitFor({ state: "detached" });
+      const fresh = await snapshot();
+      const draft = fresh.rows.find((row) => row.chat.id === fresh.selected).chat;
+      assert.deepEqual([draft.unsent, draft.title, draft.mission, draft.agent, draft.taskKey, draft.mode, draft.project],
+        [true, "New chat", undefined, undefined, undefined, undefined, project]);
+      assert.equal(await page.getByText("Choose a nonempty file.").count(), 0);
+      assert.equal(await page.getByText("couldn’t reply").count(), 0);
+      assert.equal(await find("#compose textarea").inputValue(), "");
+      await find("#compose textarea").fill("Peek");
+      assert.ok(await find(".send").isEnabled());
+      await click(".send");
+      await reply("Listed").last().waitFor();
+      const next = (await calls()).at(-1);
+      assert.deepEqual([next.text, next.brief, next.coordinator, next.tools], ["Peek", undefined, false, true]);
+      const latest = await snapshot();
+      const chat = latest.rows.find((row) => row.chat.id === latest.selected)?.chat;
+      assert.deepEqual([chat.mission, chat.title === "Retry later", chat.project], [undefined, false, project]);
+      assert.equal(chat.agent?.model ?? "", "");
       await nav();
       assert.equal(await missionRow("Retry later").count(), 0);
 
@@ -223,6 +261,7 @@ async function exercise(width) {
         await hide();
       };
       await writeFile(join(bin, "hold"), "");
+      await nav();
       await click("[data-action=new-mission]");
       await dialog.locator("[name=name]").fill("Try again later");
       await dialog.locator("[name=brief]").fill("Peek");
@@ -270,7 +309,7 @@ async function exercise(width) {
       const plain = (await calls()).at(-1);
       assert.deepEqual([plain.brief, plain.coordinator, plain.tools], [undefined, false, true]);
       assert.ok(Math.abs(await projectWidth() - missionWidth) <= 1, "Mission and normal headers differ");
-      console.log(width, "A mission started from its dialog, got its brief and the task tools, split the work into two tasks and saw both results. A brief edited during its first reply was saved and used next. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, showed each saved brief at once, ignored a brief that couldn't be saved, kept a leading newline, and survived a reload, closing and reopening. A mission whose kickoff failed stayed until discarded, and one whose first reply was stopped stayed until discarded, which waited for its queued message and attachment to be removed. A normal chat got no brief and the same header room.");
+      console.log(width, "A mission started from its dialog, got its brief and the task tools, split the work into four tasks and saw their results. A brief edited during its first reply was saved, shown at once without moving the latest reply out of view, and used next. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, showed each saved brief at once, ignored a brief that couldn't be saved, kept a leading newline, and survived a reload, closing and reopening. A mission whose kickoff failed stayed until discarded, and discarding it after another failure and a rejected file left a clean chat for the next message, and one whose first reply was stopped stayed until discarded, which waited for its queued message and attachment to be removed. A normal chat got no brief and the same header room.");
     });
   } finally {
     await server?.close();

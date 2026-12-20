@@ -539,9 +539,11 @@ function showBrief(chat) {
   const text = chat === current && $("#feed .mission-card p");
   if (!text) return;
   const above = text.getBoundingClientRect().bottom <= messages.getBoundingClientRect().top;
+  const top = messages.scrollTop;
   const height = text.offsetHeight;
   text.textContent = chat.mission.brief;
-  if (above) messages.scrollTop += text.offsetHeight - height;
+  // The browser may already have moved the view. Set it once.
+  if (above) messages.scrollTop = top + text.offsetHeight - height;
 }
 
 function feed() {
@@ -1467,13 +1469,14 @@ $("#app").addEventListener("click", (event) => {
       if (work?.items.length || work?.files)
         return notice("Remove the queued messages and attachments before discarding the mission.");
       if (holdsTasks(chat)) return notice("Send the mission again to keep its tasks’ results.");
+      // Drop the draft with its errors and settings, and continue in a fresh chat.
       delete chat.mission;
-      delete chat.mode;
-      delete chat.taskKey;
-      chat.title = "New chat";
       session.setDraft(chat, "");
-      trackDraft(chat);
-      openChat(chat);
+      drafts.delete(chat);
+      workByChat.delete(chat);
+      preferences.delete(chat);
+      log.delete(chat);
+      start(chat.machineId, chat.project);
       break;
     }
     case "branch-review":
