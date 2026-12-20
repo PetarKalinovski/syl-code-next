@@ -782,4 +782,3 @@ test("task access ends when the CLI exits, even while its output is still held",
   }
   assert.equal((await run).answer, "Updated sample.txt");
 });
-
