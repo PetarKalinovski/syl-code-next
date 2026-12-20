@@ -144,9 +144,9 @@ function validWorkspace(value) {
       !validChat(row.chat, projects) ||
       (row.inFlight !== undefined && !validPrompt(row.inFlight) &&
         (row.chat.unsent || !fields(row.inFlight, ["source"]) || row.inFlight.source !== "link")) ||
-      // A draft whose agent started tasks stays until it is sent again.
+      // A draft whose agent started tasks, or a mission's, stays until it is sent or discarded.
       (row.chat.unsent && (row.settled || (!row.draft && !row.inFlight && !row.queue && !row.chat.taskKey &&
-        row.chat.id !== value.selected))) ||
+        !row.chat.mission && row.chat.id !== value.selected))) ||
       ids.has(row.chat.id) || keys.has(row.chat.taskKey)
     )
       return false;

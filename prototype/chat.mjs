@@ -109,7 +109,7 @@ function holdsTasks(chat) {
 function trackDraft(chat) {
   if (!chat.unsent) return;
   const work = workByChat.get(chat);
-  if (session.draft(chat) || work?.active || work?.items.length || work?.files || holdsTasks(chat)) drafts.add(chat);
+  if (session.draft(chat) || work?.active || work?.items.length || work?.files || holdsTasks(chat) || chat.mission) drafts.add(chat);
   else drafts.delete(chat);
 }
 
@@ -267,7 +267,8 @@ function saveWorkspace(incoming = null) {
   if (current.unsent && !incoming) unsent.add(current);
   for (const chat of unsent) {
     const work = workByChat.get(chat);
-    if ((chat !== current || incoming) && !session.draft(chat) && !work?.active && !work?.items.length && !holdsTasks(chat))
+    if ((chat !== current || incoming) && !session.draft(chat) && !work?.active && !work?.items.length && !holdsTasks(chat) &&
+        !chat.mission)
       unsent.delete(chat);
   }
   const snapshot = {
@@ -463,7 +464,7 @@ function sidebar() {
       ${(items.map((chat) => row(chat, closed.has(chat))).join("") + (extra?.html ?? "")) || "<p>No chats found</p>"}</div>`;
   } else {
     const missions = all.filter((chat) => chat.mission);
-    $("nav").innerHTML = (tasks && !remote?.active ? `<div class="projects-line">Missions
+    $("nav").innerHTML = (tasks ? `<div class="projects-line">Missions
       <button data-action="new-mission" aria-haspopup="dialog">${icon("plus", 15)}New</button>
     </div><section class="missions"><div class="tree">${missions.map((chat) => row(chat)).join("") ||
       "<small>Plan bigger work with a coordinator</small>"}</div></section>` : "") +
@@ -496,7 +497,6 @@ function header() {
         <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${icon("down", 14)}
       </button></div>
     </div>
-    ${current.mission && !remote?.active ? button("mission", "Mission brief", "file", 18) : ""}
     ${tasks && current.project && !current.unsent && !isClosed(current) ?
       button("delegate", "Delegate a task", "branch", 18) : ""}
     ${window.sylBranches && projectOf(current) && current.machineId === "local"
@@ -526,10 +526,18 @@ function preview(enlarged = false) {
   </figure>`;
 }
 
+function missionCard(chat, running) {
+  if (!chat.mission || remote?.active) return "";
+  return `<div class="mission-card"><div class="mission-heading"><b>Mission brief</b>
+    ${chat.unsent && !running ? '<button data-action="discard-mission">Discard</button>' : ""}
+    <button data-action="mission">Edit brief</button></div>
+    <p>${escape(chat.mission.brief)}</p></div>`;
+}
+
 function feed() {
   const running = workByChat.get(current)?.active;
   if (current.unsent && !running) {
-    $("#feed").innerHTML = `<div class="empty">
+    $("#feed").innerHTML = `${current.mission ? `<div class="column mission-draft">${missionCard(current)}</div>` : ""}<div class="empty">
       <i>What’s on your mind?</i>
       <div class="choose">
         ${local ? "" : `<button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>`}
@@ -538,7 +546,7 @@ function feed() {
     <small>${local ? "Choose an account and Syl context in agent settings." : "Demo · Messages stay in this tab"}</small></div>`;
     return;
   }
-  $("#feed").innerHTML = `<article class="column">${current.history
+  $("#feed").innerHTML = `<article class="column">${missionCard(current, running)}${current.history
     .map(({ role, text, provider, task }, i) => {
       const extra = results.get(current.history[i]);
       // Task answers refer to a separate checkout outside the parent project's grant.
@@ -908,6 +916,8 @@ function chooseProject(action) {
   if (!fresh && workByChat.get(current)?.items.length)
     return notice("Finish or remove queued messages before changing projects.");
   if (!fresh && workByChat.get(current)?.active) return notice("Stop the reply before changing projects.");
+  // A mission runs tasks on this computer, so it keeps its machine and a project.
+  const mission = !fresh && current.mission;
   pickProject({
     machines: session.machines(),
     projects,
@@ -915,7 +925,8 @@ function chooseProject(action) {
     local,
     machineId: fresh ? computer : current.machineId,
     selected: fresh ? undefined : current.project,
-    locked,
+    locked: locked || Boolean(mission),
+    required: Boolean(mission),
     importChats: local && window.sylLegacy && action === "add-project" ? importChats : undefined,
     reconnect(id) {
       session.setOnline(id, true);
@@ -931,7 +942,8 @@ function chooseProject(action) {
       }
       const path = project?.path ?? null;
       if (fresh) start(machineId, path);
-      else if (!locked) setDraftDestination(machineId, path);
+      else if (mission && path === null) return notice("A mission needs a project.");
+      else if (!locked || (mission && current.unsent)) setDraftDestination(machineId, path);
       else {
         if (current.project === path) {
           // A fresh grant can point to a different directory at the same path.
@@ -1426,12 +1438,28 @@ $("#app").addEventListener("click", (event) => {
       });
       break;
     case "mission": {
-      const chat = current;
-      editMission({ brief: chat.mission.brief, save({ brief }) {
-        if (!chat.mission) return "This chat is no longer a mission.";
+      // The first reply replaces the draft with a saved chat that keeps this object.
+      const mission = current.mission;
+      editMission({ brief: mission.brief, save({ brief }) {
+        const chat = [current, ...drafts, ...session.snapshot().map((row) => row.chat)].find((c) => c.mission === mission);
+        if (!chat) return "This mission changed. Open it again to edit the brief.";
         chat.mission = { brief };
-        return saveWorkspace() ? undefined : "Restore saving before changing the brief.";
+        if (saveWorkspace()) return;
+        chat.mission = mission;
+        return "Restore saving before changing the brief.";
       } });
+      break;
+    }
+    case "discard-mission": {
+      const chat = current;
+      if (!chat.unsent || workByChat.get(chat)?.active) return;
+      if (holdsTasks(chat)) return notice("Send the mission again to keep its tasks’ results.");
+      delete chat.mission;
+      delete chat.mode;
+      chat.title = "New chat";
+      session.setDraft(chat, "");
+      trackDraft(chat);
+      openChat(chat);
       break;
     }
     case "branch-review":

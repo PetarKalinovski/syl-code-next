@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, symlink } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { installTaskAgents } from "./agent-tasks-fixture.mjs";
 import { headlessDesktop } from "./headless.mjs";
+import { remoteFixture } from "./remote-fixture.mjs";
+import { attachRemotes } from "./remote-ipc.mjs";
 import { taskFixture } from "./task-fixture.mjs";
 import { attachTasks } from "./task-ipc.mjs";
 import { taskTools } from "./task-tools.mjs";
 
 const gitPath = execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim();
+const firstBrief = "Split: alpha | beta\nKeep each change small.";
+const secondBrief = "Split: alpha | beta\nKeep each change small and tested.";
 
 async function exercise(width) {
   const { profile, project, cleanup } = await taskFixture();
@@ -24,11 +28,13 @@ async function exercise(width) {
   Object.assign(process.env, { PATH: [bin, tools].join(":"), HOME: dir, TMPDIR: dir });
   const calls = async () => (await readFile(join(bin, "calls"), "utf8")).trim().split("\n").map(JSON.parse);
   const compact = width < 680;
+  const remote = remoteFixture();
   let server;
   try {
     await headlessDesktop({
       profile, width, choose: () => project,
       setup(bridge) {
+        attachRemotes({ ...bridge, ...remote });
         const accounts = agentAccounts(dir);
         const controller = attachTasks({ ...bridge, profile, accounts });
         server = taskTools(controller.agentTasks);
@@ -38,58 +44,95 @@ async function exercise(width) {
     }, async ({ page, capture, snapshot, restart }) => {
       const find = (selector) => page.locator(selector);
       const click = (selector) => find(selector).click();
-      const nav = async () => { if (!await find("aside").isVisible()) await click("header [data-action=show]"); };
+      const nav = async () => { if (!await find("aside").isVisible()) await click("main:visible [data-action=show]"); };
       const hide = async () => { if (compact && await find("aside").isVisible()) await click("aside [data-action=hide]"); };
       const reply = (text) => find(".response").filter({ hasText: text });
       const missions = find("nav section.missions");
+      const missionRow = (name) => missions.locator(".row").filter({ hasText: name });
+      const dialog = find("#mission-brief");
+      const card = find(".mission-card");
       const send = async (text) => {
         await find("#compose textarea").fill(text);
         await click(".send");
       };
-      const overflow = () => page.evaluate(() => [...document.querySelectorAll("dialog[open], dialog[open] *, nav, header")]
+      const overflow = () => page.evaluate(() => [...document.querySelectorAll("dialog[open], dialog[open] *, nav, header, .mission-card")]
         .filter((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== "auto")
         .map((e) => e.className || e.nodeName));
+      const projectWidth = () => find("header .project-link").evaluate((e) => e.getBoundingClientRect().width);
+      const addProject = async () => {
+        await click("#compose ~ * [data-action=projects], #feed [data-action=projects]");
+        await click("[data-view=open]");
+        await click("#project-picker .confirm");
+      };
+      const editBrief = async (text) => {
+        await card.getByRole("button", { name: "Edit brief" }).click();
+        await dialog.locator("[name=brief]").fill(text);
+        await click("#mission-brief .apply");
+      };
+      const savedMission = async (id) => (await snapshot()).rows.find((row) => row.chat.id === id)?.chat;
 
       // Add the project through an ordinary chat.
-      await click("[data-action=projects]");
-      await click("[data-view=open]");
-      await click("#project-picker .confirm");
+      await addProject();
       await nav();
       await missions.getByText("Plan bigger work with a coordinator").waitFor();
 
-      // Start a mission.
+      // Start a mission and edit its brief while the kickoff runs.
       await click("[data-action=new-mission]");
-      const dialog = find("#mission-brief");
       await dialog.waitFor();
-      await dialog.locator("[name=brief]").fill("Split: alpha | beta\nKeep each change small.");
+      await dialog.locator("[name=brief]").fill(firstBrief);
       await click("#mission-brief .apply");
       await dialog.locator("[role=alert]").filter({ hasText: "Give the mission a name." }).waitFor();
       await dialog.locator("[name=name]").fill("Ship the notes");
+      assert.equal(await dialog.locator("[role=alert]").innerText(), "");
       assert.equal(await dialog.locator("[name=project] option").count(), 1);
       assert.deepEqual(await dialog.locator("[name=mode] option").allInnerTexts(), ["Auto", "Full access"]);
       assert.deepEqual(await overflow(), []);
       await capture("mission-new");
+      await writeFile(join(bin, "hold"), "");
       await click("#mission-brief .apply");
+      await find(".byline.working").waitFor();
+      await card.getByText("Keep each change small.").waitFor();
+      await card.getByRole("button", { name: "Edit brief" }).click();
+      assert.equal(await dialog.locator("[name=brief]").inputValue(), firstBrief);
+      await dialog.locator("[name=brief]").fill(secondBrief);
+      await rm(join(bin, "hold"));
+      await reply("Merged").waitFor();
+      await click("#mission-brief .apply");
+      await dialog.waitFor({ state: "detached" });
       await page.locator(".task-receipt").nth(1).waitFor();
       assert.match(await reply("Merged").innerText(), /Merged complete: Wrote alpha\.txt; complete: Wrote beta\.txt/);
       assert.equal(await find("header h1").innerText(), "Ship the notes");
-
       const kickoff = (await calls()).find((call) => call.text === "Start the mission.");
-      assert.deepEqual([kickoff.brief, kickoff.coordinator, kickoff.tools],
-        ["Split: alpha | beta\nKeep each change small.", true, true]);
+      assert.deepEqual([kickoff.brief, kickoff.coordinator, kickoff.tools], [firstBrief, true, true]);
       const children = (await calls()).filter((call) => call.text.startsWith("Write "));
       assert.deepEqual(children.map((call) => [call.brief, call.tools]), [[undefined, false], [undefined, false]]);
-      let saved = await snapshot();
-      const mission = saved.rows.find((row) => row.chat.id === saved.selected).chat;
-      assert.deepEqual([mission.title, mission.mode, mission.mission], ["Ship the notes", "Auto", { brief: "Split: alpha | beta\nKeep each change small." }]);
+      const id = (await snapshot()).selected;
+      let mission = await savedMission(id);
+      assert.deepEqual([mission.title, mission.mode, mission.mission], ["Ship the notes", "Auto", { brief: secondBrief }]);
       assert.match(mission.id, /^chat-\d+$/);
+      await send("Peek");
+      await reply("Listed").waitFor();
+      assert.equal((await calls()).at(-1).brief, secondBrief);
 
-      // It's listed under Missions, not in its project.
+      // It's listed under Missions, not in its project, and its header keeps room for the project.
       await nav();
-      await missions.locator(".row").filter({ hasText: "Ship the notes" }).waitFor();
+      await missionRow("Ship the notes").waitFor();
       assert.equal(await find("nav section:not(.missions) .row").filter({ hasText: "Ship the notes" }).count(), 0);
       await capture("mission-sidebar");
       await hide();
+      assert.equal(await find("header [data-action=mission]").count(), 0);
+      const missionWidth = await projectWidth();
+      assert.ok(missionWidth > 20, "The project button got " + missionWidth + " px");
+      assert.deepEqual(await overflow(), []);
+      await capture("mission-chat");
+
+      // The project can change but can't be removed, and the machine stays.
+      await click("header .project-link");
+      await find("#project-picker").waitFor();
+      assert.equal(await find('#project-picker [data-project=""]').count(), 0);
+      await find("#project-picker .fixed-host").waitFor();
+      await page.keyboard.press("Escape");
+      await find("#project-picker").waitFor({ state: "detached" });
 
       // A mission keeps write access.
       await click("[data-action=mode]");
@@ -97,43 +140,82 @@ async function exercise(width) {
       assert.match(await find(".mode-note").innerText(), /A mission needs Auto or Full access to run tasks/);
       await click('[data-value="Full access"]');
 
-      // A new brief reaches the next turn.
-      await click("header [data-action=mission]");
-      assert.equal(await dialog.locator("[name=brief]").inputValue(), "Split: alpha | beta\nKeep each change small.");
-      await dialog.locator("[name=brief]").fill("Peek\nDone means every task is listed.");
-      await click("#mission-brief .apply");
-      await dialog.waitFor({ state: "detached" });
-      await send("Start the mission.");
-      await reply("Listed").waitFor();
-      const second = (await calls()).at(-1);
-      assert.deepEqual([second.brief, second.coordinator, second.args.includes("--dangerously-bypass-approvals-and-sandbox")],
-        ["Peek\nDone means every task is listed.", true, true]);
+      // A brief that can't be saved isn't used.
+      await page.evaluate(() => {
+        window.realSave = window.sylWorkspace.save;
+        window.sylWorkspace.save = () => ({ error: "The disk is full." });
+      });
+      await editBrief("Peek\nThis brief was never saved.");
+      await dialog.locator("[role=alert]").filter({ hasText: "Restore saving before changing the brief." }).waitFor();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await page.evaluate(() => { window.sylWorkspace.save = window.realSave; });
+      await send("Peek");
+      await reply("Listed").nth(1).waitFor();
+      const after = (await calls()).at(-1);
+      assert.deepEqual([after.brief, after.args.includes("--dangerously-bypass-approvals-and-sandbox")], [secondBrief, true]);
+      assert.deepEqual((await savedMission(id)).mission, { brief: secondBrief });
+
+      // Missions stay listed while a remote chat is open.
+      await nav();
+      await find(`nav [data-machine="${remote.fedora.id}"][data-remote="connect"]`).click();
+      await find(`nav [data-machine="${remote.fedora.id}"][data-remote="open"][data-chat="chat-1"]`).click();
+      await find("#remote-feed article").waitFor();
+      await nav();
+      await missionRow("Ship the notes").waitFor();
+      await missionRow("Ship the notes").locator("[data-action=open]").click();
+      await hide();
+      await card.waitFor();
 
       // It survives a reload, and closing and reopening it.
       await restart();
       await nav();
-      const row = missions.locator(".row").filter({ hasText: "Ship the notes" });
-      await row.waitFor();
-      await row.locator("[data-action=close]").click();
+      await missionRow("Ship the notes").locator("[data-action=close]").click();
       await missions.getByText("Plan bigger work with a coordinator").waitFor();
       await click("[data-action=closed]");
       await find("nav .row").filter({ hasText: "Ship the notes" }).locator("[data-action=reopen]").click();
       await click("[data-action=closed]");
-      await missions.locator(".row").filter({ hasText: "Ship the notes" }).waitFor();
-      saved = await snapshot();
-      assert.deepEqual(saved.rows.find((r) => r.chat.id === mission.id).chat.mission, { brief: "Peek\nDone means every task is listed." });
+      await missionRow("Ship the notes").waitFor();
+      mission = await savedMission(id);
+      assert.deepEqual([mission.mission, mission.mode], [{ brief: secondBrief }, "Full access"]);
 
-      // A normal chat in the same project gets no brief.
+      // A mission whose kickoff failed stays until it's discarded.
+      await writeFile(join(bin, "fail"), "");
+      await click("[data-action=new-mission]");
+      await dialog.locator("[name=name]").fill("Try again later");
+      await dialog.locator("[name=brief]").fill("Peek");
+      await click("#mission-brief .apply");
+      await find(".notice").filter({ hasText: "couldn’t reply" }).waitFor();
+      await rm(join(bin, "fail"));
+      assert.equal(await find("#compose textarea").inputValue(), "Start the mission.");
+      await find("#compose textarea").fill("");
+      await card.getByRole("button", { name: "Discard" }).waitFor();
+      await capture("mission-draft");
+      await nav();
+      await missionRow("Ship the notes").locator("[data-action=open]").click();
+      await restart();
+      await nav();
+      await missionRow("Try again later").locator("[data-action=open]").click();
+      await hide();
+      await card.getByText("Peek").waitFor();
+      await card.getByRole("button", { name: "Discard" }).click();
+      await nav();
+      assert.equal(await missionRow("Try again later").count(), 0);
+      await restart();
+      await nav();
+      assert.equal(await missionRow("Try again later").count(), 0);
+      assert.ok(!(await snapshot()).rows.some((row) => row.chat.title === "Try again later"));
+      await missionRow("Ship the notes").waitFor();
+
+      // A normal chat in the same project gets no brief, and the same room in its header.
       await hide();
       await click(compact ? "header [data-action=new]" : "#new");
-      await click("[data-action=projects]");
-      await click("[data-view=open]");
-      await click("#project-picker .confirm");
+      await addProject();
       await send("Peek");
-      await reply("Listed").last().waitFor();
+      await find(".response").last().waitFor();
       const plain = (await calls()).at(-1);
       assert.deepEqual([plain.brief, plain.coordinator, plain.tools], [undefined, false, true]);
-      console.log(width, "A mission started from its dialog with a name, project and brief. The coordinator got the brief and the task tools, split the work into two tasks and saw both results. It was listed under Missions, kept write access, sent an edited brief with the next turn, and survived a reload, closing and reopening. A normal chat got no brief.");
+      assert.ok(Math.abs(await projectWidth() - missionWidth) <= 1, "Mission and normal headers differ");
+      console.log(width, "A mission started from its dialog, got its brief and the task tools, split the work into two tasks and saw both results. A brief edited during its first reply was saved and used next. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, ignored a brief that couldn't be saved, and survived a reload, closing and reopening. A mission whose kickoff failed stayed until discarded. A normal chat got no brief and the same header room.");
     });
   } finally {
     await server?.close();
@@ -143,4 +225,5 @@ async function exercise(width) {
   }
 }
 
-for (const width of [1170, 390]) await exercise(width);
+// SYL_WIDTHS=375 replays one width.
+for (const width of process.env.SYL_WIDTHS?.split(",").map(Number) ?? [1170, 390, 375]) await exercise(width);

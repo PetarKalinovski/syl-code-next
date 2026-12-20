@@ -126,7 +126,7 @@ Syl offers these tools to the CLI as an MCP server named `syl` on `127.0.0.1`. I
 
 A mission is a chat whose agent coordinates bigger work. Choose **New** next to **Missions** in the sidebar. Give the mission a name, choose a project on this computer, an agent and Auto or Full access, and write a brief: the goal, the constraints and what done looks like (up to 16 KiB). **Start mission** opens the coordinator and sends “Start the mission.”
 
-The coordinator gets the brief with every message, including queued messages, messages from a linked device and resumed sessions. It plans the work, runs independent parts as tasks, follows them and merges their branches, and it can pick a cheaper model or lower effort for simple tasks. Its tasks appear beneath it under **Missions**. Use the brief button in the chat header to change the brief. The next message uses the new one. A mission keeps Auto or Full access. Close and reopen it like any chat.
+The coordinator gets the brief with every message, including queued messages, messages from a linked device and resumed sessions. It plans the work, runs independent parts as tasks, follows them and merges their branches, and it can pick a cheaper model or lower effort for simple tasks. Its tasks appear beneath it under **Missions**. The brief is shown at the top of the mission. **Edit brief** changes it for the next message. A mission stays on this computer, keeps a project and keeps Auto or Full access. Close and reopen it like any chat. If its first message fails, the mission stays under **Missions** until you send it again or choose **Discard**.
 
 ### Review changes from a reply
 

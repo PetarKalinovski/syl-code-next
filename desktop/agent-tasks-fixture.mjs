@@ -4,7 +4,8 @@ import { join } from "node:path";
 // Stand-ins for both CLIs. Given Next's task tools, the agent talks to them over
 // HTTP like the real CLIs: "Split: a | b" starts a task per part and waits,
 // "Start: x" starts one and keeps running, "Peek" lists the chat's tasks.
-// Without tools, "Write x" writes x.txt.
+// Without tools, "Write x" writes x.txt. A "fail" file next to the stand-ins
+// makes them exit with an error, and a "hold" file pauses them until removed.
 export async function installTaskAgents(dir) {
   const bin = join(dir, "agent-fixture");
   await mkdir(bin);
@@ -65,7 +66,21 @@ async function tool(name, args) {
   if (result.isError) throw new Error(result.content[0].text);
   return JSON.parse(result.content[0].text);
 }
+function released() {
+  const gate = __dirname + "/hold";
+  if (!fs.existsSync(gate)) return Promise.resolve();
+  return new Promise((resolve) => fs.watchFile(gate, { interval: 25 }, (stat) => {
+    if (stat.nlink) return;
+    fs.unwatchFile(gate);
+    resolve();
+  }));
+}
+if (fs.existsSync(__dirname + "/fail")) {
+  console.error("Private failure detail");
+  process.exit(3);
+}
 (async () => {
+  await released();
   if (!url) {
     const name = /^Write (\\w+)$/.exec(text)?.[1];
     if (name) fs.writeFileSync(name + ".txt", name + "\\n");
