@@ -517,27 +517,63 @@ test("progress names Next's task tools and nothing else under that server name",
   ]);
 });
 
-test("after an editable CLI exits, a worker holding its output is stopped and the answer kept", { timeout: 20_000 }, async (t) => {
+// The worker ends itself after 15 seconds so a failing run leaves nothing behind.
+function worker(code, options = "") {
+  return `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(code + "; setTimeout(() => {}, 15000)")}],
+    { stdio: ["ignore", "inherit", "ignore"], ${options} }).unref();`;
+}
+
+async function settlesSoon(reply, ms = 5000) {
+  let settled = false;
+  reply.then(() => { settled = true; }, () => { settled = true; });
+  const since = Date.now();
+  while (!settled && Date.now() - since < ms) await new Promise((resolve) => setImmediate(resolve));
+  return settled;
+}
+
+test("after an editable CLI exits with its answer, a worker holding the output is released, even in another process group", { timeout: 30_000 }, async (t) => {
   const { install, send } = fixture(t);
-  install("codex", `
-    // The worker ends itself after 15 seconds so a failing run leaves nothing behind.
-    require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"],
-      { stdio: ["ignore", "inherit", "ignore"] }).unref();
-    ${emit(thread, message, completed)}
-  `);
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  for (const editable of ["auto", "full"]) {
-    const exited = Promise.withResolvers();
-    let settled = false;
-    const reply = send({ editable, onExit: exited.resolve });
-    reply.finally(() => { settled = true; });
-    await exited.promise;
-    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(settled, false);
-    t.mock.timers.tick(30_000);
-    const since = Date.now();
-    while (!settled && Date.now() - since < 5000) await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(settled, true, "The held output kept the reply open");
-    assert.deepEqual(await reply, { answer: "Final 📝" });
+  for (const group of ["", "detached: true"]) {
+    install("codex", worker("", group) + emit(thread, message, completed));
+    for (const editable of ["auto", "full"]) {
+      const exited = Promise.withResolvers();
+      const reply = send({ editable, onExit: exited.resolve });
+      await exited.promise;
+      t.mock.timers.tick(29_000);
+      assert.equal(await settlesSoon(reply, 300), false, "Released before the grace period");
+      t.mock.timers.tick(1_000);
+      assert.equal(await settlesSoon(reply), true, "The held output kept the reply open " + group);
+      assert.deepEqual(await reply, { answer: "Final 📝" });
+    }
   }
+});
+
+test("a worker that is still producing the answer after the CLI exits is waited for in every mode", { timeout: 30_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  const lines = [message, completed].map((event) => JSON.stringify(event) + "\n").join("");
+  // The worker writes the answer half a second after the CLI exits, then ends.
+  install("codex", worker(`setTimeout(() => process.stdout.write(${JSON.stringify(lines)}, () => process.exit()), 500)`) + emit(thread,
+    { type: "item.completed", item: { type: "agent_message", phase: "commentary", text: "Working" } }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const editable of [false, "auto", "full"]) {
+    const exited = Promise.withResolvers();
+    const reply = send({ editable, onExit: exited.resolve });
+    await exited.promise;
+    t.mock.timers.tick(60_000);
+    assert.deepEqual(await reply, { answer: "Final 📝" }, String(editable));
+  }
+});
+
+test("after an editable CLI exits, five minutes without output end the reply", { timeout: 30_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  install("codex", worker("") + emit(thread));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const exited = Promise.withResolvers();
+  const reply = send({ editable: "auto", onExit: exited.resolve });
+  await exited.promise;
+  t.mock.timers.tick(5 * 60_000 - 1);
+  assert.equal(await settlesSoon(reply, 300), false);
+  t.mock.timers.tick(1);
+  await assert.rejects(reply, /returned no complete answer/);
 });

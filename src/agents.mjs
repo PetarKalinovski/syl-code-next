@@ -187,19 +187,34 @@ function execute(options, cwd, input, env) {
         // Decoder and JSON errors can include private text from the CLI.
         stop(incomplete);
       }
+      afterExit();
     });
     // A worker can hold stdout open after the CLI exits. Stop accepting
     // replacements at exit, but keep collecting output and own the chat until
-    // close. Auto and Full access have no time limit, so end such a worker
-    // after a grace period.
-    let drain;
+    // close. Auto and Full access have no time limit, so after exit a holder
+    // gets 30 seconds once the answer is complete, or five minutes without
+    // output while it isn't. Then the pipe is released, since the holder may
+    // be in another process group.
+    let exited = false;
+    let release;
+    function afterExit() {
+      clearTimeout(release);
+      if (!exited || !options.editable || failure) return;
+      const complete = output.done();
+      release = setTimeout(() => {
+        if (complete) terminate();
+        else stop(incomplete);
+        child.stdout.destroy();
+      }, complete ? 30_000 : 5 * 60_000);
+    }
     child.once("exit", () => {
+      exited = true;
       options.onExit?.();
-      drain = setTimeout(terminate, 30_000);
+      afterExit();
     });
     child.once("close", (code, exitSignal) => {
       clearTimeout(timeout);
-      clearTimeout(drain);
+      clearTimeout(release);
       signal?.removeEventListener("abort", abort);
       // A signal request can succeed after a normal exit. Keep reading the
       // original result until the child's status confirms termination.

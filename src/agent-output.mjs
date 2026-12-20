@@ -126,6 +126,8 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   }
 
   return {
+    // The CLI has reported the end of its turn.
+    done: () => complete,
     write(chunk) {
       const lines = decoder.decode(chunk, { stream: true }).split("\n");
       lines[0] = pending + lines[0];

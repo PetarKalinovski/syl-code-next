@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { cp, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { agentAccounts, profileKey } from "../desktop/agent-accounts.mjs";
 import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
+import { runAgent } from "../src/agents.mjs";
 import { taskFixture, git } from "../desktop/task-fixture.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
 import { attachTasks } from "../desktop/task-ipc.mjs";
@@ -732,4 +734,42 @@ test("an agent replying in a closed chat can start tasks, while delegating there
   assert.deepEqual(await controller.agentTasks.wait(chat.taskKey, [], 60_000, new AbortController().signal), []);
   runs[0].resolve({ answer: "Done" });
   await wait(id, "complete");
+});
+
+test("a task whose CLI exits with its answer completes even when another process group holds the output", { timeout: 60_000 }, async (t) => {
+  const { chat, options, profile, store, snapshot } = await setup(t, true);
+  chat.mode = "Full access";
+  store.save(snapshot);
+  const bin = join(profile, "bin");
+  await mkdir(bin);
+  await symlink(execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim(), join(bin, "git"));
+  // The worker starts its own process group, holds the output and ends itself after 20 seconds.
+  const holder = `require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"],
+    { stdio: ["ignore", "inherit", "ignore"], detached: true }).unref();`;
+  await writeFile(join(bin, "codex"), `#!${process.execPath}
+require("node:fs").readFileSync(0);
+${holder}
+console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Answered" } }));
+console.log(JSON.stringify({ type: "turn.completed", usage: {} }));
+process.on("exit", () => require("node:fs").writeFileSync(${JSON.stringify(join(profile, "exited"))}, ""));
+`, { mode: 0o700 });
+  await mkdir(join(profile, "own"));
+  const env = process.env;
+  process.env = { HOME: profile, PATH: bin, TMPDIR: profile };
+  t.after(() => { process.env = env; });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const tasks = attachTasks({ ...options, run: runAgent, store: createTaskStore(join(profile, "own")) }).agentTasks;
+  const { id } = tasks.start(chat.taskKey, chat.id, { instruction: "Answer" });
+  const since = Date.now();
+  while (!await access(join(profile, "exited")).then(() => true, () => false)) {
+    assert.ok(Date.now() - since < 20_000, "The task's CLI never ran");
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  // Let the exit event arrive before the clock moves.
+  for (const deadline = Date.now() + 200; Date.now() < deadline;) await new Promise((resolve) => setImmediate(resolve));
+  const signal = new AbortController().signal;
+  assert.equal((await tasks.wait(chat.taskKey, [id], 10, signal))[0].stage, "working");
+  t.mock.timers.tick(30_000);
+  const [task] = await tasks.wait(chat.taskKey, [id], 5_000, signal);
+  assert.deepEqual([task.stage, task.result], ["complete", "Answered"]);
 });
