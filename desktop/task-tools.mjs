@@ -186,6 +186,7 @@ export function taskTools(tasks) {
     async grant({ parentKey, chat }, signal) {
       if (!validSessionId(parentKey) || signal.aborted) return;
       const server = await start();
+      if (signal.aborted) return;
       const token = randomBytes(32).toString("hex");
       grants.set(token, { parentKey, chat, signal });
       signal.addEventListener("abort", () => grants.delete(token), { once: true });

@@ -140,12 +140,15 @@ async function exercise(width) {
       await click("[data-action=models]");
       await click('[data-value="Codex"]');
       await send("Start: omega");
-      while (!await access(join(bin, "started")).then(() => true, () => false)) await page.waitForTimeout(25);
+      for (const since = Date.now(); !await access(join(bin, "started")).then(() => true, () => false);) {
+        assert.ok(Date.now() - since < 10_000, "The agent never started its task: " + JSON.stringify((await calls()).at(-1)));
+        await page.waitForTimeout(25);
+      }
       await click("[data-action=stop]");
       await page.waitForFunction(() => document.querySelector("#compose textarea").value === "Start: omega");
       await nav();
       const omega = page.locator("nav .child-row").filter({ hasText: "Write omega" });
-      await omega.filter({ hasText: "Save result" }).waitFor();
+      await omega.filter({ hasText: "Waiting for first reply" }).waitFor();
       // Its result waits for the chat's first reply.
       await omega.click();
       await page.locator(".task-panel small").filter({ hasText: "saved once the chat has its first reply" }).waitFor();

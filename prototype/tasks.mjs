@@ -85,7 +85,7 @@ export function taskList({ api, redraw, saveResult, save, ready = () => true }) 
   function rows(chat) {
     return tasks(chat).map((task, i) => `<button class="child-row" data-action="task" data-id="${task.id}">
       ${icon("branch", 14)}<span class="clip">${escape(quietMode() ? "Task " + (i + 1) : task.instruction.trim().slice(0, 80))}</span>
-      <small>${finished(task) ? "Save result" : stages.get(task.stage)}</small></button>`).join("");
+      <small>${!finished(task) ? stages.get(task.stage) : ready(task) ? "Save result" : "Waiting for first reply"}</small></button>`).join("");
   }
 
   function open({ parent, id, provider, editable }) {

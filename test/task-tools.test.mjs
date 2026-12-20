@@ -148,3 +148,11 @@ test("a request whose turn ends while its body arrives does nothing", async (t) 
   assert.equal(status, 401);
   assert.deepEqual(calls, []);
 });
+
+test("a turn that ends while the server starts gets no key", async (t) => {
+  const { server } = fixture(t);
+  const turn = new AbortController();
+  const granted = server.grant({ parentKey: key, chat: "chat-1" }, turn.signal);
+  turn.abort();
+  assert.equal(await granted, undefined);
+});
