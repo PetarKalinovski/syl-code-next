@@ -517,11 +517,17 @@ test("progress names Next's task tools and nothing else under that server name",
   ]);
 });
 
-// The worker ends itself after 15 seconds so a failing run leaves nothing behind.
+// The worker ends itself after 20 seconds so a failing run leaves nothing behind.
 function worker(code, options = "") {
-  return `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(code + "; setTimeout(() => {}, 15000)")}],
+  return `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(code + "; setTimeout(() => {}, 20000)")}],
     { stdio: ["ignore", "inherit", "ignore"], ${options} }).unref();`;
 }
+const detached = "detached: true";
+const write = (text) => `process.stdout.write(${JSON.stringify(text)});`;
+const lines = (...events) => events.map((event) => JSON.stringify(event) + "\n").join("");
+// A worker that keeps writing harmless output.
+const chatter = `setInterval(() => process.stdout.write(${JSON.stringify(lines(
+  { type: "item.completed", item: { type: "reasoning", text: "Still here" } }))}), 100)`;
 
 async function settlesSoon(reply, ms = 5000) {
   let settled = false;
@@ -531,49 +537,134 @@ async function settlesSoon(reply, ms = 5000) {
   return settled;
 }
 
-test("after an editable CLI exits with its answer, a worker holding the output is released, even in another process group", { timeout: 30_000 }, async (t) => {
+// Resolves once the reply's CLI has exited, without waiting for the reply.
+async function afterExit(send, options) {
+  const exited = Promise.withResolvers();
+  const reply = send({ ...options, onExit: exited.resolve });
+  reply.catch(() => {});
+  await exited.promise;
+  return { reply };
+}
+
+const realWait = async (ms) => {
+  for (const until = Date.now() + ms; Date.now() < until;) await new Promise((resolve) => setImmediate(resolve));
+};
+
+test("30 seconds after a complete answer, held output is released for both CLIs, in either process group", { timeout: 60_000 }, async (t) => {
   const { install, send } = fixture(t);
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  for (const group of ["", "detached: true"]) {
-    install("codex", worker("", group) + emit(thread, message, completed));
-    for (const editable of ["auto", "full"]) {
-      const exited = Promise.withResolvers();
-      const reply = send({ editable, onExit: exited.resolve });
-      await exited.promise;
+  for (const [provider, command, events, answer] of [
+    ["Codex", "codex", [thread, message, completed], "Final 📝"],
+    ["Claude Code", "claude", [init, result], "Hello!"],
+  ]) {
+    for (const [group, editable] of [["", "auto"], [detached, "full"]]) {
+      install(command, worker("", group) + emit(...events));
+      const { reply } = await afterExit(send, { provider, editable });
       t.mock.timers.tick(29_000);
       assert.equal(await settlesSoon(reply, 300), false, "Released before the grace period");
       t.mock.timers.tick(1_000);
-      assert.equal(await settlesSoon(reply), true, "The held output kept the reply open " + group);
-      assert.deepEqual(await reply, { answer: "Final 📝" });
+      assert.equal(await settlesSoon(reply), true, `${provider} ${group} kept the reply open`);
+      assert.deepEqual(await reply, { answer });
     }
   }
 });
 
+test("a final event without a trailing newline is still read when held output is released", { timeout: 60_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [provider, command, events, answer] of [
+    ["Codex", "codex", [thread, message, completed], "Final 📝"],
+    ["Claude Code", "claude", [init, result], "Hello!"],
+  ]) {
+    install(command, worker("", detached) + write(lines(...events).trimEnd()));
+    const { reply } = await afterExit(send, { provider, editable: "full" });
+    t.mock.timers.tick(5 * 60_000 - 1);
+    assert.equal(await settlesSoon(reply, 300), false);
+    t.mock.timers.tick(1);
+    assert.equal(await settlesSoon(reply), true, provider + " kept the reply open");
+    assert.deepEqual(await reply, { answer });
+  }
+});
+
+test("an error before or after an editable CLI exits releases held output and keeps the error", { timeout: 60_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [name, script, error] of [
+    ["malformed JSON", worker("", detached) + write("not json\n"), /no complete answer/],
+    ["invalid UTF-8", worker("", detached) + "process.stdout.write(Buffer.from([0xff, 0x0a]));", /no complete answer/],
+    ["too much output", worker("", detached) + write("x".repeat(4 * 1024 * 1024 + 1)), /too much output/],
+    ["malformed JSON after exit", worker(`setTimeout(() => process.stdout.write("not json\\n"), 200)`, detached) +
+      emit(thread), /no complete answer/],
+  ]) {
+    install("codex", script);
+    const { reply } = await afterExit(send, { editable: "auto" });
+    await realWait(600);
+    t.mock.timers.tick(29_000);
+    assert.equal(await settlesSoon(reply, 300), false, name + " released early");
+    t.mock.timers.tick(1_000);
+    assert.equal(await settlesSoon(reply), true, name + " kept the reply open");
+    await assert.rejects(reply, error, name);
+  }
+});
+
+test("output after a complete answer doesn't postpone releasing it", { timeout: 60_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  install("codex", worker(chatter, detached) + emit(thread, message, completed));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { reply } = await afterExit(send, { editable: "auto" });
+  t.mock.timers.tick(29_000);
+  await realWait(400);
+  t.mock.timers.tick(1_000);
+  assert.equal(await settlesSoon(reply), true, "Later output postponed the release");
+  assert.deepEqual(await reply, { answer: "Final 📝" });
+});
+
+test("a cancel sent before an editable CLI exits settles 30 seconds later despite a writer in another group", { timeout: 60_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  const ready = join(process.env.TMPDIR, "writing");
+  install("codex", worker(chatter, detached) + `fs.writeFileSync(${JSON.stringify(ready)}, "");` + emit(thread) +
+    "setInterval(() => {}, 1000);");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const cancel = new AbortController();
+  const exited = Promise.withResolvers();
+  const reply = send({ editable: "full", signal: cancel.signal, onExit: exited.resolve });
+  reply.catch(() => {});
+  for (const since = Date.now(); !fs.existsSync(ready);) {
+    assert.ok(Date.now() - since < 10_000, "The CLI never started its writer");
+    await realWait(20);
+  }
+  cancel.abort();
+  await exited.promise;
+  t.mock.timers.tick(29_000);
+  await realWait(300);
+  assert.equal(await settlesSoon(reply, 300), false);
+  t.mock.timers.tick(1_000);
+  assert.equal(await settlesSoon(reply), true, "The writer kept the canceled reply open");
+  await assert.rejects(reply, { name: "AbortError" });
+});
+
 test("a worker that is still producing the answer after the CLI exits is waited for in every mode", { timeout: 30_000 }, async (t) => {
   const { install, send } = fixture(t);
-  const lines = [message, completed].map((event) => JSON.stringify(event) + "\n").join("");
   // The worker writes the answer half a second after the CLI exits, then ends.
-  install("codex", worker(`setTimeout(() => process.stdout.write(${JSON.stringify(lines)}, () => process.exit()), 500)`) + emit(thread,
-    { type: "item.completed", item: { type: "agent_message", phase: "commentary", text: "Working" } }));
+  install("codex", worker(`setTimeout(() => process.stdout.write(${JSON.stringify(lines(message, completed))}, () => process.exit()), 500)`) +
+    emit(thread, { type: "item.completed", item: { type: "agent_message", phase: "commentary", text: "Working" } }));
   t.mock.timers.enable({ apis: ["setTimeout"] });
   for (const editable of [false, "auto", "full"]) {
-    const exited = Promise.withResolvers();
-    const reply = send({ editable, onExit: exited.resolve });
-    await exited.promise;
+    const { reply } = await afterExit(send, { editable });
     t.mock.timers.tick(60_000);
     assert.deepEqual(await reply, { answer: "Final 📝" }, String(editable));
   }
 });
 
-test("after an editable CLI exits, five minutes without output end the reply", { timeout: 30_000 }, async (t) => {
+test("five minutes after an editable CLI exits without an answer end the reply, whatever the worker writes", { timeout: 30_000 }, async (t) => {
   const { install, send } = fixture(t);
-  install("codex", worker("") + emit(thread));
+  install("codex", worker(chatter) + emit(thread));
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const exited = Promise.withResolvers();
-  const reply = send({ editable: "auto", onExit: exited.resolve });
-  await exited.promise;
+  const { reply } = await afterExit(send, { editable: "auto" });
   t.mock.timers.tick(5 * 60_000 - 1);
+  await realWait(300);
   assert.equal(await settlesSoon(reply, 300), false);
   t.mock.timers.tick(1);
+  assert.equal(await settlesSoon(reply), true, "Output extended the five minutes");
   await assert.rejects(reply, /returned no complete answer/);
 });

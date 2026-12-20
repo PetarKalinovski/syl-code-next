@@ -736,40 +736,79 @@ test("an agent replying in a closed chat can start tasks, while delegating there
   await wait(id, "complete");
 });
 
-test("a task whose CLI exits with its answer completes even when another process group holds the output", { timeout: 60_000 }, async (t) => {
+// Runs tasks with the real runAgent and a Codex stand-in whose worker starts
+// its own process group, holds the output and ends itself after 20 seconds.
+async function heldTasks(t, script, holder = "setInterval(() => {}, 1000)") {
   const { chat, options, profile, store, snapshot } = await setup(t, true);
   chat.mode = "Full access";
   store.save(snapshot);
   const bin = join(profile, "bin");
   await mkdir(bin);
   await symlink(execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim(), join(bin, "git"));
-  // The worker starts its own process group, holds the output and ends itself after 20 seconds.
-  const holder = `require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"],
-    { stdio: ["ignore", "inherit", "ignore"], detached: true }).unref();`;
   await writeFile(join(bin, "codex"), `#!${process.execPath}
 require("node:fs").readFileSync(0);
-${holder}
-console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Answered" } }));
-console.log(JSON.stringify({ type: "turn.completed", usage: {} }));
-process.on("exit", () => require("node:fs").writeFileSync(${JSON.stringify(join(profile, "exited"))}, ""));
+require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(holder + "; setTimeout(() => process.exit(), 20000)")}],
+  { stdio: ["ignore", "inherit", "ignore"], detached: true }).unref();
+require("node:fs").writeFileSync(${JSON.stringify(join(profile, "holding"))}, "");
+${script}
 `, { mode: 0o700 });
   await mkdir(join(profile, "own"));
   const env = process.env;
   process.env = { HOME: profile, PATH: bin, TMPDIR: profile };
   t.after(() => { process.env = env; });
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const tasks = attachTasks({ ...options, run: runAgent, store: createTaskStore(join(profile, "own")) }).agentTasks;
-  const { id } = tasks.start(chat.taskKey, chat.id, { instruction: "Answer" });
-  const since = Date.now();
-  while (!await access(join(profile, "exited")).then(() => true, () => false)) {
-    assert.ok(Date.now() - since < 20_000, "The task's CLI never ran");
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  // Let the exit event arrive before the clock moves.
-  for (const deadline = Date.now() + 200; Date.now() < deadline;) await new Promise((resolve) => setImmediate(resolve));
+  const events = new EventEmitter();
+  const run = (input) => runAgent({ ...input,
+    onStart() { input.onStart?.(); events.emit("start"); },
+    onExit() { input.onExit?.(); events.emit("exit"); } });
+  const tasks = attachTasks({ ...options, run, store: createTaskStore(join(profile, "own")) }).agentTasks;
   const signal = new AbortController().signal;
-  assert.equal((await tasks.wait(chat.taskKey, [id], 10, signal))[0].stage, "working");
+  const stage = async (id, ms = 10) => (await tasks.wait(chat.taskKey, [id], ms, signal))[0];
+  const holding = async () => {
+    for (const since = Date.now(); !await access(join(profile, "holding")).then(() => true, () => false);) {
+      assert.ok(Date.now() - since < 20_000, "The task's CLI never started its worker");
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  return { tasks, chat, events, stage, holding };
+}
+
+test("a task settles 30 seconds after its CLI exits even when another process group holds the output", { timeout: 60_000 }, async (t) => {
+  const lines = (...events) => events.map((event) => `console.log(${JSON.stringify(JSON.stringify(event))});`).join("\n");
+  for (const [name, script, expected, holder] of [
+    ["answer", lines({ type: "item.completed", item: { type: "agent_message", text: "Answered" } }, { type: "turn.completed", usage: {} }),
+      ["complete", "Answered"]],
+    ["malformed JSON after exit", "", ["failed", /no complete answer/],
+      `setInterval(() => {}, 1000); setTimeout(() => process.stdout.write("not json\\n"), 200)`],
+    ["too much output", `process.stdout.write("x".repeat(4 * 1024 * 1024 + 1));`, ["failed", /too much output/]],
+  ]) {
+    await t.test(name, async (t) => {
+      const { tasks, chat, events, stage } = await heldTasks(t, script, holder);
+      const exited = once(events, "exit");
+      const { id } = tasks.start(chat.taskKey, chat.id, { instruction: "Answer" });
+      await exited;
+      // Real time for the holder's late output.
+      for (const until = Date.now() + 600; Date.now() < until;) await new Promise((resolve) => setImmediate(resolve));
+      assert.equal((await stage(id)).stage, "working");
+      t.mock.timers.tick(30_000);
+      const task = await stage(id, 5_000);
+      assert.equal(task.stage, expected[0], name);
+      if (expected[1] instanceof RegExp) assert.match(task.result, expected[1]);
+      else assert.equal(task.result, expected[1]);
+    });
+  }
+});
+
+test("a canceled task settles 30 seconds after its CLI exits despite a writer in another process group", { timeout: 60_000 }, async (t) => {
+  const writer = `setInterval(() => process.stdout.write(${JSON.stringify(JSON.stringify({ type: "item.completed", item: { type: "reasoning", text: "x" } }) + "\n")}), 100)`;
+  const { tasks, chat, events, stage, holding } = await heldTasks(t, "setInterval(() => {}, 1000);", writer);
+  const exited = once(events, "exit");
+  const { id } = tasks.start(chat.taskKey, chat.id, { instruction: "Long job" });
+  await holding();
+  assert.equal(tasks.cancel(chat.taskKey, id).stage, "stopping");
+  await exited;
+  for (const until = Date.now() + 300; Date.now() < until;) await new Promise((resolve) => setImmediate(resolve));
   t.mock.timers.tick(30_000);
-  const [task] = await tasks.wait(chat.taskKey, [id], 5_000, signal);
-  assert.deepEqual([task.stage, task.result], ["complete", "Answered"]);
+  const task = await stage(id, 5_000);
+  assert.deepEqual([task.stage, task.result], ["canceled", "Task canceled. Any changes remain in its working folder."]);
 });

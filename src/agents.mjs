@@ -146,6 +146,8 @@ function execute(options, cwd, input, env) {
     let bytes = 0;
     let failure;
     let cancelSent = false;
+    let exited = false;
+    let idle, settle;
     function terminate() {
       if (!child.pid) return false;
       // CLI launchers may leave a worker holding the output pipe open.
@@ -160,9 +162,11 @@ function execute(options, cwd, input, env) {
       if (failure) return;
       failure = error;
       if (!cancelSent) terminate();
+      decided();
     }
     const abort = () => {
       if (!failure) cancelSent = terminate();
+      decided();
     };
     // Auto and Full access turns can run long jobs and wait for tasks. Stop ends them.
     const timeout = !options.editable && setTimeout(
@@ -187,34 +191,35 @@ function execute(options, cwd, input, env) {
         // Decoder and JSON errors can include private text from the CLI.
         stop(incomplete);
       }
-      afterExit();
+      decided();
     });
     // A worker can hold stdout open after the CLI exits. Stop accepting
     // replacements at exit, but keep collecting output and own the chat until
     // close. Auto and Full access have no time limit, so after exit a holder
-    // gets 30 seconds once the answer is complete, or five minutes without
-    // output while it isn't. Then the pipe is released, since the holder may
-    // be in another process group.
-    let exited = false;
-    let release;
-    function afterExit() {
-      clearTimeout(release);
-      if (!exited || !options.editable || failure) return;
-      const complete = output.done();
-      release = setTimeout(() => {
-        if (complete) terminate();
-        else stop(incomplete);
-        child.stdout.destroy();
-      }, complete ? 30_000 : 5 * 60_000);
+    // gets five minutes, or 30 seconds once the answer is complete, an error
+    // is recorded or a cancel is sent. Output never extends either deadline.
+    // Releasing the pipe lets close settle as usual even when the holder is
+    // in another process group.
+    function release() {
+      clearTimeout(idle);
+      clearTimeout(settle);
+      terminate();
+      child.stdout.destroy();
+    }
+    function decided() {
+      if (exited && options.editable && !settle && (failure || cancelSent || output.done()))
+        settle = setTimeout(release, 30_000);
     }
     child.once("exit", () => {
       exited = true;
       options.onExit?.();
-      afterExit();
+      if (options.editable) idle = setTimeout(release, 5 * 60_000);
+      decided();
     });
     child.once("close", (code, exitSignal) => {
       clearTimeout(timeout);
-      clearTimeout(release);
+      clearTimeout(idle);
+      clearTimeout(settle);
       signal?.removeEventListener("abort", abort);
       // A signal request can succeed after a normal exit. Keep reading the
       // original result until the child's status confirms termination.
