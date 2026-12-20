@@ -9,6 +9,7 @@ import { clearFiles, fileTray, readFiles } from "./attachments.mjs";
 import { fileNames, markdown, messageActions, toolDetails } from "./messages.mjs";
 import { picked } from "../src/attachments.mjs";
 import { deliverTask, isTaskParent } from "../src/task-data.mjs";
+import { editMission } from "./missions.mjs";
 import { taskList, taskReceipt } from "./tasks.mjs";
 import { TurnQueue } from "../src/turn-queue.mjs";
 import { messageDialog, queueMarkup, runningControls, statusBadge } from "./follow-ups.mjs";
@@ -360,7 +361,7 @@ function row(chat, closed = false) {
   const work = workByChat.get(chat);
   const prompt = work?.active?.text || session.draft(chat) || work?.items[0]?.text || work?.files?.[0]?.name || "";
   const state = stateOf(chat);
-  const title = displayName(state, chat.unsent ? prompt.trim().slice(0, 72) || "New chat" : chat.title, chat.unsent);
+  const title = displayName(state, chat.unsent && !chat.mission ? prompt.trim().slice(0, 72) || "New chat" : chat.title, chat.unsent);
   const badge = statusBadge(work, session.draft(chat));
   const project = quietMode() && chat.project ? folderLabel(chat.project) : importedGroup(chat)?.name ?? chat.project;
   const subtitle = [reference, (query || showClosed || $("#chat-filter").value) && project, closed && !showClosed && "Closed"]
@@ -409,9 +410,8 @@ function importedProjects(active) {
 
 function group(project, index, active) {
   const title = project?.name ?? "No project";
-  const members = active.filter((c) =>
-    project ? c.project === project.path && c.machineId === project.machineId : c.project === null && !importedGroup(c),
-  );
+  const members = active.filter((c) => !c.mission &&
+    (project ? c.project === project.path && c.machineId === project.machineId : c.project === null && !importedGroup(c)));
   const closed = folded.has(project);
   const duplicates = project
     ? projects.filter((p) => p !== project && p.name.toLowerCase() === title.toLowerCase())
@@ -462,7 +462,12 @@ function sidebar() {
       ${filter && window.sylRemote?.savedList ? `<button class="search-saved" data-action="search-saved" aria-haspopup="dialog">${icon("search", 16)}Search saved chats on Pi</button>` : ""}
       ${(items.map((chat) => row(chat, closed.has(chat))).join("") + (extra?.html ?? "")) || "<p>No chats found</p>"}</div>`;
   } else {
-    $("nav").innerHTML = `<div class="projects-line">Projects${remote?.active ? " · " + escape(local.machine) : ""}
+    const missions = all.filter((chat) => chat.mission);
+    $("nav").innerHTML = (tasks && !remote?.active ? `<div class="projects-line">Missions
+      <button data-action="new-mission" aria-haspopup="dialog">${icon("plus", 15)}New</button>
+    </div><section class="missions"><div class="tree">${missions.map((chat) => row(chat)).join("") ||
+      "<small>Plan bigger work with a coordinator</small>"}</div></section>` : "") +
+      `<div class="projects-line">Projects${remote?.active ? " · " + escape(local.machine) : ""}
       <button data-action="add-project" aria-label="Add project" aria-haspopup="dialog">${icon("plus", 15)}Add</button>
     </div>${[...projects, null].map((p, i) => group(p, i, all)).join("")}${importedProjects(all)}${extra?.html ?? ""}`;
   }
@@ -486,11 +491,12 @@ function header() {
         <span class="clip">${escape(folderLabel(current.project) ?? "No project")}</span>${icon("right", 14)}
       </button>`
       }
-      <h1 class="clip">${escape(displayName(stateOf(current), current.unsent && turn ? turn.text.trim().slice(0, 72) : current.title, current.unsent))}</h1>
+      <h1 class="clip">${escape(displayName(stateOf(current), current.unsent && turn && !current.mission ? turn.text.trim().slice(0, 72) : current.title, current.unsent))}</h1>
       <div class="location"><button class="host" data-action="${local ? "computers" : "machines"}" aria-haspopup="dialog">
         <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${icon("down", 14)}
       </button></div>
     </div>
+    ${current.mission && !remote?.active ? button("mission", "Mission brief", "file", 18) : ""}
     ${tasks && current.project && !current.unsent && !isClosed(current) ?
       button("delegate", "Delegate a task", "branch", 18) : ""}
     ${window.sylBranches && projectOf(current) && current.machineId === "local"
@@ -717,7 +723,7 @@ function menu(kind) {
       .map((item, i) => {
         const m = kind === "machines" && session.machines()[i];
         return `<button class="option" data-action="select" data-kind="${kind}" data-index="${i}" data-value="${item}"
-          ${local && kind === "mode" && item !== "Read only" && !current.project ? "disabled" : ""}>
+          ${local && kind === "mode" && (item !== "Read only" ? !current.project : current.mission) ? "disabled" : ""}>
         ${m ? icon(m.icon) : ""}${item}
         ${m ? `<small>${m.online ? "Online" : "Offline"}</small>` : ""}
         ${item === selected && (current.unsent || !m) ? icon("check", 16) : ""}
@@ -728,7 +734,8 @@ function menu(kind) {
     ${agents && kind === "models" && hasContent(current)
       ? '<p class="mode-note">Switching agents starts a separate chat on this computer.</p>' : ""}
     ${local && kind === "mode" ? `<p class="mode-note">${current.project
-        ? "Auto: the agent’s own check approves each action. Full access: nothing is checked. Read only: the agent can only read files."
+        ? "Auto: the agent’s own check approves each action. Full access: nothing is checked. Read only: the agent can only read files." +
+          (current.mission ? " A mission needs Auto or Full access to run tasks." : "")
         : "Choose a project to enable editing."}</p>` : ""}
     ${
       kind === "machines"
@@ -806,6 +813,14 @@ function start(machineId = computer, project = null, model, agent) {
     history: [],
     unsent: true,
   });
+}
+
+function startMission({ title, project, provider, mode, brief, kickoff }) {
+  start(project.machineId, project.path, provider);
+  Object.assign(current, { title, mode, mission: { brief } });
+  session.setDraft(current, kickoff);
+  if (compact.matches) toggleNav(false);
+  send();
 }
 
 async function startFromSidebar(project) {
@@ -1013,6 +1028,7 @@ function recordAnswer(chat, text, project, model, response) {
   session.setDraft(chat, "");
   next.mode = chat.mode;
   next.taskKey ??= chat.taskKey;
+  if (chat.mission) Object.assign(next, { mission: chat.mission, title: chat.title });
   // Only the saved chat may hold the key, or the workspace would have two parents.
   if (chat.unsent) delete chat.taskKey;
   if (log.has(chat)) {
@@ -1115,7 +1131,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
     }
     requested = true;
     response = await agents.run({
-      ...target, turnId: turn.turnId, expectedScope, linkTicket, files, taskKey: chat.taskKey,
+      ...target, turnId: turn.turnId, expectedScope, linkTicket, files, taskKey: chat.taskKey, brief: chat.mission?.brief,
       history: chat.legacy ? chat.history.slice(chat.legacy.importedMessages) : chat.history, text,
     });
     if (withFiles && response.answer) response.files = work.files.map(picked);
@@ -1403,6 +1419,21 @@ $("#app").addEventListener("click", (event) => {
     case "task":
       tasks?.open({ id: target.dataset.id });
       break;
+    case "new-mission":
+      editMission({
+        projects: projects.filter((project) => project.machineId === "local"), providers: models,
+        save: startMission,
+      });
+      break;
+    case "mission": {
+      const chat = current;
+      editMission({ brief: chat.mission.brief, save({ brief }) {
+        if (!chat.mission) return "This chat is no longer a mission.";
+        chat.mission = { brief };
+        return saveWorkspace() ? undefined : "Restore saving before changing the brief.";
+      } });
+      break;
+    }
     case "branch-review":
       if (!remote?.active) openBranchReview(projectOf(current), target);
       break;

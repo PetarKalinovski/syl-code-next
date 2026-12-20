@@ -13,7 +13,10 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 const claude = process.argv[1].endsWith("/claude");
 const input = fs.readFileSync(0, "utf8");
-const text = JSON.parse(input.slice(input.indexOf("\\n") + 1)).at(-1).text;
+// A mission's brief comes before the conversation.
+const brief = /<brief>\\n([\\s\\S]*?)\\n<\\/brief>/.exec(input)?.[1];
+const conversation = input.slice(input.indexOf("Answer the last user message"));
+const text = JSON.parse(conversation.slice(conversation.indexOf("\\n") + 1)).at(-1).text;
 const flag = (key) => args[args.indexOf(key) + 1];
 let url, authorization;
 if (claude && args.includes("--mcp-config")) {
@@ -29,7 +32,7 @@ if (claude && args.includes("--mcp-config")) {
 }
 const token = authorization?.slice(7);
 fs.appendFileSync(__dirname + "/calls", JSON.stringify({
-  cwd: process.cwd(), text, args, url, tools: Boolean(url),
+  cwd: process.cwd(), text, args, url, tools: Boolean(url), brief, coordinator: input.startsWith("You coordinate a mission"),
   tokenInArgs: Boolean(token) && args.some((arg) => arg.includes(token)),
 }) + "\\n");
 if (url) fs.writeFileSync(__dirname + "/last-key", JSON.stringify({ url, authorization }));
@@ -72,8 +75,10 @@ async function tool(name, args) {
   await fetch(url, { method: "POST", headers: { authorization, "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
   const names = (await rpc("tools/list")).tools.map((tool) => tool.name).join(",");
-  if (text.startsWith("Split: ")) {
-    const parts = text.slice(7).split(" | ");
+  // A mission's kickoff follows the first line of its brief.
+  const order = text === "Start the mission." && brief ? brief.split("\\n")[0] : text;
+  if (order.startsWith("Split: ")) {
+    const parts = order.slice(7).split(" | ");
     const started = [];
     for (const part of parts) started.push(await tool("start_task", { instruction: "Write " + part, effort: "low" }));
     const done = await tool("wait_for_tasks", { ids: started.map((task) => task.id), seconds: 60 });
@@ -85,7 +90,7 @@ async function tool(name, args) {
     // Runs until the user stops it.
     return setInterval(() => {}, 1000);
   }
-  if (text === "Peek") {
+  if (order === "Peek") {
     const tasks = await tool("list_tasks", {});
     return finish("Listed " + tasks.map((task) => task.stage + " " + task.branch).join(", "));
   }

@@ -122,6 +122,12 @@ In Auto and Full access, the agent in a project chat can start, list, wait for, 
 
 Syl offers these tools to the CLI as an MCP server named `syl` on `127.0.0.1`. Its key reaches the CLI through the environment, works only for that chat’s tasks and ends with the reply. If a new chat started tasks and its reply failed or was stopped, the draft stays in the sidebar with its tasks, even when empty. Their results arrive once you send it again. Choosing another agent or account for it starts a separate chat. An agent replying in a closed chat can start tasks too.
 
+### Missions
+
+A mission is a chat whose agent coordinates bigger work. Choose **New** next to **Missions** in the sidebar. Give the mission a name, choose a project on this computer, an agent and Auto or Full access, and write a brief: the goal, the constraints and what done looks like (up to 16 KiB). **Start mission** opens the coordinator and sends “Start the mission.”
+
+The coordinator gets the brief with every message, including queued messages, messages from a linked device and resumed sessions. It plans the work, runs independent parts as tasks, follows them and merges their branches, and it can pick a cheaper model or lower effort for simple tasks. Its tasks appear beneath it under **Missions**. Use the brief button in the chat header to change the brief. The next message uses the new one. A mission keeps Auto or Full access. Close and reopen it like any chat.
+
 ### Review changes from a reply
 
 After a reply that edits files, choose **3 files changed** under the answer. The count reflects the files Syl could compare. Only edits made with the agent's file tools are listed. Changes made by shell commands are not. Choose a file to see its changes. Close the review or press **Esc** to return to the answer.
@@ -297,6 +303,8 @@ Run `node desktop/branch-smoke.mjs` to check branch review at desktop and narrow
 Run `node desktop/review-smoke.mjs` to try both providers with stand-ins and real temporary files. It checks the diff, line comments, explanations, undo, conflict protection, staged edits and reload at two window widths.
 
 Run `node desktop/terminal-smoke.mjs` for a headless coding session. It checks out a local Git fixture, lets a CLI stand-in edit in Auto, and uses an interactive `/bin/sh` to inspect the diff and check the file. It also exercises resize, project switching, interruption, exit and restart.
+
+Run `node desktop/missions-smoke.mjs` to check missions at two widths. A stand-in coordinator reads its brief, splits the work into tasks and waits for them. The smoke also edits the brief, reloads, closes and reopens the mission, and checks that a normal chat gets no brief.
 
 Run `node desktop/agent-tasks-smoke.mjs` to check tasks started by the agent at two widths. CLI stand-ins call the task tools over HTTP from a new chat’s first message, wait for both results and list them later. The smoke checks the branches, the saved results, the refused key after the reply and that Read only gets no tools.
 
