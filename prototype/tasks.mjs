@@ -13,7 +13,8 @@ function location(folder) {
     <span>${escape(folder.path)}</span><small>Started from ${escape(folder.base.slice(0, 10))}</small></div>` : "";
 }
 
-export function taskList({ api, redraw, saveResult, save }) {
+// ready(task) is false while the result has to wait, such as for a draft parent.
+export function taskList({ api, redraw, saveResult, save, ready = () => true }) {
   let revision = -1, list = [], viewer;
   let warning = "";
   const pending = new Set();
@@ -38,9 +39,12 @@ export function taskList({ api, redraw, saveResult, save }) {
     list = view.tasks;
     warning = view.warning;
     for (const id of failures.keys()) if (!list.some((task) => task.id === id)) failures.delete(id);
-    for (const task of list) if (finished(task) && (retryFailed || !failures.has(task.id))) deliver(task);
+    deliverReady(retryFailed);
     report();
     redraw();
+  }
+  function deliverReady(retryFailed = false) {
+    for (const task of list) if (finished(task) && ready(task) && (retryFailed || !failures.has(task.id))) deliver(task);
   }
   async function load(retryFailed = false) {
     const prior = revision;
@@ -164,5 +168,8 @@ export function taskList({ api, redraw, saveResult, save }) {
     dialog.showModal();
     if (!id) field.focus();
   }
-  return { rows, open, activities: (chat) => tasks(chat).map(taskActivity).filter(Boolean) };
+  return {
+    rows, open, deliverReady, has: (chat) => tasks(chat).length > 0,
+    activities: (chat) => tasks(chat).map(taskActivity).filter(Boolean),
+  };
 }

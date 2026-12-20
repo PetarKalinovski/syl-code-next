@@ -14,6 +14,7 @@ import { attachBranchReviews } from "./branch-ipc.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachTasks } from "./task-ipc.mjs";
+import { taskTools } from "./task-tools.mjs";
 import { attachDictation } from "./dictation-permission.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { projectAccess } from "./projects.mjs";
@@ -84,6 +85,8 @@ else
       contents, trusted, ipcMain, verifyGrant, profile, accounts, hosting, load: store.load,
     });
     app.once("will-quit", tasks.stopAll);
+    const tools = taskTools(tasks.agentTasks);
+    app.once("will-quit", tools.close);
     app.once("will-quit", attachTransfers({
       contents, ipcMain, trusted, verifyGrant, copyLink: (link) => clipboard.writeText(link),
     }));
@@ -162,7 +165,7 @@ else
     attachLegacyImport({ win, contents, trusted, dialog, ipcMain, profile, load: store.load });
     const { reserveProject } = attachAgents({
       contents, trusted, ipcMain,
-      verifyGrant, accounts, hosting,
+      verifyGrant, accounts, hosting, taskTools: tools,
       previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
       async confirmUndo({ project, path, remove }) {
         const { response } = await dialog.showMessageBox(win, {

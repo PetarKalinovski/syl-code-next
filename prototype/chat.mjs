@@ -102,7 +102,7 @@ function workFor(chat) {
 function trackDraft(chat) {
   if (!chat.unsent) return;
   const work = workByChat.get(chat);
-  if (session.draft(chat) || work?.active || work?.items.length || work?.files) drafts.add(chat);
+  if (session.draft(chat) || work?.active || work?.items.length || work?.files || tasks?.has(chat)) drafts.add(chat);
   else drafts.delete(chat);
 }
 
@@ -258,7 +258,7 @@ function saveWorkspace(incoming = null) {
   if (current.unsent && !incoming) unsent.add(current);
   for (const chat of unsent) {
     const work = workByChat.get(chat);
-    if ((chat !== current || incoming) && !session.draft(chat) && !work?.active && !work?.items.length)
+    if ((chat !== current || incoming) && !session.draft(chat) && !work?.active && !work?.items.length && !tasks?.has(chat))
       unsent.delete(chat);
   }
   const snapshot = {
@@ -322,9 +322,12 @@ compact.addEventListener("change", () => {
 });
 syncSidebar();
 
-const taskParent = (task) => session.snapshot().find((row) => isTaskParent(row.chat, task))?.chat;
+const taskParent = (task) => [...session.snapshot().map((row) => row.chat), ...drafts, current]
+  .find((chat) => isTaskParent(chat, task));
 const tasks = window.sylTasks && taskList({
   api: window.sylTasks, redraw: sidebar, save: saveWorkspace,
+  // A draft's results wait until its first reply saves the chat.
+  ready: (task) => !taskParent(task)?.unsent,
   saveResult(task) {
     const parent = taskParent(task);
     if (!parent) throw new Error("Restore the original workspace to save this result. It remains in pending-tasks.json.");
@@ -995,6 +998,9 @@ function recordAnswer(chat, text, project, model, response) {
   drafts.delete(chat);
   session.setDraft(chat, "");
   next.mode = chat.mode;
+  next.taskKey ??= chat.taskKey;
+  // Only the saved chat may hold the key, or the workspace would have two parents.
+  if (chat.unsent) delete chat.taskKey;
   if (log.has(chat)) {
     log.set(next, log.get(chat));
     log.delete(chat);
@@ -1088,9 +1094,14 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
       if (current === chat) tray.render();
       delete turn.fileStop;
     }
+    // The agent can start tasks from this turn. They find this chat by its key.
+    if (editAccess(chat) && chat.machineId === "local" && !chat.taskKey) {
+      chat.taskKey = crypto.randomUUID();
+      if (!saveWorkspace()) throw new Error("Restore saving before sending.");
+    }
     requested = true;
     response = await agents.run({
-      ...target, turnId: turn.turnId, expectedScope, linkTicket, files,
+      ...target, turnId: turn.turnId, expectedScope, linkTicket, files, taskKey: chat.taskKey,
       history: chat.legacy ? chat.history.slice(chat.legacy.importedMessages) : chat.history, text,
     });
     if (withFiles && response.answer) response.files = work.files.map(picked);
@@ -1111,6 +1122,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
       if (current === chat) current = result.chat;
       chat = result.chat;
       incoming(chat);
+      tasks?.deliverReady();
     } else {
       response = { error: result.error };
     }
