@@ -644,7 +644,7 @@ test("an agent starts, follows, redirects and cancels only its own chat's tasks"
 });
 
 test("a wait returns when its turn ends", async (t) => {
-  const { chat, controller, wait } = await setup(t, true);
+  const { chat, controller, wait, runs } = await setup(t, true);
   const tasks = controller.agentTasks;
   const { id } = tasks.start(chat.taskKey, chat.id, { instruction: "Slow" });
   await wait(id, "working");
@@ -653,6 +653,8 @@ test("a wait returns when its turn ends", async (t) => {
   turn.abort();
   await assert.rejects(waiting, { name: "AbortError" });
   await assert.rejects(tasks.wait(chat.taskKey, [randomUUID()], 10, turn.signal), /No task/);
+  runs[0].resolve({ answer: "Done" });
+  await wait(id, "complete");
 });
 
 test("a chat runs at most eight unfinished tasks", async (t) => {
@@ -662,10 +664,14 @@ test("a chat runs at most eight unfinished tasks", async (t) => {
   for (let i = 0; i < 8; i++) ids.push(tasks.start(chat.taskKey, chat.id, { instruction: "Task " + i }).id);
   assert.throws(() => tasks.start(chat.taskKey, chat.id, { instruction: "Ninth" }), /8 unfinished tasks/);
   assert.match((await call("start", { parent: chat.id, parentKey: chat.taskKey, text: "Ninth" })).error, /8 unfinished/);
-  await wait(ids[0], "working");
+  for (const id of ids) await wait(id, "working");
   runs.find((run) => run.text === "Task 0").resolve({ answer: "Done" });
   await wait(ids[0], "complete");
-  assert.ok(tasks.start(chat.taskKey, chat.id, { instruction: "Ninth" }).id);
+  const ninth = tasks.start(chat.taskKey, chat.id, { instruction: "Ninth" }).id;
+  // Let every task finish so cleanup doesn't race their folders.
+  await wait(ninth, "working");
+  for (const run of runs) run.resolve({ answer: "Done" });
+  for (const id of [...ids, ninth]) await wait(id, "complete");
 });
 
 test("tasks a draft's agent starts keep running when the draft is saved and deliver to the saved chat", async (t) => {
