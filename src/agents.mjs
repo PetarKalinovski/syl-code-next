@@ -3,7 +3,7 @@ import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import { agentDefaults, editLevels, validOptions, validSessionId } from "./agent-options.mjs";
+import { agentDefaults, editLevels, validBrief, validOptions, validSessionId } from "./agent-options.mjs";
 import { withAgentFiles } from "./agent-files.mjs";
 import { agentOutput } from "./agent-output.mjs";
 
@@ -77,7 +77,13 @@ function executable(command, directories) {
   }
 }
 
-function prompt(history, text, editable) {
+// Sent before every turn of a mission's coordinator, with the mission's brief.
+const coordinator = "You coordinate a mission in this project. Work toward its brief across replies: plan the work, " +
+  "run independent parts as tasks with the syl task tools, follow them with wait_for_tasks, then check and merge " +
+  "their branches. Do small or tightly coupled steps yourself. Keep the user posted in short updates and ask when " +
+  "a decision is theirs.";
+
+function prompt(history, text, editable, brief) {
   if (typeof text !== "string" || !text.trim()) throw new Error("Write a message before sending.");
   if (Buffer.byteLength(text) > 128 * 1024) throw new Error("Shorten your message to 128 KiB or less.");
   const messages = [{ role: "user", text }];
@@ -89,7 +95,8 @@ function prompt(history, text, editable) {
     remaining -= content.length;
   }
   const access = editable ? "You may edit files in this project for this request." : "You have read-only access.";
-  return `Answer the last user message in this conversation. ${access}\n` + JSON.stringify(messages);
+  const mission = brief ? `${coordinator}\n<brief>\n${brief}\n</brief>\n\n` : "";
+  return mission + `Answer the last user message in this conversation. ${access}\n` + JSON.stringify(messages);
 }
 
 function stillGranted(path, grant) {
@@ -243,7 +250,7 @@ function execute(options, cwd, input, env) {
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
   accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart,
-  tools,
+  tools, brief,
 }) {
   if (provider !== "Codex" && provider !== "Claude Code") {
     throw new Error("Choose Codex or Claude Code.");
@@ -261,11 +268,14 @@ export async function runAgent({
       !/^[a-f\d]{64}$/.test(tools.token) || !Number.isInteger(tools.timeout))) {
     throw new Error("Task tools need Auto or Full access.");
   }
+  if (brief !== undefined && (!editable || !validBrief(brief))) {
+    throw new Error("A mission needs Auto or Full access and a brief up to 16 KiB.");
+  }
   const options = { provider, editable, model, effort, persist, sessionId, signal, onTool, onProgress, tools,
     accountHome, accountGrant, projectGrant, beforeStart, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
   const env = environment(provider, accountHome);
   if (tools) env[toolKey] = tools.token;
-  const input = prompt(sessionId ? [] : history, text, editable);
+  const input = prompt(sessionId ? [] : history, text, editable, brief);
   const run = (directory) => withAgentFiles(provider, files, input, signal, (stdin, imagePaths, streamInput) =>
     execute({ ...options, imagePaths, streamInput }, directory, stdin, env));
   if (cwd !== null) {

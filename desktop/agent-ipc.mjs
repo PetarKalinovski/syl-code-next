@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { linkedProfile, profileKey } from "./agent-accounts.mjs";
 import { attachReviews } from "./change-review.mjs";
 import { runAgent } from "../src/agents.mjs";
-import { agentDefaults, chatContext, editLevels, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
+import { agentDefaults, chatContext, editLevels, validBrief, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
 
 function identifyTurn(project, provider, account, options, editable) {
   const profile = profileKey(provider, options.account, account);
@@ -110,11 +110,13 @@ export function attachAgents({
     if (!trusted(event) || !localChat(request)) {
       return { error: "Choose a chat on this computer." };
     }
-    const { id, turnId, expectedScope, provider, project, history, text, files, taskKey,
+    const { id, turnId, expectedScope, provider, project, history, text, files, taskKey, brief,
       options = agentDefaults, editable = false } = request;
     if (!validSessionId(turnId)) return { error: "Start a new turn and try again." };
     if (!["Codex", "Claude Code"].includes(provider) || !validOptions(options) ||
         !editLevels.includes(editable)) return { error: "Check the agent settings." };
+    if (brief !== undefined && (!editable || !validBrief(brief)))
+      return { error: "A mission needs Auto or Full access and a brief up to 16 KiB." };
     if (!project && (editable || options.remember)) return { error: "Choose a project first." };
     if (files !== undefined && (!Array.isArray(files) || !files.length || !expectedScope || request.linkTicket !== undefined))
       return { error: "Select these files in a local chat." };
@@ -223,7 +225,7 @@ export function attachAgents({
           onProgress({ action: "Working" });
         },
         model: options.model, effort: options.effort, persist: options.remember,
-        sessionId: prior?.id, tools: taskAccess,
+        sessionId: prior?.id, tools: taskAccess, brief,
       });
       signal.throwIfAborted();
       accounts.recordUsage?.(profile, usage);

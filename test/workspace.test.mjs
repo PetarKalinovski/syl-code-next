@@ -244,3 +244,24 @@ test("a draft keeps its task key while unsent, and two chats never share one", (
   shared.rows[1].chat.taskKey = "not-a-key";
   assert.throws(() => store.save(shared), /invalid workspace/);
 });
+
+test("a mission needs a project, write access and a brief up to 16 KiB", (t) => {
+  const { store } = fixture(t);
+  const valid = workspace();
+  valid.rows[0].chat.mission = { brief: "Ship it." };
+  valid.rows[0].chat.mode = "Auto";
+  store.save(valid);
+  assert.deepEqual(store.load(), valid);
+  for (const mutate of [
+    (chat) => (chat.project = null),
+    (chat) => (chat.mode = "Read only"),
+    (chat) => (chat.mission = { brief: "   " }),
+    (chat) => (chat.mission = { brief: "x".repeat(16 * 1024 + 1) }),
+    (chat) => (chat.mission = { brief: "Ship it.", extra: true }),
+    (chat) => (chat.mission = "Ship it."),
+  ]) {
+    const value = structuredClone(valid);
+    mutate(value.rows[0].chat);
+    assert.throws(() => store.save(value), /invalid workspace/, String(mutate));
+  }
+});
