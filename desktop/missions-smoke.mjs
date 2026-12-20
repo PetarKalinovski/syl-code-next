@@ -14,7 +14,7 @@ import { taskTools } from "./task-tools.mjs";
 
 const gitPath = execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim();
 const firstBrief = "Split: alpha | beta | gamma | delta\nKeep each change small.\nRun the tests after each one.";
-// Shorter, so the card shrinks when it's saved.
+// The first line alone, so saving it shortens the brief.
 const secondBrief = "Split: alpha | beta | gamma | delta";
 
 async function exercise(width) {
@@ -84,6 +84,14 @@ async function exercise(width) {
           card: document.querySelector("#feed .mission-card").offsetHeight, last: !last || last.bottom <= box.bottom + 1 };
       });
       const keepsView = async (before, name) => assert.deepEqual(await view(), before, name + " moved the view");
+      // Where the card is: above the top of the feed, or cut by it.
+      const outOfView = () => page.evaluate(() => document.querySelector("#feed .mission-card").getBoundingClientRect().bottom <=
+        document.querySelector("#feed").getBoundingClientRect().top);
+      const partly = () => page.evaluate(() => {
+        const top = document.querySelector("#feed").getBoundingClientRect().top;
+        const box = document.querySelector("#feed .mission-card").getBoundingClientRect();
+        return box.top < top && box.bottom > top;
+      });
       const savedMission = async (id) => (await snapshot()).rows.find((row) => row.chat.id === id)?.chat;
 
       // Add the project through an ordinary chat.
@@ -115,8 +123,7 @@ async function exercise(width) {
       await page.locator(".task-receipt").nth(3).waitFor();
       await page.waitForFunction(atBottom);
       // On phones the four results push the card above the view.
-      if (compact) assert.ok(await page.evaluate(() => document.querySelector("#feed .mission-card").getBoundingClientRect().bottom <=
-        document.querySelector("#feed").getBoundingClientRect().top), "The card should be above the view");
+      if (compact) assert.ok(await outOfView(), "The card should be above the view");
       let before = await view();
       await click("#mission-brief .apply");
       await dialog.waitFor({ state: "detached" });
@@ -124,6 +131,7 @@ async function exercise(width) {
       await keepsView(before, "Saving a shorter brief at the bottom");
       // Reading 80 pixels above the bottom, with the card out of view.
       await page.evaluate(() => { const feed = document.querySelector("#feed"); feed.scrollTop = feed.scrollHeight - feed.clientHeight - 80; });
+      assert.ok(await outOfView(), "The card should be out of view");
       before = await view();
       await page.evaluate(() => document.querySelector("#feed .mission-card [data-action=mission]").click());
       await dialog.locator("[name=brief]").fill(firstBrief);
@@ -354,22 +362,29 @@ async function exercise(width) {
       await rm(join(bin, "hold"));
       await find(".response").nth(3).waitFor();
       await page.evaluate(() => { const feed = document.querySelector("#feed"); feed.scrollTop = feed.scrollHeight; });
-      // On phones the card is partly in view of a scrolled feed.
-      const partly = () => page.evaluate(() => {
-        const feed = document.querySelector("#feed");
-        const box = document.querySelector("#feed .mission-card").getBoundingClientRect();
-        return box.bottom > feed.getBoundingClientRect().top && feed.scrollHeight > feed.clientHeight;
-      });
-      if (compact) assert.ok(await partly(), "The card should be partly in view of a scrolled feed");
+      // On phones the card is partly in view here too.
+      if (compact) assert.ok(await partly(), "The card should be partly in view at the bottom");
       before = await view();
       assert.equal(before.gap <= 1 && before.last, true);
       await click("#mission-brief .apply");
       await dialog.waitFor({ state: "detached" });
       assert.equal(await card.locator("p").textContent(), "Peek\nKeep every reply short.\nList the tasks each time.");
       await keepsView(before, "Saving a longer brief at the bottom");
-      // From the composer, Shift+Tab reaches Edit brief and may scroll a little. Saving moves nothing more.
-      await editBrief("Peek");
+      // At every width, with the top of the feed through the middle of the card.
+      await page.evaluate(() => {
+        const feed = document.querySelector("#feed");
+        const box = document.querySelector("#feed .mission-card").getBoundingClientRect();
+        feed.scrollTop += box.top + box.height / 2 - feed.getBoundingClientRect().top;
+      });
+      assert.ok(await partly(), "The card should be partly in view");
+      before = await view();
+      await page.evaluate(() => document.querySelector("#feed .mission-card [data-action=mission]").click());
+      await dialog.locator("[name=brief]").fill("Peek");
+      await click("#mission-brief .apply");
       await dialog.waitFor({ state: "detached" });
+      assert.equal(await card.locator("p").textContent(), "Peek");
+      await keepsView(before, "Saving a shorter brief with the card partly in view");
+      // From the composer, Shift+Tab reaches Edit brief and may scroll a little. Saving moves nothing more.
       await page.evaluate(() => { const feed = document.querySelector("#feed"); feed.scrollTop = feed.scrollHeight; });
       await find("#compose textarea").focus();
       await page.keyboard.press("Shift+Tab");
