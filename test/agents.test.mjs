@@ -670,3 +670,26 @@ test("five minutes after an editable CLI exits without an answer end the reply, 
   assert.equal(await settlesSoon(reply), true, "Output extended the five minutes");
   await assert.rejects(reply, /returned no complete answer/);
 });
+
+test("a mission's coordinator gets the guidance and brief before every turn, fresh or resumed", async (t) => {
+  const { install, send, request } = fixture(t);
+  install("codex", emit(thread, message, completed));
+  const brief = "Ship the notes.\nDone means every task is merged.";
+  const history = [{ role: "user", text: "Older" }];
+  await send({ editable: "auto", brief, history, text: "Start the mission." });
+  const fresh = request().stdin;
+  assert.match(fresh, /^You coordinate a mission in this project\./);
+  assert.ok(fresh.includes("<brief>\n" + brief + "\n</brief>\n\nAnswer the last user message"));
+  assert.match(fresh, /Older/);
+  await send({ editable: "full", brief, persist: true, sessionId, text: "Next" });
+  assert.ok(request().stdin.includes("<brief>\n" + brief + "\n</brief>"));
+  assert.doesNotMatch(request().stdin, /Older/);
+  await send({ editable: "auto", text: "Plain" });
+  assert.match(request().stdin, /^Answer the last user message/);
+
+  fs.rmSync(join(process.env.TMPDIR, "request.json"), { force: true });
+  for (const bad of [{ editable: false, brief }, { editable: "auto", brief: " " }, { editable: "auto", brief: "x".repeat(16 * 1024 + 1) },
+    { editable: "auto", brief: 7 }]) await assert.rejects(send(bad), /A mission needs Auto or Full access and a brief up to 16 KiB/);
+  await send({ editable: "auto", brief: "é".repeat(8 * 1024) });
+  assert.ok(fs.existsSync(join(process.env.TMPDIR, "request.json")));
+});

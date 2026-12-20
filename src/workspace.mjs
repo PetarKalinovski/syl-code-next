@@ -1,6 +1,6 @@
 import { validTask, validTaskMessage } from "./task-data.mjs";
 import { validAlias } from "./sidebar.mjs";
-import { validOptions, validSession, validSessionId } from "./agent-options.mjs";
+import { validMission, validOptions, validSession, validSessionId } from "./agent-options.mjs";
 import { computers, connectionName } from "./connection-options.mjs";
 import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
@@ -33,7 +33,7 @@ function validMessage(message, parent) {
 
 function validChat(chat, projects) {
   if (
-    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "taskKey", "legacy"]) ||
+    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "taskKey", "legacy", "mission"]) ||
     chat.machineId !== "local" ||
     typeof chat.id !== "string" ||
     typeof chat.title !== "string" ||
@@ -42,6 +42,8 @@ function validChat(chat, projects) {
     (chat.mode !== undefined && typeof chat.mode !== "string") ||
     (chat.agent !== undefined && (!validOptions(chat.agent) || (chat.agent.remember && !chat.project))) ||
     (chat.taskKey !== undefined && !validSessionId(chat.taskKey)) ||
+    // A mission runs tasks, so it needs a project and write access.
+    (chat.mission !== undefined && (!validMission(chat.mission) || chat.project === null || chat.mode === "Read only")) ||
     (chat.agentSession !== undefined && (!chat.agent?.remember || !chat.project || chat.unsent || !validSession(chat.agentSession))) ||
     !Array.isArray(chat.history)
   )
@@ -142,9 +144,9 @@ function validWorkspace(value) {
       !validChat(row.chat, projects) ||
       (row.inFlight !== undefined && !validPrompt(row.inFlight) &&
         (row.chat.unsent || !fields(row.inFlight, ["source"]) || row.inFlight.source !== "link")) ||
-      // A draft whose agent started tasks stays until it is sent again.
+      // A draft whose agent started tasks, or a mission's, stays until it is sent or discarded.
       (row.chat.unsent && (row.settled || (!row.draft && !row.inFlight && !row.queue && !row.chat.taskKey &&
-        row.chat.id !== value.selected))) ||
+        !row.chat.mission && row.chat.id !== value.selected))) ||
       ids.has(row.chat.id) || keys.has(row.chat.taskKey)
     )
       return false;

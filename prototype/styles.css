@@ -212,21 +212,31 @@ textarea { display: block; width: 100%; resize: none; font-size: 16px; padding: 
 .mode-note { padding: 8px 12px; color: var(--dim); font-size: 13px; line-height: 1.45 }
 #options button:disabled { opacity: .5; cursor: default }
 #agent-settings { width: min(402px, 94vw); padding: 20px }
-#agent-settings .heading { padding: 0; color: var(--ink) }
-#agent-settings h2 { margin: 0; font-size: 18px; font-weight: 550 }
-#agent-settings label { display: grid; gap: 7px; font-size: 13px; color: #dad8e5; margin: 14px 0 }
-#agent-settings select, #agent-settings input:not([type=checkbox]) {
+#mission-brief { width: min(520px, 94vw); padding: 20px }
+.mission-draft { padding-top: 16px }
+.mission-card { margin: 0 0 22px; padding: 12px 14px; border: 1px solid #ffffff1c; border-radius: 14px; background: #ffffff06 }
+.mission-heading { display: flex; align-items: center; gap: 8px; font-size: 13px }
+.mission-heading b { flex: 1; font-weight: 560; color: var(--ink) }
+.mission-heading button { color: var(--lilac); font-size: 13px; padding: 4px 6px }
+.mission-card p { margin: 6px 0 0; color: var(--dim); font-size: 13px; line-height: 1.5;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#mission-brief textarea { padding: 10px 12px; resize: vertical; min-height: 160px; line-height: 1.45 }
+#mission-brief :is(input, select, label) { min-width: 0 }
+:is(#agent-settings, #mission-brief) .heading { padding: 0; color: var(--ink) }
+:is(#agent-settings, #mission-brief) h2 { margin: 0; font-size: 18px; font-weight: 550 }
+:is(#agent-settings, #mission-brief) label { display: grid; gap: 7px; font-size: 13px; color: #dad8e5; margin: 14px 0 }
+#agent-settings select, #agent-settings input:not([type=checkbox]), #mission-brief select, #mission-brief input, #mission-brief textarea {
   border: 1px solid #ffffff21; border-radius: 10px; background: #1b1b20;
   padding: 0 12px; font: inherit; color: var(--ink); min-height: 43px; width: 100%
 }
 #agent-settings .check { display: flex; align-items: center; gap: 8px; margin-bottom: 5px }
 #agent-settings .check input { width: 16px; height: 16px; accent-color: var(--lilac) }
-#agent-settings p { line-height: 1.5; color: var(--dim); font-size: 13px }
-#agent-settings [role=alert] { color: #ffcda6; margin-top: 10px }
+:is(#agent-settings, #mission-brief) p { line-height: 1.5; color: var(--dim); font-size: 13px }
+:is(#agent-settings, #mission-brief) [role=alert] { color: #ffcda6; margin-top: 10px }
 #agent-settings .fresh { color: var(--lilac); font-size: 13px; padding: 8px 0 }
-#agent-settings footer { margin-top: 16px; display: flex; justify-content: end; gap: 6px }
-#agent-settings footer button { min-height: 42px; padding: 0 14px; font-size: 14px }
-#agent-settings .apply { color: #282238; font-weight: 580; background: var(--lilac) }
+:is(#agent-settings, #mission-brief) footer { margin-top: 16px; display: flex; justify-content: end; gap: 6px }
+:is(#agent-settings, #mission-brief) footer button { min-height: 42px; padding: 0 14px; font-size: 14px }
+:is(#agent-settings, #mission-brief) .apply { color: #282238; font-weight: 580; background: var(--lilac) }
 .working { margin: 22px 0 0 }
 .controls .send { width: 36px; height: 36px; border-radius: 12px; padding: 0; justify-content: center; background: var(--lilac); color: #292139 }
 .send:enabled:hover { background: #e0d4ff }
@@ -540,8 +550,8 @@ body:has(.handoff[open]) #computers, body:has(.handoff[open]) #computers::backdr
   .remote-footer { padding-top:5px }
 }
 
-#agent-settings .model-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px }
-#agent-settings .model-settings label { margin-bottom: 0; min-width: 0 }
+:is(#agent-settings, #mission-brief) .model-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px }
+:is(#agent-settings, #mission-brief) .model-settings label { margin-bottom: 0; min-width: 0 }
 #agent-settings input, #agent-settings select, #agent-settings label { min-width: 0 }
 #agent-settings .account-usage { padding: 9px 12px; border-radius: 10px; color: #d8d3e5; background: #ffffff08; white-space: pre-line; font-variant-numeric: tabular-nums }
 #agent-settings .account-help { margin-top: 8px }

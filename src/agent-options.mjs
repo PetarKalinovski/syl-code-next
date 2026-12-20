@@ -11,6 +11,17 @@ export function settingsFor(chat) {
 
 export const accessModes = ["Auto", "Full access", "Read only"];
 
+// A mission's brief goes to its coordinator with every turn.
+export const briefLimit = 16 * 1024;
+
+export function validBrief(value) {
+  return typeof value === "string" && value.trim().length > 0 && new TextEncoder().encode(value).length <= briefLimit;
+}
+
+export function validMission(value) {
+  return value !== null && typeof value === "object" && Object.keys(value).length === 1 && validBrief(value.brief);
+}
+
 // Saved chats can still say "Ask to edit" or nothing. Both mean Auto.
 export function accessFor(chat) {
   if (!chat.project) return "Read only";

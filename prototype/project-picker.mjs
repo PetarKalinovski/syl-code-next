@@ -18,6 +18,7 @@ export function pickProject({
   machineId,
   selected,
   locked,
+  required = false,
   importChats,
   reconnect,
   accept,
@@ -116,7 +117,7 @@ export function pickProject({
     ${importChats ? `<button class="option" data-import-chats aria-haspopup="dialog">
       ${icon("archive")}Import from Syl Code${icon("right", 16)}</button>` : ""}
     <div class="project-options">
-      ${[null, ...choices]
+      ${[...(required ? [] : [null]), ...choices]
         .map((p) => {
           const checked = selected === (p?.path ?? null) && host.id === machineId;
           const label = escape(p?.name ?? "No project");

@@ -4,7 +4,8 @@ import { join } from "node:path";
 // Stand-ins for both CLIs. Given Next's task tools, the agent talks to them over
 // HTTP like the real CLIs: "Split: a | b" starts a task per part and waits,
 // "Start: x" starts one and keeps running, "Peek" lists the chat's tasks.
-// Without tools, "Write x" writes x.txt.
+// Without tools, "Write x" writes x.txt. A "fail" file next to the stand-ins
+// makes them exit with an error, and a "hold" file pauses them until removed.
 export async function installTaskAgents(dir) {
   const bin = join(dir, "agent-fixture");
   await mkdir(bin);
@@ -13,7 +14,10 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 const claude = process.argv[1].endsWith("/claude");
 const input = fs.readFileSync(0, "utf8");
-const text = JSON.parse(input.slice(input.indexOf("\\n") + 1)).at(-1).text;
+// A mission's brief comes before the conversation.
+const brief = /<brief>\\n([\\s\\S]*?)\\n<\\/brief>/.exec(input)?.[1];
+const conversation = input.slice(input.indexOf("Answer the last user message"));
+const text = JSON.parse(conversation.slice(conversation.indexOf("\\n") + 1)).at(-1).text;
 const flag = (key) => args[args.indexOf(key) + 1];
 let url, authorization;
 if (claude && args.includes("--mcp-config")) {
@@ -29,7 +33,7 @@ if (claude && args.includes("--mcp-config")) {
 }
 const token = authorization?.slice(7);
 fs.appendFileSync(__dirname + "/calls", JSON.stringify({
-  cwd: process.cwd(), text, args, url, tools: Boolean(url),
+  cwd: process.cwd(), text, args, url, tools: Boolean(url), brief, coordinator: input.startsWith("You coordinate a mission"),
   tokenInArgs: Boolean(token) && args.some((arg) => arg.includes(token)),
 }) + "\\n");
 if (url) fs.writeFileSync(__dirname + "/last-key", JSON.stringify({ url, authorization }));
@@ -62,7 +66,21 @@ async function tool(name, args) {
   if (result.isError) throw new Error(result.content[0].text);
   return JSON.parse(result.content[0].text);
 }
+function released() {
+  const gate = __dirname + "/hold";
+  if (!fs.existsSync(gate)) return Promise.resolve();
+  return new Promise((resolve) => fs.watchFile(gate, { interval: 25 }, (stat) => {
+    if (stat.nlink) return;
+    fs.unwatchFile(gate);
+    resolve();
+  }));
+}
+if (fs.existsSync(__dirname + "/fail")) {
+  console.error("Private failure detail");
+  process.exit(3);
+}
 (async () => {
+  await released();
   if (!url) {
     const name = /^Write (\\w+)$/.exec(text)?.[1];
     if (name) fs.writeFileSync(name + ".txt", name + "\\n");
@@ -72,8 +90,10 @@ async function tool(name, args) {
   await fetch(url, { method: "POST", headers: { authorization, "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
   const names = (await rpc("tools/list")).tools.map((tool) => tool.name).join(",");
-  if (text.startsWith("Split: ")) {
-    const parts = text.slice(7).split(" | ");
+  // A mission's kickoff follows the first line of its brief.
+  const order = text === "Start the mission." && brief ? brief.split("\\n")[0] : text;
+  if (order.startsWith("Split: ")) {
+    const parts = order.slice(7).split(" | ");
     const started = [];
     for (const part of parts) started.push(await tool("start_task", { instruction: "Write " + part, effort: "low" }));
     const done = await tool("wait_for_tasks", { ids: started.map((task) => task.id), seconds: 60 });
@@ -85,7 +105,7 @@ async function tool(name, args) {
     // Runs until the user stops it.
     return setInterval(() => {}, 1000);
   }
-  if (text === "Peek") {
+  if (order === "Peek") {
     const tasks = await tool("list_tasks", {});
     return finish("Listed " + tasks.map((task) => task.stage + " " + task.branch).join(", "));
   }

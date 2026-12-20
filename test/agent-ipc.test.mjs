@@ -782,3 +782,18 @@ test("task access ends when the CLI exits, even while its output is still held",
   }
   assert.equal((await run).answer, "Updated sample.txt");
 });
+
+test("a mission's brief reaches its CLI, and an invalid one launches nothing", async (t) => {
+  const { send, root, path } = await fixture(t);
+  const bin = await installEditFixture(root);
+  process.env.PATH = bin;
+  await writeFile(join(path, ".fixture"), bin);
+  const calls = async () => (await readFile(join(bin, "calls"), "utf8")).trim().split("\n").map(JSON.parse);
+  const brief = "Ship the notes.";
+  assert.equal((await send({ brief })).answer, "Updated sample.txt");
+  assert.ok((await calls()).at(-1).input.includes("<brief>\n" + brief + "\n</brief>"));
+  for (const patch of [{ brief, editable: false }, { brief: "" }, { brief: "x".repeat(16 * 1024 + 1) }]) {
+    assert.match((await send(patch)).error, /A mission needs Auto or Full access/, JSON.stringify(patch).slice(0, 60));
+  }
+  assert.equal((await calls()).length, 1);
+});
