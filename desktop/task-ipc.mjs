@@ -220,7 +220,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
     }
   }
 
-  function begin({ parentKey, parent, text, model, effort }) {
+  function begin({ parentKey, parent, text, model, effort, agent = false }) {
     if (!instruction(text)) throw new Error("Enter instructions up to 128 KiB.");
     if (!validOptions({ ...agentDefaults, model: model ?? "", effort: effort ?? "" }))
       throw new Error("Choose a model name and an effort of " + effortLevels.join(", ") + ".");
@@ -228,7 +228,8 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
     const origin = destination(snapshot, parentKey);
     const row = parentRow(snapshot, parentKey);
     if (row.chat.id !== parent) throw new Error(changed);
-    if (row.settled) throw new Error("Reopen this chat first.");
+    // A reply reopens a closed chat when it finishes. Its agent can start tasks before then.
+    if (row.settled && !agent) throw new Error("Reopen this chat first.");
     const open = [...jobs.values()].filter(({ record }) => record.parentKey === parentKey && !finished(record));
     if (open.length >= taskLimit)
       throw new Error(`This chat already has ${taskLimit} unfinished tasks. Wait for one to finish or cancel one.`);
@@ -310,7 +311,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
     start(parentKey, parent, { instruction: text, model, effort }) {
       restore();
       if (!listening) throw new Error(inactive);
-      return summary(begin({ parentKey, parent, text, model, effort }));
+      return summary(begin({ parentKey, parent, text, model, effort, agent: true }));
     },
     find(parentKey, id) {
       const job = jobs.get(id);
@@ -334,7 +335,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
     async wait(parentKey, ids, ms, signal) {
       const deadline = Date.now() + ms;
       // Without IDs, wait for the tasks unfinished when the wait began.
-      ids = ids?.length ? ids : this.list(parentKey).filter((task) => !finished(task)).map((task) => task.id);
+      ids ??= this.list(parentKey).filter((task) => !finished(task)).map((task) => task.id);
       while (true) {
         const rows = this.list(parentKey);
         const chosen = ids.map((id) => rows.find((task) => task.id === id) ??

@@ -3,7 +3,8 @@ import { join } from "node:path";
 
 // Stand-ins for both CLIs. Given Next's task tools, the agent talks to them over
 // HTTP like the real CLIs: "Split: a | b" starts a task per part and waits,
-// "Peek" lists the chat's tasks. Without tools, "Write x" writes x.txt.
+// "Start: x" starts one and keeps running, "Peek" lists the chat's tasks.
+// Without tools, "Write x" writes x.txt.
 export async function installTaskAgents(dir) {
   const bin = join(dir, "agent-fixture");
   await mkdir(bin);
@@ -77,6 +78,12 @@ async function tool(name, args) {
     for (const part of parts) started.push(await tool("start_task", { instruction: "Write " + part, effort: "low" }));
     const done = await tool("wait_for_tasks", { ids: started.map((task) => task.id), seconds: 60 });
     return finish("Merged " + done.map((task) => task.stage + ": " + task.result).join("; ") + " via " + names);
+  }
+  if (text.startsWith("Start: ")) {
+    await tool("start_task", { instruction: "Write " + text.slice(7) });
+    fs.writeFileSync(__dirname + "/started", "");
+    // Runs until the user stops it.
+    return setInterval(() => {}, 1000);
   }
   if (text === "Peek") {
     const tasks = await tool("list_tasks", {});

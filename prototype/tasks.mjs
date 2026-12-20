@@ -62,7 +62,7 @@ export function taskList({ api, redraw, saveResult, save, ready = () => true }) 
     }
   }
   async function deliver(task) {
-    if (pending.has(task.id)) return;
+    if (pending.has(task.id) || !ready(task)) return;
     pending.add(task.id);
     let saved = failures.get(task.id)?.saved;
     try {
@@ -122,13 +122,14 @@ export function taskList({ api, redraw, saveResult, save, ready = () => true }) 
         <p>${escape(task.instruction)}</p>
         ${location(task.folder)}
         ${task.stage === "working" ? "<small>Redirect stops the current attempt and keeps its files.</small>" : ""}
-        ${complete ? `<small>${unsaved ? escape(failures.get(id)?.message || warning || "Saving result…") :
-          "Find the result in the parent chat."}</small>` : ""}` :
+        ${complete ? `<small>${!unsaved ? "Find the result in the parent chat." : !ready(task) ?
+          "The result is saved once the chat has its first reply." :
+          escape(failures.get(id)?.message || warning || "Saving result…")}</small>` : ""}` :
         `<p>${escape(provider)} · ${{ auto: "Auto", full: "Full access" }[editable] ?? "Read only"}</p>
         <small>${escape(parent.project)}</small>
         <p>Start a new branch and folder from the last commit. Local edits stay here. Only these instructions go to the agent. The agent uses this chat’s sign-in and access limits.</p>`;
       get("[data-cancel]").hidden = !task || complete || task.stage === "stopping";
-      get("[data-retry]").hidden = !unsaved;
+      get("[data-retry]").hidden = !unsaved || !ready(task);
       get("label").hidden = go.hidden = !canChange;
       for (const button of dialog.querySelectorAll(".task-actions button")) button.disabled = busy;
       get("[data-retry]").disabled = busy || pending.has(id);
@@ -169,7 +170,7 @@ export function taskList({ api, redraw, saveResult, save, ready = () => true }) 
     if (!id) field.focus();
   }
   return {
-    rows, open, deliverReady, has: (chat) => tasks(chat).length > 0,
+    rows, open, deliverReady, has: (chat) => tasks(chat).length > 0, loaded: () => revision >= 0,
     activities: (chat) => tasks(chat).map(taskActivity).filter(Boolean),
   };
 }

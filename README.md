@@ -120,7 +120,7 @@ When Syl can’t verify that the task uses the shared chat’s sign-in, sharing 
 
 In Auto and Full access, the agent in a project chat can start, list, wait for, redirect and cancel tasks itself, from the chat’s first message on. Each task works like one you delegate: a new branch and folder from the last commit, this chat’s sign-in and access, and none of the conversation. The agent may pick another model or effort for a task. Results return to the agent and appear in the chat. A chat can have eight unfinished tasks. Tasks can’t start their own tasks, but Claude Code and Codex can still use their own subagents inside one.
 
-Syl offers these tools to the CLI as an MCP server named `syl` on `127.0.0.1`. Its key reaches the CLI through the environment, works only for that chat’s tasks and ends with the reply. If a new chat started tasks and its reply failed, the draft stays in the sidebar with its tasks. Their results arrive once you send it again.
+Syl offers these tools to the CLI as an MCP server named `syl` on `127.0.0.1`. Its key reaches the CLI through the environment, works only for that chat’s tasks and ends with the reply. If a new chat started tasks and its reply failed or was stopped, the draft stays in the sidebar with its tasks, even when empty. Their results arrive once you send it again. Choosing another agent or account for it starts a separate chat. An agent replying in a closed chat can start tasks too.
 
 ### Review changes from a reply
 

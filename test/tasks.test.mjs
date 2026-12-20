@@ -721,3 +721,15 @@ test("a result goes only to a saved chat holding the task's key and records that
   assert.ok(validTaskMessage(message, chat));
   assert.ok(!validTaskMessage(message, { ...chat, id: "chat-3" }));
 });
+
+test("an agent replying in a closed chat can start tasks, while delegating there still needs reopening", async (t) => {
+  const { chat, snapshot, store, controller, runs, wait, call } = await setup(t, true);
+  snapshot.rows[0].settled = true;
+  store.save(snapshot);
+  assert.match((await call("start", { parent: chat.id, parentKey: chat.taskKey, text: "Manual" })).error, /Reopen this chat first/);
+  const { id } = controller.agentTasks.start(chat.taskKey, chat.id, { instruction: "From the reply" });
+  await wait(id, "working");
+  assert.deepEqual(await controller.agentTasks.wait(chat.taskKey, [], 60_000, new AbortController().signal), []);
+  runs[0].resolve({ answer: "Done" });
+  await wait(id, "complete");
+});

@@ -99,10 +99,16 @@ function workFor(chat) {
   return workByChat.get(chat);
 }
 
+// A draft whose agent started tasks keeps them. Until the task list loads,
+// any draft that ran with task access might.
+function holdsTasks(chat) {
+  return Boolean(chat.taskKey && window.sylTasks) && (!tasks?.loaded() || tasks.has(chat));
+}
+
 function trackDraft(chat) {
   if (!chat.unsent) return;
   const work = workByChat.get(chat);
-  if (session.draft(chat) || work?.active || work?.items.length || work?.files || tasks?.has(chat)) drafts.add(chat);
+  if (session.draft(chat) || work?.active || work?.items.length || work?.files || holdsTasks(chat)) drafts.add(chat);
   else drafts.delete(chat);
 }
 
@@ -139,6 +145,8 @@ const modelFor = (chat) => (models.includes(chat.model) ? chat.model : models[0]
 const periods = { Morning: "sun", Evening: "dusk", Night: "moon" };
 const folded = new Set();
 const drafts = new Set();
+// Restoring drafts reads it before the task list exists.
+let tasks;
 const unverifiedWork = new WeakSet();
 const log = new Map();
 let serial = 0;
@@ -258,7 +266,7 @@ function saveWorkspace(incoming = null) {
   if (current.unsent && !incoming) unsent.add(current);
   for (const chat of unsent) {
     const work = workByChat.get(chat);
-    if ((chat !== current || incoming) && !session.draft(chat) && !work?.active && !work?.items.length && !tasks?.has(chat))
+    if ((chat !== current || incoming) && !session.draft(chat) && !work?.active && !work?.items.length && !holdsTasks(chat))
       unsent.delete(chat);
   }
   const snapshot = {
@@ -324,8 +332,12 @@ syncSidebar();
 
 const taskParent = (task) => [...session.snapshot().map((row) => row.chat), ...drafts, current]
   .find((chat) => isTaskParent(chat, task));
-const tasks = window.sylTasks && taskList({
-  api: window.sylTasks, redraw: sidebar, save: saveWorkspace,
+tasks = window.sylTasks && taskList({
+  api: window.sylTasks, save: saveWorkspace,
+  redraw() {
+    for (const chat of [...drafts]) trackDraft(chat);
+    sidebar();
+  },
   // A draft's results wait until its first reply saves the chat.
   ready: (task) => !taskParent(task)?.unsent,
   saveResult(task) {
@@ -335,6 +347,8 @@ const tasks = window.sylTasks && taskList({
       incoming(parent);
       if (parent === current) refreshTurn(parent);
     }
+    if (!parent.history.some((message) => message.task?.id === task.id))
+      throw new Error("This result is saved once the chat has its first reply.");
     return saveWorkspace();
   },
 });
@@ -949,7 +963,7 @@ function configureAgent(chat, verify = needsVerification(chat)) {
 
 function hasContent(chat) {
   return Boolean((!chat.unsent && hasAgentHistory(chat)) ||
-    session.draft(chat) || workByChat.get(chat)?.items.length);
+    session.draft(chat) || workByChat.get(chat)?.items.length || holdsTasks(chat));
 }
 
 function select({ kind, index, value }) {
@@ -1122,7 +1136,6 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
       if (current === chat) current = result.chat;
       chat = result.chat;
       incoming(chat);
-      tasks?.deliverReady();
     } else {
       response = { error: result.error };
     }
@@ -1134,6 +1147,8 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   const result = work.finish(turn, response, draft);
   if (!chat.agent?.profile && (result.draft || work.items.length)) unverifiedWork.add(work);
   session.setDraft(chat, result.draft);
+  // A draft that just became a chat can now take its task results.
+  if (response.answer) tasks?.deliverReady();
   if (linkTicket) {
     const saved = saveWorkspace();
     const status = !saved ? "unknown" : response.answer ? "sent" : response.stopped ? "stopped" :
