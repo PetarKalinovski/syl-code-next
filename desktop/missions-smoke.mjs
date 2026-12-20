@@ -74,6 +74,16 @@ async function exercise(width) {
         const feed = document.querySelector("#feed");
         return feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 1;
       };
+      // Where the reader is: scroll position, distance from the bottom, card height
+      // and whether the latest reply's last line is in view.
+      const view = () => page.evaluate(() => {
+        const feed = document.querySelector("#feed");
+        const box = feed.getBoundingClientRect();
+        const last = [...feed.querySelectorAll(".response")].at(-1)?.getBoundingClientRect();
+        return { top: feed.scrollTop, gap: feed.scrollHeight - feed.clientHeight - feed.scrollTop,
+          card: document.querySelector("#feed .mission-card").offsetHeight, last: !last || last.bottom <= box.bottom + 1 };
+      });
+      const keepsView = async (before, name) => assert.deepEqual(await view(), before, name + " moved the view");
       const savedMission = async (id) => (await snapshot()).rows.find((row) => row.chat.id === id)?.chat;
 
       // Add the project through an ordinary chat.
@@ -104,13 +114,25 @@ async function exercise(width) {
       await reply("Merged").waitFor();
       await page.locator(".task-receipt").nth(3).waitFor();
       await page.waitForFunction(atBottom);
-      // On phones the four results push the card above the view, where saving adjusts the scroll.
+      // On phones the four results push the card above the view.
       if (compact) assert.ok(await page.evaluate(() => document.querySelector("#feed .mission-card").getBoundingClientRect().bottom <=
         document.querySelector("#feed").getBoundingClientRect().top), "The card should be above the view");
+      let before = await view();
       await click("#mission-brief .apply");
       await dialog.waitFor({ state: "detached" });
       assert.equal(await card.locator("p").textContent(), secondBrief);
-      assert.ok(await page.evaluate(atBottom), "Saving a shorter brief moved the latest reply out of view");
+      await keepsView(before, "Saving a shorter brief at the bottom");
+      // Reading 80 pixels above the bottom, with the card out of view.
+      await page.evaluate(() => { const feed = document.querySelector("#feed"); feed.scrollTop = feed.scrollHeight - feed.clientHeight - 80; });
+      before = await view();
+      await page.evaluate(() => document.querySelector("#feed .mission-card [data-action=mission]").click());
+      await dialog.locator("[name=brief]").fill(firstBrief);
+      await click("#mission-brief .apply");
+      await dialog.waitFor({ state: "detached" });
+      await keepsView(before, "Saving a longer brief while reading above the bottom");
+      await editBrief(secondBrief);
+      await dialog.waitFor({ state: "detached" });
+      await page.evaluate(() => { const feed = document.querySelector("#feed"); feed.scrollTop = feed.scrollHeight; });
       assert.match(await reply("Merged").innerText(), /Merged complete: Wrote alpha\.txt; complete: Wrote beta\.txt/);
       assert.equal(await find("header h1").innerText(), "Ship the notes");
       const kickoff = (await calls()).find((call) => call.text === "Start the mission.");
@@ -221,7 +243,7 @@ async function exercise(width) {
       await hide();
       await card.getByText("Peek").waitFor();
 
-      // With its own model and a resumed session, failing again with a rejected
+      // With its own model and session persistence, failing again with a rejected
       // attachment, Discard opens a clean chat in the project.
       await click("[data-action=models]");
       await click("[data-action=agent-settings]");
@@ -235,6 +257,7 @@ async function exercise(width) {
       await rm(join(bin, "fail"));
       const failedTurn = (await calls()).at(-1);
       assert.ok(failedTurn.args.includes("--print") && failedTurn.args.includes("custom-model"));
+      assert.ok(!failedTurn.args.includes("--no-session-persistence"));
       const [empty] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Attach files" }).click()]);
       await empty.setFiles({ name: "empty.txt", mimeType: "text/plain", buffer: Buffer.alloc(0) });
       await page.getByText("Choose a nonempty file.").first().waitFor();
@@ -312,7 +335,7 @@ async function exercise(width) {
         row.queue?.includes("Then list them")));
       await missionRow("Ship the notes").waitFor();
 
-      // Saving a longer brief while the latest reply is in view keeps it there.
+      // Saving a brief never moves the view, also with the card partly in view.
       await nav();
       await click("[data-action=new-mission]");
       await dialog.locator("[name=name]").fill("Grow the brief");
@@ -331,17 +354,34 @@ async function exercise(width) {
       await rm(join(bin, "hold"));
       await find(".response").nth(3).waitFor();
       await page.evaluate(() => { const feed = document.querySelector("#feed"); feed.scrollTop = feed.scrollHeight; });
-      // On phones the card is partly in view, where growing it pushes the replies down.
-      if (compact) assert.ok(await page.evaluate(() => {
+      // On phones the card is partly in view of a scrolled feed.
+      const partly = () => page.evaluate(() => {
         const feed = document.querySelector("#feed");
         const box = document.querySelector("#feed .mission-card").getBoundingClientRect();
         return box.bottom > feed.getBoundingClientRect().top && feed.scrollHeight > feed.clientHeight;
-      }), "The card should be partly in view of a scrolled feed");
-      assert.ok(await page.evaluate(atBottom));
+      });
+      if (compact) assert.ok(await partly(), "The card should be partly in view of a scrolled feed");
+      before = await view();
+      assert.equal(before.gap <= 1 && before.last, true);
       await click("#mission-brief .apply");
       await dialog.waitFor({ state: "detached" });
       assert.equal(await card.locator("p").textContent(), "Peek\nKeep every reply short.\nList the tasks each time.");
-      assert.ok(await page.evaluate(atBottom), "Saving a longer brief moved the latest reply out of view");
+      await keepsView(before, "Saving a longer brief at the bottom");
+      // From the composer, Shift+Tab reaches Edit brief and may scroll a little. Saving moves nothing more.
+      await editBrief("Peek");
+      await dialog.waitFor({ state: "detached" });
+      await page.evaluate(() => { const feed = document.querySelector("#feed"); feed.scrollTop = feed.scrollHeight; });
+      await find("#compose textarea").focus();
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), "Edit brief");
+      before = await view();
+      // The reviewer's case: on phones the last line is still in view here.
+      if (compact) assert.equal(before.last, true);
+      await page.keyboard.press("Enter");
+      await dialog.locator("[name=brief]").fill("Peek\nKeep every reply short.\nList the tasks each time.");
+      await click("#mission-brief .apply");
+      await dialog.waitFor({ state: "detached" });
+      await keepsView(before, "Saving a longer brief from the keyboard");
 
       // A normal chat in the same project gets no brief, and the same room in its header.
       await hide();
@@ -352,7 +392,7 @@ async function exercise(width) {
       const plain = (await calls()).at(-1);
       assert.deepEqual([plain.brief, plain.coordinator, plain.tools], [undefined, false, true]);
       assert.ok(Math.abs(await projectWidth() - missionWidth) <= 1, "Mission and normal headers differ");
-      console.log(width, "A mission started from its dialog, got its brief and the task tools, split the work into four tasks and saw their results. A brief edited during its first reply was saved, shown at once without moving the latest reply out of view, and used next. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, showed each saved brief at once, ignored a brief that couldn't be saved, kept a leading newline, and survived a reload, closing and reopening. A mission whose kickoff failed stayed until discarded, and discarding it on Claude Code with its own model and a resumed session, after another failure and a rejected file, left a clean Codex chat in the same project for the next message, and one whose first reply was stopped stayed until discarded, which waited for its queued message and attachment to be removed. Saving a longer brief with the latest reply in view kept it in view. A normal chat got no brief and the same header room.");
+      console.log(width, "A mission started from its dialog, got its brief and the task tools, split the work into four tasks and saw their results. A brief edited during its first reply was saved, shown at once and used next. Saving a brief never moved the view: at the bottom, reading above it with the card out of view, with the card partly in view, and from the keyboard. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, showed each saved brief at once, ignored a brief that couldn't be saved, kept a leading newline, and survived a reload, closing and reopening. A mission whose kickoff failed stayed until discarded, and discarding it on Claude Code with its own model and session persistence, after another failure and a rejected file, left a clean Codex chat in the same project for the next message, and one whose first reply was stopped stayed until discarded, which waited for its queued message and attachment to be removed. A normal chat got no brief and the same header room.");
     });
   } finally {
     await server?.close();

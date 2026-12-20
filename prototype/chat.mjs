@@ -534,19 +534,10 @@ function missionCard(chat, running) {
     <p>${escape(chat.mission.brief)}</p></div>`;
 }
 
-// Shows a saved brief in place. A view at the latest reply stays there, and
-// one reading older messages below the card keeps its position.
+// The card shows one line of the brief, so saving a new one moves nothing below it.
 function showBrief(chat) {
   const text = chat === current && $("#feed .mission-card p");
-  if (!text) return;
-  const latest = messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 1;
-  const above = text.getBoundingClientRect().bottom <= messages.getBoundingClientRect().top;
-  const top = messages.scrollTop;
-  const height = text.offsetHeight;
-  text.textContent = chat.mission.brief;
-  // The browser may already have moved the view. Set it once.
-  if (latest) messages.scrollTop = messages.scrollHeight;
-  else if (above) messages.scrollTop = top + text.offsetHeight - height;
+  if (text) text.textContent = chat.mission.brief;
 }
 
 function feed() {

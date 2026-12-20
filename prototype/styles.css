@@ -218,8 +218,8 @@ textarea { display: block; width: 100%; resize: none; font-size: 16px; padding: 
 .mission-heading { display: flex; align-items: center; gap: 8px; font-size: 13px }
 .mission-heading b { flex: 1; font-weight: 560; color: var(--ink) }
 .mission-heading button { color: var(--lilac); font-size: 13px; padding: 4px 6px }
-.mission-card p { margin: 6px 0 0; color: var(--dim); font-size: 13px; line-height: 1.5; white-space: pre-wrap;
-  overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden }
+.mission-card p { margin: 6px 0 0; color: var(--dim); font-size: 13px; line-height: 1.5;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 #mission-brief textarea { padding: 10px 12px; resize: vertical; min-height: 160px; line-height: 1.45 }
 #mission-brief :is(input, select, label) { min-width: 0 }
 :is(#agent-settings, #mission-brief) .heading { padding: 0; color: var(--ink) }
