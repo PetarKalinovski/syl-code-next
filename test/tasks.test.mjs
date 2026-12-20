@@ -781,6 +781,8 @@ test("a task settles 30 seconds after its CLI exits even when another process gr
     ["malformed JSON after exit", "", ["failed", /no complete answer/],
       `setInterval(() => {}, 1000); setTimeout(() => process.stdout.write("not json\\n"), 200)`],
     ["too much output", `process.stdout.write("x".repeat(4 * 1024 * 1024 + 1));`, ["failed", /too much output/]],
+    ["exit code 7", "process.exitCode = 7;", ["failed", /couldn’t reply/]],
+    ["SIGTERM", 'process.kill(process.pid, "SIGTERM");', ["failed", /couldn’t reply/]],
   ]) {
     await t.test(name, async (t) => {
       const { tasks, chat, events, stage } = await heldTasks(t, script, holder);

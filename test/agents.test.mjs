@@ -519,7 +519,7 @@ test("progress names Next's task tools and nothing else under that server name",
 
 // The worker ends itself after 20 seconds so a failing run leaves nothing behind.
 function worker(code, options = "") {
-  return `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(code + "; setTimeout(() => {}, 20000)")}],
+  return `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(code + "; setTimeout(() => process.exit(), 20000)")}],
     { stdio: ["ignore", "inherit", "ignore"], ${options} }).unref();`;
 }
 const detached = "detached: true";
@@ -595,6 +595,8 @@ test("an error before or after an editable CLI exits releases held output and ke
     ["too much output", worker("", detached) + write("x".repeat(4 * 1024 * 1024 + 1)), /too much output/],
     ["malformed JSON after exit", worker(`setTimeout(() => process.stdout.write("not json\\n"), 200)`, detached) +
       emit(thread), /no complete answer/],
+    ["exit code 7", worker("", detached) + emit(thread) + "process.exitCode = 7;", /couldn’t reply/],
+    ["SIGTERM", worker("", detached) + emit(thread) + 'process.kill(process.pid, "SIGTERM");', /couldn’t reply/],
   ]) {
     install("codex", script);
     const { reply } = await afterExit(send, { editable: "auto" });

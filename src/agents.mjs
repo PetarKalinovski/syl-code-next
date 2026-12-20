@@ -147,6 +147,7 @@ function execute(options, cwd, input, env) {
     let failure;
     let cancelSent = false;
     let exited = false;
+    let exitFailed = false;
     let idle, settle;
     function terminate() {
       if (!child.pid) return false;
@@ -196,8 +197,9 @@ function execute(options, cwd, input, env) {
     // A worker can hold stdout open after the CLI exits. Stop accepting
     // replacements at exit, but keep collecting output and own the chat until
     // close. Auto and Full access have no time limit, so after exit a holder
-    // gets five minutes, or 30 seconds once the answer is complete, an error
-    // is recorded or a cancel is sent. Output never extends either deadline.
+    // gets five minutes, or 30 seconds once the answer is complete, the CLI
+    // exited unsuccessfully, an error is recorded or a cancel is sent. Output
+    // never extends either deadline.
     // Releasing the pipe lets close settle as usual even when the holder is
     // in another process group.
     function release() {
@@ -207,11 +209,12 @@ function execute(options, cwd, input, env) {
       child.stdout.destroy();
     }
     function decided() {
-      if (exited && options.editable && !settle && (failure || cancelSent || output.done()))
+      if (exited && options.editable && !settle && (failure || cancelSent || exitFailed || output.done()))
         settle = setTimeout(release, 30_000);
     }
-    child.once("exit", () => {
+    child.once("exit", (code) => {
       exited = true;
+      exitFailed = code !== 0;
       options.onExit?.();
       if (options.editable) idle = setTimeout(release, 5 * 60_000);
       decided();
