@@ -206,6 +206,7 @@ async function exercise(width) {
       await writeFile(join(bin, "fail"), "");
       await click("[data-action=new-mission]");
       await dialog.locator("[name=name]").fill("Retry later");
+      await dialog.locator("[name=provider]").selectOption("Claude Code");
       await dialog.locator("[name=brief]").fill("Peek");
       await click("#mission-brief .apply");
       await find(".notice").filter({ hasText: "couldn’t reply" }).waitFor();
@@ -220,11 +221,20 @@ async function exercise(width) {
       await hide();
       await card.getByText("Peek").waitFor();
 
-      // Failing again with a rejected attachment, Discard opens a clean chat in the project.
+      // With its own model and a resumed session, failing again with a rejected
+      // attachment, Discard opens a clean chat in the project.
+      await click("[data-action=models]");
+      await click("[data-action=agent-settings]");
+      await find("#agent-settings [name=model]").fill("custom-model");
+      await find("#agent-settings [name=remember]").check();
+      await click("#agent-settings .apply");
+      await find("#agent-settings").waitFor({ state: "detached" });
       await writeFile(join(bin, "fail"), "");
       await send("Start the mission.");
       await find(".notice").filter({ hasText: "couldn’t reply" }).waitFor();
       await rm(join(bin, "fail"));
+      const failedTurn = (await calls()).at(-1);
+      assert.ok(failedTurn.args.includes("--print") && failedTurn.args.includes("custom-model"));
       const [empty] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Attach files" }).click()]);
       await empty.setFiles({ name: "empty.txt", mimeType: "text/plain", buffer: Buffer.alloc(0) });
       await page.getByText("Choose a nonempty file.").first().waitFor();
@@ -232,8 +242,8 @@ async function exercise(width) {
       await card.waitFor({ state: "detached" });
       const fresh = await snapshot();
       const draft = fresh.rows.find((row) => row.chat.id === fresh.selected).chat;
-      assert.deepEqual([draft.unsent, draft.title, draft.mission, draft.agent, draft.taskKey, draft.mode, draft.project],
-        [true, "New chat", undefined, undefined, undefined, undefined, project]);
+      assert.deepEqual([draft.unsent, draft.title, draft.mission, draft.agent, draft.taskKey, draft.mode, draft.model,
+        draft.machineId, draft.project], [true, "New chat", undefined, undefined, undefined, undefined, undefined, "local", project]);
       assert.equal(await page.getByText("Choose a nonempty file.").count(), 0);
       assert.equal(await page.getByText("couldn’t reply").count(), 0);
       assert.equal(await find("#compose textarea").inputValue(), "");
@@ -243,6 +253,8 @@ async function exercise(width) {
       await reply("Listed").last().waitFor();
       const next = (await calls()).at(-1);
       assert.deepEqual([next.text, next.brief, next.coordinator, next.tools], ["Peek", undefined, false, true]);
+      // Codex with the CLI's own model, no saved session to resume.
+      assert.deepEqual([next.args[0], next.args.includes("--model"), next.args.includes("--ephemeral")], ["exec", false, true]);
       const latest = await snapshot();
       const chat = latest.rows.find((row) => row.chat.id === latest.selected)?.chat;
       assert.deepEqual([chat.mission, chat.title === "Retry later", chat.project], [undefined, false, project]);
@@ -300,6 +312,37 @@ async function exercise(width) {
         row.queue?.includes("Then list them")));
       await missionRow("Ship the notes").waitFor();
 
+      // Saving a longer brief while the latest reply is in view keeps it there.
+      await nav();
+      await click("[data-action=new-mission]");
+      await dialog.locator("[name=name]").fill("Grow the brief");
+      await dialog.locator("[name=brief]").fill("Peek");
+      await click("#mission-brief .apply");
+      for (let count = 1; count < 4; count++) {
+        await find(".response").nth(count - 1).waitFor();
+        if (count < 3) await send("Peek");
+      }
+      // The editor opens while the last reply runs, then the reply arrives under it.
+      await writeFile(join(bin, "hold"), "");
+      await send("Peek");
+      await find(".byline.working").waitFor();
+      await card.getByRole("button", { name: "Edit brief" }).click();
+      await dialog.locator("[name=brief]").fill("Peek\nKeep every reply short.\nList the tasks each time.");
+      await rm(join(bin, "hold"));
+      await find(".response").nth(3).waitFor();
+      await page.evaluate(() => { const feed = document.querySelector("#feed"); feed.scrollTop = feed.scrollHeight; });
+      // On phones the card is partly in view, where growing it pushes the replies down.
+      if (compact) assert.ok(await page.evaluate(() => {
+        const feed = document.querySelector("#feed");
+        const box = document.querySelector("#feed .mission-card").getBoundingClientRect();
+        return box.bottom > feed.getBoundingClientRect().top && feed.scrollHeight > feed.clientHeight;
+      }), "The card should be partly in view of a scrolled feed");
+      assert.ok(await page.evaluate(atBottom));
+      await click("#mission-brief .apply");
+      await dialog.waitFor({ state: "detached" });
+      assert.equal(await card.locator("p").textContent(), "Peek\nKeep every reply short.\nList the tasks each time.");
+      assert.ok(await page.evaluate(atBottom), "Saving a longer brief moved the latest reply out of view");
+
       // A normal chat in the same project gets no brief, and the same room in its header.
       await hide();
       await click(compact ? "header [data-action=new]" : "#new");
@@ -309,7 +352,7 @@ async function exercise(width) {
       const plain = (await calls()).at(-1);
       assert.deepEqual([plain.brief, plain.coordinator, plain.tools], [undefined, false, true]);
       assert.ok(Math.abs(await projectWidth() - missionWidth) <= 1, "Mission and normal headers differ");
-      console.log(width, "A mission started from its dialog, got its brief and the task tools, split the work into four tasks and saw their results. A brief edited during its first reply was saved, shown at once without moving the latest reply out of view, and used next. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, showed each saved brief at once, ignored a brief that couldn't be saved, kept a leading newline, and survived a reload, closing and reopening. A mission whose kickoff failed stayed until discarded, and discarding it after another failure and a rejected file left a clean chat for the next message, and one whose first reply was stopped stayed until discarded, which waited for its queued message and attachment to be removed. A normal chat got no brief and the same header room.");
+      console.log(width, "A mission started from its dialog, got its brief and the task tools, split the work into four tasks and saw their results. A brief edited during its first reply was saved, shown at once without moving the latest reply out of view, and used next. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, showed each saved brief at once, ignored a brief that couldn't be saved, kept a leading newline, and survived a reload, closing and reopening. A mission whose kickoff failed stayed until discarded, and discarding it on Claude Code with its own model and a resumed session, after another failure and a rejected file, left a clean Codex chat in the same project for the next message, and one whose first reply was stopped stayed until discarded, which waited for its queued message and attachment to be removed. Saving a longer brief with the latest reply in view kept it in view. A normal chat got no brief and the same header room.");
     });
   } finally {
     await server?.close();
