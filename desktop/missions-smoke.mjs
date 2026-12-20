@@ -99,6 +99,7 @@ async function exercise(width) {
       await reply("Merged").waitFor();
       await click("#mission-brief .apply");
       await dialog.waitFor({ state: "detached" });
+      assert.equal(await card.locator("p").textContent(), secondBrief);
       await page.locator(".task-receipt").nth(1).waitFor();
       assert.match(await reply("Merged").innerText(), /Merged complete: Wrote alpha\.txt; complete: Wrote beta\.txt/);
       assert.equal(await find("header h1").innerText(), "Ship the notes");
@@ -148,11 +149,23 @@ async function exercise(width) {
       await editBrief("Peek\nThis brief was never saved.");
       await dialog.locator("[role=alert]").filter({ hasText: "Restore saving before changing the brief." }).waitFor();
       await dialog.getByRole("button", { name: "Cancel" }).click();
+      assert.equal(await card.locator("p").textContent(), secondBrief);
       await page.evaluate(() => { window.sylWorkspace.save = window.realSave; });
       await send("Peek");
       await reply("Listed").nth(1).waitFor();
       const after = (await calls()).at(-1);
       assert.deepEqual([after.brief, after.args.includes("--dangerously-bypass-approvals-and-sandbox")], [secondBrief, true]);
+      assert.deepEqual((await savedMission(id)).mission, { brief: secondBrief });
+
+      // A brief keeps a leading newline when edited again.
+      await editBrief("\n" + secondBrief);
+      await dialog.waitFor({ state: "detached" });
+      assert.equal(await card.locator("p").textContent(), "\n" + secondBrief);
+      await card.getByRole("button", { name: "Edit brief" }).click();
+      assert.equal(await dialog.locator("[name=brief]").inputValue(), "\n" + secondBrief);
+      await dialog.locator("[name=brief]").fill(secondBrief);
+      await click("#mission-brief .apply");
+      await dialog.waitFor({ state: "detached" });
       assert.deepEqual((await savedMission(id)).mission, { brief: secondBrief });
 
       // Missions stay listed while a remote chat is open.
@@ -178,18 +191,52 @@ async function exercise(width) {
       mission = await savedMission(id);
       assert.deepEqual([mission.mission, mission.mode], [{ brief: secondBrief }, "Full access"]);
 
-      // A mission whose kickoff failed stays until it's discarded.
+      // A mission whose kickoff failed stays with nothing pending until it's discarded.
       await writeFile(join(bin, "fail"), "");
       await click("[data-action=new-mission]");
-      await dialog.locator("[name=name]").fill("Try again later");
+      await dialog.locator("[name=name]").fill("Retry later");
       await dialog.locator("[name=brief]").fill("Peek");
       await click("#mission-brief .apply");
       await find(".notice").filter({ hasText: "couldn’t reply" }).waitFor();
       await rm(join(bin, "fail"));
       assert.equal(await find("#compose textarea").inputValue(), "Start the mission.");
       await find("#compose textarea").fill("");
-      await card.getByRole("button", { name: "Discard" }).waitFor();
+      await nav();
+      await missionRow("Ship the notes").locator("[data-action=open]").click();
+      await restart();
+      await nav();
+      await missionRow("Retry later").locator("[data-action=open]").click();
+      await hide();
+      await card.getByText("Peek").waitFor();
+      await card.getByRole("button", { name: "Discard" }).click();
+      await nav();
+      assert.equal(await missionRow("Retry later").count(), 0);
+
+      // A mission whose first reply was stopped stays until it's discarded,
+      // which waits for its queued messages and attachments to be removed.
+      const blocked = "Remove the queued messages and attachments before discarding the mission.";
+      const discard = async () => {
+        await card.getByRole("button", { name: "Discard" }).click();
+        await find("#compose .notice").filter({ hasText: blocked }).waitFor();
+        await nav();
+        assert.equal(await missionRow("Try again later").count(), 1);
+        await hide();
+      };
+      await writeFile(join(bin, "hold"), "");
+      await click("[data-action=new-mission]");
+      await dialog.locator("[name=name]").fill("Try again later");
+      await dialog.locator("[name=brief]").fill("Peek");
+      await click("#mission-brief .apply");
+      await find(".byline.working").waitFor();
+      await find("#compose textarea").fill("Then list them");
+      await find("#compose textarea").press("Enter");
+      await find("[data-action=queue-remove]").first().waitFor();
+      await click("[data-action=stop]");
+      await find(".byline.working").waitFor({ state: "detached" });
+      await rm(join(bin, "hold"));
+      await discard();
       await capture("mission-draft");
+      await find("#compose textarea").fill("");
       await nav();
       await missionRow("Ship the notes").locator("[data-action=open]").click();
       await restart();
@@ -197,13 +244,21 @@ async function exercise(width) {
       await missionRow("Try again later").locator("[data-action=open]").click();
       await hide();
       await card.getByText("Peek").waitFor();
+      await discard();
+      while (await find("[data-action=queue-remove]").count()) await find("[data-action=queue-remove]").first().click();
+      const [picker] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Attach files" }).click()]);
+      await picker.setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Notes") });
+      await find("[data-remove-file]").waitFor();
+      await discard();
+      await click("[data-remove-file]");
       await card.getByRole("button", { name: "Discard" }).click();
       await nav();
       assert.equal(await missionRow("Try again later").count(), 0);
       await restart();
       await nav();
       assert.equal(await missionRow("Try again later").count(), 0);
-      assert.ok(!(await snapshot()).rows.some((row) => row.chat.title === "Try again later"));
+      assert.ok(!(await snapshot()).rows.some((row) => ["Try again later", "Retry later"].includes(row.chat.title) ||
+        row.queue?.includes("Then list them")));
       await missionRow("Ship the notes").waitFor();
 
       // A normal chat in the same project gets no brief, and the same room in its header.
@@ -215,7 +270,7 @@ async function exercise(width) {
       const plain = (await calls()).at(-1);
       assert.deepEqual([plain.brief, plain.coordinator, plain.tools], [undefined, false, true]);
       assert.ok(Math.abs(await projectWidth() - missionWidth) <= 1, "Mission and normal headers differ");
-      console.log(width, "A mission started from its dialog, got its brief and the task tools, split the work into two tasks and saw both results. A brief edited during its first reply was saved and used next. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, ignored a brief that couldn't be saved, and survived a reload, closing and reopening. A mission whose kickoff failed stayed until discarded. A normal chat got no brief and the same header room.");
+      console.log(width, "A mission started from its dialog, got its brief and the task tools, split the work into two tasks and saw both results. A brief edited during its first reply was saved and used next. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, showed each saved brief at once, ignored a brief that couldn't be saved, kept a leading newline, and survived a reload, closing and reopening. A mission whose kickoff failed stayed until discarded, and one whose first reply was stopped stayed until discarded, which waited for its queued message and attachment to be removed. A normal chat got no brief and the same header room.");
     });
   } finally {
     await server?.close();

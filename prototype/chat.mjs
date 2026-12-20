@@ -534,6 +534,16 @@ function missionCard(chat, running) {
     <p>${escape(chat.mission.brief)}</p></div>`;
 }
 
+// Shows a saved brief in place. Content below the card keeps its position.
+function showBrief(chat) {
+  const text = chat === current && $("#feed .mission-card p");
+  if (!text) return;
+  const above = text.getBoundingClientRect().bottom <= messages.getBoundingClientRect().top;
+  const height = text.offsetHeight;
+  text.textContent = chat.mission.brief;
+  if (above) messages.scrollTop += text.offsetHeight - height;
+}
+
 function feed() {
   const running = workByChat.get(current)?.active;
   if (current.unsent && !running) {
@@ -1444,7 +1454,7 @@ $("#app").addEventListener("click", (event) => {
         const chat = [current, ...drafts, ...session.snapshot().map((row) => row.chat)].find((c) => c.mission === mission);
         if (!chat) return "This mission changed. Open it again to edit the brief.";
         chat.mission = { brief };
-        if (saveWorkspace()) return;
+        if (saveWorkspace()) return showBrief(chat);
         chat.mission = mission;
         return "Restore saving before changing the brief.";
       } });
@@ -1452,10 +1462,14 @@ $("#app").addEventListener("click", (event) => {
     }
     case "discard-mission": {
       const chat = current;
-      if (!chat.unsent || workByChat.get(chat)?.active) return;
+      const work = workByChat.get(chat);
+      if (!chat.unsent || work?.active) return;
+      if (work?.items.length || work?.files)
+        return notice("Remove the queued messages and attachments before discarding the mission.");
       if (holdsTasks(chat)) return notice("Send the mission again to keep its tasks’ results.");
       delete chat.mission;
       delete chat.mode;
+      delete chat.taskKey;
       chat.title = "New chat";
       session.setDraft(chat, "");
       trackDraft(chat);

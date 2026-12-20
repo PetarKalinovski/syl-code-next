@@ -23,7 +23,7 @@ export function editMission({ projects, providers, brief = "", save }) {
         <label>Access<select name="mode"><option>Auto</option><option>Full access</option></select></label>
       </div>` : ""}
     <label>Brief<textarea name="brief" rows="9"
-      placeholder="The goal, the constraints and what done looks like.">${escape(brief)}</textarea></label>
+      placeholder="The goal, the constraints and what done looks like."></textarea></label>
     <p>${creating ? `The coordinator gets this brief with every message. It plans the work, runs tasks on their own
       branches and merges what's ready. Start mission sends “${kickoff}”` :
       "The coordinator gets the new brief with your next message."}</p>
@@ -33,6 +33,8 @@ export function editMission({ projects, providers, brief = "", save }) {
   </form>`;
   document.body.append(dialog);
   const form = dialog.querySelector("form");
+  // Markup would drop a leading newline.
+  form.elements.brief.value = brief;
   const alert = dialog.querySelector("[role=alert]");
   const blocked = creating && !projects.length;
   if (blocked) alert.textContent = "Add a project on this computer first.";
