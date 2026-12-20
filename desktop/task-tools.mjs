@@ -46,7 +46,7 @@ export const toolList = [{
   inputSchema: {
     type: "object",
     properties: {
-      ids: { type: "array", items: id, description: "Tasks to wait for. Leave it out to wait for all unfinished tasks." },
+      ids: { type: "array", items: id, description: "Tasks to wait for. Leave it out to wait for all unfinished tasks. An empty list returns at once." },
       seconds: { type: "integer", minimum: 1, maximum: longestWait, description: `How long to wait, up to ${longestWait}. Defaults to ${longestWait}.` },
     },
     additionalProperties: false,
@@ -155,6 +155,8 @@ export function taskTools(tasks) {
     }
     if (!message || typeof message !== "object" || Array.isArray(message) || typeof message.method !== "string")
       return reply(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } });
+    // The turn can end while the body arrives.
+    if (grant.signal.aborted) return reply(res, 401);
     if (message.id === undefined) return reply(res, 202);
     const closed = new AbortController();
     res.once("close", () => closed.abort());

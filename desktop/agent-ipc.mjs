@@ -211,7 +211,11 @@ export function attachAgents({
         },
         // Once the process exits, cleanup and file review still own the chat.
         // A late stop must not discard that result or dispatch a replacement.
-        onExit() { turn.exited = true; },
+        // Task access ends with the process.
+        onExit() {
+          turn.exited = true;
+          ended.abort();
+        },
         onStart() {
           link?.signal.removeEventListener("abort", revoke);
           started = true;

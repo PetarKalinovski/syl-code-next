@@ -516,3 +516,28 @@ test("progress names Next's task tools and nothing else under that server name",
     "Starting a task", "Waiting for tasks", "Checking tasks", "Redirecting a task", "Canceling a task", "Using tools", "Using tools",
   ]);
 });
+
+test("after an editable CLI exits, a worker holding its output is stopped and the answer kept", { timeout: 20_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  install("codex", `
+    // The worker ends itself after 15 seconds so a failing run leaves nothing behind.
+    require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"],
+      { stdio: ["ignore", "inherit", "ignore"] }).unref();
+    ${emit(thread, message, completed)}
+  `);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const editable of ["auto", "full"]) {
+    const exited = Promise.withResolvers();
+    let settled = false;
+    const reply = send({ editable, onExit: exited.resolve });
+    reply.finally(() => { settled = true; });
+    await exited.promise;
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, false);
+    t.mock.timers.tick(30_000);
+    const since = Date.now();
+    while (!settled && Date.now() - since < 5000) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, true, "The held output kept the reply open");
+    assert.deepEqual(await reply, { answer: "Final 📝" });
+  }
+});

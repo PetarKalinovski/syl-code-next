@@ -189,10 +189,17 @@ function execute(options, cwd, input, env) {
       }
     });
     // A worker can hold stdout open after the CLI exits. Stop accepting
-    // replacements at exit, but keep collecting output and own the chat until close.
-    child.once("exit", () => options.onExit?.());
+    // replacements at exit, but keep collecting output and own the chat until
+    // close. Auto and Full access have no time limit, so end such a worker
+    // after a grace period.
+    let drain;
+    child.once("exit", () => {
+      options.onExit?.();
+      drain = setTimeout(terminate, 30_000);
+    });
     child.once("close", (code, exitSignal) => {
       clearTimeout(timeout);
+      clearTimeout(drain);
       signal?.removeEventListener("abort", abort);
       // A signal request can succeed after a normal exit. Keep reading the
       // original result until the child's status confirms termination.

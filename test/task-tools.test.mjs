@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { request } from "node:http";
 import test from "node:test";
 import { taskTools, toolList } from "../desktop/task-tools.mjs";
 
@@ -125,4 +126,25 @@ test("a wait ends with its turn or when the CLI disconnects", async (t) => {
   turn.abort();
   await assert.rejects(held);
   assert.equal(waits[2].signal.aborted, true);
+});
+
+test("a request whose turn ends while its body arrives does nothing", async (t) => {
+  const { server, calls } = fixture(t);
+  const turn = new AbortController();
+  const access = await server.grant({ parentKey: key, chat: "chat-1" }, turn.signal);
+  const body = JSON.stringify(call("start_task", { instruction: "Late" }));
+  const status = await new Promise((resolve, reject) => {
+    const req = request(access.url, { method: "POST", headers: {
+      authorization: "Bearer " + access.token, "content-type": "application/json", "content-length": Buffer.byteLength(body),
+    } }, (res) => { res.resume(); resolve(res.statusCode); });
+    req.on("error", reject);
+    req.write(body.slice(0, 10));
+    req.flushHeaders();
+    setTimeout(() => {
+      turn.abort();
+      req.end(body.slice(10));
+    }, 50);
+  });
+  assert.equal(status, 401);
+  assert.deepEqual(calls, []);
 });
