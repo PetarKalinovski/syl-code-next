@@ -53,7 +53,7 @@ Names are private labels. Copies and linked devices keep the original title. Loc
 
 A new answer or approval request can return a closed chat to the list without switching away from your work. If a connected computer still reports **Closed on host**, choose **Reopen chat** there before replying. Syl waits for that choice before changing the host.
 
-Turn on **Quiet mode** before sharing your screen. It hides titles and message previews in lists and queued follow-ups. The open conversation, draft, computer and project remain visible. Choose **Review edit request** to bring up the usual approval question. **Review linked request** shows the full message from a linked device. Approvals still apply to one message at a time.
+Turn on **Quiet mode** before sharing your screen. It hides titles and message previews in lists and queued follow-ups. The open conversation, draft, computer and project remain visible. **Review linked request** shows the full message from a linked device.
 
 ### Use the project terminal
 
@@ -67,11 +67,11 @@ Opening the terminal requires a verified project on this computer. If you replac
 
 ### Ask a coding agent
 
-Install and sign in to the Codex or Claude Code CLI on this computer. Choose an agent under the message field. Open **Account, model & Syl context** in the same menu to override the CLI defaults. Use a model ID and an effort level supported by that account. Changing the provider, account, model or reasoning effort in a working chat starts a separate read-only chat on the same computer and project. Your previous conversation, drafts and queue stay together.
+Install and sign in to the Codex or Claude Code CLI on this computer. Choose an agent under the message field. Open **Account, model & Syl context** in the same menu to override the CLI defaults. Use a model ID and an effort level supported by that account. Changing the provider, account, model or reasoning effort in a working chat starts a separate chat on the same computer and project. Your previous conversation, drafts and queue stay together.
 
 When a recovered message has no verified sign-in, check the selected CLI profile and choose **Verify sign-in**. Review the draft or queue, then choose **Send** or **Resume**. Verifying alone sends nothing.
 
-**Read only** is the default. With a project selected, choose **Ask to edit** and send your message. Check the agent and directory in the confirmation before you allow this one turn. Approval lets Codex change files and run commands in its workspace sandbox, or lets Claude Code read and edit project files using its restricted file tools. If you decline, Syl returns the message to the composer or puts it first in the paused queue if you have another draft or follow-up. Changing the project or agent returns to read-only access. Only open projects you trust. These launches skip custom Codex configuration and execution rules, and disable extra Claude tools and MCP servers. The selected CLI can still apply its managed restrictions.
+**Auto** is the default for a chat with a project. The CLI's own classifier checks each action: Claude Code's auto mode, or Codex's automatic review inside its workspace sandbox. Choose **Full access** to run without any checks, or **Read only** to limit the agent to reading files with restricted tools and no custom configuration. Auto and Full access use your own CLI configuration, tools, MCP servers and skills. Neither asks you to approve messages. A chat without a project is always read only. Changing the project or agent returns to Auto. Only open projects you trust. The selected CLI can still apply its managed restrictions.
 
 Without a project, the CLI starts in a private temporary folder on this computer. This sets its working directory. It does not isolate the CLI from all files it can read. Use **Syl context for this chat** to send just your message, include the previous pair or include up to 20 recent messages. Syl limits earlier messages to 32,768 characters. The CLI can also gather its own context. Changing the project keeps this chat’s history and resets edit permission.
 
@@ -96,7 +96,7 @@ The desktop stores local workspace data as plain text in `workspace.json` in its
 
 ### Direct work during a reply
 
-Keep typing while Codex or Claude Code works. **Enter** or **Queue** adds a follow-up to this chat. **Shift + Enter** adds a line break. Follow-ups run in order after the preceding reply finishes. Each editable message needs its own approval.
+Keep typing while Codex or Claude Code works. **Enter** or **Queue** adds a follow-up to this chat. **Shift + Enter** adds a line break. Follow-ups run in order after the preceding reply finishes.
 
 - Select a queued message to edit it, or use its **×** to remove it. **Pause** holds the queue while the current reply continues. If the reply finishes during an edit, the queue waits for you.
 - **Stop** cancels the current reply. To change direction, type a new message and choose **Stop & send**. The current CLI connections take one prompt at a time. Syl sends the replacement only after it confirms cancellation. Other follow-ups stay paused. If the original run finishes or fails first, the replacement stays unsent.
@@ -110,7 +110,7 @@ In a saved local chat with a Git project, choose **Delegate a task**. If prompte
 
 Write instructions and choose **Start task**. Each task starts on a new branch in a separate working folder at the current commit. Commit any changes the child needs first. The child receives the task instructions and uses the parent’s sign-in and access limits. It starts without the parent’s conversation history.
 
-Select a task beneath its parent in the sidebar. **Redirect** stops the current attempt and keeps the files for the next one. **Review edits** opens the approval for that task. **Cancel task** stops further work and keeps the working folder. Expand the result in the parent chat to see the branch and folder. You decide what to bring back into your project.
+Select a task beneath its parent in the sidebar. **Redirect** stops the current attempt and keeps the files for the next one. Tasks run with the parent chat's access. **Cancel task** stops further work and keeps the working folder. Expand the result in the parent chat to see the branch and folder. You decide what to bring back into your project.
 
 If saving fails, restore access to the profile and choose **Retry tasks**. If you moved the original workspace, restore it before retrying. Syl keeps the result for the original chat in `pending-tasks.json`. Opening a saved result or restarting Syl won’t run the task again.
 
@@ -118,7 +118,7 @@ When Syl can’t verify that the task uses the shared chat’s sign-in, sharing 
 
 ### Review changes from a reply
 
-After an approved edit, choose **3 files changed** under the answer. The count reflects the files Syl could compare. Choose a file to see its changes. Close the review or press **Esc** to return to the answer.
+After a reply that edits files, choose **3 files changed** under the answer. The count reflects the files Syl could compare. Only edits made with the agent's file tools are listed. Changes made by shell commands are not. Choose a file to see its changes. Close the review or press **Esc** to return to the answer.
 
 - Select a line, write a comment and choose **Add to draft**, or choose **Explain this**. Syl appends the file, line number and an excerpt to the draft in that chat. Check it before you send.
 - **Undo file** asks before restoring the file’s text and ordinary permissions from before the turn. This keeps your earlier unstaged edits, leaves the Git index alone and removes a newly added file. New directories remain. Avoid editing the same file during a turn because the comparison may include your work too. Syl stops if the file or its folder has changed since the review was captured.
@@ -146,7 +146,7 @@ Keep Syl Code Next open on the Mac or Fedora computer that owns the chat. This r
 1. Connect both devices to your tailnet. On the host, set up [Tailscale Serve with HTTPS](https://tailscale.com/docs/features/tailscale-serve). Next uses the [Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli/serve) to start a temporary private route on port 8899 when you copy a link. Leave this port free. If setup fails, check `tailscale serve status` and your tailnet permissions.
 2. Open a saved, active local Codex or Claude Code chat and wait for any current reply to finish. Choose **Computers → Link a chat** in the sidebar. Check the chat and permissions, give the device a name if you like, choose 15 minutes, 1 hour, 4 hours or 8 hours and select **Copy private link**. The clock starts when the link opens. All devices share the original eight-hour host limit.
 3. Open the link in a browser on your phone. On a second desktop, choose **Link a chat**, paste the link under **Open a link** and select **Open**. Each link works once for up to ten minutes. Copying another replaces any unused link. You can link up to eight devices to one chat.
-4. Check the computer and project above the messages. Send your reply when the host is free. Work stays on that computer, including for **No project**. For **Ask to edit**, select **Review linked request** on the host, read the full message and choose **Allow once** or **Decline**. If the sign-in can’t be verified, even a read-only request requires approval. The sending device shows when the host needs your decision.
+4. Check the computer and project above the messages. Send your reply when the host is free. Work stays on that computer, including for **No project**. Messages run with the chat's own access, without approval on the host. A device running an older Syl Code Next can join only a Read only chat. If the sign-in can’t be verified, select **Review linked request** on the host, read the full message and choose **Allow once** or **Decline**. The sending device shows when the host needs your decision.
 
 **Treat the link like a password.** Anyone who can reach it and use it first can read recent messages and ask the agent to work with the host’s files. Share only with your own devices. The client receives up to 60 saved text messages within a size limit. Drafts and queued prompts stay private until they become saved messages. The terminal and file review stay on the host.
 
@@ -237,7 +237,7 @@ Click the computer name above a local chat to open **Computers**.
 
 Check the source, destination, title and text in the preview. For longer chats the last 10 messages are selected by default. You can choose the last two or all the loaded messages. **All** covers only the text available when you opened the preview. A saved chat can be incomplete, and older gateways may omit who wrote an automated message. Review the text before you use it.
 
-**Create local chat** makes a separate read-only conversation on this computer. The default is **No project**. Choose an existing local project explicitly or attach one later. Check the full path, especially if several folders have the same name. The original and its drafts stay in place. Future messages stay separate. The selected agent gets recent history only when you send a message.
+**Create local chat** makes a separate conversation on this computer. The default is **No project**, which is read only. Choose an existing local project explicitly or attach one later. In a project the copy starts in **Auto**, so the agent can edit files and run commands that its classifier allows. Check the full path, especially if several folders have the same name. The original and its drafts stay in place. Future messages stay separate. The selected agent gets recent history only when you send a message.
 
 A `.sylchat` file stores the title, text and speaker roles as unencrypted JSON. Treat it as private and only open files you trust. Drafts, project settings, credentials, attachments and permissions aren’t added to a copy. Anything written in a message or the title, including sensitive text, travels with it. The limits are 2 MiB, 4,096 messages and 512 UTF-16 code units for the title. Choose fewer messages if your selection is too large. Use a new filename when saving.
 
@@ -278,21 +278,21 @@ Run `node desktop/connections-smoke.mjs` for the manager at desktop and phone wi
 
 Run `node desktop/legacy-smoke.mjs` with Node’s built-in SQLite support to check preview, import, undo, repeat import, restart and folder selection against a temporary database in headless Chromium.
 
-Run `node desktop/sidebar-smoke.mjs` to check sidebar filters, quiet mode, approval, focus, Close and Reopen with temporary profiles and simulated computers at desktop and narrow widths.
+Run `node desktop/sidebar-smoke.mjs` to check sidebar filters, quiet mode, linked approval, focus, Close and Reopen with temporary profiles and simulated computers at desktop and narrow widths.
 
-Run `node desktop/host-smoke.mjs` for a direct link between two isolated desktops and a phone-sized browser. It checks the original session and folder, work without a project, approval, lost replies, draft isolation, per-device access, canceling a link and revoking a sender during approval. The test uses headless Chromium, a loopback server, simulated HTTPS forwarding and a CLI stand-in. It never starts Tailscale.
+Run `node desktop/host-smoke.mjs` for a direct link between two isolated desktops and a phone-sized browser. It checks the original session and folder, linked edits running in the chat's own mode, work without a project, lost replies, draft isolation, per-device access and canceling a link. With an unverifiable sign-in it checks the full prompt in the approval dialog, Decline, withdrawal, stopping sharing and revoking a sender during approval. The test uses headless Chromium, a loopback server, simulated HTTPS forwarding and a CLI stand-in. It never starts Tailscale.
 
 After `pnpm run build:phone`, use `pnpm run smoke:handoff` to download a phone copy, continue from a simulated Fedora gateway, and transfer files between two isolated desktop profiles. The checks use a simulated share sheet and native dialog stand-ins.
 
-Run `node desktop/queue-smoke.mjs` to exercise concurrent chats at two widths. It checks the prompts received by isolated CLI stand-ins, ordering, per-message consent, replacement, retry and recovery after reload.
+Run `node desktop/queue-smoke.mjs` to exercise concurrent chats at two widths. It checks the prompts received by isolated CLI stand-ins, ordering, Auto follow-ups without approval, replacement, retry and recovery after reload.
 
 Run `node desktop/branch-smoke.mjs` to check branch review at desktop and narrow widths. It creates a temporary Git conflict, compares both sides, checks recovery files and tests automatic branch deletion settings, stale checks, denied decisions and verified closure with a GitHub CLI stand-in and simulated confirmation.
 
 Run `node desktop/review-smoke.mjs` to try both providers with stand-ins and real temporary files. It checks the diff, line comments, explanations, undo, conflict protection, staged edits and reload at two window widths.
 
-Run `node desktop/terminal-smoke.mjs` for a headless coding session. It checks out a local Git fixture, approves an edit by a CLI stand-in, and uses an interactive `/bin/sh` to inspect the diff and check the file. It also exercises resize, project switching, interruption, exit and restart.
+Run `node desktop/terminal-smoke.mjs` for a headless coding session. It checks out a local Git fixture, lets a CLI stand-in edit in Auto, and uses an interactive `/bin/sh` to inspect the diff and check the file. It also exercises resize, project switching, interruption, exit and restart.
 
-Run `node desktop/edit-smoke.mjs` to check editing, refusal, cancellation, session resumption and retry in temporary projects. It substitutes the CLI programs and the approval dialog.
+Run `node desktop/edit-smoke.mjs` to check Read only, Auto and Full access launches, cancellation, session resumption and retry in temporary projects. It substitutes the CLI programs.
 
 Run `node desktop/clone-smoke.mjs` to test GitHub search, cancellation, conflicts, a local Git clone and restoration in headless Chromium. It uses a temporary Git configuration, a GitHub CLI stand-in and a simulated Electron bridge.
 

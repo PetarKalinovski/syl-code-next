@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { linkedProfile, profileKey } from "./agent-accounts.mjs";
 import { attachReviews } from "./change-review.mjs";
 import { runAgent } from "../src/agents.mjs";
-import { agentDefaults, chatContext, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
+import { agentDefaults, chatContext, editLevels, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
 
 function identifyTurn(project, provider, account, options, editable) {
   const profile = profileKey(provider, options.account, account);
@@ -20,6 +20,13 @@ export function sessionScope(project, provider, account, options, editable) {
   return identifyTurn(project, provider, account, options, editable).scope;
 }
 
+// Sessions saved before Auto recorded edit access as true or false. An Auto
+// chat starts such a session over instead of refusing to send.
+export function legacySession(project, provider, account, options, editable, session) {
+  return editable === "auto" && validSession(session) &&
+    [true, false].some((old) => sessionScope(project, provider, account, options, old) === session.scope);
+}
+
 function localChat(input) {
   return input?.machineId === "local" && typeof input.id === "string" && /^(chat|draft)-[1-9][0-9]*$/.test(input.id);
 }
@@ -32,7 +39,7 @@ function fileScope({ machineId, id, provider }, grant, account, session, env) {
 }
 
 export function attachAgents({
-  contents, trusted, verifyGrant, ipcMain, accounts, approve, previous, confirmUndo, hosting, quiet,
+  contents, trusted, verifyGrant, ipcMain, accounts, approve, previous, confirmUndo, hosting,
 }) {
   const reviews = attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo });
   const turns = new Map();
@@ -56,14 +63,6 @@ export function attachAgents({
     const target = turn.agent ?? turn.controller;
     if (target.signal.aborted) return false;
     target.abort();
-    return true;
-  });
-  ipcMain.handle("syl:review-turn", (event, id, turnId) => {
-    if (!trusted(event)) return false;
-    const turn = turns.get(id);
-    if (!turn?.review || turn.turnId !== turnId || turn.controller.signal.aborted) return false;
-    turn.review();
-    delete turn.review;
     return true;
   });
   ipcMain.handle("syl:accounts", async (event, provider, label) => {
@@ -96,7 +95,7 @@ export function attachAgents({
   ipcMain.handle("syl:file-scope", async (event, input) => {
     if (!trusted(event) || !localChat(input)) return {};
     const { provider, options = agentDefaults, project, editable } = input;
-    if (!["Codex", "Claude Code"].includes(provider) || !validOptions(options) || typeof editable !== "boolean") return {};
+    if (!["Codex", "Claude Code"].includes(provider) || !validOptions(options) || !editLevels.includes(editable)) return {};
     if (!project && (editable || options.remember)) return {};
     try {
       const grant = project === null ? null : await verifyGrant(project.root, project.path);
@@ -115,7 +114,7 @@ export function attachAgents({
       options = agentDefaults, editable = false } = request;
     if (!validSessionId(turnId)) return { error: "Start a new turn and try again." };
     if (!["Codex", "Claude Code"].includes(provider) || !validOptions(options) ||
-        typeof editable !== "boolean") return { error: "Check the agent settings." };
+        !editLevels.includes(editable)) return { error: "Check the agent settings." };
     if (!project && (editable || options.remember)) return { error: "Choose a project first." };
     if (files !== undefined && (!Array.isArray(files) || !files.length || !expectedScope || request.linkTicket !== undefined))
       return { error: "Select these files in a local chat." };
@@ -161,28 +160,21 @@ export function attachAgents({
       }
       checkFiles();
       signal.throwIfAborted();
-      if (editable || link?.confirmLogin) {
-        // Reviewing only brings up the normal native question. The renderer
-        // cannot grant file access, even when quiet mode delays the dialog.
-        if (!link && quiet?.()) {
-          const review = new Promise((resolve) => { turn.review = resolve; });
-          onProgress({ action: "Waiting for approval", deferred: true });
-          signal.throwIfAborted();
-          await Promise.race([once(signal, "abort"), review]);
-        } else onProgress({ action: "Waiting for approval" });
+      // The CLI's own permission mode governs each action. Only a linked
+      // request whose sign-in can't be verified needs the host's approval.
+      if (link?.confirmLogin) {
+        onProgress({ action: "Waiting for approval" });
         signal.throwIfAborted();
         const allowed = await Promise.race([
           once(signal, "abort"),
-          approve({
-            provider, account: options.account, cwd,
-            ...(link && { shared: true, editable, confirmLogin: link.confirmLogin }),
-          }, signal, text),
+          approve({ provider, account: options.account, cwd, shared: true, editable, confirmLogin: true }, signal, text),
         ]);
         signal.throwIfAborted();
-        if (!allowed) return { error: editable ? "Edits declined." : "Request declined.", declined: true };
+        if (!allowed) return { error: "Request declined.", declined: true };
       }
-      const prior = options.remember ? await previous(id) : undefined;
+      const saved = options.remember ? await previous(id) : undefined;
       signal.throwIfAborted();
+      const prior = legacySession(grant, provider, account, options, editable, saved) ? undefined : saved;
       if (prior && (!validSession(prior) || prior.scope !== scope)) {
         return { error: "The project or sign-in changed. Start a fresh session in agent settings." };
       }

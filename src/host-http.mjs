@@ -61,7 +61,7 @@ async function serve(req, res, origin, service, receiving) {
   res.once("close", () => cancel.abort());
   if (res.destroyed) return;
   const result = await service.request(method, key, body, cancel.signal);
-  if (!res.destroyed) reply(({ ended: 401, invalid: 400, stale: 409, busy: 429 })[result.error] ?? 200, result);
+  if (!res.destroyed) reply(({ ended: 401, invalid: 400, stale: 409, busy: 429, outdated: 426 })[result.error] ?? 200, result);
 }
 
 // Only a verified, foreground tailnet proxy can activate this per-share port.

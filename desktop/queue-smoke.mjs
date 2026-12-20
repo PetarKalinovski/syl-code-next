@@ -25,7 +25,6 @@ async function exercise(width) {
       });
     const approvals = [];
     const events = [];
-    let decision;
     Object.assign(process.env, { PATH: bin, HOME: dir, TMPDIR: dir });
     await headlessDesktop({
       profile: dir, width, choose: () => project,
@@ -39,7 +38,7 @@ async function exercise(width) {
           ...bridge, accounts: agentAccounts(dir),
           approve(info, signal, text) {
             approvals.push({ info, signal, text });
-            return decision?.promise ?? true;
+            return false;
           },
         });
       },
@@ -236,50 +235,31 @@ async function exercise(width) {
       await find("#agent-settings [name=remember]").check();
       await click("#agent-settings .apply");
       await click("[data-action=mode]");
-      await click('[data-value="Ask to edit"]');
-      const approved = "Change the note title";
-      const refused = "Update the placeholder";
-      decision = Promise.withResolvers();
-      await submit(approved);
-      await status("Approval");
-      await submit(refused);
+      await click('[data-value="Auto"]');
+      const edited = "Change the note title";
+      const retry = ["Update the placeholder", "Check the spacing on the new title"];
+      const before = (await calls()).length;
+      await hold();
+      await submit(edited);
+      await streaming();
+      for (const text of retry) await submit(text);
       await input.fill("Keep my unsent question");
       await sidebar();
-      await capture("queue-approval");
+      await capture("queue-auto");
       if (width < 680) await click('button[data-action=hide]');
-      const initial = decision;
-      decision = Promise.withResolvers();
-      initial.resolve(true);
-      await find(".response").first().waitFor();
-      await status("Approval");
-      assert.deepEqual(approvals.map((item) => item.text), [approved, refused]);
-      assert.ok(approvals.every(({ info }) => info.provider === "Claude Code" && info.cwd === project));
-      const revised = "Check the spacing on the new title";
-      const repeated = "Check the spacing";
-      await submit(repeated);
-      await submit(repeated);
-      await input.fill("Keep my unsent question");
-      await click('.queue-edit[data-index="1"]');
-      await find("#message-dialog textarea").fill(revised);
-      decision.resolve(false);
-      await status("Declined · 3 queued");
-      await confirm();
-      const retry = [refused, repeated, revised];
       assert.deepEqual(await pending(), retry);
-      const held = await snapshot();
-      assert.deepEqual(held.rows.find((row) => row.chat.id === held.selected).queue, retry);
-      assert.equal(await input.inputValue(), "Keep my unsent question");
-      assert.equal((await calls()).length, 14);
-      assert.equal(await readFile(join(project, "sample.txt"), "utf8"), "Claude edit");
-      decision = null;
-      await toggle();
+      await release();
       await status("Finished");
-      assert.deepEqual(approvals.map((item) => item.text), [approved, refused, ...retry]);
-      const resumed = (await calls()).slice(14);
+      const runs = (await calls()).slice(before);
+      assert.equal(runs.length, 3);
+      assert.ok(runs.every((call) => call.edit && call.args[call.args.indexOf("--permission-mode") + 1] === "auto"));
+      const resumed = runs.slice(1);
       assert.ok(resumed.every((call) => call.args.includes("--resume")));
       assert.deepEqual(resumed.map((call) => call.messages), retry.map((text) => [{ role: "user", text }]));
-      assert.deepEqual(await sent(), [approved, ...retry]);
+      assert.deepEqual(await sent(), [edited, ...retry]);
       assert.equal(await input.inputValue(), "Keep my unsent question");
+      assert.equal(await readFile(join(project, "sample.txt"), "utf8"), "Claude edit");
+      assert.deepEqual(approvals, []);
 
       await hold();
       await submit("Verify the new placeholder");
@@ -293,16 +273,16 @@ async function exercise(width) {
       await status("Stopped");
       assert.deepEqual(await pending(), ["Verify the new placeholder", "Draft a commit message"]);
       assert.equal(await input.inputValue(), "Keep this through restart");
-      assert.deepEqual(await sent(), [approved, ...retry]);
+      assert.deepEqual(await sent(), [edited, ...retry]);
       assert.equal((await calls()).length, count);
       await release();
       await choose("Another conversation");
       assert.equal(await input.inputValue(), "An unrelated draft");
       assert.deepEqual(await pending(), []);
-      await choose(approved);
+      await choose(edited);
       assert.equal(await input.inputValue(), "Keep this through restart");
       assert.equal((await calls()).length, count);
-      assert.equal(approvals.length, 6);
+      assert.equal(approvals.length, 0);
       const recovered = await snapshot();
       const active = recovered.rows.find((row) => row.chat.id === recovered.selected);
       assert.equal(active.chat.agentSession, undefined);
@@ -364,7 +344,7 @@ async function exercise(width) {
       assert.deepEqual(await pending(), ["A request to stop", "A queued question"]);
       assert.equal(await input.inputValue(), "Keep typing");
       assert.equal((await calls()).length, count + 4);
-      console.log(width, "Concurrent projectless chats, draft promotion, search while advancing and stopping, ordered follow-ups with edit, remove, pause and resume, completion during edit, confirmed replacement, stale progress, failed retry, close/reopen, refusal during an edit of identical follow-ups, saved order, per-turn Claude approval and session resume, paused reload, save refusal and stop races passed. Verified actual fixture CLI prompts and histories.");
+      console.log(width, "Concurrent projectless chats, draft promotion, search while advancing and stopping, ordered follow-ups with edit, remove, pause and resume, completion during edit, confirmed replacement, stale progress, failed retry, close/reopen, saved order, Auto edits without approval and session resume, paused reload, save refusal and stop races passed. Verified actual fixture CLI prompts and histories.");
     });
   } finally {
     for (const key of ["PATH", "HOME", "TMPDIR"]) {

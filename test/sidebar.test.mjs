@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { EventEmitter, once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { chatToHost } from "../src/hosted-chat.mjs";
 import { remoteCatalog } from "../src/remote-catalog.mjs";
 import {
@@ -848,44 +845,4 @@ test("a visible delivery resolves only the matching pending announcement", () =>
       assert.ok(!hasUnread(state));
     }
   }
-});
-
-test("quiet local approvals need an explicit review for this turn and still require native consent", async () => {
-  const handlers = {};
-  const contents = new EventEmitter();
-  contents.send = (name, event) => contents.emit(name, event);
-  const event = {};
-  const approvals = [];
-  attachAgents({
-    contents, trusted: (sender) => event === sender, quiet: () => true,
-    ipcMain: { handle: (channel, handler) => { handlers[channel] = handler; } },
-    verifyGrant: async () => ({ path: "/test", inode: "2", device: "1" }),
-    accounts: { resolve: async () => null },
-    approve(info, signal, text) { approvals.push(text); return false; },
-  });
-  const id = "chat-1";
-  const ask = async (turnId) => {
-    const waiting = once(contents, "syl:progress");
-    const result = handlers["syl:agent"](event, {
-      id, turnId, machineId: "local", project: { path: "/test", root: "/test" },
-      provider: "Codex", editable: true, text: "Edit", history: [],
-    });
-    assert.deepEqual(await waiting, [{ id, turnId, action: "Waiting for approval", deferred: true }]);
-    return { result };
-  };
-  const stale = randomUUID();
-  const first = await ask(stale);
-  assert.equal(handlers["syl:stop"](event, id, stale), true);
-  assert.equal((await first.result).stopped, true);
-  const current = randomUUID();
-  const second = await ask(current);
-  const review = handlers["syl:review-turn"];
-  assert.equal(review({}, id, current), false);
-  assert.equal(review(event, id, stale), false);
-  assert.equal(review(event, "chat-2", current), false);
-  assert.deepEqual(approvals, []);
-  assert.equal(review(event, id, current), true);
-  assert.equal(review(event, id, current), false);
-  assert.equal((await second.result).declined, true);
-  assert.deepEqual(approvals, ["Edit"]);
 });

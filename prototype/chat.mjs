@@ -17,7 +17,7 @@ import { rememberReview, reviewAction, openReview } from "./review.mjs";
 import { showComputers, updateExportAvailability } from "./computers.mjs";
 import { reviewCopy } from "./handoff.mjs";
 import { dictation } from "./dictation.mjs";
-import { hasAgentHistory, settingsFor } from "../src/agent-options.mjs";
+import { accessFor, accessModes, editAccess, hasAgentHistory, settingsFor } from "../src/agent-options.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
 import { createSession } from "../src/session.mjs";
 import {
@@ -106,9 +106,7 @@ function trackDraft(chat) {
   else drafts.delete(chat);
 }
 
-const accessFor = (chat) => chat.project && chat.mode === "Ask to edit" ? "Ask to edit" : "Read only";
-
-agents?.onProgress(({ id, turnId, action, delta, reset, deferred }) => {
+agents?.onProgress(({ id, turnId, action, delta, reset }) => {
   const chat = activeChats.get(turnId);
   if (!chat || chat.id !== id) return;
   const work = workFor(chat);
@@ -118,7 +116,6 @@ agents?.onProgress(({ id, turnId, action, delta, reset, deferred }) => {
   if (action) turn.action = action;
   if (prior !== work.label) {
     if (work.label === "Approval") {
-      turn.deferred = deferred;
       incoming(chat);
       saveWorkspace();
     }
@@ -328,15 +325,6 @@ syncSidebar();
 const taskParent = (task) => session.snapshot().find((row) => isTaskParent(row.chat, task))?.chat;
 const tasks = window.sylTasks && taskList({
   api: window.sylTasks, redraw: sidebar, save: saveWorkspace,
-  // A closed parent hides its task rows, so bring it back like an incoming reply.
-  // An open parent already lists the task as needing approval.
-  needsApproval(task) {
-    const parent = taskParent(task);
-    if (!parent || !isClosed(parent)) return;
-    incoming(parent);
-    saveWorkspace();
-    if (parent === current) refreshTurn(parent);
-  },
   saveResult(task) {
     const parent = taskParent(task);
     if (!parent) throw new Error("Restore the original workspace to save this result. It remains in pending-tasks.json.");
@@ -580,8 +568,6 @@ function notice(error) {
     }
   }
   const turn = work?.active;
-  if (turn?.deferred && !turn.stopping)
-    status.insertAdjacentHTML("beforeend", ' <button data-action="review-turn">Review edit request</button>');
   if (turn?.fromLink && !$("#review-linked").hidden)
     status.insertAdjacentHTML("beforeend", ' <button data-action="review-linked">Review linked request</button>');
   if (!host.online) {
@@ -704,7 +690,7 @@ function menu(kind) {
       host.name,
     ],
     models: [local ? "Choose an agent" : "Demo model", models, modelFor(current)],
-    mode: local ? ["Project access", ["Read only", "Ask to edit"], accessFor(current)] :
+    mode: local ? ["Project access", accessModes, accessFor(current)] :
       ["Demo permissions", ["Ask first", "Allow edits", "Read only"], current.mode ?? "Ask first"],
   };
   const [title, items, selected] = choices[kind];
@@ -714,7 +700,7 @@ function menu(kind) {
       .map((item, i) => {
         const m = kind === "machines" && session.machines()[i];
         return `<button class="option" data-action="select" data-kind="${kind}" data-index="${i}" data-value="${item}"
-          ${local && item === "Ask to edit" && !current.project ? "disabled" : ""}>
+          ${local && kind === "mode" && item !== "Read only" && !current.project ? "disabled" : ""}>
         ${m ? icon(m.icon) : ""}${item}
         ${m ? `<small>${m.online ? "Online" : "Offline"}</small>` : ""}
         ${item === selected && (current.unsent || !m) ? icon("check", 16) : ""}
@@ -725,7 +711,7 @@ function menu(kind) {
     ${agents && kind === "models" && hasContent(current)
       ? '<p class="mode-note">Switching agents starts a separate chat on this computer.</p>' : ""}
     ${local && kind === "mode" ? `<p class="mode-note">${current.project
-        ? "Syl asks before each message that can change project files."
+        ? "Auto: the agent’s own check approves each action. Full access: nothing is checked. Read only: the agent can only read files."
         : "Choose a project to enable editing."}</p>` : ""}
     ${
       kind === "machines"
@@ -1042,7 +1028,7 @@ window.sylHost?.onMessage(({ id, length, ticket, text }) => {
 function localTarget(chat) {
   const project = projectOf(chat);
   return {
-    machineId: chat.machineId, provider: modelFor(chat), editable: accessFor(chat) === "Ask to edit",
+    machineId: chat.machineId, provider: modelFor(chat), editable: editAccess(chat),
     id: chat.id, options: chat.agent, project: project && { path: project.path, root: project.root },
   };
 }
@@ -1307,19 +1293,6 @@ $("#app").addEventListener("click", (event) => {
     case "review-linked":
       $("#review-linked").click();
       break;
-    case "review-turn": {
-      const turn = workByChat.get(current)?.active;
-      if (!turn?.deferred || turn.stopping) return;
-      const chat = current;
-      turn.deferred = false;
-      notice();
-      agents.reviewTurn(chat.id, turn.turnId).catch(() => false).then((opened) => {
-        if (opened || workByChat.get(chat)?.active !== turn) return;
-        turn.deferred = true;
-        if (current === chat) notice("Couldn’t open the request. Try again.");
-      });
-      break;
-    }
     case "hide":
       toggleNav(false);
       break;
@@ -1398,7 +1371,7 @@ $("#app").addEventListener("click", (event) => {
         if (workByChat.get(current)?.active) return notice("Wait for the current reply or stop it before delegating.");
         return configureAgent(current, true);
       }
-      tasks?.open({ parent: current, provider: modelFor(current), editable: accessFor(current) === "Ask to edit" });
+      tasks?.open({ parent: current, provider: modelFor(current), editable: editAccess(current) });
       break;
     case "task":
       tasks?.open({ id: target.dataset.id });

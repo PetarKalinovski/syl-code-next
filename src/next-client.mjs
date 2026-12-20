@@ -26,7 +26,7 @@ export async function readResponse(response, limit = 1280 * 1024) {
 function valid(view) {
   return Number.isSafeInteger(view?.revision) && view.revision > 0 &&
     ["title", "project", "agent"].every((key) => typeof view[key] === "string") &&
-    typeof view.editable === "boolean" && typeof view.busy === "boolean" &&
+    [true, false, "auto", "full"].includes(view.editable) && typeof view.busy === "boolean" &&
     Array.isArray(view.messages) && view.messages.length <= 60 &&
     view.messages.every((m) => ["user", "assistant"].includes(m?.role) && typeof m.text === "string") &&
     (view.receipt === null || (typeof view.receipt?.id === "string" &&
@@ -79,7 +79,7 @@ export async function joinChat(link, request = fetch, signal) {
     }
   }
 
-  const joined = await call("join", {});
+  const joined = await call("join", { accessLevels: true });
   if (joined.error) return joined;
   return {
     label: new URL(origin).hostname.split(".")[0], view: joined.view,

@@ -30,6 +30,7 @@ test("exchange the fragment once and use only the replacement capability for thi
   assert.deepEqual(await client.reply({ ...message, project: "/", machineId: "pi" }), { view, error: "stale" });
   await client.leave();
   assert.deepEqual(calls.map(({ url }) => url), ["join", "view", "reply", "leave"].map((s) => origin + "/api/" + s));
+  assert.deepEqual(JSON.parse(calls[0].body), { accessLevels: true });
   assert.deepEqual(JSON.parse(calls[2].body), { ...message, known: 1 });
   for (const [i, call] of calls.entries()) {
     assert.equal(call.headers.Authorization, "Bearer " + (i ? token : invite));
@@ -90,4 +91,10 @@ test("the desktop assigns independent local handles and never returns the bearer
   assert.equal((await attempt).error, "ended");
   assert.equal((await invoke(contents, "read", b.id)).error, "ended");
   assert.equal(urls.some((url) => url.endsWith("/reply")), false);
+});
+
+test("a linked view names its access, and an unknown access level is refused", async () => {
+  const join = (editable) => joinChat(link, async () => Response.json({ token, view: { ...view, editable } }));
+  for (const editable of [false, true, "auto", "full"]) assert.equal((await join(editable)).view.editable, editable);
+  for (const editable of ["Full access", "true", null, undefined]) assert.ok((await join(editable)).error, String(editable));
 });

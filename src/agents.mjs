@@ -3,29 +3,35 @@ import { accessSync, constants, lstatSync, statSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import { agentDefaults, validOptions, validSessionId } from "./agent-options.mjs";
+import { agentDefaults, editLevels, validOptions, validSessionId } from "./agent-options.mjs";
 import { withAgentFiles } from "./agent-files.mjs";
 import { agentOutput } from "./agent-output.mjs";
 
 function commandLine({ provider, editable, model, effort, persist, sessionId, imagePaths, streamInput }) {
   const selection = model ? ["--model", model] : [];
   if (provider === "Codex") {
+    const access = {
+      auto: ["--approve-for-me"],
+      full: ["--dangerously-bypass-approvals-and-sandbox"],
+    }[editable] ?? ["--ignore-user-config", "--ignore-rules", "--sandbox", "read-only"];
     // --sandbox belongs to exec, including when the subcommand is resume.
     return [
-      "codex", "-a", "never", "exec", ...(!persist ? ["--ephemeral"] : []),
-      "--ignore-user-config", "--ignore-rules", "--sandbox", editable ? "workspace-write" : "read-only",
-      "--skip-git-repo-check", "--json", ...selection,
+      "codex", ...(editable ? [] : ["-a", "never"]), "exec", ...(!persist ? ["--ephemeral"] : []),
+      ...access, "--skip-git-repo-check", "--json", ...selection,
       ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
       ...(sessionId ? ["resume", sessionId] : []), ...imagePaths.flatMap((path) => ["--image", path]), "-",
     ];
   }
+  // Read only keeps the restricted file tools. Auto and Full access run the
+  // CLI with the user's own tools, MCP servers and skills.
+  const readOnly = !editable;
   return [
-    "claude", "--restricted", "--strict-mcp-config",
-    "--tools", editable ? "Read,Glob,Grep,Edit,Write" : "Read,Glob,Grep",
-    "--permission-mode", editable ? "acceptEdits" : "dontAsk", "--permission-prompts", "none",
+    "claude", ...(readOnly ? ["--restricted", "--strict-mcp-config", "--tools", "Read,Glob,Grep"] : []),
+    "--permission-mode", { auto: "auto", full: "bypassPermissions" }[editable] ?? "dontAsk",
+    "--permission-prompts", "none",
     "--print", ...(streamInput ? ["--input-format", "stream-json"] : []), ...(!persist ? ["--no-session-persistence"] : []),
     "--verbose", "--output-format", "stream-json", "--include-partial-messages",
-    "--disable-slash-commands", ...selection, ...(effort ? ["--effort", effort] : []),
+    ...(readOnly ? ["--disable-slash-commands"] : []), ...selection, ...(effort ? ["--effort", effort] : []),
     ...(sessionId ? ["--resume", sessionId] : []),
   ];
 }
@@ -202,7 +208,7 @@ export async function runAgent({
   if (provider !== "Codex" && provider !== "Claude Code") {
     throw new Error("Choose Codex or Claude Code.");
   }
-  if (typeof editable !== "boolean" || !validOptions({ ...agentDefaults, model, effort, remember: persist })) {
+  if (!editLevels.includes(editable) || !validOptions({ ...agentDefaults, model, effort, remember: persist })) {
     throw new Error("Check your model, effort and permission settings.");
   }
   if (cwd === null && (editable || persist || sessionId !== undefined)) {

@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { settingsFor, validSessionId } from "./agent-options.mjs";
+import { editAccess, settingsFor, validSessionId } from "./agent-options.mjs";
 import { connectionName, durations, maxLinkedDevices } from "./connection-options.mjs";
 import { folderLabel } from "./projects.mjs";
 import { validTaskMessage } from "./task-data.mjs";
@@ -8,6 +8,7 @@ import { validTaskMessage } from "./task-data.mjs";
 const secret = () => randomBytes(32).toString("base64url");
 const ended = { error: "ended" };
 const invalid = { error: "invalid" };
+const outdated = { error: "outdated" };
 
 export function chatToHost(snapshot, id) {
   const row = snapshot?.rows.find(({ chat }) => chat.id === id);
@@ -27,7 +28,7 @@ export function chatToHost(snapshot, id) {
     turnSource: row.inFlight && (row.inFlight.source ?? "local"),
     route: {
       project, provider, options,
-      editable: Boolean(project && chat.mode === "Ask to edit"),
+      editable: editAccess(chat),
     },
   };
 }
@@ -185,6 +186,8 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
     return {
       revision, title: chat.title.slice(0, 256), ...(retained ? { sameMessages: true } : history),
       project: project ? folderLabel(project.path) ?? "/" : "No project",
+      // Older clients accept only a boolean and promise host approval for true.
+      // A writable mode is sent as text, so they refuse it instead.
       agent: [provider, options.model].filter(Boolean).join(" · "), editable,
       busy: Boolean(chat.busy || pending), receipt: device.receipt ?? null, expiresAt: device.expiresAt,
     };
@@ -244,6 +247,9 @@ export function hostedChat(initial, { dispatch, changed, stop, validate, now = D
       if (expire() || !recognized(action, key)) return ended;
     }
     if (action === "join") {
+      // An older client shows a writable chat as host-approved. Turn it away
+      // before it uses the invitation or a device slot.
+      if (chat.route.editable && body.accessLevels !== true) return outdated;
       const { name, minutes } = invitation;
       invitation = undefined;
       const token = secret();

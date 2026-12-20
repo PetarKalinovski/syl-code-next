@@ -1,4 +1,4 @@
-import { finished, isTaskParent, newlyWaiting, stages, taskActivity } from "../src/task-data.mjs";
+import { finished, isTaskParent, stages, taskActivity } from "../src/task-data.mjs";
 import { escape, icon } from "./icons.mjs";
 import { quietMode } from "./sidebar.mjs";
 
@@ -13,7 +13,7 @@ function location(folder) {
     <span>${escape(folder.path)}</span><small>Started from ${escape(folder.base.slice(0, 10))}</small></div>` : "";
 }
 
-export function taskList({ api, redraw, saveResult, save, needsApproval }) {
+export function taskList({ api, redraw, saveResult, save }) {
   let revision = -1, list = [], viewer;
   let warning = "";
   const pending = new Set();
@@ -35,9 +35,7 @@ export function taskList({ api, redraw, saveResult, save, needsApproval }) {
   function refresh(view, retryFailed = false) {
     if (view.revision < revision || (view.revision === revision && !retryFailed)) return;
     revision = view.revision;
-    const waiting = newlyWaiting(list, view.tasks);
     list = view.tasks;
-    for (const task of waiting) needsApproval(task);
     warning = view.warning;
     for (const id of failures.keys()) if (!list.some((task) => task.id === id)) failures.delete(id);
     for (const task of list) if (finished(task) && (retryFailed || !failures.has(task.id))) deliver(task);
@@ -101,8 +99,6 @@ export function taskList({ api, redraw, saveResult, save, needsApproval }) {
       <div class="task-note" role="alert"></div>
       <div class="task-actions">
         <button data-cancel>Cancel task</button>
-        <button data-decline>Decline</button>
-        <button data-confirm>Review edits</button>
         <button data-retry>Save result</button>
         <button data-go>${task ? "Redirect" : "Start task"}</button>
       </div>`;
@@ -116,21 +112,18 @@ export function taskList({ api, redraw, saveResult, save, needsApproval }) {
       if (id) task = list.find((t) => t.id === id) ?? task;
       const complete = task && finished(task);
       const unsaved = complete && list.some((t) => t.id === id);
-      const available = task?.stage === "approval" && task.approval;
-      const canChange = !task || ["working", "approval"].includes(task.stage);
+      const canChange = !task || task.stage === "working";
       get("h2").textContent = task ? task.provider + " · " + stages.get(task.stage) : "Delegate a task";
       get(".task-details").innerHTML = task ? `
         <p>${escape(task.instruction)}</p>
         ${location(task.folder)}
-        ${available ? "<small>Edits require your approval for this request. Check the folder and instructions.</small>" : ""}
         ${task.stage === "working" ? "<small>Redirect stops the current attempt and keeps its files.</small>" : ""}
         ${complete ? `<small>${unsaved ? escape(failures.get(id)?.message || warning || "Saving result…") :
           "Find the result in the parent chat."}</small>` : ""}` :
-        `<p>${escape(provider)} · ${editable ? "Ask to edit" : "Read only"}</p>
+        `<p>${escape(provider)} · ${{ auto: "Auto", full: "Full access" }[editable] ?? "Read only"}</p>
         <small>${escape(parent.project)}</small>
         <p>Start a new branch and folder from the last commit. Local edits stay here. Only these instructions go to the agent. The agent uses this chat’s sign-in and access limits.</p>`;
-      get("[data-cancel]").hidden = !task || complete || available || task.stage === "stopping";
-      get("[data-decline]").hidden = get("[data-confirm]").hidden = !available;
+      get("[data-cancel]").hidden = !task || complete || task.stage === "stopping";
       get("[data-retry]").hidden = !unsaved;
       get("label").hidden = go.hidden = !canChange;
       for (const button of dialog.querySelectorAll(".task-actions button")) button.disabled = busy;
@@ -144,7 +137,7 @@ export function taskList({ api, redraw, saveResult, save, needsApproval }) {
       actionError.textContent = "";
       update();
       try {
-        if (action !== "cancel" && value.allow !== false && !save())
+        if (action !== "cancel" && !save())
           throw new Error("Restore saving before starting or changing this task.");
         const result = await api.command(action, value);
         if (result.error) throw new Error(result.error);
@@ -158,8 +151,6 @@ export function taskList({ api, redraw, saveResult, save, needsApproval }) {
     field.oninput = () => { go.disabled = busy || !field.value.trim(); };
     go.onclick = () => task ? act("redirect", { id, text: field.value }) :
       act("start", { parent: parent.id, parentKey: parent.taskKey, text: field.value });
-    get("[data-confirm]").onclick = () => act("decide", { id, approval: task.approval, allow: true });
-    get("[data-decline]").onclick = () => act("decide", { id, approval: task.approval, allow: false });
     get("[data-retry]").onclick = () => deliver(task);
     get("[data-cancel]").onclick = () => act("cancel", { id });
     get("[data-close]").onclick = () => dialog.close();

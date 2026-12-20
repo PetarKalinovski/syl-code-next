@@ -10,10 +10,10 @@ import { agentDefaults } from "../src/agent-options.mjs";
 import { taskFixture, git } from "../desktop/task-fixture.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
 import { attachTasks } from "../desktop/task-ipc.mjs";
-import { deliverTask, newlyWaiting, stages, taskActivity } from "../src/task-data.mjs";
+import { deliverTask, stages, taskActivity } from "../src/task-data.mjs";
 import { createTaskStore, createWorkspaceStore } from "../src/workspace.mjs";
 
-async function setup(t, editable = false, approve = () => true, linked = false) {
+async function setup(t, editable = false, beforeLaunch, linked = false) {
   const { project: main, profile, cleanup } = await taskFixture();
   t.after(cleanup);
   const project = linked ? main + "-linked" : main;
@@ -23,7 +23,7 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
   await access.perform("open", root, project);
   const projects = [{ root, path: project }];
   const chat = { id: "chat-1", taskKey: randomUUID(), machineId: "local", project, title: "Notes",
-    mode: editable ? "Ask to edit" : "Read only", model: "Codex",
+    mode: editable ? "Auto" : "Read only", model: "Codex",
     agent: { ...agentDefaults, profile: profileKey("Codex", "", undefined, { HOME: profile }) },
     history: [{ role: "user", text: "Private parent text" }] };
   const snapshot = { version: 1, projects, selected: chat.id, grants: access.remember(projects),
@@ -35,7 +35,8 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
   const event = {};
   contents.isDestroyed = () => false;
   let state, invoke;
-  const runs = [], decisions = [];
+  const runs = [];
+  const hooked = new Set();
   contents.send = (name, view) => {
     assert.equal(name, "syl:task-state");
     state = structuredClone(view);
@@ -45,10 +46,17 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
   const options = {
     contents, profile, load: store.load, store: pending, trusted: (e) => e === event,
     ipcMain: { handle(name, fn) { assert.equal(name, "syl:tasks"); invoke = fn; } },
-    verifyGrant: access.verifyGrant,
+    // Runs once per task, after its folder exists and before the last check before launch.
+    async verifyGrant(...args) {
+      const task = state?.tasks.findLast((row) => row.stage === "starting" && row.folder && !hooked.has(row.id));
+      if (task && beforeLaunch) {
+        hooked.add(task.id);
+        await beforeLaunch(task.folder);
+      }
+      return access.verifyGrant(...args);
+    },
     accounts: agentAccounts(profile),
     accountProfile: (provider, label, account, env = { HOME: profile }) => profileKey(provider, label, account, env),
-    async confirm(review) { decisions.push(review); return approve(review); },
     async run(input) {
       if (input.beforeStart(launchEnv) === false) throw new Error("The account sign-in changed.");
       const control = Promise.withResolvers();
@@ -74,7 +82,7 @@ async function setup(t, editable = false, approve = () => true, linked = false) 
     assert.ok(result.id, result.error);
     return result.id;
   };
-  return { chat, project, snapshot, profile, store, pending, controller, options, runs, decisions, call, wait, start, invoke, launchEnv };
+  return { chat, project, snapshot, profile, store, pending, controller, options, runs, call, wait, start, invoke, launchEnv };
 }
 
 test("each task stage counts as waiting for the user, running or neither", () => {
@@ -86,17 +94,8 @@ test("each task stage counts as waiting for the user, running or neither", () =>
   for (const [stage, activity] of Object.entries(expected)) assert.equal(taskActivity({ stage }), activity, stage);
 });
 
-test("only a task that starts waiting for the user counts as a new approval request", () => {
-  const before = [{ id: "a", stage: "approval" }, { id: "b", stage: "working" }, { id: "c", stage: "redirecting" },
-    { id: "d", stage: "approval" }];
-  const after = [{ id: "a", stage: "approval" }, { id: "b", stage: "approval" }, { id: "c", stage: "approval" },
-    { id: "d", stage: "confirming" }, { id: "e", stage: "approval" }, { id: "f", stage: "working" }];
-  assert.deepEqual(newlyWaiting(before, after).map((task) => task.id), ["b", "c", "e"]);
-  assert.deepEqual(newlyWaiting(after, after), []);
-});
-
 test("parallel tasks inherit the parent, isolate real branches and keep the result exactly once through reload", async (t) => {
-  const { start, wait, runs, project, call, invoke, store, snapshot, chat, decisions, options, profile } = await setup(t);
+  const { start, wait, runs, project, call, invoke, store, snapshot, chat, options, profile } = await setup(t);
   assert.ok((await invoke({}, "start", { parent: chat.id, text: "untrusted" })).error);
   assert.ok((await call("start", { parent: "chat-9", text: "missing" })).error);
   const ids = await Promise.all([start("First task"), start("Second task")]);
@@ -108,7 +107,6 @@ test("parallel tasks inherit the parent, isolate real branches and keep the resu
   }
   assert.equal(runs.length, 2);
   assert.notEqual(runs[0].cwd, runs[1].cwd);
-  assert.equal(decisions.length, 0);
   for (const run of runs) {
     assert.equal(run.editable, false);
     assert.equal(run.provider, "Codex");
@@ -134,20 +132,26 @@ test("parallel tasks inherit the parent, isolate real branches and keep the resu
   assert.equal(row.chat.history.length, 3);
 });
 
-test("redirect revokes the prior approval and waits for a running task to settle before another attempt", async (t) => {
-  const { start, wait, call, decisions, runs } = await setup(t, true);
+test("tasks launch in the parent's Auto or Full access mode without approval", async (t) => {
+  const { start, wait, runs, chat, store, snapshot } = await setup(t, true);
+  for (const [mode, editable] of [["Auto", "auto"], ["Full access", "full"]]) {
+    chat.mode = mode;
+    store.save(snapshot);
+    const id = await start(mode);
+    await wait(id, "working");
+    assert.equal(runs.at(-1).editable, editable);
+    runs.at(-1).resolve({ answer: "Done" });
+    await wait(id, "complete");
+  }
+  assert.equal(runs.length, 2);
+});
+
+test("redirect waits for a running task to settle before another attempt in the same folder", async (t) => {
+  const { start, wait, call, runs } = await setup(t, true);
   const id = await start("Initial");
-  const { approval, folder } = await wait(id, "approval");
-  assert.deepEqual(await call("redirect", { id, text: "Revised" }), {});
-  const next = await wait(id, "approval");
-  assert.notEqual(approval, next.approval);
-  assert.ok((await call("decide", { id, approval, allow: true })).error);
-  assert.equal(decisions.length, 0);
-  assert.deepEqual(await call("decide", { id, approval: next.approval, allow: true }), {});
-  await wait(id, "working");
-  assert.equal(runs[0].editable, true);
-  assert.equal(runs[0].text, "Revised");
-  assert.equal(decisions[0].instruction, "Revised");
+  const { folder } = await wait(id, "working");
+  assert.equal(runs[0].editable, "auto");
+  assert.equal(runs[0].text, "Initial");
   await writeFile(join(folder.path, "child.txt"), "Keep changes");
   await git(folder.path, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
     "commit", "--allow-empty", "-m", "Agent checkpoint");
@@ -156,13 +160,12 @@ test("redirect revokes the prior approval and waits for a running task to settle
   assert.equal(runs[0].signal.aborted, true);
   assert.equal(runs.length, 1);
   runs[0].resolve({ answer: "Discard this late answer" });
-  const again = await wait(id, "approval");
+  const again = await wait(id, "working");
   assert.equal(again.folder.path, folder.path);
   assert.equal(await git(folder.path, "rev-parse", "HEAD"), checkpoint);
   assert.equal(again.instruction, "Recheck");
-  await call("decide", { id, approval: again.approval, allow: true });
-  await wait(id, "working");
   assert.equal(runs.length, 2);
+  assert.equal(runs[1].text, "Recheck");
   runs[0].onExit();
   await call("cancel", { id });
   assert.equal(runs[1].signal.aborted, true);
@@ -170,37 +173,29 @@ test("redirect revokes the prior approval and waits for a running task to settle
   const final = await wait(id, "canceled");
   assert.match(final.answer, /canceled/);
   assert.equal(await readFile(join(folder.path, "child.txt"), "utf8"), "Keep changes");
-  assert.equal(decisions.length, 2);
 });
 
-test("decline, replaced task folder and lower parent permissions block launches", async (t) => {
-  const { start, wait, call, chat, snapshot, store, controller, decisions, runs } = await setup(t, true);
-  let id = await start("Decline");
-  const denied = await wait(id, "approval");
-  await call("decide", { id, approval: denied.approval, allow: false });
-  assert.match((await wait(id, "canceled")).answer, /declined/);
-  id = await start("Moved");
-  const { folder, approval } = await wait(id, "approval");
-  await rename(folder.path, folder.path + "-old");
-  await mkdir(folder.path);
-  await call("decide", { id, approval, allow: true });
-  assert.match((await wait(id, "failed")).answer, /changed/);
-  id = await start("Revoked");
-  await wait(id, "approval");
-  chat.mode = "Read only";
-  controller.saving(snapshot);
-  store.save(snapshot);
-  assert.match((await wait(id, "canceled")).answer, /permissions/);
+test("a replaced task folder and lower parent permissions block launches", async (t) => {
+  let change;
+  const { start, wait, chat, snapshot, store, controller, runs } = await setup(t, true, (folder) => change(folder));
+  change = async ({ path }) => {
+    await rename(path, path + "-old");
+    await mkdir(path);
+  };
+  assert.match((await wait(await start("Moved"), "failed")).answer, /changed/);
+  change = () => {
+    chat.mode = "Read only";
+    controller.saving(snapshot);
+    store.save(snapshot);
+  };
+  assert.match((await wait(await start("Revoked"), "canceled")).answer, /permissions/);
   assert.equal(runs.length, 0);
-  assert.equal(decisions.length, 0);
 });
 
 for (const diskFull of [false, true]) {
   test("revoking edits interrupts a running task " + (diskFull ? "on disk failure" : "before saving"), async (t) => {
-    const { chat, snapshot, store, controller, runs, start, wait, call } = await setup(t, true);
+    const { chat, snapshot, store, controller, runs, start, wait } = await setup(t, true);
     const id = await start("Edit once");
-    const { approval } = await wait(id, "approval");
-    await call("decide", { id, approval, allow: true });
     await wait(id, "working");
     chat.mode = "Read only";
     controller.saving(snapshot);
@@ -208,7 +203,7 @@ for (const diskFull of [false, true]) {
     if (diskFull) {
       t.mock.method(store, "save", () => { throw new Error("Disk full"); });
       assert.throws(() => store.save(snapshot), /Disk full/);
-      assert.equal(store.load().rows[0].chat.mode, "Ask to edit");
+      assert.equal(store.load().rows[0].chat.mode, "Auto");
     } else {
       store.save(snapshot);
       controller.saved(snapshot);
@@ -231,7 +226,6 @@ test("a restart recovers interrupted work once and retires already delivered res
   assert.equal(tasks[0].stage, "failed");
   assert.match(tasks[0].answer, /interrupted/);
   assert.deepEqual(pending.load(), tasks);
-  assert.ok((await call("decide", { id: interrupted.id, approval: randomUUID(), allow: true })).error);
   assert.ok(deliverTask(chat, tasks[0]));
   store.save(snapshot);
   attachTasks(options);
@@ -327,30 +321,24 @@ test("exit without a pending redirect wins over late cancel and redirect request
   assert.equal(runs.length, 1);
 });
 
-test("cancel during native review invalidates the approval even if the dialog resolves late", async (t) => {
-  const review = Promise.withResolvers();
-  const opened = Promise.withResolvers();
-  const { start, wait, call, runs } = await setup(t, true, ({ signal }) => {
-    opened.resolve(signal);
-    return review.promise;
+test("cancel before launch stops the task even when its last check finishes late", async (t) => {
+  const reached = Promise.withResolvers();
+  const check = Promise.withResolvers();
+  const { start, wait, call, runs } = await setup(t, true, () => {
+    reached.resolve();
+    return check.promise;
   });
-  const id = await start("Approve once");
-  const { approval } = await wait(id, "approval");
-  assert.deepEqual(await call("decide", { id, approval, allow: true }), {});
-  const signal = await opened.promise;
-  assert.ok((await call("decide", { id, approval, allow: true })).error);
+  const id = await start("Cancel me");
+  await reached.promise;
   assert.deepEqual(await call("cancel", { id }), {});
-  assert.ok(signal.aborted);
-  await wait(id, "canceled");
-  review.resolve(true);
+  check.resolve();
+  assert.match((await wait(id, "canceled")).answer, /canceled/);
   assert.equal(runs.length, 0);
 });
 
-test("a changed branch or a replaced checkout cannot use the original approval", async (t) => {
-  const { project, start, wait, call, decisions, runs } = await setup(t, true);
-  for (const change of ["switch branch", "replace checkout"]) {
-    const id = await start(change);
-    const { folder, approval } = await wait(id, "approval");
+test("a changed branch or a replaced checkout blocks launch", async (t) => {
+  let change;
+  const { project, start, wait, runs } = await setup(t, true, async (folder) => {
     if (change === "switch branch") {
       await git(folder.path, "switch", "-c", "other");
     } else {
@@ -359,51 +347,45 @@ test("a changed branch or a replaced checkout cannot use the original approval",
       await cp(join(project, ".git", "objects"), join(folder.path, ".git", "objects"), { recursive: true });
       await git(folder.path, "update-ref", "HEAD", folder.base);
     }
-    await call("decide", { id, approval, allow: true });
-    assert.match((await wait(id, "failed")).answer, /changed/);
+  });
+  for (change of ["switch branch", "replace checkout"]) {
+    assert.match((await wait(await start(change), "failed")).answer, /changed/);
   }
-  assert.equal(decisions.length, 0);
   assert.equal(runs.length, 0);
 });
 
-test("a branch tip changed during native review needs a new task", async (t) => {
-  const { start, wait, call, runs } = await setup(t, true, async ({ path }) => {
+test("a branch tip changed before launch needs a new task", async (t) => {
+  const { start, wait, runs } = await setup(t, true, async ({ path }) => {
     await git(path, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
-      "commit", "--allow-empty", "-m", "Changed during review");
+      "commit", "--allow-empty", "-m", "Changed before launch");
     return true;
   });
   const id = await start("Check tip");
-  const { approval } = await wait(id, "approval");
-  await call("decide", { id, approval, allow: true });
   assert.match((await wait(id, "failed")).answer, /changed/);
   assert.equal(runs.length, 0);
 });
 
-test("a linked parent cannot switch repositories during native review", async (t) => {
+test("a linked parent cannot switch repositories before launch", async (t) => {
   const other = await taskFixture();
   t.after(other.cleanup);
-  const { project, start, wait, call, runs } = await setup(t, true, async () => {
+  const { project, start, wait, runs } = await setup(t, true, async () => {
     await rename(join(project, ".git"), join(project, ".git-old"));
     await rename(join(other.project, ".git"), join(project, ".git"));
     return true;
   }, true);
   const id = await start("Linked parent");
-  const { approval } = await wait(id, "approval");
-  await call("decide", { id, approval, allow: true });
   assert.match((await wait(id, "failed")).answer, /changed/);
   assert.equal(runs.length, 0);
 });
 
-test("a copy of the parent's Git directory at the same path cannot reuse approval", async (t) => {
-  const { project, start, wait, call, runs } = await setup(t, true, async () => {
+test("a copy of the parent's Git directory at the same path blocks launch", async (t) => {
+  const { project, start, wait, runs } = await setup(t, true, async () => {
     const metadata = join(project, ".git");
     await rename(metadata, metadata + "-old");
     await cp(metadata + "-old", metadata, { recursive: true });
     return true;
   });
   const id = await start("Same repository path");
-  const { approval } = await wait(id, "approval");
-  await call("decide", { id, approval, allow: true });
   assert.match((await wait(id, "failed")).answer, /changed/);
   assert.equal(runs.length, 0);
 });
@@ -422,8 +404,8 @@ test("redirect requires the parent to still register the task branch at its fold
   assert.equal(runs.length, 1);
 });
 
-test("the registered folder and branch must belong to the same worktree during review", async (t) => {
-  const { project, start, wait, call, runs } = await setup(t, true, async ({ path }) => {
+test("the registered folder and branch must belong to the same worktree at launch", async (t) => {
+  const { project, start, wait, runs } = await setup(t, true, async ({ path }) => {
     const sibling = path + "-other";
     await git(project, "worktree", "add", "--detach", sibling);
     const childGit = await git(path, "rev-parse", "--absolute-git-dir");
@@ -433,8 +415,6 @@ test("the registered folder and branch must belong to the same worktree during r
     return true;
   });
   const id = await start("Check registration");
-  const { approval } = await wait(id, "approval");
-  await call("decide", { id, approval, allow: true });
   assert.match((await wait(id, "failed")).answer, /changed/);
   assert.equal(runs.length, 0);
 });
@@ -527,21 +507,18 @@ test("a named task stays on its saved profile across redirects and refuses a cha
   assert.ok(!JSON.stringify((await call("list")).tasks).includes(chat.agent.profile));
 });
 
-test("default profile changes before or during task review invalidate approval", async (t) => {
-  const { start, wait, call, profile, decisions, runs, chat, store, snapshot, launchEnv } = await setup(t, true, async () => {
-    await writeFile(join(profile, ".codex", "auth.json"), "replaced during approval");
-    return true;
-  });
-  for (const text of ["Before review", "During review"]) {
+test("default profile changes before launch invalidate the task", async (t) => {
+  let change;
+  const { start, wait, profile, runs, chat, store, snapshot, launchEnv } = await setup(t, true, () => change());
+  for (const update of [
+    () => mkdir(join(profile, ".codex")),
+    () => writeFile(join(profile, ".codex", "auth.json"), "replaced before launch"),
+  ]) {
     chat.agent.profile = profileKey("Codex", "", undefined, launchEnv);
     store.save(snapshot);
-    const id = await start(text);
-    const { approval } = await wait(id, "approval");
-    if (text === "Before review") await mkdir(join(profile, ".codex"));
-    await call("decide", { id, approval, allow: true });
-    assert.match((await wait(id, "failed")).answer, /account/);
+    change = update;
+    assert.match((await wait(await start("Check the sign-in"), "failed")).answer, /account/);
   }
-  assert.equal(decisions.length, 1);
   assert.equal(runs.length, 0);
 });
 
@@ -599,16 +576,16 @@ for (const [name, work] of Object.entries({
   });
 }
 
-test("removing the saved parent profile during approval prevents launch until verification and a new start", async (t) => {
+test("removing the saved parent profile before launch prevents it until verification and a new start", async (t) => {
+  let remove = true;
   const { chat, store, snapshot, call, start, wait, runs } = await setup(t, true, () => {
+    if (!remove) return;
+    remove = false;
     delete chat.agent;
     store.save(snapshot);
-    return true;
   });
   const verified = chat.agent;
   const id = await start("Check my notes");
-  const { approval } = await wait(id, "approval");
-  await call("decide", { id, approval, allow: true });
   assert.match((await wait(id, "failed")).answer, /sign-in|account/);
   assert.equal(runs.length, 0);
   const result = await call("start", { parent: chat.id, parentKey: chat.taskKey, text: "Retry" });

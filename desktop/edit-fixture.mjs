@@ -4,17 +4,16 @@ import { join } from "node:path";
 export async function installEditFixture(dir, editScript) {
   const bin = join(dir, "agent-fixture");
   await mkdir(bin);
-  // The only executable names on PATH are these stand-ins. Only an approved
-  // workspace with a fixture marker can receive the real write below.
+  // The only executable names on PATH are these stand-ins. Only an Auto or
+  // Full access launch with a fixture marker can receive the real write below.
   const script = `#!${process.execPath}
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 const claude = process.argv[1].endsWith("/claude");
 const text = fs.readFileSync(0, "utf8");
 const flag = (key) => args[args.indexOf(key) + 1];
-const edit = claude ? flag("--permission-mode") === "acceptEdits" &&
-  flag("--tools").includes("Edit") && flag("--tools").includes("Write") :
-  flag("--sandbox") === "workspace-write";
+const edit = claude ? ["auto", "bypassPermissions"].includes(flag("--permission-mode")) && !args.includes("--tools") :
+  args.includes("--approve-for-me") || args.includes("--dangerously-bypass-approvals-and-sandbox");
 const session = claude ? "3e547b76-6c60-45ad-90bc-61198c636001" : "1657dc53-2040-489a-9d79-e66dcd6bc002";
 const record = { cwd: process.cwd(), edit, args, input: text, account: process.env[claude ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"] };
 fs.appendFileSync(__dirname + "/calls", JSON.stringify(record) + "\\n");

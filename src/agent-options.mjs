@@ -9,6 +9,22 @@ export function settingsFor(chat) {
   return chat.agent ?? agentDefaults;
 }
 
+export const accessModes = ["Auto", "Full access", "Read only"];
+
+// Saved chats can still say "Ask to edit" or nothing. Both mean Auto.
+export function accessFor(chat) {
+  if (!chat.project) return "Read only";
+  return accessModes.includes(chat.mode) ? chat.mode : "Auto";
+}
+
+// Edit access is false, "auto" (the CLI's own classifier approves each
+// action) or "full" (nothing is approved).
+export const editLevels = [false, "auto", "full"];
+
+export function editAccess(chat) {
+  return { Auto: "auto", "Full access": "full" }[accessFor(chat)] ?? false;
+}
+
 // A reviewed copy contains only roles and text, even after the user chooses
 // a provider. Older local replies may predate profile binding.
 export function hasAgentHistory(chat) {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { attachAgents } from "./agent-ipc.mjs";
@@ -9,7 +10,8 @@ import { attachTasks } from "./task-ipc.mjs";
 async function exercise(width) {
   const { profile, project, cleanup } = await taskFixture();
   const pending = join(profile, "pending-tasks.json");
-  const jobs = [], confirmed = [], sent = [];
+  const jobs = [], sent = [];
+  const launches = new EventEmitter();
   const workProfile = "a".repeat(64), personalProfile = "b".repeat(64);
   let signIn = workProfile;
   const reply = Promise.withResolvers(), held = Promise.withResolvers();
@@ -24,11 +26,11 @@ async function exercise(width) {
           label === undefined ? { accounts: [] } : { profile: signIn });
         const controller = attachTasks({
           ...bridge, profile, accounts: { resolve: async () => undefined }, accountProfile: () => signIn,
-          async confirm(review) { confirmed.push(review); return true; },
           async run(input) {
             assert.equal(input.beforeStart(), true);
             const work = Promise.withResolvers();
             jobs.push({ ...work, ...input });
+            launches.emit("launch");
             input.signal.addEventListener("abort", () => work.reject(input.signal.reason), { once: true });
             return work.promise;
           },
@@ -98,7 +100,7 @@ async function exercise(width) {
       await spawn("Verify distances");
       await task("Verify distances").filter({ hasText: "Working" }).waitFor();
       assert.equal(jobs.length, 2);
-      assert.ok(jobs.every((job) => job.editable === false));
+      assert.ok(jobs.every((job) => job.editable === "auto"), "Tasks inherit the default Auto mode");
       assert.notEqual(jobs[0].cwd, jobs[1].cwd);
       assert.equal(await git(project, "branch", "--show-current"), "main");
       assert.equal(await readFile(join(jobs[1].cwd, "notes.txt"), "utf8"), "Committed material\n");
@@ -153,31 +155,23 @@ async function exercise(width) {
       assert.equal(await input.inputValue(), "Unsent parent note");
       await find("#feed").getByText("Trail map verified", { exact: true }).waitFor();
       await click("[data-action=mode]");
-      await click('[data-value="Ask to edit"]');
+      await click('[data-value="Auto"]');
       await spawn("Improve the map");
-      await task("Improve the map").filter({ hasText: "Needs approval" }).waitFor();
       const showing = async (category) => {
         await find("#chat-filter").selectOption(category);
         const list = await find("nav").innerText();
         await find("#chat-filter").selectOption("");
         return list;
       };
-      for (const category of ["approval", "waiting"]) {
-        const list = await showing(category);
-        assert.match(list, /Review the trail[\s\S]*Improve the map/, "A task waiting for approval appears under " + category);
-        assert.doesNotMatch(list, /Other chat stays in focus/);
-      }
-      assert.doesNotMatch(await showing("running"), /Review the trail/);
-      await task("Improve the map").click();
-      await check("approval");
-      assert.equal(confirmed.length, 0);
-      await click(".task-panel [data-confirm]");
-      await find(".task-panel").waitFor({ state: "detached" });
       await task("Improve the map").filter({ hasText: "Working" }).waitFor();
+      await task("Improve the map").click();
+      await check("auto");
+      assert.match(await find(".task-panel").innerText(), /Codex/);
+      await click(".task-panel [data-close]");
       assert.match(await showing("running"), /Review the trail[\s\S]*Improve the map/, "A working task appears under Running");
-      assert.doesNotMatch(await showing("approval"), /Review the trail/);
-      assert.equal(confirmed.length, 1);
-      assert.equal(jobs[3].editable, true);
+      for (const category of ["approval", "waiting"])
+        assert.doesNotMatch(await showing(category), /Review the trail/, "An Auto task never waits for approval");
+      assert.equal(jobs[3].editable, "auto");
       await writeFile(join(jobs[3].cwd, "notes.txt"), "Edited in a task");
       const previous = await readFile(pending);
       await writeFile(pending, "incomplete");
@@ -220,16 +214,15 @@ async function exercise(width) {
       await check("result");
       assert.equal(jobs.length, 4);
 
-      await spawn("Wait for my approval");
-      await task("Wait for my approval").filter({ hasText: "Needs approval" }).waitFor();
+      await spawn("Keep working");
+      await task("Keep working").filter({ hasText: "Working" }).waitFor();
       await hide();
       const unsent = await input.inputValue();
       await input.fill("Keep the parent busy");
       await input.press("Enter");
       await find(".working").waitFor();
       await nav();
-      for (const category of ["running", "approval"])
-        assert.match(await showing(category), /Review the trail[\s\S]*Wait for my approval/, "Its own reply and its task both count under " + category);
+      assert.match(await showing("running"), /Review the trail[\s\S]*Keep working/, "Its own reply and its task both count as running");
       await hide();
       held.resolve({ answer: "Parent reply finished", scope: signIn });
       await find("#feed").getByText("Parent reply finished", { exact: true }).waitFor();
@@ -237,43 +230,26 @@ async function exercise(width) {
       await nav();
       assert.equal(await trail.locator(".unread").count(), 0, "The parent is read before it closes");
       await find('nav [data-action=close][aria-label*="Review the trail"]').click();
-      await task("Wait for my approval").waitFor({ state: "detached" });
+      await task("Keep working").waitFor({ state: "detached" });
       await hide();
       await click(compact ? "header [data-action=new]" : "#new");
       await nav();
       await click("[data-action=closed]");
-      await task("Wait for my approval").click();
-      await find(".task-panel textarea").fill("Wait for my approval");
+      await task("Keep working").click();
+      await find(".task-panel textarea").fill("Keep working on it");
+      const relaunch = once(launches, "launch");
       await click(".task-panel [data-go]");
       await find(".task-panel").waitFor({ state: "detached" });
+      await relaunch;
+      assert.equal(jobs.length, 6, "A redirect relaunches the task without approval");
+      assert.equal(jobs[5].text, "Keep working on it");
       await nav();
-      await click("[data-action=closed]");
-      const back = await task("Wait for my approval").filter({ hasText: "Needs approval" }).waitFor({ timeout: 4000 })
-        .then(() => true, () => false);
-      assert.ok(back, "A closed parent returns to the list when its task asks for approval again");
-      assert.equal(await trail.locator(".unread").count(), 1, "A closed parent comes back unread when its task asks again");
-      assert.match(await showing("approval"), /Review the trail[\s\S]*Wait for my approval/);
       await trail.click();
-      await nav();
-      await find('nav [data-action=close][aria-label*="Review the trail"]').click();
-      await find("#compose .notice").filter({ hasText: "Closed" }).waitFor();
-      await click("[data-action=closed]");
-      await task("Wait for my approval").click();
-      await find(".task-panel textarea").fill("Wait for my approval");
-      await click(".task-panel [data-go]");
-      await find(".task-panel").waitFor({ state: "detached" });
-      await nav();
-      await click("[data-action=closed]");
-      await task("Wait for my approval").filter({ hasText: "Needs approval" }).waitFor();
-      await hide();
-      assert.doesNotMatch(await find("#compose .notice").innerText(), /Closed/, "The chat on screen is shown as reopened");
-      assert.equal(await find("header [data-action=delegate]").count(), 1);
       await hide();
       await restart();
       await find("#feed").getByText(/Task interrupted/).waitFor();
       await find("nav .child-row").waitFor({ state: "detached" });
-      assert.equal(confirmed.length, 1);
-      assert.equal(jobs.length, 4);
+      assert.equal(jobs.length, 6);
       await click("[data-action=mode]");
       await click('[data-value="Read only"]');
       await spawn("Recover a reply");
@@ -282,7 +258,7 @@ async function exercise(width) {
       await page.evaluate(() => {
         window.sylWorkspace.save = () => ({ error: "Disk full" });
       });
-      jobs[4].resolve({ answer: "Recovered from pending tasks" });
+      jobs[6].resolve({ answer: "Recovered from pending tasks" });
       await find("#saving").filter({ hasText: "Disk full" }).waitFor();
       await notice.waitFor();
       assert.equal(JSON.parse(await readFile(pending, "utf8"))[0].answer, "Recovered from pending tasks");
@@ -312,10 +288,10 @@ async function exercise(width) {
       assert.deepEqual(JSON.parse(await readFile(pending, "utf8")), []);
       const recovered = (await snapshot()).rows.find((r) => r.chat.title === "Review the trail");
       assert.equal(recovered.chat.history.filter((m) => m.text === "Recovered from pending tasks").length, 1);
-      assert.equal(recovered.chat.history.filter((m) => m.task?.instruction === "Wait for my approval").length, 1);
+      assert.equal(recovered.chat.history.filter((m) => m.task?.instruction === "Keep working on it").length, 1);
       assert.equal(recovered.draft, "Unsent parent note");
-      assert.equal(jobs.length, 5);
-      console.log(width, "parallel branches, redirect, cancel, approval, focus, storage errors, retry and reload passed.");
+      assert.equal(jobs.length, 7);
+      console.log(width, "parallel branches, redirect, cancel, Auto without approval, focus, storage errors, retry and reload passed.");
 
       // Restoring the unrelated workspace dropped this project's grant.
       await click("header [data-action=attach]");

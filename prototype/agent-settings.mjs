@@ -1,4 +1,4 @@
-import { effortLevels, hasAgentHistory, settingsFor, validOptions } from "../src/agent-options.mjs";
+import { accessFor, effortLevels, hasAgentHistory, settingsFor, validOptions } from "../src/agent-options.mjs";
 import { escape, icon } from "./icons.mjs";
 
 function describeUsage(report) {
@@ -73,7 +73,8 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     const branch = separate();
     const limited = context.value !== "recent";
     dialog.querySelector(".separate").textContent = branch
-      ? "Your history, drafts and queue stay in the original chat. The new chat has read-only access on this computer."
+      ? "Your history, drafts and queue stay in the original chat. The new chat starts in " +
+        accessFor({ project: chat.project }) + " on this computer."
       : verify ? "Check the CLI sign-in for this chat. Verifying keeps your draft and queue here without sending messages or starting a task."
       : queued ? "Finish or remove queued messages before changing this chat’s settings." : "";
     dialog.querySelector(".context-hint").textContent = context.value === "none"

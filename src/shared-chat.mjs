@@ -70,7 +70,9 @@ export function sharedChat(root, client, { desktop, disconnect, changed, copyHer
   get(".link-identity strong").textContent = client.label;
   get(".link-project").textContent = view.project;
   get(".link-tools > span").textContent = view.agent;
-  get("small span").textContent = view.editable ? "Host approves edits" : "Read only";
+  // An older host sends true and approves each edit itself.
+  get("small span").textContent = { auto: "Auto", full: "Full access" }[view.editable] ??
+    (view.editable ? "Host approves edits" : "Read only");
 
   let follow = true;
   scroll.onscroll = () => { follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 60; };
