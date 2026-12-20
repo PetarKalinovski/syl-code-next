@@ -7,6 +7,12 @@ const claudeActions = {
   Edit: "Editing files", Write: "Editing files", NotebookEdit: "Editing files",
   Bash: "Running a command", WebSearch: "Searching the web", WebFetch: "Reading a web page",
 };
+// Next's own task tools, served as the MCP server "syl".
+const taskActions = {
+  start_task: "Starting a task", wait_for_tasks: "Waiting for tasks", list_tasks: "Checking tasks",
+  redirect_task: "Redirecting a task", cancel_task: "Canceling a task",
+};
+for (const [tool, action] of Object.entries(taskActions)) claudeActions["mcp__syl__" + tool] = action;
 
 // Keep provider tool arguments, raw commands, stderr and thinking out of progress.
 export function agentOutput({ provider, persist, sessionId, onProgress, onFileEdit, onTool, signal }) {
@@ -48,6 +54,8 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
       if (item?.type === "command_execution") progress({ action: "Running a command" });
       if (item?.type === "file_change") progress({ action: "Editing files" });
       if (item?.type === "web_search") progress({ action: "Searching the web" });
+      if (item?.type === "mcp_tool_call" && item.server === "syl" && Object.hasOwn(taskActions, item.tool))
+        progress({ action: taskActions[item.tool] });
     }
     if (type === "item.completed" && item?.type === "command_execution" && typeof item.id === "string") {
       const status = Number.isSafeInteger(item.exit_code) ? " · exit " + item.exit_code : "";
@@ -102,7 +110,7 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (type === "content_block_delta" && delta?.type === "text_delta") text(delta.text);
     if (type === "content_block_start") {
       if (block?.type === "text") text(block.text);
-      if (block?.type === "tool_use") progress({ action: claudeActions[block.name] ?? "Using tools" });
+      if (block?.type === "tool_use") progress({ action: Object.hasOwn(claudeActions, block.name) ? claudeActions[block.name] : "Using tools" });
     }
   }
 

@@ -8,6 +8,9 @@ export const stages = new Map([
 
 export const finished = ({ stage }) => ["complete", "failed", "canceled"].includes(stage);
 
+// Unfinished tasks one chat can have.
+export const taskLimit = 8;
+
 // Review and the access confirmation both wait for the user.
 export function taskActivity(task) {
   if (task.stage === "approval" || task.stage === "confirming") return "approval";

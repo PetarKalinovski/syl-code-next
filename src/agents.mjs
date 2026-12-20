@@ -7,7 +7,10 @@ import { agentDefaults, editLevels, validOptions, validSessionId } from "./agent
 import { withAgentFiles } from "./agent-files.mjs";
 import { agentOutput } from "./agent-output.mjs";
 
-function commandLine({ provider, editable, model, effort, persist, sessionId, imagePaths, streamInput }) {
+// The CLI reads the key from its environment, so it stays out of the command line.
+export const toolKey = "SYL_TASK_TOKEN";
+
+function commandLine({ provider, editable, model, effort, persist, sessionId, imagePaths, streamInput, tools }) {
   const selection = model ? ["--model", model] : [];
   if (provider === "Codex") {
     const access = {
@@ -19,6 +22,8 @@ function commandLine({ provider, editable, model, effort, persist, sessionId, im
       "codex", ...(editable ? [] : ["-a", "never"]), "exec", ...(!persist ? ["--ephemeral"] : []),
       ...access, "--skip-git-repo-check", "--json", ...selection,
       ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
+      ...(tools ? ["-c", `mcp_servers.syl.url=${JSON.stringify(tools.url)}`, "-c", `mcp_servers.syl.bearer_token_env_var="${toolKey}"`,
+        "-c", `mcp_servers.syl.tool_timeout_sec=${tools.timeout}`] : []),
       ...(sessionId ? ["resume", sessionId] : []), ...imagePaths.flatMap((path) => ["--image", path]), "-",
     ];
   }
@@ -32,6 +37,9 @@ function commandLine({ provider, editable, model, effort, persist, sessionId, im
     "--print", ...(streamInput ? ["--input-format", "stream-json"] : []), ...(!persist ? ["--no-session-persistence"] : []),
     "--verbose", "--output-format", "stream-json", "--include-partial-messages",
     ...(readOnly ? ["--disable-slash-commands"] : []), ...selection, ...(effort ? ["--effort", effort] : []),
+    ...(tools ? ["--mcp-config", JSON.stringify({ mcpServers: { syl: {
+      type: "http", url: tools.url, headers: { Authorization: `Bearer \${${toolKey}}` }, timeout: tools.timeout * 1000,
+    } } })] : []),
     ...(sessionId ? ["--resume", sessionId] : []),
   ];
 }
@@ -205,6 +213,7 @@ function execute(options, cwd, input, env) {
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
   accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart,
+  tools,
 }) {
   if (provider !== "Codex" && provider !== "Claude Code") {
     throw new Error("Choose Codex or Claude Code.");
@@ -218,9 +227,14 @@ export async function runAgent({
   if (sessionId !== undefined && (!persist || !validSessionId(sessionId))) {
     throw new Error("Choose a valid saved session or start a new one.");
   }
-  const options = { provider, editable, model, effort, persist, sessionId, signal, onTool, onProgress,
+  if (tools !== undefined && (!editable || !/^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(tools.url) ||
+      !/^[a-f\d]{64}$/.test(tools.token) || !Number.isInteger(tools.timeout))) {
+    throw new Error("Task tools need Auto or Full access.");
+  }
+  const options = { provider, editable, model, effort, persist, sessionId, signal, onTool, onProgress, tools,
     accountHome, accountGrant, projectGrant, beforeStart, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
   const env = environment(provider, accountHome);
+  if (tools) env[toolKey] = tools.token;
   const input = prompt(sessionId ? [] : history, text, editable);
   const run = (directory) => withAgentFiles(provider, files, input, signal, (stdin, imagePaths, streamInput) =>
     execute({ ...options, imagePaths, streamInput }, directory, stdin, env));

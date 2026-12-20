@@ -434,6 +434,42 @@ test("aborting while Codex is still writing stops subsequent progress", { timeou
   assert.deepEqual(progress, [{ reset: true, delta: "Working" }]);
 });
 
+test("Auto and Full access give both CLIs the task tools, with the key only in their environment", async (t) => {
+  const { install, send, request } = fixture(t);
+  const tools = { url: "http://127.0.0.1:4567/mcp", token: "ab".repeat(32), timeout: 900 };
+  install("codex", emit(thread, message, completed));
+  assert.deepEqual(await send({ editable: "auto", persist: true, sessionId, effort: "low", tools }), { answer: "Final 📝", sessionId });
+  assert.deepEqual(request().args, [
+    "exec", "--approve-for-me", "--skip-git-repo-check", "--json", "-c", 'model_reasoning_effort="low"',
+    "-c", 'mcp_servers.syl.url="http://127.0.0.1:4567/mcp"', "-c", 'mcp_servers.syl.bearer_token_env_var="SYL_TASK_TOKEN"',
+    "-c", "mcp_servers.syl.tool_timeout_sec=900", "resume", sessionId, "-",
+  ]);
+  assert.equal(request().env.SYL_TASK_TOKEN, tools.token);
+
+  install("claude", emit(init, result));
+  const provider = "Claude Code";
+  assert.deepEqual(await send({ provider, editable: "full", tools }), { answer: "Hello!" });
+  const { args, env } = request();
+  assert.deepEqual(args.slice(0, -2), [
+    "--permission-mode", "bypassPermissions", "--permission-prompts", "none", "--print", "--no-session-persistence",
+    "--verbose", "--output-format", "stream-json", "--include-partial-messages",
+  ]);
+  assert.equal(args.at(-2), "--mcp-config");
+  assert.deepEqual(JSON.parse(args.at(-1)), { mcpServers: { syl: {
+    type: "http", url: tools.url, headers: { Authorization: "Bearer ${SYL_TASK_TOKEN}" }, timeout: 900_000,
+  } } });
+  assert.equal(env.SYL_TASK_TOKEN, tools.token);
+  assert.ok(!args.some((arg) => arg.includes(tools.token)));
+
+  fs.rmSync(join(process.env.TMPDIR, "request.json"), { force: true });
+  for (const bad of [
+    { provider, editable: false, tools }, { provider: "Codex", editable: false, tools },
+    { editable: "auto", tools: { ...tools, url: "http://example.com:4567/mcp" } },
+    { editable: "auto", tools: { ...tools, token: "short" } },
+  ]) await assert.rejects(send(bad), /Task tools need Auto or Full access/);
+  assert.ok(!fs.existsSync(join(process.env.TMPDIR, "request.json")));
+});
+
 test("Auto and Full access turns run past five minutes while Read only stops", async (t) => {
   const { install, send, project } = fixture(t);
   const release = join(project, "release");
@@ -459,4 +495,24 @@ test("Auto and Full access turns run past five minutes while Read only stops", a
     fs.writeFileSync(release, "");
     assert.deepEqual(await reply, { answer: "Final 📝" });
   }
+});
+
+test("progress names Next's task tools and nothing else under that server name", async (t) => {
+  const { install, send } = fixture(t);
+  const call = (server, tool) => ({ type: "item.started", item: { type: "mcp_tool_call", server, tool, arguments: { instruction: "PRIVATE" } } });
+  install("codex", emit(thread, call("syl", "start_task"), call("syl", "wait_for_tasks"), call("other", "start_task"),
+    call("syl", "constructor"), message, completed));
+  const progress = [];
+  await send({ onProgress: (event) => progress.push(event) });
+  assert.deepEqual(progress.map(({ action }) => action).filter(Boolean), ["Starting a task", "Waiting for tasks"]);
+
+  const tool = (name) => stream({ type: "content_block_start", content_block: { type: "tool_use", name, input: {} } });
+  const names = ["mcp__syl__start_task", "mcp__syl__wait_for_tasks", "mcp__syl__list_tasks", "mcp__syl__redirect_task",
+    "mcp__syl__cancel_task", "mcp__other__start_task", "constructor"];
+  install("claude", emit(init, ...names.map(tool), result));
+  progress.length = 0;
+  await send({ provider: "Claude Code", editable: "auto", onProgress: (event) => progress.push(event) });
+  assert.deepEqual(progress.map(({ action }) => action), [
+    "Starting a task", "Waiting for tasks", "Checking tasks", "Redirecting a task", "Canceling a task", "Using tools", "Using tools",
+  ]);
 });
