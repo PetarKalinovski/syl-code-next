@@ -39,7 +39,7 @@ function fileScope({ machineId, id, provider }, grant, account, session, env) {
 }
 
 export function attachAgents({
-  contents, trusted, verifyGrant, ipcMain, accounts, approve, previous, confirmUndo, hosting,
+  contents, trusted, verifyGrant, ipcMain, accounts, approve, previous, confirmUndo, hosting, taskTools,
 }) {
   const reviews = attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo });
   const turns = new Map();
@@ -110,7 +110,7 @@ export function attachAgents({
     if (!trusted(event) || !localChat(request)) {
       return { error: "Choose a chat on this computer." };
     }
-    const { id, turnId, expectedScope, provider, project, history, text, files,
+    const { id, turnId, expectedScope, provider, project, history, text, files, taskKey,
       options = agentDefaults, editable = false } = request;
     if (!validSessionId(turnId)) return { error: "Start a new turn and try again." };
     if (!["Codex", "Claude Code"].includes(provider) || !validOptions(options) ||
@@ -122,6 +122,7 @@ export function attachAgents({
     const link = request.linkTicket && hosting?.claim(request.linkTicket, id, text);
     if (request.linkTicket !== undefined && !link) return { error: "This shared request expired." };
     const turn = { turnId, controller: new AbortController() };
+    const ended = new AbortController();
     // Revocation cancels a pending approval or startup. A running turn already belongs to this computer.
     const revoke = () => turn.controller.abort();
     link?.signal.addEventListener("abort", revoke, { once: true });
@@ -189,6 +190,10 @@ export function attachAgents({
       // original signal must still allow file review. Navigation cancels both.
       turn.agent = new AbortController();
       runSignal = AbortSignal.any([signal, turn.agent.signal]);
+      // Tasks the agent starts belong to this chat. Tasks get no tools of their own.
+      const taskAccess = editable && validSessionId(taskKey)
+        ? await taskTools?.grant({ parentKey: taskKey, chat: id }, AbortSignal.any([runSignal, ended.signal])) : undefined;
+      signal.throwIfAborted();
       const { answer, sessionId, usage } = await runAgent({
         provider, cwd, history: chatContext(history, options.context), text, editable,
         accountHome: account?.path, onProgress, files,
@@ -206,7 +211,11 @@ export function attachAgents({
         },
         // Once the process exits, cleanup and file review still own the chat.
         // A late stop must not discard that result or dispatch a replacement.
-        onExit() { turn.exited = true; },
+        // Task access ends with the process.
+        onExit() {
+          turn.exited = true;
+          ended.abort();
+        },
         onStart() {
           link?.signal.removeEventListener("abort", revoke);
           started = true;
@@ -214,7 +223,7 @@ export function attachAgents({
           onProgress({ action: "Working" });
         },
         model: options.model, effort: options.effort, persist: options.remember,
-        sessionId: prior?.id,
+        sessionId: prior?.id, tools: taskAccess,
       });
       signal.throwIfAborted();
       accounts.recordUsage?.(profile, usage);
@@ -232,6 +241,7 @@ export function attachAgents({
         ...(turn.abandoned ? { abandoned: true } : stopped && { stopped: true, scope }),
       };
     } finally {
+      ended.abort();
       link?.signal.removeEventListener("abort", revoke);
       capture?.release();
       if (turns.get(id) === turn) turns.delete(id);

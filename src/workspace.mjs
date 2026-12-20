@@ -41,7 +41,7 @@ function validChat(chat, projects) {
     (chat.model !== undefined && typeof chat.model !== "string") ||
     (chat.mode !== undefined && typeof chat.mode !== "string") ||
     (chat.agent !== undefined && (!validOptions(chat.agent) || (chat.agent.remember && !chat.project))) ||
-    (chat.taskKey !== undefined && (chat.unsent || !validSessionId(chat.taskKey))) ||
+    (chat.taskKey !== undefined && !validSessionId(chat.taskKey)) ||
     (chat.agentSession !== undefined && (!chat.agent?.remember || !chat.project || chat.unsent || !validSession(chat.agentSession))) ||
     !Array.isArray(chat.history)
   )
@@ -131,6 +131,7 @@ function validWorkspace(value) {
   }
 
   const ids = new Set();
+  const keys = new Set();
   for (const row of value.rows) {
     if (
       !fields(row, ["chat", "settled", "draft", "inFlight", "queue", "sidebar"]) ||
@@ -141,11 +142,14 @@ function validWorkspace(value) {
       !validChat(row.chat, projects) ||
       (row.inFlight !== undefined && !validPrompt(row.inFlight) &&
         (row.chat.unsent || !fields(row.inFlight, ["source"]) || row.inFlight.source !== "link")) ||
-      (row.chat.unsent && (row.settled || (!row.draft && !row.inFlight && !row.queue && row.chat.id !== value.selected))) ||
-      ids.has(row.chat.id)
+      // A draft whose agent started tasks stays until it is sent again.
+      (row.chat.unsent && (row.settled || (!row.draft && !row.inFlight && !row.queue && !row.chat.taskKey &&
+        row.chat.id !== value.selected))) ||
+      ids.has(row.chat.id) || keys.has(row.chat.taskKey)
     )
       return false;
     ids.add(row.chat.id);
+    if (row.chat.taskKey) keys.add(row.chat.taskKey);
   }
   return ids.has(value.selected) && validImports(value);
 }

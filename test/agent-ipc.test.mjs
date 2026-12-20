@@ -14,7 +14,7 @@ import { TurnQueue } from "../src/turn-queue.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 
-async function fixture(t, previous = () => { throw new Error("Unexpected resume"); }) {
+async function fixture(t, previous = () => { throw new Error("Unexpected resume"); }, taskTools) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "syl-grants-")));
   const environment = process.env;
   process.env = { HOME: root, PATH: root, TMPDIR: root };
@@ -40,7 +40,7 @@ async function fixture(t, previous = () => { throw new Error("Unexpected resume"
   let checks = 0;
   let pause;
   attachAgents({
-    contents, accounts,
+    contents, accounts, taskTools,
     trusted: (event) => event === trusted,
     ipcMain: { handle: (name, method) => { handlers[name] = method; } },
     async verifyGrant(...args) {
@@ -713,4 +713,72 @@ test("local profiles stay provider-specific and unavailable paths never become d
   await assert.rejects(accounts.list("Codex"), /absolute/);
   await writeFile(file, "private invalid config");
   await assert.rejects(accounts.list("Codex"), (error) => !error.message.includes("private"));
+});
+
+test("an Auto or Full access turn gets task tools for its own chat until the turn ends", async (t) => {
+  const grants = [];
+  const taskTools = {
+    async grant(owner, signal) {
+      grants.push({ owner, signal });
+      return { url: "http://127.0.0.1:4567/mcp", token: "cd".repeat(32), timeout: 900 };
+    },
+  };
+  const { send, root, path } = await fixture(t, undefined, taskTools);
+  const bin = await installEditFixture(root);
+  process.env.PATH = bin;
+  await writeFile(join(path, ".fixture"), bin);
+  const calls = async () => (await readFile(join(bin, "calls"), "utf8")).trim().split("\n").map(JSON.parse);
+  const taskKey = randomUUID();
+  const result = await send({ taskKey });
+  assert.equal(result.answer, "Updated sample.txt");
+  assert.deepEqual(grants.map(({ owner }) => owner), [{ parentKey: taskKey, chat: "chat-1" }]);
+  assert.equal(grants[0].signal.aborted, true);
+  assert.ok((await calls()).at(-1).args.includes('mcp_servers.syl.url="http://127.0.0.1:4567/mcp"'));
+  assert.equal((await send({ editable: "full", taskKey })).answer, "Updated sample.txt");
+  assert.deepEqual(grants.map(({ owner }) => owner.parentKey), [taskKey, taskKey]);
+  assert.ok((await calls()).at(-1).args.includes("--dangerously-bypass-approvals-and-sandbox"));
+  assert.ok((await calls()).at(-1).args.includes('mcp_servers.syl.url="http://127.0.0.1:4567/mcp"'));
+  for (const patch of [{ editable: "full" }, { editable: false, taskKey }, { taskKey: "chat-1" }]) {
+    assert.ok((await send(patch)).answer, JSON.stringify(patch));
+    assert.ok(!(await calls()).at(-1).args.some((arg) => arg.includes("mcp_servers")), JSON.stringify(patch));
+  }
+  assert.equal(grants.length, 2);
+});
+
+test("task access ends when the CLI exits, even while its output is still held", async (t) => {
+  const grants = [];
+  const taskTools = {
+    async grant(owner, signal) {
+      grants.push(signal);
+      return { url: "http://127.0.0.1:4567/mcp", token: "cd".repeat(32), timeout: 900 };
+    },
+  };
+  const { root, path, send } = await fixture(t, undefined, taskTools);
+  const bin = await installEditFixture(root);
+  process.env.PATH = bin;
+  await writeFile(join(path, ".fixture"), bin);
+  const release = await holdOutput(bin, "Codex", false);
+  const exited = Promise.withResolvers();
+  let closed = false;
+  const spawn = ChildProcess.prototype.spawn;
+  // An edit turn also runs the change review helper. Watch only the CLI.
+  t.mock.method(ChildProcess.prototype, "spawn", function (options) {
+    const result = spawn.call(this, options);
+    if (options.file.endsWith("/codex")) {
+      this.once("exit", exited.resolve);
+      this.once("close", () => { closed = true; });
+    }
+    return result;
+  });
+  const run = send({ taskKey: randomUUID() });
+  try {
+    await exited.promise;
+    await setImmediate();
+    assert.equal(closed, false);
+    assert.equal(grants.length, 1);
+    assert.equal(grants[0].aborted, true);
+  } finally {
+    await release();
+  }
+  assert.equal((await run).answer, "Updated sample.txt");
 });

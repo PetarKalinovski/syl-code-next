@@ -225,3 +225,22 @@ test("a failed replacement preserves the previous file and removes the private t
   store.save(next);
   assert.deepEqual(store.load(), next);
 });
+
+test("a draft keeps its task key while unsent, and two chats never share one", (t) => {
+  const { store } = fixture(t);
+  const key = "0b9a3c5e-6f1d-4a2b-8c7d-1e2f3a4b5c6d";
+  const withKey = workspace();
+  withKey.rows[1].chat.taskKey = key;
+  withKey.selected = withKey.rows[0].chat.id;
+  store.save(withKey);
+  assert.deepEqual(store.load(), withKey);
+  const plain = workspace();
+  plain.selected = plain.rows[0].chat.id;
+  assert.throws(() => store.save(plain), /invalid workspace/);
+  const shared = workspace();
+  shared.rows[0].chat.taskKey = key;
+  shared.rows[1].chat.taskKey = key;
+  assert.throws(() => store.save(shared), /invalid workspace/);
+  shared.rows[1].chat.taskKey = "not-a-key";
+  assert.throws(() => store.save(shared), /invalid workspace/);
+});

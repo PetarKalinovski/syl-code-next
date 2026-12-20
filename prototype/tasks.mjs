@@ -13,7 +13,8 @@ function location(folder) {
     <span>${escape(folder.path)}</span><small>Started from ${escape(folder.base.slice(0, 10))}</small></div>` : "";
 }
 
-export function taskList({ api, redraw, saveResult, save }) {
+// ready(task) is false while the result has to wait, such as for a draft parent.
+export function taskList({ api, redraw, saveResult, save, ready = () => true }) {
   let revision = -1, list = [], viewer;
   let warning = "";
   const pending = new Set();
@@ -38,9 +39,12 @@ export function taskList({ api, redraw, saveResult, save }) {
     list = view.tasks;
     warning = view.warning;
     for (const id of failures.keys()) if (!list.some((task) => task.id === id)) failures.delete(id);
-    for (const task of list) if (finished(task) && (retryFailed || !failures.has(task.id))) deliver(task);
+    deliverReady(retryFailed);
     report();
     redraw();
+  }
+  function deliverReady(retryFailed = false) {
+    for (const task of list) if (finished(task) && ready(task) && (retryFailed || !failures.has(task.id))) deliver(task);
   }
   async function load(retryFailed = false) {
     const prior = revision;
@@ -58,7 +62,7 @@ export function taskList({ api, redraw, saveResult, save }) {
     }
   }
   async function deliver(task) {
-    if (pending.has(task.id)) return;
+    if (pending.has(task.id) || !ready(task)) return;
     pending.add(task.id);
     let saved = failures.get(task.id)?.saved;
     try {
@@ -81,7 +85,7 @@ export function taskList({ api, redraw, saveResult, save }) {
   function rows(chat) {
     return tasks(chat).map((task, i) => `<button class="child-row" data-action="task" data-id="${task.id}">
       ${icon("branch", 14)}<span class="clip">${escape(quietMode() ? "Task " + (i + 1) : task.instruction.trim().slice(0, 80))}</span>
-      <small>${finished(task) ? "Save result" : stages.get(task.stage)}</small></button>`).join("");
+      <small>${!finished(task) ? stages.get(task.stage) : ready(task) ? "Save result" : "Waiting for first reply"}</small></button>`).join("");
   }
 
   function open({ parent, id, provider, editable }) {
@@ -118,13 +122,14 @@ export function taskList({ api, redraw, saveResult, save }) {
         <p>${escape(task.instruction)}</p>
         ${location(task.folder)}
         ${task.stage === "working" ? "<small>Redirect stops the current attempt and keeps its files.</small>" : ""}
-        ${complete ? `<small>${unsaved ? escape(failures.get(id)?.message || warning || "Saving result…") :
-          "Find the result in the parent chat."}</small>` : ""}` :
+        ${complete ? `<small>${!unsaved ? "Find the result in the parent chat." : !ready(task) ?
+          "The result is saved once the chat has its first reply." :
+          escape(failures.get(id)?.message || warning || "Saving result…")}</small>` : ""}` :
         `<p>${escape(provider)} · ${{ auto: "Auto", full: "Full access" }[editable] ?? "Read only"}</p>
         <small>${escape(parent.project)}</small>
         <p>Start a new branch and folder from the last commit. Local edits stay here. Only these instructions go to the agent. The agent uses this chat’s sign-in and access limits.</p>`;
       get("[data-cancel]").hidden = !task || complete || task.stage === "stopping";
-      get("[data-retry]").hidden = !unsaved;
+      get("[data-retry]").hidden = !unsaved || !ready(task);
       get("label").hidden = go.hidden = !canChange;
       for (const button of dialog.querySelectorAll(".task-actions button")) button.disabled = busy;
       get("[data-retry]").disabled = busy || pending.has(id);
@@ -164,5 +169,8 @@ export function taskList({ api, redraw, saveResult, save }) {
     dialog.showModal();
     if (!id) field.focus();
   }
-  return { rows, open, activities: (chat) => tasks(chat).map(taskActivity).filter(Boolean) };
+  return {
+    rows, open, deliverReady, has: (chat) => tasks(chat).length > 0, loaded: () => revision >= 0,
+    activities: (chat) => tasks(chat).map(taskActivity).filter(Boolean),
+  };
 }

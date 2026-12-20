@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { cp, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { agentAccounts, profileKey } from "../desktop/agent-accounts.mjs";
 import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
+import { runAgent } from "../src/agents.mjs";
 import { taskFixture, git } from "../desktop/task-fixture.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
 import { attachTasks } from "../desktop/task-ipc.mjs";
-import { deliverTask, stages, taskActivity } from "../src/task-data.mjs";
+import { deliverTask, stages, taskActivity, validTask, validTaskMessage } from "../src/task-data.mjs";
 import { createTaskStore, createWorkspaceStore } from "../src/workspace.mjs";
 
 async function setup(t, editable = false, beforeLaunch, linked = false) {
@@ -600,4 +602,215 @@ test("removing the saved parent profile before launch prevents it until verifica
   assert.equal(runs.length, 1);
   runs[0].resolve({ answer: "Ready" });
   await wait(retry, "complete");
+});
+
+test("an agent starts, follows, redirects and cancels only its own chat's tasks", async (t) => {
+  const { chat, controller, runs, wait } = await setup(t, true);
+  const tasks = controller.agentTasks;
+  const key = chat.taskKey;
+  tasks.check(key, chat.id);
+  assert.throws(() => tasks.check(key, "chat-2"), /parent project/);
+  assert.throws(() => tasks.check(randomUUID(), chat.id), /parent project/);
+  assert.throws(() => tasks.start(key, chat.id, { instruction: "Bad", effort: "maximum" }), /effort/);
+  assert.throws(() => tasks.start(key, chat.id, { instruction: "Bad", model: "two words" }), /model/);
+  assert.throws(() => tasks.start(key, "chat-2", { instruction: "Wrong chat" }), /parent project/);
+
+  const first = tasks.start(key, chat.id, { instruction: "Review", model: "small-model", effort: "low" });
+  assert.deepEqual(first, { id: first.id, stage: "starting", instruction: "Review", model: "small-model", effort: "low" });
+  await wait(first.id, "working");
+  assert.deepEqual([runs[0].model, runs[0].effort, runs[0].editable, runs[0].text], ["small-model", "low", "auto", "Review"]);
+  const signal = new AbortController().signal;
+  const pending = await tasks.wait(key, [first.id], 20, signal);
+  assert.deepEqual(pending.map((task) => [task.stage, task.branch]), [["working", "syl/task-" + first.id]]);
+  assert.throws(() => tasks.redirect(key, randomUUID(), "Elsewhere"), /No task/);
+  assert.throws(() => tasks.redirect(randomUUID(), first.id, "Elsewhere"), /No task/);
+
+  assert.equal(tasks.redirect(key, first.id, "Review again").stage, "redirecting");
+  runs[0].reject(runs[0].signal.reason);
+  runs[0].onExit();
+  await wait(first.id, "working");
+  assert.deepEqual([runs[1].text, runs[1].model], ["Review again", "small-model"]);
+  const result = tasks.wait(key, undefined, 10_000, signal);
+  runs[1].resolve({ answer: "Reviewed" });
+  assert.deepEqual((await result).map((task) => [task.id, task.stage, task.result]), [[first.id, "complete", "Reviewed"]]);
+  assert.throws(() => tasks.cancel(key, first.id), /changed/);
+
+  const second = tasks.start(key, chat.id, { instruction: "Long job" });
+  await wait(second.id, "working");
+  assert.equal(runs[2].model, "");
+  assert.equal(tasks.cancel(key, second.id).stage, "stopping");
+  runs[2].reject(runs[2].signal.reason);
+  await wait(second.id, "canceled");
+  assert.deepEqual(tasks.list(key).map((task) => task.stage), ["complete", "canceled"]);
+  assert.deepEqual(tasks.list(randomUUID()), []);
+});
+
+test("a wait returns when its turn ends", async (t) => {
+  const { chat, controller, wait, runs } = await setup(t, true);
+  const tasks = controller.agentTasks;
+  const { id } = tasks.start(chat.taskKey, chat.id, { instruction: "Slow" });
+  await wait(id, "working");
+  const turn = new AbortController();
+  const waiting = tasks.wait(chat.taskKey, [id], 60_000, turn.signal);
+  turn.abort();
+  await assert.rejects(waiting, { name: "AbortError" });
+  await assert.rejects(tasks.wait(chat.taskKey, [randomUUID()], 10, turn.signal), /No task/);
+  runs[0].resolve({ answer: "Done" });
+  await wait(id, "complete");
+});
+
+test("a chat runs at most eight unfinished tasks", async (t) => {
+  const { chat, controller, runs, wait, call } = await setup(t, true);
+  const tasks = controller.agentTasks;
+  const ids = [];
+  for (let i = 0; i < 8; i++) ids.push(tasks.start(chat.taskKey, chat.id, { instruction: "Task " + i }).id);
+  assert.throws(() => tasks.start(chat.taskKey, chat.id, { instruction: "Ninth" }), /8 unfinished tasks/);
+  assert.match((await call("start", { parent: chat.id, parentKey: chat.taskKey, text: "Ninth" })).error, /8 unfinished/);
+  for (const id of ids) await wait(id, "working");
+  runs.find((run) => run.text === "Task 0").resolve({ answer: "Done" });
+  await wait(ids[0], "complete");
+  const ninth = tasks.start(chat.taskKey, chat.id, { instruction: "Ninth" }).id;
+  // Let every task finish so cleanup doesn't race their folders.
+  await wait(ninth, "working");
+  for (const run of runs) run.resolve({ answer: "Done" });
+  for (const id of [...ids, ninth]) await wait(id, "complete");
+});
+
+test("tasks a draft's agent starts keep running when the draft is saved and deliver to the saved chat", async (t) => {
+  const { chat, snapshot, store, controller, runs, wait, call, profile } = await setup(t, true);
+  const draft = { ...chat, id: "draft-1", unsent: true, history: [] };
+  delete draft.title;
+  snapshot.rows = [{ chat: { ...draft, title: "" }, draft: "", inFlight: "Split the work", settled: false }];
+  snapshot.selected = "draft-1";
+  store.save(snapshot);
+  const tasks = controller.agentTasks;
+  const { id } = tasks.start(chat.taskKey, "draft-1", { instruction: "Part one" });
+  await wait(id, "working");
+
+  // The first reply saves the draft as a chat with the same key.
+  const saved = { ...chat, id: "chat-2", history: [{ role: "user", text: "Split the work" }, { role: "assistant", text: "Started" }] };
+  snapshot.rows = [{ chat: saved, draft: "", settled: false }];
+  snapshot.selected = saved.id;
+  controller.saving(snapshot);
+  store.save(snapshot);
+  assert.throws(() => tasks.check(chat.taskKey, "draft-1"), /parent project/);
+  runs[0].resolve({ answer: "Part one done" });
+  const done = await wait(id, "complete");
+
+  assert.equal(deliverTask({ ...draft }, done), false);
+  assert.equal(deliverTask(saved, done), true);
+  assert.equal(saved.history.at(-1).task.parent, "chat-2");
+  store.save(snapshot);
+  assert.deepEqual(await call("ack", { id }), {});
+  assert.deepEqual(createTaskStore(profile).load(), []);
+  assert.deepEqual(tasks.list(chat.taskKey).map((task) => [task.id, task.stage, task.result]), [[id, "complete", "Part one done"]]);
+});
+
+test("a result goes only to a saved chat holding the task's key and records that chat", () => {
+  const parentKey = randomUUID();
+  const record = { id: randomUUID(), parentKey, provider: "Codex", instruction: "Check", stage: "complete", answer: "Done" };
+  assert.ok(validTask(record));
+  assert.ok(validTask({ ...record, parent: "chat-4" }));
+  assert.ok(!validTask({ ...record, parent: "draft-4" }));
+  assert.ok(!validTask({ ...record, model: "" }));
+  const draft = { id: "draft-1", machineId: "local", unsent: true, taskKey: parentKey, history: [] };
+  assert.equal(deliverTask(draft, record), false);
+  assert.equal(deliverTask({ id: "chat-2", machineId: "local", taskKey: randomUUID(), history: [] }, record), false);
+  const chat = { id: "chat-2", machineId: "local", taskKey: parentKey, history: [] };
+  assert.equal(deliverTask(chat, record), true);
+  const [message] = chat.history;
+  assert.equal(message.task.parent, "chat-2");
+  assert.ok(validTaskMessage(message, chat));
+  assert.ok(!validTaskMessage(message, { ...chat, id: "chat-3" }));
+});
+
+test("an agent replying in a closed chat can start tasks, while delegating there still needs reopening", async (t) => {
+  const { chat, snapshot, store, controller, runs, wait, call } = await setup(t, true);
+  snapshot.rows[0].settled = true;
+  store.save(snapshot);
+  assert.match((await call("start", { parent: chat.id, parentKey: chat.taskKey, text: "Manual" })).error, /Reopen this chat first/);
+  const { id } = controller.agentTasks.start(chat.taskKey, chat.id, { instruction: "From the reply" });
+  await wait(id, "working");
+  assert.deepEqual(await controller.agentTasks.wait(chat.taskKey, [], 60_000, new AbortController().signal), []);
+  runs[0].resolve({ answer: "Done" });
+  await wait(id, "complete");
+});
+
+// Runs tasks with the real runAgent and a Codex stand-in whose worker starts
+// its own process group, holds the output and ends itself after 20 seconds.
+async function heldTasks(t, script, holder = "setInterval(() => {}, 1000)") {
+  const { chat, options, profile, store, snapshot } = await setup(t, true);
+  chat.mode = "Full access";
+  store.save(snapshot);
+  const bin = join(profile, "bin");
+  await mkdir(bin);
+  await symlink(execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim(), join(bin, "git"));
+  await writeFile(join(bin, "codex"), `#!${process.execPath}
+require("node:fs").readFileSync(0);
+require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(holder + "; setTimeout(() => process.exit(), 20000)")}],
+  { stdio: ["ignore", "inherit", "ignore"], detached: true }).unref();
+require("node:fs").writeFileSync(${JSON.stringify(join(profile, "holding"))}, "");
+${script}
+`, { mode: 0o700 });
+  await mkdir(join(profile, "own"));
+  const env = process.env;
+  process.env = { HOME: profile, PATH: bin, TMPDIR: profile };
+  t.after(() => { process.env = env; });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const events = new EventEmitter();
+  const run = (input) => runAgent({ ...input,
+    onStart() { input.onStart?.(); events.emit("start"); },
+    onExit() { input.onExit?.(); events.emit("exit"); } });
+  const tasks = attachTasks({ ...options, run, store: createTaskStore(join(profile, "own")) }).agentTasks;
+  const signal = new AbortController().signal;
+  const stage = async (id, ms = 10) => (await tasks.wait(chat.taskKey, [id], ms, signal))[0];
+  const holding = async () => {
+    for (const since = Date.now(); !await access(join(profile, "holding")).then(() => true, () => false);) {
+      assert.ok(Date.now() - since < 20_000, "The task's CLI never started its worker");
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  return { tasks, chat, events, stage, holding };
+}
+
+test("a task settles 30 seconds after its CLI exits even when another process group holds the output", { timeout: 60_000 }, async (t) => {
+  const lines = (...events) => events.map((event) => `console.log(${JSON.stringify(JSON.stringify(event))});`).join("\n");
+  for (const [name, script, expected, holder] of [
+    ["answer", lines({ type: "item.completed", item: { type: "agent_message", text: "Answered" } }, { type: "turn.completed", usage: {} }),
+      ["complete", "Answered"]],
+    ["malformed JSON after exit", "", ["failed", /no complete answer/],
+      `setInterval(() => {}, 1000); setTimeout(() => process.stdout.write("not json\\n"), 200)`],
+    ["too much output", `process.stdout.write("x".repeat(4 * 1024 * 1024 + 1));`, ["failed", /too much output/]],
+    ["exit code 7", "process.exitCode = 7;", ["failed", /couldn’t reply/]],
+    ["SIGTERM", 'process.kill(process.pid, "SIGTERM");', ["failed", /couldn’t reply/]],
+  ]) {
+    await t.test(name, async (t) => {
+      const { tasks, chat, events, stage } = await heldTasks(t, script, holder);
+      const exited = once(events, "exit");
+      const { id } = tasks.start(chat.taskKey, chat.id, { instruction: "Answer" });
+      await exited;
+      // Real time for the holder's late output.
+      for (const until = Date.now() + 600; Date.now() < until;) await new Promise((resolve) => setImmediate(resolve));
+      assert.equal((await stage(id)).stage, "working");
+      t.mock.timers.tick(30_000);
+      const task = await stage(id, 5_000);
+      assert.equal(task.stage, expected[0], name);
+      if (expected[1] instanceof RegExp) assert.match(task.result, expected[1]);
+      else assert.equal(task.result, expected[1]);
+    });
+  }
+});
+
+test("a canceled task settles 30 seconds after its CLI exits despite a writer in another process group", { timeout: 60_000 }, async (t) => {
+  const writer = `setInterval(() => process.stdout.write(${JSON.stringify(JSON.stringify({ type: "item.completed", item: { type: "reasoning", text: "x" } }) + "\n")}), 100)`;
+  const { tasks, chat, events, stage, holding } = await heldTasks(t, "setInterval(() => {}, 1000);", writer);
+  const exited = once(events, "exit");
+  const { id } = tasks.start(chat.taskKey, chat.id, { instruction: "Long job" });
+  await holding();
+  assert.equal(tasks.cancel(chat.taskKey, id).stage, "stopping");
+  await exited;
+  for (const until = Date.now() + 300; Date.now() < until;) await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(30_000);
+  const task = await stage(id, 5_000);
+  assert.deepEqual([task.stage, task.result], ["canceled", "Task canceled. Any changes remain in its working folder."]);
 });

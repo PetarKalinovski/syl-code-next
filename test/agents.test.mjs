@@ -433,3 +433,240 @@ test("aborting while Codex is still writing stops subsequent progress", { timeou
   }), { name: "AbortError" });
   assert.deepEqual(progress, [{ reset: true, delta: "Working" }]);
 });
+
+test("Auto and Full access give both CLIs the task tools, with the key only in their environment", async (t) => {
+  const { install, send, request } = fixture(t);
+  const tools = { url: "http://127.0.0.1:4567/mcp", token: "ab".repeat(32), timeout: 900 };
+  install("codex", emit(thread, message, completed));
+  assert.deepEqual(await send({ editable: "auto", persist: true, sessionId, effort: "low", tools }), { answer: "Final 📝", sessionId });
+  assert.deepEqual(request().args, [
+    "exec", "--approve-for-me", "--skip-git-repo-check", "--json", "-c", 'model_reasoning_effort="low"',
+    "-c", 'mcp_servers.syl.url="http://127.0.0.1:4567/mcp"', "-c", 'mcp_servers.syl.bearer_token_env_var="SYL_TASK_TOKEN"',
+    "-c", "mcp_servers.syl.tool_timeout_sec=900", "resume", sessionId, "-",
+  ]);
+  assert.equal(request().env.SYL_TASK_TOKEN, tools.token);
+
+  install("claude", emit(init, result));
+  const provider = "Claude Code";
+  assert.deepEqual(await send({ provider, editable: "full", tools }), { answer: "Hello!" });
+  const { args, env } = request();
+  assert.deepEqual(args.slice(0, -2), [
+    "--permission-mode", "bypassPermissions", "--permission-prompts", "none", "--print", "--no-session-persistence",
+    "--verbose", "--output-format", "stream-json", "--include-partial-messages",
+  ]);
+  assert.equal(args.at(-2), "--mcp-config");
+  assert.deepEqual(JSON.parse(args.at(-1)), { mcpServers: { syl: {
+    type: "http", url: tools.url, headers: { Authorization: "Bearer ${SYL_TASK_TOKEN}" }, timeout: 900_000,
+  } } });
+  assert.equal(env.SYL_TASK_TOKEN, tools.token);
+  assert.ok(!args.some((arg) => arg.includes(tools.token)));
+
+  fs.rmSync(join(process.env.TMPDIR, "request.json"), { force: true });
+  for (const bad of [
+    { provider, editable: false, tools }, { provider: "Codex", editable: false, tools },
+    { editable: "auto", tools: { ...tools, url: "http://example.com:4567/mcp" } },
+    { editable: "auto", tools: { ...tools, token: "short" } },
+  ]) await assert.rejects(send(bad), /Task tools need Auto or Full access/);
+  assert.ok(!fs.existsSync(join(process.env.TMPDIR, "request.json")));
+});
+
+test("Auto and Full access turns run past five minutes while Read only stops", async (t) => {
+  const { install, send, project } = fixture(t);
+  const release = join(project, "release");
+  install("codex", `
+    const wait = setInterval(() => {
+      if (!fs.existsSync(${JSON.stringify(release)})) return;
+      clearInterval(wait);
+      ${emit(thread, message, completed)}
+    }, 10);
+  `);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = () => fs.existsSync(join(process.env.TMPDIR, "request.json"));
+  for (const editable of [false, "auto", "full"]) {
+    fs.rmSync(join(process.env.TMPDIR, "request.json"), { force: true });
+    fs.rmSync(release, { force: true });
+    const reply = send({ editable });
+    while (!started()) await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(5 * 60_000 + 1);
+    if (!editable) {
+      await assert.rejects(reply, /timed out/);
+      continue;
+    }
+    fs.writeFileSync(release, "");
+    assert.deepEqual(await reply, { answer: "Final 📝" });
+  }
+});
+
+test("progress names Next's task tools and nothing else under that server name", async (t) => {
+  const { install, send } = fixture(t);
+  const call = (server, tool) => ({ type: "item.started", item: { type: "mcp_tool_call", server, tool, arguments: { instruction: "PRIVATE" } } });
+  install("codex", emit(thread, call("syl", "start_task"), call("syl", "wait_for_tasks"), call("other", "start_task"),
+    call("syl", "constructor"), message, completed));
+  const progress = [];
+  await send({ onProgress: (event) => progress.push(event) });
+  assert.deepEqual(progress.map(({ action }) => action).filter(Boolean), ["Starting a task", "Waiting for tasks"]);
+
+  const tool = (name) => stream({ type: "content_block_start", content_block: { type: "tool_use", name, input: {} } });
+  const names = ["mcp__syl__start_task", "mcp__syl__wait_for_tasks", "mcp__syl__list_tasks", "mcp__syl__redirect_task",
+    "mcp__syl__cancel_task", "mcp__other__start_task", "constructor"];
+  install("claude", emit(init, ...names.map(tool), result));
+  progress.length = 0;
+  await send({ provider: "Claude Code", editable: "auto", onProgress: (event) => progress.push(event) });
+  assert.deepEqual(progress.map(({ action }) => action), [
+    "Starting a task", "Waiting for tasks", "Checking tasks", "Redirecting a task", "Canceling a task", "Using tools", "Using tools",
+  ]);
+});
+
+// The worker ends itself after 20 seconds so a failing run leaves nothing behind.
+function worker(code, options = "") {
+  return `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(code + "; setTimeout(() => process.exit(), 20000)")}],
+    { stdio: ["ignore", "inherit", "ignore"], ${options} }).unref();`;
+}
+const detached = "detached: true";
+const write = (text) => `process.stdout.write(${JSON.stringify(text)});`;
+const lines = (...events) => events.map((event) => JSON.stringify(event) + "\n").join("");
+// A worker that keeps writing harmless output.
+const chatter = `setInterval(() => process.stdout.write(${JSON.stringify(lines(
+  { type: "item.completed", item: { type: "reasoning", text: "Still here" } }))}), 100)`;
+
+async function settlesSoon(reply, ms = 5000) {
+  let settled = false;
+  reply.then(() => { settled = true; }, () => { settled = true; });
+  const since = Date.now();
+  while (!settled && Date.now() - since < ms) await new Promise((resolve) => setImmediate(resolve));
+  return settled;
+}
+
+// Resolves once the reply's CLI has exited, without waiting for the reply.
+async function afterExit(send, options) {
+  const exited = Promise.withResolvers();
+  const reply = send({ ...options, onExit: exited.resolve });
+  reply.catch(() => {});
+  await exited.promise;
+  return { reply };
+}
+
+const realWait = async (ms) => {
+  for (const until = Date.now() + ms; Date.now() < until;) await new Promise((resolve) => setImmediate(resolve));
+};
+
+test("30 seconds after a complete answer, held output is released for both CLIs, in either process group", { timeout: 60_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [provider, command, events, answer] of [
+    ["Codex", "codex", [thread, message, completed], "Final 📝"],
+    ["Claude Code", "claude", [init, result], "Hello!"],
+  ]) {
+    for (const [group, editable] of [["", "auto"], [detached, "full"]]) {
+      install(command, worker("", group) + emit(...events));
+      const { reply } = await afterExit(send, { provider, editable });
+      t.mock.timers.tick(29_000);
+      assert.equal(await settlesSoon(reply, 300), false, "Released before the grace period");
+      t.mock.timers.tick(1_000);
+      assert.equal(await settlesSoon(reply), true, `${provider} ${group} kept the reply open`);
+      assert.deepEqual(await reply, { answer });
+    }
+  }
+});
+
+test("a final event without a trailing newline is still read when held output is released", { timeout: 60_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [provider, command, events, answer] of [
+    ["Codex", "codex", [thread, message, completed], "Final 📝"],
+    ["Claude Code", "claude", [init, result], "Hello!"],
+  ]) {
+    install(command, worker("", detached) + write(lines(...events).trimEnd()));
+    const { reply } = await afterExit(send, { provider, editable: "full" });
+    t.mock.timers.tick(5 * 60_000 - 1);
+    assert.equal(await settlesSoon(reply, 300), false);
+    t.mock.timers.tick(1);
+    assert.equal(await settlesSoon(reply), true, provider + " kept the reply open");
+    assert.deepEqual(await reply, { answer });
+  }
+});
+
+test("an error before or after an editable CLI exits releases held output and keeps the error", { timeout: 60_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const [name, script, error] of [
+    ["malformed JSON", worker("", detached) + write("not json\n"), /no complete answer/],
+    ["invalid UTF-8", worker("", detached) + "process.stdout.write(Buffer.from([0xff, 0x0a]));", /no complete answer/],
+    ["too much output", worker("", detached) + write("x".repeat(4 * 1024 * 1024 + 1)), /too much output/],
+    ["malformed JSON after exit", worker(`setTimeout(() => process.stdout.write("not json\\n"), 200)`, detached) +
+      emit(thread), /no complete answer/],
+    ["exit code 7", worker("", detached) + emit(thread) + "process.exitCode = 7;", /couldn’t reply/],
+    ["SIGTERM", worker("", detached) + emit(thread) + 'process.kill(process.pid, "SIGTERM");', /couldn’t reply/],
+  ]) {
+    install("codex", script);
+    const { reply } = await afterExit(send, { editable: "auto" });
+    await realWait(600);
+    t.mock.timers.tick(29_000);
+    assert.equal(await settlesSoon(reply, 300), false, name + " released early");
+    t.mock.timers.tick(1_000);
+    assert.equal(await settlesSoon(reply), true, name + " kept the reply open");
+    await assert.rejects(reply, error, name);
+  }
+});
+
+test("output after a complete answer doesn't postpone releasing it", { timeout: 60_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  install("codex", worker(chatter, detached) + emit(thread, message, completed));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { reply } = await afterExit(send, { editable: "auto" });
+  t.mock.timers.tick(29_000);
+  await realWait(400);
+  t.mock.timers.tick(1_000);
+  assert.equal(await settlesSoon(reply), true, "Later output postponed the release");
+  assert.deepEqual(await reply, { answer: "Final 📝" });
+});
+
+test("a cancel sent before an editable CLI exits settles 30 seconds later despite a writer in another group", { timeout: 60_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  const ready = join(process.env.TMPDIR, "writing");
+  install("codex", worker(chatter, detached) + `fs.writeFileSync(${JSON.stringify(ready)}, "");` + emit(thread) +
+    "setInterval(() => {}, 1000);");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const cancel = new AbortController();
+  const exited = Promise.withResolvers();
+  const reply = send({ editable: "full", signal: cancel.signal, onExit: exited.resolve });
+  reply.catch(() => {});
+  for (const since = Date.now(); !fs.existsSync(ready);) {
+    assert.ok(Date.now() - since < 10_000, "The CLI never started its writer");
+    await realWait(20);
+  }
+  cancel.abort();
+  await exited.promise;
+  t.mock.timers.tick(29_000);
+  await realWait(300);
+  assert.equal(await settlesSoon(reply, 300), false);
+  t.mock.timers.tick(1_000);
+  assert.equal(await settlesSoon(reply), true, "The writer kept the canceled reply open");
+  await assert.rejects(reply, { name: "AbortError" });
+});
+
+test("a worker that is still producing the answer after the CLI exits is waited for in every mode", { timeout: 30_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  // The worker writes the answer half a second after the CLI exits, then ends.
+  install("codex", worker(`setTimeout(() => process.stdout.write(${JSON.stringify(lines(message, completed))}, () => process.exit()), 500)`) +
+    emit(thread, { type: "item.completed", item: { type: "agent_message", phase: "commentary", text: "Working" } }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const editable of [false, "auto", "full"]) {
+    const { reply } = await afterExit(send, { editable });
+    t.mock.timers.tick(60_000);
+    assert.deepEqual(await reply, { answer: "Final 📝" }, String(editable));
+  }
+});
+
+test("five minutes after an editable CLI exits without an answer end the reply, whatever the worker writes", { timeout: 30_000 }, async (t) => {
+  const { install, send } = fixture(t);
+  install("codex", worker(chatter) + emit(thread));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { reply } = await afterExit(send, { editable: "auto" });
+  t.mock.timers.tick(5 * 60_000 - 1);
+  await realWait(300);
+  assert.equal(await settlesSoon(reply, 300), false);
+  t.mock.timers.tick(1);
+  assert.equal(await settlesSoon(reply), true, "Output extended the five minutes");
+  await assert.rejects(reply, /returned no complete answer/);
+});

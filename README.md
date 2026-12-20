@@ -71,7 +71,7 @@ Install and sign in to the Codex or Claude Code CLI on this computer. Choose an 
 
 When a recovered message has no verified sign-in, check the selected CLI profile and choose **Verify sign-in**. Review the draft or queue, then choose **Send** or **Resume**. Verifying alone sends nothing.
 
-**Auto** is the default for a chat with a project. The CLI's own classifier checks each action: Claude Code's auto mode, or Codex's automatic review inside its workspace sandbox. Choose **Full access** to run without any checks, or **Read only** to limit the agent to reading files with restricted tools and no custom configuration. Auto and Full access use your own CLI configuration, tools, MCP servers and skills. Neither asks you to approve messages. A chat without a project is always read only. Changing the project or agent returns to Auto. Only open projects you trust. The selected CLI can still apply its managed restrictions.
+**Auto** is the default for a chat with a project. The CLI's own classifier checks each action: Claude Code's auto mode, or Codex's automatic review inside its workspace sandbox. Choose **Full access** to run without any checks, or **Read only** to limit the agent to reading files with restricted tools and no custom configuration. Auto and Full access use your own CLI configuration, tools, MCP servers and skills. Neither asks you to approve messages, and neither has a time limit. A Read only reply stops after five minutes. A chat without a project is always read only. Changing the project or agent returns to Auto. Only open projects you trust. The selected CLI can still apply its managed restrictions.
 
 Without a project, the CLI starts in a private temporary folder on this computer. This sets its working directory. It does not isolate the CLI from all files it can read. Use **Syl context for this chat** to send just your message, include the previous pair or include up to 20 recent messages. Syl limits earlier messages to 32,768 characters. The CLI can also gather its own context. Changing the project keeps this chat’s history and resets edit permission.
 
@@ -115,6 +115,12 @@ Select a task beneath its parent in the sidebar. **Redirect** stops the current 
 If saving fails, restore access to the profile and choose **Retry tasks**. If you moved the original workspace, restore it before retrying. Syl keeps the result for the original chat in `pending-tasks.json`. Opening a saved result or restarting Syl won’t run the task again.
 
 When Syl can’t verify that the task uses the shared chat’s sign-in, sharing ends. You can review the result locally and share the chat again.
+
+### Tasks the agent starts
+
+In Auto and Full access, the agent in a project chat can start, list, wait for, redirect and cancel tasks itself, from the chat’s first message on. Each task works like one you delegate: a new branch and folder from the last commit, this chat’s sign-in and access, and none of the conversation. The agent may pick another model or effort for a task. Results return to the agent and appear in the chat. A chat can have eight unfinished tasks. Tasks can’t start their own tasks, but Claude Code and Codex can still use their own subagents inside one.
+
+Syl offers these tools to the CLI as an MCP server named `syl` on `127.0.0.1`. Its key reaches the CLI through the environment, works only for that chat’s tasks and ends with the reply. If a new chat started tasks and its reply failed or was stopped, the draft stays in the sidebar with its tasks, even when empty. Their results arrive once you send it again. Choosing another agent or account for it starts a separate chat. An agent replying in a closed chat can start tasks too.
 
 ### Review changes from a reply
 
@@ -291,6 +297,8 @@ Run `node desktop/branch-smoke.mjs` to check branch review at desktop and narrow
 Run `node desktop/review-smoke.mjs` to try both providers with stand-ins and real temporary files. It checks the diff, line comments, explanations, undo, conflict protection, staged edits and reload at two window widths.
 
 Run `node desktop/terminal-smoke.mjs` for a headless coding session. It checks out a local Git fixture, lets a CLI stand-in edit in Auto, and uses an interactive `/bin/sh` to inspect the diff and check the file. It also exercises resize, project switching, interruption, exit and restart.
+
+Run `node desktop/agent-tasks-smoke.mjs` to check tasks started by the agent at two widths. CLI stand-ins call the task tools over HTTP from a new chat’s first message, wait for both results and list them later. The smoke checks the branches, the saved results, the refused key after the reply and that Read only gets no tools.
 
 Run `node desktop/edit-smoke.mjs` to check Read only, Auto and Full access launches, cancellation, session resumption and retry in temporary projects. It substitutes the CLI programs.
 
