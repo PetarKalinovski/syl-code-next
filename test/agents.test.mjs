@@ -433,3 +433,30 @@ test("aborting while Codex is still writing stops subsequent progress", { timeou
   }), { name: "AbortError" });
   assert.deepEqual(progress, [{ reset: true, delta: "Working" }]);
 });
+
+test("Auto and Full access turns run past five minutes while Read only stops", async (t) => {
+  const { install, send, project } = fixture(t);
+  const release = join(project, "release");
+  install("codex", `
+    const wait = setInterval(() => {
+      if (!fs.existsSync(${JSON.stringify(release)})) return;
+      clearInterval(wait);
+      ${emit(thread, message, completed)}
+    }, 10);
+  `);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const started = () => fs.existsSync(join(process.env.TMPDIR, "request.json"));
+  for (const editable of [false, "auto", "full"]) {
+    fs.rmSync(join(process.env.TMPDIR, "request.json"), { force: true });
+    fs.rmSync(release, { force: true });
+    const reply = send({ editable });
+    while (!started()) await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(5 * 60_000 + 1);
+    if (!editable) {
+      await assert.rejects(reply, /timed out/);
+      continue;
+    }
+    fs.writeFileSync(release, "");
+    assert.deepEqual(await reply, { answer: "Final 📝" });
+  }
+});

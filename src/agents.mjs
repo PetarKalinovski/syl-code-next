@@ -156,7 +156,8 @@ function execute(options, cwd, input, env) {
     const abort = () => {
       if (!failure) cancelSent = terminate();
     };
-    const timeout = setTimeout(
+    // Auto and Full access turns can run long jobs and wait for tasks. Stop ends them.
+    const timeout = !options.editable && setTimeout(
       () => stop(new Error(`${provider} timed out. Try a shorter request.`)),
       5 * 60_000,
     );
