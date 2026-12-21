@@ -102,7 +102,7 @@ contextBridge.exposeInMainWorld("sylAgents", {
   dictation: (id, enabled) => enabled && !navigator.userActivation?.isActive
     ? Promise.resolve(false) : ipcRenderer.invoke("syl:dictation", id, enabled),
   accounts: (provider, label) => ipcRenderer.invoke("syl:accounts", provider, label),
-  models: (provider, label) => ipcRenderer.invoke("syl:models", provider, label),
+  models: (provider, label, profile) => ipcRenderer.invoke("syl:models", provider, label, profile),
   review: (token, index, project) => ipcRenderer.invoke("syl:review", "read", token, index, project),
   undo: (token, index, project) => ipcRenderer.invoke("syl:review", "undo", token, index, project),
   onProgress: (receive) => {

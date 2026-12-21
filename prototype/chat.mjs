@@ -20,7 +20,7 @@ import { reviewCopy } from "./handoff.mjs";
 import { dictation } from "./dictation.mjs";
 import { localProviders, accessFor, accessModes, agentDefaults, editAccess, hasAgentHistory, settingsFor, taskAgent } from "../src/agent-options.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
-import { modelLabel } from "./agent-choice.mjs";
+import { modelLabel, modelNames, restoreModelName } from "./agent-choice.mjs";
 import { modelPicker } from "./model-picker.mjs";
 import { createSession } from "../src/session.mjs";
 import {
@@ -668,9 +668,27 @@ function notice(error) {
   }
 }
 
+function agentTitle(running = false) {
+  const provider = modelFor(current);
+  const model = modelLabel(current.agent, provider);
+  const parts = running ? [provider, model] :
+    [provider, current.agent?.account, model || (agents && "Default"), current.agent?.effort];
+  return parts.filter(Boolean).join(" · ");
+}
+
+// A catalog may arrive after a chat switch or while the composer has focus.
+modelNames.addEventListener("loaded", ({ detail }) => {
+  if (current.agent?.profile !== detail) return;
+  const button = $('#compose [data-action="models"], #compose [data-action="coordinator"]');
+  if (!button) return;
+  const running = button.dataset.action === "coordinator";
+  const label = agentTitle(running);
+  button.querySelector(".clip").textContent = label;
+  button.title = (running ? "Change coordinator · " : "Choose model · ") + label;
+});
+
 function idleControls() {
-  const agentLabel = [modelFor(current), current.agent?.account, modelLabel(current.agent, modelFor(current)) || (agents && "Default"), current.agent?.effort]
-    .filter(Boolean).join(" · ");
+  const agentLabel = agentTitle();
   return `
         <button data-action="models" aria-haspopup="dialog" title="Choose model · ${escape(agentLabel)}">${icon("model", 17)}<span class="clip">${escape(agentLabel)}</span>${icon("down", 14)}</button>
         ${local ? `<button data-action="mode">${icon("shield", 16)}${accessFor(current)}${icon("down", 14)}</button>` : `<button data-action="mode">${icon("shield", 16)}${escape(current.mode ?? "Ask first")}${icon("down", 14)}</button>`}
@@ -716,7 +734,7 @@ function composer() {
   controls.classList.toggle("running", Boolean(turn));
   controls.innerHTML = turn
     ? runningControls(modelFor(current), accessFor(current), turn.stopping, current.mission && !turn.fromLink && !turn.withFiles
-      ? [modelFor(current), modelLabel(current.agent, modelFor(current))].filter(Boolean).join(" · ") : "")
+      ? agentTitle(true) : "")
     : idleControls();
   const input = $("#compose textarea");
   input.readOnly = Boolean(turn?.withFiles);
@@ -865,6 +883,7 @@ function openChat(chat, persist = true, read = true) {
   tray = null;
   $("#compose").replaceChildren();
   composer();
+  restoreModelName(agents, modelFor(chat), chat.agent);
   goToLatest();
   if (chat.unsent && !compact.matches) $("#compose textarea").focus();
   if (persist) saveWorkspace();

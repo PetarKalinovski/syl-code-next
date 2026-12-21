@@ -65,12 +65,15 @@ export function attachAgents({
     target.abort();
     return true;
   });
-  ipcMain.handle("syl:models", async (event, provider, label) => {
+  ipcMain.handle("syl:models", async (event, provider, label, profile) => {
     if (!trusted(event) || !localProviders.includes(provider) || !validOptions({ ...agentDefaults, account: label }))
       return [];
     try {
       const account = await accounts.resolve(provider, label);
-      return await modelSuggestions(provider, account?.path);
+      if (profileKey(provider, label, account) !== profile) return [];
+      const models = await modelSuggestions(provider, account?.path);
+      const current = await accounts.resolve(provider, label, account);
+      return profileKey(provider, label, current) === profile ? models : [];
     } catch {
       return [];
     }

@@ -90,6 +90,31 @@ printf '%s\\n' '{"type":"thread.started","thread_id":"${sessionId}"}' \
 
 const files = [{ name: "note.txt", type: "file", mimeType: "text/plain", sizeBytes: 3, bytes: Buffer.from("abc") }];
 
+test("model names belong to the saved profile even if a named sign-in moves during lookup", async (t) => {
+  const { root, handlers, trusted, accounts } = await fixture(t);
+  const work = join(root, "work");
+  await mkdir(work);
+  await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ Codex: { Work: work } }));
+  await writeFile(join(work, "models_cache.json"), JSON.stringify({
+    models: [{ slug: "coder", display_name: "Work Coder", visibility: "list" }],
+  }));
+  const { profile } = await handlers["syl:accounts"](trusted, "Codex", "Work");
+  const models = (key, sender = trusted) => handlers["syl:models"](sender, "Codex", "Work", key);
+  assert.deepEqual(await models(profile, {}), []);
+  assert.deepEqual(await models(undefined), []);
+  assert.deepEqual(await models(profile), [{ id: "coder", name: "Work Coder" }]);
+  const resolve = accounts.resolve;
+  accounts.resolve = async (provider, label, previous) => {
+    if (previous) await writeFile(join(work, "config.toml"), "# changed");
+    return resolve(provider, label, previous);
+  };
+  assert.deepEqual(await models(profile), []);
+  accounts.resolve = resolve;
+  assert.deepEqual(await models(profile), []);
+  const updated = await handlers["syl:accounts"](trusted, "Codex", "Work");
+  assert.deepEqual(await models(updated.profile), [{ id: "coder", name: "Work Coder" }]);
+});
+
 test("staged files require a trusted local chat or draft and its own selection scope", async (t) => {
   const { select, send, root, approvals } = await fixture(t);
   const bin = await installEditFixture(root);

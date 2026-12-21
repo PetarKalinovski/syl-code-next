@@ -3,6 +3,30 @@ import { escape, icon } from "./icons.mjs";
 
 // Keep the provider's label for display. Only the actual ID goes into saved settings.
 const catalogs = new Map();
+const pending = new Map();
+export const modelNames = new EventTarget();
+
+function loadModels(agents, provider, account, profile) {
+  if (!agents?.models) return [];
+  if (pending.has(profile)) return pending.get(profile);
+  const request = agents.models(provider, account, profile).catch(() => []).then((options) => {
+    pending.delete(profile);
+    if (options.length) {
+      catalogs.set(profile, options);
+      if (catalogs.size > 32) catalogs.delete(catalogs.keys().next().value);
+      modelNames.dispatchEvent(new CustomEvent("loaded", { detail: profile }));
+    }
+    return options;
+  });
+  pending.set(profile, request);
+  return request;
+}
+
+export function restoreModelName(agents, provider, options) {
+  if (options?.model && options.profile && provider !== "Claude Code" && !catalogs.has(options.profile))
+    loadModels(agents, provider, options.account, options.profile);
+}
+
 export function modelLabel(options = {}, provider = options.provider) {
   const { model, profile } = options;
   if (!model) return "";
@@ -60,12 +84,8 @@ export function bindAccount(dialog, agents, changed, models) {
     state = { ...result, named: account.options.length > 1 };
     changed(selected, state);
     if (!state.profile) return models([]);
-    const options = agents.models ? await agents.models(provider, selected).catch(() => []) : [];
+    const options = await loadModels(agents, provider, selected, state.profile);
     if (id !== revision || !dialog.open) return;
-    if (options.length) {
-      catalogs.set(state.profile, options);
-      if (catalogs.size > 32) catalogs.delete(catalogs.keys().next().value);
-    }
     models(options);
   }
 
