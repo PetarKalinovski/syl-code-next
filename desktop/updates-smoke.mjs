@@ -7,6 +7,41 @@ import { headlessDesktop } from "./headless.mjs";
 import { fakeFedora, fakeRelease, revision } from "./update-fixture.mjs";
 import { attachUpdates } from "./update-ipc.mjs";
 
+async function earlyCheck() {
+  const profile = await mkdtemp(join(tmpdir(), "syl-menu-"));
+  const source = fakeRelease();
+  try {
+    await headlessDesktop({
+      profile, width: 1170, platform: "darwin", setup(bridge) {
+        const check = attachUpdates({
+          ...bridge, revision, platform: "darwin", arch: "arm64", packaged: true, version: "0.2.0",
+          fetch: source.fetch, key: source.key,
+        });
+        check();
+        bridge.contents.on("did-start-navigation", check);
+      },
+    }, async ({ page, restart }) => {
+      const dialog = page.locator("#update-dialog");
+      const draft = page.locator("#compose textarea");
+      await page.locator(".update-tip:visible, #update-dialog[open]").first().waitFor();
+      assert.ok(await dialog.isVisible(), "first menu request was lost before the updater mounted");
+      await dialog.getByText(/Keep drafts/).waitFor();
+      assert.equal(source.calls.length, 2);
+      await dialog.getByText("Later").click();
+      await draft.fill("Keep through reload");
+      source.info.tag_name = "v0.2.0";
+      await restart();
+      await dialog.getByText("No newer release").waitFor();
+      assert.equal(source.calls.length, 3);
+      await dialog.getByText("Close", { exact: true }).click();
+      assert.equal(await draft.inputValue(), "Keep through reload");
+      console.log("The first menu request at startup and reload each opened the dialog with a single check.");
+    });
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+}
+
 for (const width of [1170, 681, 390]) {
   const temp = await mkdtemp(join(tmpdir(), "syl-updates-"));
   try {
@@ -131,3 +166,5 @@ for (const width of [1170, 681, 390]) {
     await rm(temp, { recursive: true, force: true });
   }
 }
+
+await earlyCheck();

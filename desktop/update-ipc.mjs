@@ -48,12 +48,16 @@ export function attachUpdates({
   }
   let state = { stage: "idle", installed: version, mac: name === macInstaller, sequence: 0 };
   let offer, token, deferred, directory, transfer;
+  let listening = false, pendingCheck = false;
   const lifetime = new AbortController();
   const discard = () => {
     const path = directory;
     directory = undefined;
     if (path) return rm(path, { recursive: true, force: true }).catch(() => {});
   };
+  contents.on("did-start-navigation", (event) => {
+    if (event.isMainFrame && !event.isSameDocument) listening = false;
+  });
   contents.once("destroyed", () => {
     lifetime.abort();
     if (state.stage === "ready") void discard();
@@ -74,6 +78,12 @@ export function attachUpdates({
     const active = () => !lifetime.signal.aborted && trusted(event);
     if (!active()) return null;
     if (action === "status") return state;
+    if (action === "listen") {
+      listening = true;
+      const requested = pendingCheck;
+      pendingCheck = false;
+      return { state, requested };
+    }
     if (action === "check" && ["idle", "current", "available", "error", "opened"].includes(state.stage)) {
       offer = token = undefined;
       show("checking");
@@ -133,6 +143,8 @@ export function attachUpdates({
   });
 
   return () => {
-    if (!contents.isDestroyed()) contents.send("syl:check-updates");
+    if (contents.isDestroyed()) return;
+    if (listening) contents.send("syl:check-updates");
+    else pendingCheck = true;
   };
 }

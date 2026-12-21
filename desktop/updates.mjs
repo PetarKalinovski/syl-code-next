@@ -110,7 +110,10 @@ export async function mountUpdates(api) {
   };
   api.onChange(receive);
   render();
-  if (view.stage === "idle") void command("check");
+  const { state, requested } = await api.command("listen");
+  receive(state);
+  if (requested) review(true);
+  else if (view.stage === "idle" && !dialog.open) void command("check");
   setInterval(() => {
     if (!dialog.open && ["current", "error", "available"].includes(view.stage)) void command("check");
   }, 6 * 60 * 60_000);
