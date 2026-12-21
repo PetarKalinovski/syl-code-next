@@ -67,6 +67,8 @@
   background: #ffffff08; color: #bdbac9; font-size: 13px; line-height: 1.5;
 }
 .code-block > div { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 14px }
+.code-block > div > span { min-width: 0; overflow-wrap: anywhere }
+.code-block > div > button { flex: none }
 .code-block button, .file-preview button, .file-row button, .file-error button, .pick-options button {
   background: none; color: #cdbbf9; font: inherit; border: 0; min-height: 34px; padding: 0 10px;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;

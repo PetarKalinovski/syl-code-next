@@ -9,7 +9,7 @@ const answer = [
   "## What I found", "", "See [the docs](https://example.com/docs) for the rule.", "",
   "| File | Problem |", "| --- | --- |", "| `src/schedule.js` | Counted twice |", "",
   "1. Open the file", "   - remove the second call", "2. Run the tests", "", "- [x] Fixed", "",
-  "```js", "const once = true; // enough", "```", "", "Done.",
+  "```js src/garden/schedule-that-waters-every-plant-exactly-once.js", "const once = true; // enough", "```", "", "Done.",
 ].join("\n");
 
 // Only this stand-in is on PATH, so nothing can reach a signed-in CLI.
@@ -78,6 +78,11 @@ async function exercise(width) {
     const counts = await reply.evaluate((node) => Object.fromEntries(["table td", "ol > li", "li li", ".task-box", ".code-word"]
       .map((selector) => [selector, node.querySelectorAll(":scope > .markdown " + selector).length])));
     assert.deepEqual(counts, { "table td": 2, "ol > li": 2, "li li": 1, ".task-box": 1, ".code-word": 2 });
+    const label = await reply.locator(".code-block > div").evaluate((node) => {
+      const [text, button] = [...node.children].map((child) => child.getBoundingClientRect());
+      return [node.firstElementChild.textContent, text.right <= button.left, button.right <= node.getBoundingClientRect().right];
+    });
+    assert.deepEqual(label, ["js src/garden/schedule-that-waters-every-plant-exactly-once.js", true, true]);
     assert.match(await find(".work-log summary").innerText(), /^Worked for \d+s · 2 steps$/);
     await find(".work-log summary").click();
     assert.equal(await find(".work-log .markdown").innerText(), "I will read the schedule first.");

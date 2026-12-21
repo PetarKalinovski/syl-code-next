@@ -20,6 +20,8 @@ test("Markdown is inert. Fences preserve code and tool output never becomes mark
   assert.doesNotMatch(result, /<(?:script|img|a|link|style|object|iframe)\b|data-file=|href=/i);
   assert.match(result, /data-copy-code/);
   assert.match(result.replace(/<\/?span[^>]*>/g, ""), /  if \(i &lt; 2\) return .*\*\*strong\*\*/);
+  for (const tag of ["<br>", "<br/>", "<br />", "<BR>", "<b>", "<!-- x -->"])
+    assert.equal(markdown("Use " + tag + " here.").replace(/^<div[^>]*>/, ""), "<p>Use " + tag.replace("<", "&lt;").replace(">", "&gt;") + " here.</p></div>");
   const tool = toolDetails([{ label: "<script>", output: "</pre><img src='tracking'>" }]);
   assert.doesNotMatch(tool, /<(?:script|img)\b/);
   assert.match(tool, /&lt;img/);
@@ -71,6 +73,7 @@ test("tables, nested steps and checklists keep the structure the agent wrote", (
     "<li><p>Run</p><p>Twice</p></li><li>Done</li></ol></div>");
   assert.match(compact("Intro\n\n```sh\nrun\n```\n2. Second"), /<ol start="2"><li>Second<\/li><\/ol>/);
   assert.match(compact("- ```js\n  let a = 1;\n\n    b()\n  ```\n- next"), /<pre tabindex="0"><code><span class="code-word">let<\/span> a = <span class="code-number">1<\/span>;\n\n  b\(\)<\/code><\/pre>.*<li>next<\/li>/s);
+  assert.match(compact("```js src/<a>.js\nlet a\n```"), /<span>js src\/&lt;a&gt;.js<\/span>.*code-word/);
   const tasks = compact("- [x] Fixed\n- [ ] Docs");
   assert.match(tasks, /aria-label="Done">✓<\/span>Fixed/);
   assert.match(tasks, /aria-label="Not done"><\/span>Docs/);
@@ -88,7 +91,7 @@ test("web links open only plain pages and never hide where they go", () => {
   assert.match(markup, /data-url="https:\/\/example.com\/a_\(b\)"[^>]*>https:\/\/example.com\/a_\(b\)<\/button>\.<\/p>/);
   assert.match(compact("[apple.com](https://evil.invalid/x)"), /<span class="link-host">\(evil.invalid\)<\/span>/);
   for (const label of ["https://apple.com", "http://localhost:5173", "localhost", "192.0.2.1", "[::1]/a", "mybox:8080", "http://intranet",
-    "http://3232235777", "apple\u3002com", "apple.\u200bcom", "\u202emoc.elppa", "date-fns.org.evil", "date-fns.org@evil", "d\u0430te-fns.org"])
+    "http://3232235777", "apple\u3002com", "apple\uff0ecom", "apple\u2024com", "apple.\u200bcom", "\u202emoc.elppa", "date-fns.org.evil", "date-fns.org@evil", "d\u0430te-fns.org"])
     assert.match(compact("[" + label.replace(/^\[(.*?)\]/, "$1") + "](https://date-fns.org/a)"), /\(date-fns.org\)<\/span>/, label);
   for (const label of ["the docs", "date-fns.org", "date-fns.org/a", "https://date-fns.org/b", "Step 2: read"])
     assert.doesNotMatch(compact("[" + label + "](https://date-fns.org/a)"), /link-host/, label);
@@ -113,14 +116,30 @@ test("a link in a reply opens exactly the address the agent wrote", () => {
     "_see https://example.org/file_name_": "https://example.org/file_name",
     "~~Old *page* https://example.org/a~~": "https://example.org/a",
     "~5 pages at https://example.org/~": "https://example.org/~",
+    "Read _this_ then https://example.org/file_name_": "https://example.org/file_name_",
+    "Read *this* then https://example.org/a*": "https://example.org/a*",
+    "Not a_b_ or 2 * 3, https://example.org/a_": "https://example.org/a_",
+    "_a_b_ then https://example.org/a_": "https://example.org/a_",
+    "`_code` and \\_text then https://example.org/a_": "https://example.org/a_",
+    "https://example.org/a_ then https://example.org/b_": ["https://example.org/a_", "https://example.org/b_"],
+    "_see https://example.org/file__": "https://example.org/file_",
+    "**Bold *both https://example.org/a***": "https://example.org/a",
+    "https://example.org/a~~": "https://example.org/a~~",
     "<https://example.org/a.>": "https://example.org/a.",
     "https://example.org/a\\_b": "https://example.org/a_b",
     "[page](https://example.org/a\\_b_)": "https://example.org/a_b_",
     "[a\\_b](https://example.org/a)": "https://example.org/a",
   };
   for (const [text, target] of Object.entries(cases))
-    assert.deepEqual([...compact(text).matchAll(/data-url="([^"]*)"/g)].map((match) => match[1]), [target], text);
+    assert.deepEqual([...compact(text).matchAll(/data-url="([^"]*)"/g)].map((match) => match[1]), [target].flat(), text);
   assert.match(compact("[a\\_b](https://example.org/a)"), />a_b<\/button>/);
+  // What the interface offers, the process that opens it accepts unchanged.
+  for (const raw of ["https://example.org/" + "\u00e9".repeat(300), "https://b\u00fccher.example/?q=\u00e9 ".trim(), "HTTPS://Example.org:443/a/../b"])
+    assert.deepEqual(webLink(webLink(raw).href), webLink(raw), raw);
+  for (const long of ["https://example.org/" + "\u00e9".repeat(400), "https://example.org/" + "a".repeat(2_010) + "))))))))))))))))))))))))))))))"]) {
+    assert.equal(webLink(long), undefined);
+    assert.doesNotMatch(compact("See " + long + " now"), /data-url/);
+  }
   assert.equal(compact("<https://example.org/a>").replace(/<[^>]*>/g, ""), "https://example.org/a");
 });
 

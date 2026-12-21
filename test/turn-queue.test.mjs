@@ -185,6 +185,9 @@ test("a long Codex turn keeps every earlier message and leaves the answer out of
   const notes = Array.from({ length: 120 }, (_, i) => "Note " + i);
   const result = replay("Codex", [...notes.map((text) => message("commentary", text)), message("final_answer", "Done."), { type: "turn.completed" }]);
   assert.deepEqual(result, { answer: "Done.", notes, recovery: '{"inFlight":"Fix the schedule"}' });
+  // An earlier message can say the same as the answer.
+  assert.deepEqual(replay("Codex", [message("commentary", "Done."), message("commentary", "Checking."), message("final_answer", "Done."),
+    { type: "turn.completed" }]).notes, ["Done.", "Checking."]);
   // Older versions mark no phase. The last message is the answer.
   assert.deepEqual(replay("Codex", [message(null, "First."), message(null, "Last."), { type: "turn.completed" }]).notes, ["First."]);
 });
@@ -197,7 +200,12 @@ test("a Claude turn keeps its last message when the answer arrives without being
   const notes = (...events) => replay("Claude Code", events.flat()).notes;
   assert.deepEqual(notes(say("Reading ", "first."), say("Checking now."), end("Done.")), ["Reading first.", "Checking now."]);
   assert.deepEqual(notes(say("Reading first."), say("Do", "ne."), end("Done.")), ["Reading first."]);
-  // One message can hold a remark and the answer. A cut-off answer is still the answer.
-  assert.deepEqual(notes(say("One more check. ", "Done."), end("Done.")), ["One more check. "]);
+  // A tool call or a new block completes a message, even one that ends like the answer.
+  const block = (type, value = {}) => stream({ type: "content_block_start", content_block: { type, ...value } });
+  const tool = block("tool_use", { id: "1", name: "Read" });
+  assert.deepEqual(notes(say("Review status: Done."), tool, end("Done.")), ["Review status: Done."]);
+  assert.deepEqual(notes(say("Done."), tool, say("Checking."), tool, end("Done.")), ["Done.", "Checking."]);
+  assert.deepEqual(notes(say("One more check: Done."), block("text", { text: "" }), say("Done.").slice(1), end("Done.")), ["One more check: Done."]);
+  // A cut-off answer is still the answer.
   assert.deepEqual(notes(say("Reading first."), say("All do"), end("All done.")), ["Reading first."]);
 });

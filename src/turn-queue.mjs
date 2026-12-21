@@ -80,13 +80,12 @@ export class TurnQueue {
     }
   }
 
-  // The last message is usually the answer itself, whole or cut short. An agent
-  // can also answer without streaming it, so compare before leaving one out.
+  // Completed messages came before the answer, whatever they say. The one still
+  // open is the answer, whole or cut short, unless the answer was never streamed.
   record(answer, now = Date.now()) {
     const { notes, partial, steps, startedAt } = this.active;
-    const final = answer.trim(), last = partial.trim();
-    const rest = last.endsWith(final) ? last.slice(0, -final.length) : final.startsWith(last) ? "" : last;
-    return { notes: [...notes, rest].filter((note) => note.trim() && note.trim() !== final), steps, time: now - startedAt };
+    const answered = answer.trim().startsWith(partial.trim());
+    return { notes: answered ? [...notes] : [...notes, partial], steps, time: now - startedAt };
   }
 
   enqueue(text) {

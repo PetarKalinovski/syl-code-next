@@ -109,8 +109,16 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (type === "message_start") reset = true;
     if (type === "content_block_delta" && delta?.type === "text_delta") text(delta.text);
     if (type === "content_block_start") {
-      if (block?.type === "text") text(block.text);
-      if (block?.type === "tool_use") progress({ action: Object.hasOwn(claudeActions, block.name) ? claudeActions[block.name] : "Using tools" });
+      // A new block or a tool call completes the text before it.
+      if (block?.type === "text") {
+        reset = true;
+        text(block.text);
+      }
+      if (block?.type === "tool_use") {
+        const action = Object.hasOwn(claudeActions, block.name) ? claudeActions[block.name] : "Using tools";
+        progress({ action, ...(!reset && { reset: true }) });
+        reset = true;
+      }
     }
   }
 
