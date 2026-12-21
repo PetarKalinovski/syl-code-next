@@ -99,6 +99,8 @@ try {
     await button("Enable recovery").tap();
     await page.getByText("Recovery is on", { exact: true }).waitFor();
     await button("Go back").tap();
+    await banner.waitFor();
+    assert.ok(await banner.locator("small").isHidden(), "the resolved draft warning must clear on return");
 
     deployed = null;
     await reload.tap();

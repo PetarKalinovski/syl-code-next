@@ -25,6 +25,15 @@ export function watchWorkspaceUpdates(inbox, drafts) {
   window.addEventListener("pageshow", () => loading.close());
   let offered, deferred, pending;
 
+  function refreshDraftWarning() {
+    note.textContent = drafts.reloadWarning;
+    note.hidden = !note.textContent;
+    return !note.hidden;
+  }
+  window.addEventListener("popstate", () => {
+    if (!inbox.hidden && !note.hidden) refreshDraftWarning();
+  });
+
   async function check(apply = false) {
     if (document.hidden || pending || loading.open) return;
     const controller = new AbortController();
@@ -47,14 +56,8 @@ export function watchWorkspaceUpdates(inbox, drafts) {
         return;
       }
       if (apply && offered === next && !inbox.hidden && !document.hidden && !document.querySelector("dialog[open]")) {
-        const warning = drafts.reloadWarning;
-        if (warning) {
-          note.textContent = warning;
-          note.hidden = false;
-          return;
-        }
+        if (refreshDraftWarning()) return;
         // A reload returns before navigation commits. Keep the old workspace inert until it leaves or the user cancels.
-        note.hidden = true;
         loading.showModal();
         location.reload();
         return;
