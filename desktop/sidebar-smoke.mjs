@@ -123,6 +123,49 @@ async function exercise(width) {
       await nav();
       assert.equal(await chat(second).locator(".unread").count(), 0);
       assert.deepEqual(await titles(), [second, first]);
+      if (!compact) {
+        const long = first + " on the northern loop before the spring survey begins";
+        await menu(chat(first));
+        await find("#chat-options input").fill(long);
+        await find("#chat-options input").press("Enter");
+        await find("#chat-options").waitFor({ state: "detached" });
+        const target = chat(long);
+        const room = async () => target.evaluate((node) => {
+          const edge = node.getBoundingClientRect().right;
+          return { title: node.querySelector(".clip").clientWidth,
+            actions: [...node.querySelectorAll(".row-action")].map((e) => getComputedStyle(e).opacity === "1" && e.getBoundingClientRect().right <= edge) };
+        });
+        const rest = async () => { await page.mouse.move(800, 300); await input.focus(); return room(); };
+        const idle = await rest();
+        assert.deepEqual(idle.actions, [false, false]);
+        await target.locator("[data-action=open]").focus();
+        const active = await room();
+        console.log(width, "Long title width in pixels with actions hidden, then with the row focused:", idle.title, active.title);
+        assert.deepEqual(active.actions, [true, true]);
+        assert.ok(idle.title >= active.title + 20, "Hidden actions still take space from the title");
+        for (const action of ["close", "chat-options"]) {
+          await page.keyboard.press("Tab");
+          assert.ok(await focused(target.locator(`[data-action=${action}]`)), action);
+          assert.deepEqual(await room(), active);
+        }
+        await page.keyboard.press("Enter");
+        await find("#chat-options").waitFor();
+        await esc();
+        await find("#chat-options").waitFor({ state: "detached" });
+        assert.deepEqual(await rest(), idle);
+        await target.locator("[data-action=open]").focus();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Enter");
+        await target.waitFor({ state: "detached" });
+        await click("[data-action=closed]");
+        await target.locator("[data-action=reopen]").focus();
+        await page.keyboard.press("Enter");
+        await click("[data-action=closed]");
+        await target.locator("[data-action=close]").waitFor({ state: "attached" });
+        await open(second);
+        assert.deepEqual(await rest(), idle);
+        console.log(width, "The keyboard reached both row actions, opened the options, closed the chat and reopened it. The title got its width back each time.");
+      }
       await menu(chat(first));
       await find("#chat-options input").fill("   ");
       await click("#chat-options [data-save]");
