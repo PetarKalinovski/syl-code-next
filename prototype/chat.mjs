@@ -1,7 +1,7 @@
 import { includesChat, pinnedFirst } from "../src/sidebar.mjs";
 import {
   displayName, editChat, entryId, filters, isVisibleChat, keepSidebarFocus,
-  markers, menuButton, quietMode, resetMenus,
+  markers, menuButton, quietMode, resetMenus, sectionToggle,
 } from "./sidebar.mjs";
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { searchSaved } from "./saved-search.mjs";
@@ -146,7 +146,15 @@ const models = agents ? localProviders : ["Sonnet 4.6", "GPT-5.5", "Opus 4.7"];
 const modelFor = (chat) => models.includes(chat.model) ? chat.model :
   agents && chat.model ? "Unavailable provider" : models[0];
 const periods = { Morning: "sun", Evening: "dusk", Night: "moon" };
-const folded = new Set();
+const folded = new Set(saved?.folded);
+const projectKey = (project) => project?.key ? "import:" + project.key :
+  project ? (local ? project.path : JSON.stringify([project.machineId, project.path])) : "unassigned";
+
+function toggleFold(key) {
+  if (!folded.delete(key)) folded.add(key);
+  sidebar();
+  saveWorkspace();
+}
 const drafts = new Set();
 // Restoring drafts reads it before the task list exists.
 let tasks;
@@ -180,6 +188,7 @@ let navigation = 0;
 export function registerRemote(mount) {
   remote = mount({
     app: $("#app"), api: window.sylRemote, localName: local.machine, sidebar,
+    folded, toggleFold,
     newChatShortcut: shortcuts.newChat,
     notice() {
       if (workByChat.get(current)?.active?.fromLink) notice();
@@ -276,6 +285,7 @@ function saveWorkspace(incoming = null, switchKey) {
       unsent.delete(chat);
   }
   const snapshot = {
+    ...(folded.size && { folded: [...folded] }),
     ...(legacyProjects.size && { legacyProjects: [...legacyProjects.values()] }),
     ...(quietMode() && { quiet: true }),
     projects: projects.map(({ path, root }) => ({ path, root })),
@@ -359,7 +369,7 @@ tasks = window.sylTasks && taskList({
   },
 });
 
-function row(chat, closed = false) {
+function row(chat, closed = false, mission = false) {
   const id = rows.push(chat) - 1;
   const host = machine(chat);
   const reference = host.name + (host.online ? "" : " · Offline") + (chat.legacy ? " · Imported" : "");
@@ -374,7 +384,12 @@ function row(chat, closed = false) {
     .join(" · ");
   const action = closed ? "reopen" : "close";
   const label = closed ? "Reopen" : "Close";
+  const collapsed = mission && state.collapsed;
+  const children = tasks?.rows(chat) ?? "";
   return `<div class="row" data-key="${entryId(state)}">
+    ${mission ? `<button data-action="fold-mission" data-index="${id}" aria-expanded="${!collapsed}"
+      aria-label="${collapsed ? "Expand" : "Collapse"} tasks for ${escape(title)}" title="${collapsed ? "Show tasks" : "Hide tasks"}">
+      ${icon(collapsed ? "right" : "down", 14)}${collapsed && children ? '<b class="dot"></b>' : ""}</button>` : ""}
     <button data-action="open" data-index="${id}" aria-current="${!remote?.active && same(current, chat)}"
         title="${escape(title)} · ${reference}">
       <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span><small>${escape(subtitle)}</small>${badge}</span>
@@ -386,7 +401,7 @@ function row(chat, closed = false) {
         : `<button class="row-action" data-action="${action}" data-index="${id}"
       title="${label} chat" aria-label="${label} ${escape(title)} on ${host.name}">${icon(action, 17)}</button>${menuButton(state, title, true)}`
     }
-  </div>${tasks?.rows(chat) ?? ""}`;
+  </div>${collapsed ? "" : children}`;
 }
 
 function importedProjects(active) {
@@ -400,7 +415,7 @@ function importedProjects(active) {
   }
   return [...legacyProjects.values()].map((project, index) => {
     const chats = groups.get(project) ?? [];
-    const closed = folded.has(project);
+    const closed = folded.has(projectKey(project));
     return `<section class="legacy-project">
       <div class="group tone3">
         <button data-action="fold-import" data-index="${index}" aria-expanded="${!closed}">
@@ -417,7 +432,7 @@ function group(project, index, active) {
   const title = project?.name ?? "No project";
   const members = active.filter((c) => !c.mission &&
     (project ? c.project === project.path && c.machineId === project.machineId : c.project === null && !importedGroup(c)));
-  const closed = folded.has(project);
+  const closed = folded.has(projectKey(project));
   const duplicates = project
     ? projects.filter((p) => p !== project && p.name.toLowerCase() === title.toLowerCase())
     : [];
@@ -468,13 +483,14 @@ function sidebar() {
       ${(items.map((chat) => row(chat, closed.has(chat))).join("") + (extra?.html ?? "")) || "<p>No chats found</p>"}</div>`;
   } else {
     const missions = all.filter((chat) => chat.mission);
-    $("nav").innerHTML = (tasks ? `<div class="projects-line">Missions
+    $("nav").innerHTML = (tasks ? `<div class="projects-line">${sectionToggle("missions", "Missions", folded)}
       <button data-action="new-mission" aria-haspopup="dialog">${icon("plus", 15)}New</button>
-    </div><section class="missions"><div class="tree">${missions.map((chat) => row(chat)).join("") ||
-      "<small>Plan bigger work with a coordinator</small>"}</div></section>` : "") +
-      `<div class="projects-line">Projects${remote?.active ? " · " + escape(local.machine) : ""}
+    </div>${folded.has("missions") ? "" : `<section class="missions"><div class="tree">${missions.map((chat) => row(chat, false, true)).join("") ||
+      "<small>Plan bigger work with a coordinator</small>"}</div></section>`}` : "") +
+      `<div class="projects-line">${sectionToggle("projects", remote?.active ? "Projects · " + local.machine : "Projects", folded)}
       <button data-action="add-project" aria-label="Add project" aria-haspopup="dialog">${icon("plus", 15)}Add</button>
-    </div>${[...projects, null].map((p, i) => group(p, i, all)).join("")}${importedProjects(all)}${extra?.html ?? ""}`;
+    </div>${folded.has("projects") ? "" :
+      [...projects, null].map((p, i) => group(p, i, all)).join("") + importedProjects(all)}${extra?.html ?? ""}`;
   }
   $("#shelf").innerHTML = `<button data-action="closed" aria-pressed="${showClosed}">
     ${icon(showClosed ? "chat" : "archive", 17)}${showClosed ? "Active chats" : "Closed"}
@@ -838,7 +854,6 @@ function openChat(chat, persist = true, read = true) {
   if (machine(chat).kind !== "pi") computer = chat.machineId;
   terminalOpen = false;
   if ($("#app").classList.contains("drawer")) toggleNav(false);
-  folded.delete(importedGroup(chat) || projectOf(chat));
   resetSearch();
   sidebar();
   header();
@@ -870,6 +885,7 @@ function start(machineId = computer, project = null, model, agent) {
 }
 
 function startMission({ title, project, choice, mode, brief, kickoff }) {
+  folded.delete("missions");
   const { provider, ...options } = choice;
   start(project.machineId, project.path, provider, { ...agentDefaults, ...options });
   Object.assign(current, { title, mode, mission: { brief } });
@@ -891,6 +907,7 @@ async function startFromSidebar(project) {
     }
     if (navigation !== prior || $("dialog[open]")) return;
   }
+  folded.delete(projectKey(project));
   start(project?.machineId, project?.path);
 }
 
@@ -984,6 +1001,10 @@ function chooseProject(action) {
     },
     accept(machineId, project, added, pending) {
       filesPanel?.close(false);
+      if (added || fresh) {
+        folded.delete("projects");
+        folded.delete(projectKey(project));
+      }
       if (added) {
         folders.push(...pending);
         projects.unshift({ ...project, tone: projects.length });
@@ -1467,11 +1488,21 @@ $("#app").addEventListener("click", (event) => {
       if (chat) openChat(chat);
       break;
     }
+    case "fold-section":
+      toggleFold(target.dataset.id);
+      break;
+    case "fold-mission": {
+      const state = stateOf(rows[index]);
+      if (state.collapsed) delete state.collapsed;
+      else state.collapsed = true;
+      sidebar();
+      saveWorkspace();
+      break;
+    }
     case "fold-import":
     case "fold": {
       const project = action === "fold-import" ? [...legacyProjects.values()][index] : projects[index] ?? null;
-      if (!folded.delete(project)) folded.add(project);
-      sidebar();
+      toggleFold(projectKey(project));
       break;
     }
     case "back":

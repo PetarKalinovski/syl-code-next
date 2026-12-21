@@ -92,7 +92,8 @@ function validImports(value) {
 }
 
 function validSidebar(state) {
-  return fields(state, ["alias", "pinned", "unread"]) &&
+  return fields(state, ["alias", "pinned", "unread", "collapsed"]) &&
+    (state.collapsed === undefined || state.collapsed === true) &&
     (state.alias === undefined || validAlias(state.alias)) &&
     (state.pinned === undefined || state.pinned === true) &&
     (state.unread === undefined || state.unread === true);
@@ -100,7 +101,7 @@ function validSidebar(state) {
 
 function validWorkspace(value) {
   if (
-    !fields(value, ["version", "projects", "rows", "selected", "grants", "legacyProjects", "quiet"]) ||
+    !fields(value, ["version", "projects", "rows", "selected", "grants", "legacyProjects", "quiet", "folded"]) ||
     (value.quiet !== undefined && typeof value.quiet !== "boolean") ||
     value.version !== 1 ||
     !Array.isArray(value.projects) ||
@@ -153,7 +154,12 @@ function validWorkspace(value) {
     ids.add(row.chat.id);
     if (row.chat.taskKey) keys.add(row.chat.taskKey);
   }
-  return ids.has(value.selected) && validImports(value);
+  if (!ids.has(value.selected) || !validImports(value)) return false;
+  if (value.folded === undefined) return true;
+  const choices = new Set(["missions", "projects", "computers", "unassigned", ...projects.keys(),
+    ...computers.map(([id]) => "computer:" + id),
+    ...(value.legacyProjects ?? []).map((p) => "import:" + p.key)]);
+  return Array.isArray(value.folded) && value.folded.every((key) => choices.delete(key));
 }
 
 export function createWorkspaceStore(profileDirectory) {

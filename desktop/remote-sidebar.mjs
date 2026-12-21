@@ -1,5 +1,5 @@
 import { hideHere, includesChat, observeRemote, observeTranscript, pinnedFirst, readVisible } from "../src/sidebar.mjs";
-import { displayName, entryId, isVisibleChat, markers, menuButton } from "../prototype/sidebar.mjs";
+import { displayName, entryId, isVisibleChat, markers, menuButton, sectionToggle } from "../prototype/sidebar.mjs";
 import { forgetRemoved, matchesChat, rememberLiveText, terms } from "../src/saved-search.mjs";
 import { machineSource } from "../src/phone-labels.mjs";
 import { clearFiles, readFiles, uploadProgress } from "../prototype/attachments.mjs";
@@ -21,6 +21,7 @@ const button = (host, name, label, image) => `<button class="square" data-machin
 
 export function mountRemotes({
   app, api, sidebar, notice, enter, back, localName, newChatShortcut, showChats, shareable, names, copyHere, annotate,
+  folded, toggleFold,
 }) {
   const computers = hosts.map(([machineId, label, image]) =>
     ({ machineId, label, image, nickname: names[machineId] ?? "" }));
@@ -134,7 +135,6 @@ export function mountRemotes({
     const state = stateOf(host, chatId);
     const target = { host, ref: address, catalog, original, draft, state, restore, unreadVersion: state.unreadVersion };
     selected = target;
-    host.folded = false;
     if (catalog.chats.indexOf(original) >= 6) host.expanded = true;
     enter();
     redraw();
@@ -181,7 +181,7 @@ export function mountRemotes({
     if (host.connectionId !== connectionId) return;
     if (result.error) return disconnected(host, result.error);
     Object.assign(host, {
-      live: true, connecting: false, folded: false, recentText: new Map(), fullLabel: result.fullLabel,
+      live: true, connecting: false, recentText: new Map(), fullLabel: result.fullLabel,
       environmentId: result.environmentId, expiresAt: result.expiresAt,
     });
     receiveCatalog(host, result.catalog);
@@ -332,6 +332,7 @@ export function mountRemotes({
   }
 
   function reveal(host) {
+    if (folded.has("computers")) toggleFold("computers");
     showChats();
     const row = document.querySelector(`nav [data-machine="${host.machineId}"]`);
     row?.scrollIntoView({ block: "nearest" });
@@ -347,7 +348,7 @@ export function mountRemotes({
       throw new Error("This saved chat is missing from Fedora’s live list. You can still copy it here.");
     dialog.close();
     if (chatId) return select(host, chatId);
-    host.folded = false;
+    if (folded.has("computer:" + host.machineId)) toggleFold("computer:" + host.machineId);
     sidebar();
     reveal(host);
   }
@@ -378,7 +379,7 @@ export function mountRemotes({
       case "new": return select(host, null);
       case "open":
       case "reload": return select(host, chatId);
-      case "fold": host.folded = !host.folded; return sidebar();
+      case "fold": return toggleFold("computer:" + host.machineId);
       case "more": host.expanded = !host.expanded; return sidebar();
       case "close":
       case "reopen": return setClosed(host, chatId, remote === "close", el.matches(":focus-visible"));
@@ -422,18 +423,20 @@ export function mountRemotes({
       : count ? count + " live" : links.active ? "Offline" : "Local";
     if (brand.innerHTML !== markup) brand.innerHTML = markup;
     let active = links.count - links.closed, hidden = links.closed;
-    let html = results ? "" : `<div class="projects-line computers-title">Computers
+    const hide = !results && folded.has("computers");
+    let html = results ? "" : `<div class="projects-line computers-title">${sectionToggle("computers", "Computers", folded)}
       <button data-remote="connections" aria-label="Manage connections" aria-haspopup="dialog">Manage</button>
       ${selected || links.active ? `<button data-remote="home">${icon("back", 14)}<span class="clip">${escape(localName)}</span></button>` : ""}
       </div>`;
-    html += links.list(filter, closed, category);
+    if (!hide) html += links.list(filter, closed, category);
     for (const host of computers) {
       const { label, machineId, catalog } = host;
+      const collapsed = folded.has("computer:" + machineId);
       const name = escape(label + (host.nickname ? " · " + host.nickname : ""));
       const problem = host.error ? `<small class="connection-error" role="alert">${escape(host.error)}</small>` : "";
       if (!host.live) {
         const action = host.connecting ? "Cancel" : host.disconnected || host.error ? "Reconnect" : "Connect";
-        if (!results) html += `<div><button data-remote="${host.connecting ? "disconnect" : "connect"}"
+        if (!results && !hide) html += `<div><button data-remote="${host.connecting ? "disconnect" : "connect"}"
           class="connect" data-machine="${machineId}" aria-label="${action}${host.connecting ? "" : " to"} ${name}">
           ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><small>${action}</small>
           </button>${problem}</div>`;
@@ -452,7 +455,7 @@ export function mountRemotes({
           active++;
           total++;
         }
-        if (!includesChat(category, state, chat.activity)) continue;
+        if (hide || !includesChat(category, state, chat.activity)) continue;
         const draft = drafts.get(key(ref(host, chat.id)));
         const project = projectName(catalog, chat.projectId);
         const title = displayName(state, chat.title, chat.id === null);
@@ -468,7 +471,7 @@ export function mountRemotes({
           }
           if (!matched) continue;
         } else if (settled !== closed) continue;
-        if (!results && (host.folded || (!host.expanded && rows.length >= 6))) continue;
+        if (!results && (collapsed || (!host.expanded && rows.length >= 6))) continue;
         const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;
         const toggle = settled ? "Reopen" : "Close";
         const destination = state.surfaced ? "here" : "on " + label;
@@ -489,19 +492,20 @@ export function mountRemotes({
             ${icon(toggle.toLowerCase(), 17)}</button>${menuButton(state, title)}`}
         </div>`);
       }
+      if (hide) continue;
       if (results) {
         html += rows.join("") + problem;
         continue;
       }
       html += `<section class="computer">
         <div class="group tone1">
-          <button data-remote="fold" data-machine="${machineId}" aria-expanded="${!host.folded}">
-            ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><b class="dot"></b>${icon(host.folded ? "right" : "down", 13)}
+          <button data-remote="fold" data-machine="${machineId}" aria-expanded="${!collapsed}">
+            ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><b class="dot"></b>${icon(collapsed ? "right" : "down", 13)}
           </button>
           ${button(host, "disconnect", "Disconnect " + label, "power")}
           ${button(host, "new", "New chat on " + label, "plus")}
         </div>${problem}
-        ${host.folded ? "" : `<div class="tree">${rows.join("") || "<small>No active chats</small>"}
+        ${collapsed ? "" : `<div class="tree">${rows.join("") || "<small>No active chats</small>"}
           ${total > 6 ? `<button class="more" data-remote="more" data-machine="${machineId}">
             ${host.expanded ? "Show fewer" : "Show all " + total}</button>` : ""}
         </div>`}

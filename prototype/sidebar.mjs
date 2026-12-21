@@ -1,6 +1,12 @@
 import { escape, icon } from "./icons.mjs";
 import { hasUnread, markRead, markUnread, validAlias } from "../src/sidebar.mjs";
 
+export function sectionToggle(id, label, folded) {
+  const closed = folded.has(id);
+  return `<button class="section-toggle" data-action="fold-section" data-id="${id}" aria-expanded="${!closed}">
+    ${icon(closed ? "right" : "down", 14)}<span class="clip">${escape(label)}</span></button>`;
+}
+
 export const filters = `
   <div class="chat-filters">
     <label>${icon("filter", 15)}

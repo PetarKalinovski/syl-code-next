@@ -122,7 +122,8 @@ else
           access = projectAccess(saved?.grants);
           event.returnValue = {
             value: saved
-              ? { projects: saved.projects, rows: saved.rows, selected: saved.selected, legacyProjects: saved.legacyProjects, quiet }
+              ? { projects: saved.projects, rows: saved.rows, selected: saved.selected,
+                  legacyProjects: saved.legacyProjects, folded: saved.folded, quiet }
               : null,
             error: loadError,
           };

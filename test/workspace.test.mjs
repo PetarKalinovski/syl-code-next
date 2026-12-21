@@ -45,6 +45,25 @@ function workspace() {
   };
 }
 
+test("sidebar sections, computers, local folders and mission tasks collapse independently of their labels", (t) => {
+  const { store, profile } = fixture(t);
+  const data = workspace();
+  const key = "c".repeat(64);
+  data.legacyProjects = [{ key, name: "Notes" }];
+  data.rows[0].chat.mission = { brief: "Plan" };
+  data.rows[0].sidebar = { collapsed: true, pinned: true };
+  data.folded = ["missions", "projects", "computers", "unassigned", "computer:pi", "/work/  ", "import:" + key];
+  store.save(data);
+  assert.deepEqual(createWorkspaceStore(profile).load(), data);
+  for (const folded of [["computer:unknown"], ["projects", "projects"], ["Notes"], ["/unknown"], "missions"])
+    assert.throws(() => store.save({ ...data, folded }), /invalid workspace/);
+  assert.deepEqual(store.load(), data);
+  delete data.folded;
+  delete data.rows[0].sidebar.collapsed;
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+});
+
 test("starts empty and restores private local chat history, drafts and grants on a new store", (t) => {
   const { profile, file, store } = fixture(t);
   assert.equal(store.load(), null);
