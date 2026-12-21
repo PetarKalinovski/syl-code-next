@@ -1069,7 +1069,10 @@ function applyCoordinator(chat, { provider, options, reset }) {
   chat.model = provider;
   chat.agent = options;
   if (reset) delete chat.agentSession;
-  if (saveWorkspace(null, chat.taskKey)) return true;
+  if (saveWorkspace(null, chat.taskKey)) {
+    tasks?.parentChanged(chat.taskKey);
+    return true;
+  }
   Object.assign(chat, previous);
   return false;
 }
@@ -1126,10 +1129,9 @@ function configureAgent(chat, verify = needsVerification(chat), selected) {
   const work = workFor(chat);
   const turn = work.active;
   if (turn && (!chat.mission || turn.withFiles || turn.fromLink || turn.stopping)) return;
-  const initial = selected ?? (turn?.handoff && taskAgent(turn.handoff.provider, turn.handoff.options));
   editAgentSettings({
     agents, provider, chat, hasContent: hasContent(chat), verify,
-    initial, running: Boolean(turn), queued: Boolean(work.items.length),
+    initial: selected, pending: turn?.handoff, running: Boolean(turn), queued: Boolean(work.items.length),
     save(options, separate, forget, chosen, when) {
       if (current !== chat || remote?.active || work.active !== turn || turn?.stopping || work.files)
         return "This reply changed. Reopen settings to make a new choice.";

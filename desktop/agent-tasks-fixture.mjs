@@ -34,6 +34,7 @@ if (claude && args.includes("--mcp-config")) {
 const token = authorization?.slice(7);
 fs.appendFileSync(__dirname + "/calls", JSON.stringify({
   cwd: process.cwd(), text, args, url, tools: Boolean(url), brief, coordinator: input.startsWith("You coordinate a mission"),
+  claudeHome: claude ? process.env.CLAUDE_CONFIG_DIR : undefined,
   tokenInArgs: Boolean(token) && args.some((arg) => arg.includes(token)),
 }) + "\\n");
 if (url) fs.writeFileSync(__dirname + "/last-key", JSON.stringify({ url, authorization }));

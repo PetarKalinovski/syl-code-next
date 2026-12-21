@@ -8,7 +8,7 @@ import test from "node:test";
 import { agentAccounts, profileKey } from "../desktop/agent-accounts.mjs";
 import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { installAntigravity } from "../desktop/antigravity-fixture.mjs";
-import { agentDefaults } from "../src/agent-options.mjs";
+import { agentDefaults, taskAgent } from "../src/agent-options.mjs";
 import { runAgent } from "../src/agents.mjs";
 import { taskFixture, git } from "../desktop/task-fixture.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
@@ -827,7 +827,8 @@ test("the user's redirect pins the new task provider, profile and model and reje
   assert.equal(original.provider, "Codex");
   const choice = { provider: "Claude Code", model: "haiku", effort: "low", account: "Work",
     profile: profileKey("Claude Code", "Work", { path: work }, { HOME: profile }) };
-  const redirect = (choice) => call("redirect", { id, text: "Keep the branch", choice, generation });
+  const redirect = (choice) => call("redirect", { id, text: "Keep the branch", choice, generation,
+    expectedParent: taskAgent(chat.model, chat.agent) });
   assert.match((await redirect({ ...choice, profile: "b".repeat(64) })).error, /sign-in changed/);
   assert.match((await redirect({ ...choice, provider: "Pi" })).error, /changed/);
   assert.equal(runs[0].signal.aborted, false);
@@ -849,6 +850,38 @@ test("the user's redirect pins the new task provider, profile and model and reje
   assert.equal(deliverTask(chat, done), true);
   assert.equal(chat.history.at(-1).task.provider, choice.provider);
   assert.ok(!JSON.stringify(chat.history).includes(choice.profile));
+});
+
+test("a coordinator change invalidates a pending task choice at start and during redirect", async (t) => {
+  const { chat, snapshot, store, start, wait, controller, call, runs } = await setup(t, true);
+  chat.mission = { brief: "Keep each account separate." };
+  store.save(snapshot);
+  const id = await start("Do not interrupt");
+  await wait(id, "working");
+  const { choice, generation } = (await call("list")).selections[id];
+  const before = taskAgent(chat.model, chat.agent);
+  const request = { text: "From an old dialog", choice, expectedParent: before };
+  const redirect = call("redirect", { ...request, id, generation });
+  // The account lookup in redirect has yielded, but the task is still on its original attempt.
+  chat.agent.model = "coder";
+  const transfer = controller.saving(snapshot, chat.taskKey);
+  store.save(snapshot);
+  transfer();
+  assert.match((await redirect).error, /coordinator changed/);
+  const create = (expectedParent) =>
+    call("start", { ...request, expectedParent, parent: chat.id, parentKey: chat.taskKey });
+  assert.match((await create(before)).error, /coordinator changed/);
+  assert.match((await create(undefined)).error, /coordinator changed/);
+  assert.equal(runs[0].signal.aborted, false);
+  assert.equal((await call("list")).tasks.length, 1);
+  const updated = taskAgent(chat.model, chat.agent);
+  const next = await create(updated);
+  assert.ok(next.id, next.error);
+  await wait(next.id, "working");
+  assert.equal(runs[1].model, choice.model);
+  for (const run of runs) run.resolve({ answer: "Done" });
+  await wait(id, "complete");
+  await wait(next.id, "complete");
 });
 
 test("a coordinator switch becomes effective on save, keeping its existing child pinned and revoking on access change", async (t) => {
@@ -919,7 +952,8 @@ test("switching to a named coordinator during Antigravity startup rechecks the p
     Object.assign(chat, structuredClone(original));
     store.save(snapshot);
     const text = invalid ? "Must not send" : "Keep the branch";
-    const { id, error } = await call("start", { parent: chat.id, parentKey: chat.taskKey, text, choice });
+    const { id, error } = await call("start", { parent: chat.id, parentKey: chat.taskKey, text, choice,
+      expectedParent: taskAgent(chat.model, chat.agent) });
     assert.ok(id, error);
     const task = await wait(id, invalid ? "failed" : "complete");
     assert.equal(task.provider, "Antigravity");
@@ -935,7 +969,8 @@ test("switching to a named coordinator during Antigravity startup rechecks the p
 test("a chosen task profile cannot override parent verification, route to the Pi or increase access", async (t) => {
   const { chat, profile, call, wait, runs } = await setup(t);
   const create = (provider, profile) => call("start", { parent: chat.id, parentKey: chat.taskKey,
-    text: "Inspect", choice: { provider, profile, account: "", model: "", effort: "" } });
+    text: "Inspect", choice: { provider, profile, account: "", model: "", effort: "" },
+    expectedParent: taskAgent(chat.model, chat.agent) });
   assert.match((await create("Pi", chat.agent.profile)).error, /Verify/);
   assert.match((await create("OpenRouter", chat.agent.profile)).error, /Verify/);
   assert.match((await create("Antigravity", chat.agent.profile)).error, /requires/);

@@ -11,7 +11,10 @@
   list-style: none; font-size: 13px; font-weight: 510; color: var(--ink); white-space: nowrap;
 }
 .agent-options summary:hover { background: var(--hover); border-radius: 11px }
-.agent-options summary span { margin-left: auto; font-weight: 450; color: var(--lilac) }
+.agent-options summary span {
+  margin-left: auto; font-weight: 450; color: var(--lilac); white-space: normal;
+  text-align: right; text-wrap: balance; overflow-wrap: anywhere;
+}
 .agent-options summary svg { color: var(--lilac) }
 .agent-options[open] summary svg:last-child { transform: rotate(180deg) }
 .agent-options .agent-choice { padding: 0 12px 12px }

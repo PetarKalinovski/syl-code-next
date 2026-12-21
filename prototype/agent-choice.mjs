@@ -183,5 +183,10 @@ export function bindAgentFields(dialog, initial, changed, agents = window.sylAge
   custom.oninput = () => { selected = custom.value.trim(); notify(); };
   effort.onchange = notify;
   select(initial);
-  return { select };
+  return {
+    reset(value) {
+      initial = value;
+      select(value);
+    },
+  };
 }

@@ -98,12 +98,14 @@ export function taskList({ api, redraw, saveResult, save, parentFor, ready = () 
     let task = id && list.find((t) => t.id === id);
     if (id && !task) return;
     if (task) parent = parentFor(task);
-    const editable = parent && editAccess(parent);
-    const inherited = parent && taskAgent(parent.model ?? "Codex", settingsFor(parent));
-    const original = task ? selections[id]?.choice : inherited;
-    const generation = task && selections[id]?.generation;
     // A reply can replace the parent object while the user is typing.
-    if (!id) parent.taskKey ??= crypto.randomUUID();
+    const parentKey = task?.parentKey ?? (parent.taskKey ??= crypto.randomUUID());
+    const project = parent?.project;
+    const editable = parent && editAccess(parent);
+    const parentAgent = (chat) => taskAgent(chat.model ?? "Codex", settingsFor(chat));
+    let inherited = parent && parentAgent(parent);
+    const original = task && selections[id]?.choice;
+    const generation = task && selections[id]?.generation;
     const dialog = document.createElement("dialog");
     dialog.className = "task-panel";
     dialog.setAttribute("aria-labelledby", "task-title");
@@ -128,10 +130,40 @@ export function taskList({ api, redraw, saveResult, save, parentFor, ready = () 
     const actionError = get(".task-note");
     let busy = false;
     let choice;
+    let picker;
     let lookupError;
+    let followsParent = !task;
+    let reviewRequired = false;
+    let notice = "";
 
     function different(from) {
       return choice && from && ["provider", "account", "model", "effort"].some((key) => choice[key] !== from[key]);
+    }
+
+    function syncParent(inherit = false) {
+      if (!picker || !dialog.open || busy) return false;
+      const latest = parentFor({ parentKey });
+      if (!latest?.agent?.profile || latest.project !== project || editAccess(latest) !== editable) {
+        actionError.textContent = "The parent chat changed. Reopen the task to check its project and sign-in.";
+        return false;
+      }
+      parent = latest;
+      const next = parentAgent(parent);
+      const changed = Object.keys(next).some((key) => next[key] !== inherited[key]);
+      if (changed) {
+        followsParent = followsParent && !different(inherited);
+        inherited = next;
+        reviewRequired = true;
+        notice = "The coordinator changed. Check the task agent before continuing.";
+        actionError.textContent = lookupError ?? notice;
+      }
+      if (inherit) {
+        followsParent = true;
+        reviewRequired = false;
+      }
+      if (inherit || (changed && followsParent)) picker.reset(inherited);
+      else if (changed) update();
+      return true;
     }
 
     function update() {
@@ -140,13 +172,16 @@ export function taskList({ api, redraw, saveResult, save, parentFor, ready = () 
       const unsaved = complete && list.some((t) => t.id === id);
       const stale = task && !complete && generation !== selections[id]?.generation;
       const canChange = !task || (task.stage === "working" && !stale && original && parent);
+      const switching = task && different(original);
       get("h2").textContent = task ? agentName(selections[id]?.choice ?? task) + " · " + stages.get(task.stage) : "Delegate a task";
       const expanded = get(".task-details details")?.open;
       get(".task-details").innerHTML = task ? `
         <p>${escape(task.instruction)}</p>
         ${task.folder ? `<details ${expanded ? "open" : ""}><summary>Branch and working folder</summary>${location(task.folder)}</details>` : ""}
         ${stale ? "<small>This task changed. Reopen it before switching agents.</small>" :
-          task.stage === "working" ? "<small>Redirect stops the current attempt. The new agent gets the instructions and the same working folder, including edits.</small>" : ""}
+          task.stage === "working" ? switching ?
+            "<small>Switching agents stops the current attempt. The new agent gets the instructions and the same working folder, including edits.</small>" :
+            "<small>Redirect stops the current attempt and restarts it with your new instructions. Edits stay in the working folder.</small>" : ""}
         ${complete ? `<small>${!unsaved ? "Find the result in the parent chat." : !ready(task) ?
           "The result is saved once the chat has its first reply." :
           escape(failures.get(id)?.message || warning || "Saving result…")}</small>` : ""}` :
@@ -157,10 +192,10 @@ export function taskList({ api, redraw, saveResult, save, parentFor, ready = () 
       get("[data-retry]").hidden = !unsaved || !ready(task);
       get(".task-input").hidden = go.hidden = !canChange;
       get("[data-inherit]").hidden = !different(inherited);
-      if (task) go.textContent = different(original) ? "Switch & restart" : "Redirect";
+      go.textContent = reviewRequired ? "Review agent" : !task ? "Start task" : switching ? "Switch & restart" : "Redirect";
       for (const button of dialog.querySelectorAll(".task-actions button")) button.disabled = busy;
       get("[data-retry]").disabled = busy || pending.has(id);
-      go.disabled = busy || !choice?.profile || Boolean(lookupError) || (!field.value.trim() && !(task && different(original)));
+      go.disabled = busy || !choice?.profile || Boolean(lookupError) || (!field.value.trim() && !switching && !reviewRequired);
     }
 
     async function act(action, value) {
@@ -171,7 +206,7 @@ export function taskList({ api, redraw, saveResult, save, parentFor, ready = () 
       try {
         if (action !== "cancel" && !save())
           throw new Error("Restore saving before starting or changing this task.");
-        const result = await api.command(action, value);
+        const result = await api.command(action, action === "cancel" ? value : { ...value, expectedParent: inherited });
         if (result.error) throw new Error(result.error);
         if (dialog.open) dialog.close();
       } catch (error) {
@@ -182,17 +217,25 @@ export function taskList({ api, redraw, saveResult, save, parentFor, ready = () 
     }
     field.oninput = update;
     go.onclick = () => {
+      if (!syncParent()) return;
+      if (reviewRequired) {
+        reviewRequired = false;
+        get(".agent-options").open = true;
+        update();
+        get("[name=provider]").focus();
+        return;
+      }
       if (!validTaskAgent(choice)) {
         actionError.textContent = "Check the model ID, or leave it blank for the CLI default.";
         return;
       }
       if (task) act("redirect", { id, generation, choice, text: field.value.trim() ? field.value : task.instruction });
-      else act("start", { parent: parent.id, parentKey: parent.taskKey, text: field.value, choice });
+      else act("start", { parent: parent.id, parentKey, text: field.value, choice });
     };
     get("[data-retry]").onclick = () => deliver(task);
     get("[data-cancel]").onclick = () => act("cancel", { id });
     get("[data-close]").onclick = () => dialog.close();
-    const panel = viewer = { update };
+    const panel = viewer = { update, parentKey, syncParent };
     dialog.onclose = () => {
       if (viewer === panel) viewer = null;
       dialog.remove();
@@ -200,21 +243,22 @@ export function taskList({ api, redraw, saveResult, save, parentFor, ready = () 
     document.body.append(dialog);
     update();
     dialog.showModal();
-    if (original && inherited) {
-      const picker = bindAgentFields(dialog, original, (selected, state) => {
+    if (inherited && (!task || original)) {
+      picker = bindAgentFields(dialog, original ?? inherited, (selected, state) => {
         choice = selected;
-        const replaced = choice.profile && choice.provider === original.provider &&
-          choice.account === original.account && choice.profile !== original.profile;
+        const replaced = choice.profile && [original, inherited].some((prior) =>
+          choice.provider === prior?.provider && choice.account === prior.account && choice.profile !== prior.profile);
         lookupError = replaced ? "The account sign-in changed. Check the original sign-in." : state?.error;
-        actionError.textContent = lookupError ?? "";
+        actionError.textContent = lookupError ?? notice;
         update();
       });
-      get("[data-inherit]").onclick = () => picker.select(inherited);
+      get("[data-inherit]").onclick = () => syncParent(true);
     }
     if (!id) field.focus();
   }
   return {
     rows, open, deliverReady, has: (chat) => tasks(chat).length > 0, loaded: () => revision >= 0,
+    parentChanged(key) { if (viewer && viewer.parentKey === key) viewer.syncParent(); },
     activities: (chat) => tasks(chat).map(taskActivity).filter(Boolean),
   };
 }

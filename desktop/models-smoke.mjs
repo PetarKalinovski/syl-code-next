@@ -79,7 +79,7 @@ async function exercise(width) {
       };
       const fits = async () => {
         const overflow = await page.evaluate(() => [...document.querySelectorAll(
-          "dialog[open], main header, #compose, #compose .controls, .model-settings, .task-actions, .agent-options, .agent-choice",
+          "dialog[open], main header, #compose, #compose .controls, .model-settings, .task-actions, .agent-options, .agent-choice, .agent-options summary .clip",
         )].filter((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1)
           .map((e) => [e.className || e.nodeName, e.scrollWidth, e.clientWidth]));
         assert.deepEqual(overflow, []);
@@ -234,6 +234,7 @@ async function exercise(width) {
       await click(".child-row");
       await task.locator(".agent-options summary").click();
       await choose(task, "Claude Code", "haiku", "low", "Work");
+      assert.match(await task.locator(".task-details").innerText(), /Switching agents stops/);
       await fits();
       await capture("models-task");
       assert.equal(await task.locator("textarea").inputValue(), "");
@@ -309,6 +310,62 @@ async function exercise(width) {
       assert.equal(await input.inputValue(), done.draft);
       assert.equal((await current()).chat.id, done.chat.id);
       assert.equal(await readFile(join(project, "notes.txt"), "utf8"), "Private unsaved work\n");
+      await writeFile(join(bin, "hold"), "");
+      await send("Plan the garden.");
+      await find(".working").waitFor();
+      await click("[data-action=coordinator]");
+      await prefs.locator("[name=provider]").selectOption("Claude Code");
+      await prefs.locator("[name=account]").selectOption("Work");
+      const resume = prefs.locator("[name=remember]");
+      await resume.check();
+      await model(prefs).selectOption("sonnet");
+      assert.ok(await resume.isChecked(), "Selecting the model cleared Resume for the same account.");
+      await prefs.locator("[name=effort]").selectOption("low");
+      assert.ok(await resume.isChecked(), "Selecting effort cleared Resume for the same account.");
+      await prefs.locator(".apply").click();
+      await find("[data-action=keep-agent]").waitFor();
+      await click("[data-action=coordinator]");
+      await prefs.locator(".apply:enabled").waitFor();
+      assert.equal(await prefs.locator("[name=account]").inputValue(), "Work");
+      assert.ok(await resume.isChecked(), "Reopening the pending switch lost Resume.");
+      await prefs.locator("[name=context]").selectOption("none");
+      assert.ok(await resume.isDisabled() && !await resume.isChecked());
+      await prefs.locator("footer [data-dismiss]").click();
+      await click("[data-action=delegate]");
+      const instructions = "Write mint";
+      await task.locator("textarea").fill(instructions);
+      await task.locator("summary").filter({ hasText: /Test Coder/ }).waitFor();
+      const inherit = task.locator("[data-inherit]");
+      if (width === 390) {
+        await task.locator(".agent-options summary").click();
+        await choose(task, "Claude Code", "haiku", "low", "Work");
+      }
+      await rm(join(bin, "hold"));
+      await button.filter({ hasText: /Claude Code · Work · Sonnet/ }).waitFor();
+      assert.equal((await current()).chat.agent.remember, true);
+      if (width === 390) {
+        assert.equal(await model(task).inputValue(), "haiku");
+        await inherit.click();
+      } else {
+        await task.locator("[data-go]").click();
+      }
+      const review = task.locator(".task-note").filter({ hasText: /coordinator changed/i });
+      await review.or(find(".response").filter({ hasText: "Wrote mint.txt" })).first().waitFor();
+      assert.ok(await review.isVisible(), "A task started without confirming the changed coordinator: " +
+        (await current()).chat.history.at(-1)?.task?.provider);
+      await task.locator("summary").filter({ hasText: /Claude Code · Work · Sonnet/ }).waitFor();
+      assert.equal(await task.locator("textarea").inputValue(), instructions);
+      assert.equal((await log("calls")).filter((call) => call.text === instructions).length, 0);
+      await fits();
+      await capture("models-reconfirm");
+      await task.locator("[data-go]").click();
+      await find(".response").filter({ hasText: "Wrote mint.txt" }).waitFor();
+      const delegated = (await log("calls")).filter((call) => call.text === instructions);
+      assert.equal(delegated.length, 1);
+      assert.ok(delegated[0].args.includes("sonnet") && delegated[0].args.includes("low"));
+      assert.equal(delegated[0].claudeHome, work);
+      assert.equal((await current()).chat.taskKey, start.chat.taskKey);
+      console.log(width, "An open delegation followed the new coordinator only after review. One task ran on Claude Work with Sonnet.");
       console.log(width, "Claude Work → Antigravity → Codex → Antigravity. Paused and resumed one queued message, kept one task branch through a live switch, restarted one coordinator message, then restored the mission, draft and both dynamic model names. A missing catalog recovered on reopening the picker.");
     });
   } finally {

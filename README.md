@@ -100,7 +100,7 @@ When a recovered message has no verified sign-in, check the selected CLI profile
 
 Without a project, the CLI starts in a private temporary folder on this computer. This sets its working directory. It does not isolate the CLI from all files it can read. Use **Syl context for this chat** to send just your message, include the previous pair or include up to 20 recent messages. Syl limits earlier messages to 32,768 characters. The CLI can also gather its own context. Changing the project keeps this chat’s history and resets edit permission.
 
-In a project, enable **Resume the CLI session** in agent settings to keep a session in the CLI’s local history. Subsequent messages use the recorded session ID. The CLI receives the new message and retains its own context. Changing permissions or projects starts a fresh session. Shorter context choices turn off session reuse. **Start fresh next time** and **Save settings** forget the link to the current session. The chat remains in Syl and the old session remains with the CLI.
+In a project, enable **Resume the CLI session** in agent settings to keep a session in the CLI’s local history. Subsequent messages use the recorded session ID. The CLI receives the new message and retains its own context. Changing permissions or projects starts a fresh session. You can change the model or effort and keep this preference. A different model starts a fresh session. Switching accounts or choosing shorter context turns off session reuse. **Start fresh next time** and **Save settings** forget the link to the current session. The chat remains in Syl and the old session remains with the CLI.
 
 You can switch chats as work progresses. The sidebar shows which chat is working, waiting for approval, finished or needs attention. Only completed replies and their prompts join the saved history.
 
@@ -133,7 +133,7 @@ Closing a chat pauses queued follow-ups. Switching chats lets them continue. Res
 
 In a saved local chat with a Git project, choose **Delegate a task**. If prompted, check the account, choose **Verify sign-in**, then choose **Delegate a task** again. Verification alone starts no task and sends no messages.
 
-Write instructions and choose **Start task**. By default the task inherits the parent’s agent settings. Expand **Task agent** to pick a different provider, account, model or effort. **Use parent settings** restores the inherited choice. The chat’s access limits still apply.
+Write instructions and choose **Start task**. By default the task inherits the parent’s agent settings. Expand **Task agent** to pick a different provider, account, model or effort. **Use parent settings** takes the current parent’s choice. If the coordinator changes while the form is open, check the account and model under **Review agent** before confirming. Your instructions stay in place. The chat’s access limits still apply.
 
 Each task starts on a new branch in a separate working folder at the current commit. Commit any changes the child needs first. The child receives the task instructions without the parent’s conversation history.
 

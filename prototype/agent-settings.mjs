@@ -19,12 +19,14 @@ function describeUsage(report) {
     ...(!details.length ? ["Remaining limit unknown"] : details)].filter(Boolean).join("\n");
 }
 
-export function editAgentSettings({ agents, provider, chat, hasContent, queued, verify, save, initial, running }) {
+export function editAgentSettings({ agents, provider, chat, hasContent, queued, verify, save, initial, pending, running }) {
   const mission = Boolean(chat.mission);
   const dialog = document.createElement("dialog");
   dialog.id = "agent-settings";
   dialog.setAttribute("aria-labelledby", "agent-title");
   const options = settingsFor(chat);
+  const preset = pending?.options ?? options;
+  let identity = taskAgent(pending?.provider ?? provider, preset);
   dialog.innerHTML = `<form autocomplete="off">
     <div class="heading"><h2 id="agent-title">${mission ? "Mission coordinator" : escape(initial?.provider ?? provider)}</h2>
       <button type="button" class="square" data-dismiss aria-label="Close settings">${icon("close", 16)}</button>
@@ -38,7 +40,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
       <option value="recent">Up to 20 recent messages</option>
     </select></label>
     <p class="context-hint"></p>
-    ${chat.project ? `<label class="check"><input type="checkbox" name="remember" ${options.remember ? "checked" : ""}>Resume the CLI session</label>
+    ${chat.project ? `<label class="check"><input type="checkbox" name="remember" ${preset.remember ? "checked" : ""}>Resume the CLI session</label>
       <p class="remember-hint"></p>
       ${chat.agentSession ? '<button type="button" class="fresh">Start fresh next time</button>' : ""}`
       : "<p>Choose a project to enable editing and session history.</p>"}
@@ -54,7 +56,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
   const usage = dialog.querySelector(".account-usage");
   const apply = dialog.querySelector(".apply");
   const fresh = dialog.querySelector(".fresh");
-  context.value = options.context ?? "recent";
+  context.value = preset.context ?? "recent";
   let forget = false;
   let choice;
   let refresh;
@@ -80,7 +82,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
       ? "Syl leaves out earlier messages. The agent still has its selected project access."
       : "Only this chat’s messages are included, up to 32,768 characters.";
     if (remember) {
-      remember.disabled = limited;
+      remember.disabled = limited || !choice.profile;
       if (limited) remember.checked = false;
       dialog.querySelector(".remember-hint").textContent = limited
         ? "Shorter context starts each request without a saved session."
@@ -130,9 +132,12 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     else dialog.close();
   };
   dialog.showModal();
-  bindAgentFields(dialog, initial ?? taskAgent(provider, options), (current, state) => {
-    if (state && remember && (current.provider !== provider || current.account !== options.account ||
-        (options.profile && current.profile !== options.profile))) remember.checked = false;
+  bindAgentFields(dialog, initial ?? identity, (current, state) => {
+    if (state && remember) {
+      if (current.provider !== identity.provider || current.account !== identity.account ||
+          (identity.profile && current.profile !== identity.profile)) remember.checked = false;
+      identity = current;
+    }
     choice = current;
     clearTimeout(refresh);
     alert.textContent = state?.error ?? "";

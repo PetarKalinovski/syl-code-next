@@ -40,6 +40,11 @@ function destination(snapshot, key) {
   };
 }
 
+function checkCoordinator(origin, expected) {
+  if (!isDeepStrictEqual(expected, taskAgent(origin.provider, origin.options)))
+    throw new Error("The coordinator changed. Check the task agent before continuing.");
+}
+
 function assign(job, choice) {
   if (!validTaskAgent(choice)) throw new Error("Verify the task provider, model and sign-in first.");
   if (!job.origin.editable && choice.provider === "Antigravity")
@@ -258,12 +263,13 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
     }
   }
 
-  function begin({ parentKey, parent, text, model, effort, choice, agent = false }) {
+  function begin({ parentKey, parent, text, model, effort, choice, expectedParent, agent = false }) {
     if (!instruction(text)) throw new Error("Enter instructions up to 128 KiB.");
     if (!validOptions({ ...agentDefaults, model: model ?? "", effort: effort ?? "" }))
       throw new Error("Choose a model name and an effort of " + effortLevels.join(", ") + ".");
     const snapshot = load();
     const origin = destination(snapshot, parentKey);
+    if (choice !== undefined) checkCoordinator(origin, expectedParent);
     const row = parentRow(snapshot, parentKey);
     if (row.chat.id !== parent) throw new Error(changed);
     // A reply reopens a closed chat when it finishes. Its agent can start tasks before then.
@@ -313,8 +319,8 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
       }
       if (!listening) return { error: inactive };
       if (action === "start") {
-        const { parent, parentKey, text, choice } = value;
-        return { id: begin({ parent, parentKey, text, choice }).id };
+        const { parent, parentKey, text, choice, expectedParent } = value;
+        return { id: begin({ parent, parentKey, text, choice, expectedParent }).id };
       }
       const job = jobs.get(value?.id);
       if (!job) return { error: inactive };
@@ -335,6 +341,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
           throw new Error("The selected sign-in changed. Open the task again.");
         if (generation !== job.generation || !listening) throw new Error(inactive);
         checkParent(job);
+        checkCoordinator(job.origin, value.expectedParent);
       }
       change(job, action, value.text, value.choice);
       return {};
