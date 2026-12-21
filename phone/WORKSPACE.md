@@ -20,7 +20,9 @@ The rollout smoke uses two isolated loopback origins. It first reproduces the ol
 
 Publishing a [GitHub release](../packaging/RELEASES.md) leaves the private gateway unchanged. After a separately authorized rollout, an open workspace checks its own page when you return to the tab, hourly while visible and when you tap **Refresh chats**. The check requests the version at the start of the page and omits credentials, query strings and fragments. The offline preview and direct single-chat links have no update check.
 
-The notice appears only in **Saved chats**. Choose **Later** to keep using this tab, or **Reload** to check the offered version once more and open it. A different version needs another tap. With unsaved text, enable recovery under **Drafts** on a private phone or finish sending first. Resolve pending deliveries and send or remove attached files before reloading. If saving failed or another tab changed the stored copy, keep the tab open and copy your text somewhere safe.
+The notice appears only in **Saved chats**. Choose **Later** to keep using this tab, or **Reload** to check the offered version once more and open it. A different version needs another tap. While the new page loads, the old one pauses input. **Cancel reload** stops the navigation and returns you to the original workspace.
+
+With unsaved text, enable recovery under **Drafts** on a private phone or finish sending first. Resolve pending deliveries and send or remove attached files before reloading. If saving failed or another tab changed the stored copy, keep the tab open and copy your text somewhere safe.
 
 ## Before a separately authorized rollout
 

@@ -48,6 +48,12 @@ small, #count, #project { font-size:13px; color:var(--muted) }
 #workspace-update button { padding:0 10px; border-radius:10px; color:var(--muted) }
 #workspace-update button + button { background:var(--lavender); color:#231a38; font-weight:600 }
 #workspace-update small { flex-basis:100%; padding:2px 5px 6px 0; color:#e3dbf8 }
+#workspace-reload {
+  width:min(290px,100vw - 32px); padding:18px; color:var(--text);
+  background:var(--panel); border:1px solid var(--line); border-radius:16px;
+}
+#workspace-reload::backdrop { background:#06060cb0 }
+#workspace-reload button { margin-top:16px; width:100%; color:var(--lavender); background:#b398ff1c; border-radius:10px }
 .search { gap:9px; background:var(--panel); border:1px solid var(--line); color:var(--muted); border-radius:13px; padding-left:13px; height:46px }
 .search input { flex:1; height:100%; color:var(--text); appearance:none }
 .search input::-webkit-search-cancel-button { display:none }

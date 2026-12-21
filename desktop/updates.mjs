@@ -35,13 +35,12 @@ export async function mountUpdates(api) {
       dialog.querySelector("#percent").textContent = view.progress + "%";
     } else render();
   }
-  function review() {
+  function review(fresh) {
     if (dialog.open || document.querySelector("dialog[open]")) return;
     details();
     dialog.showModal();
     renderEntry();
-    if (["idle", "current", "error", "opened"].includes(view.stage) ||
-        (view.stage === "available" && view.deferred && !view.error)) void command("check");
+    if (fresh) void command("check");
   }
   function later() {
     if (["available", "ready"].includes(view.stage)) void command("later");
@@ -108,10 +107,10 @@ export async function mountUpdates(api) {
   }
 
   for (const tip of [card, floating]) {
-    tip.querySelector("[data-review]").onclick = review;
+    tip.querySelector("[data-review]").onclick = () => review(false);
     tip.querySelector("[data-later]").onclick = later;
   }
-  check.onclick = review;
+  check.onclick = () => review(true);
   dialog.oncancel = (event) => { event.preventDefault(); later(); };
   dialog.onclose = renderEntry;
   dialog.onclick = (event) => {

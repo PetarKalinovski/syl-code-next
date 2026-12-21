@@ -8,6 +8,51 @@ const current = html.match(/name="syl-workspace-version" content="([^"]+)"/)[1];
 const build = (version) => html.replace('content="' + current + '"', 'content="' + version + '"');
 
 try {
+  {
+    const page = await phone(390, 812);
+    await mount(page);
+    const row = page.locator("#results .chat").first();
+    const slow = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    await page.exposeFunction("navigationStarted", () => started.promise);
+    await page.route("**/syl-phone/phone-workspace.html", async (route) => {
+      if (route.request().isNavigationRequest()) {
+        started.resolve();
+        await slow.promise;
+      }
+      await route.fulfill({ contentType: "text/html", body: build("2.10.0") });
+    });
+    await page.getByRole("button", { name: "Fedora", exact: true }).tap();
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const reload = page.getByRole("button", { name: "Reload", exact: true });
+    await reload.waitFor();
+    const chat = await row.boundingBox();
+    // Chromium defers Playwright callbacks while navigating. Mobile WebKit skips beforeunload.
+    await page.evaluate(({ x, y }) => {
+      const navigating = new Promise((resolve) =>
+        window.addEventListener("beforeunload", () => requestAnimationFrame(resolve), { once: true }));
+      Promise.race([navigating, window.navigationStarted()]).then(() => {
+        document.elementFromPoint(x + 20, y + 20).click();
+        const blocked = document.querySelector("#reader").hidden;
+        document.querySelector("#workspace-reload button")?.click();
+        console.log("During reload: " + (blocked ? "blocked" : "opened"));
+      });
+    }, chat);
+    const result = page.waitForEvent("console", { predicate: (message) => message.text().startsWith("During reload:") });
+    const tap = reload.tap();
+    try {
+      assert.equal((await result).text(), "During reload: blocked", "a slow reload must prevent opening a new draft");
+    } finally {
+      slow.resolve();
+    }
+    await tap;
+    await row.tap();
+    await page.locator("#compose textarea").fill("After cancellation");
+    assert.equal(await page.locator('meta[name="syl-workspace-version"]').getAttribute("content"), current);
+    assert.equal(await page.locator("#compose textarea").inputValue(), "After cancellation");
+    await page.close();
+    console.log("A delayed navigation blocked a tap on a chat. Cancel stopped the reload and allowed a new draft on the original page.");
+  }
   for (const [width, height] of [[640, 320], [320, 568], [430, 900]]) {
     const page = await phone(width, height);
     const { commands } = await mount(page);

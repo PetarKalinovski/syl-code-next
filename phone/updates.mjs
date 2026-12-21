@@ -10,10 +10,23 @@ export function watchWorkspaceUpdates(inbox, drafts) {
   banner.innerHTML = '<strong role="status"></strong><button>Later</button><button>Reload</button><small hidden></small>';
   inbox.querySelector("#results").after(banner);
   const [title, later, reload, note] = banner.children;
+  const loading = document.createElement("dialog");
+  loading.id = "workspace-reload";
+  loading.setAttribute("aria-labelledby", "reloading-title");
+  loading.innerHTML = '<strong id="reloading-title">Reloading Syl…</strong><button>Cancel reload</button>';
+  document.body.append(loading);
+  function cancelReload() {
+    window.stop();
+    loading.close();
+    reload.focus();
+  }
+  loading.querySelector("button").onclick = cancelReload;
+  loading.oncancel = (event) => { event.preventDefault(); cancelReload(); };
+  window.addEventListener("pageshow", () => loading.close());
   let offered, deferred, pending;
 
   async function check(apply = false) {
-    if (document.hidden || pending) return;
+    if (document.hidden || pending || loading.open) return;
     const controller = new AbortController();
     pending = controller;
     const timer = setTimeout(() => controller.abort(), 15_000);
@@ -34,11 +47,15 @@ export function watchWorkspaceUpdates(inbox, drafts) {
         return;
       }
       if (apply && offered === next && !inbox.hidden && !document.hidden && !document.querySelector("dialog[open]")) {
-        if (!drafts.canReload) {
-          note.textContent = "Enable recovery in Drafts or finish sending first. Reloading would lose unsaved text or attachments.";
+        const warning = drafts.reloadWarning;
+        if (warning) {
+          note.textContent = warning;
           note.hidden = false;
           return;
         }
+        // A reload returns before navigation commits. Keep the old workspace inert until it leaves or the user cancels.
+        note.hidden = true;
+        loading.showModal();
         location.reload();
         return;
       }
@@ -48,6 +65,7 @@ export function watchWorkspaceUpdates(inbox, drafts) {
       banner.hidden = false;
     } catch {
       if (apply && controller === pending) {
+        loading.close();
         note.textContent = "Couldn’t confirm this update. Reconnect and try again.";
         note.hidden = false;
       }

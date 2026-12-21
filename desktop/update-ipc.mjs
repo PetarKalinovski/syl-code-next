@@ -86,6 +86,7 @@ export function attachUpdates({
       return show("available");
     }
     if (action === "cancel" && state.stage === "downloading") {
+      deferred = offer.version;
       transfer.abort();
       return show("cancelling");
     }

@@ -48,9 +48,27 @@ for (const width of [1170, 681, 390]) {
         await page.keyboard.press("Escape");
         await page.setViewportSize({ width, height: 820 });
       }
-      await tip.getByText("Later").click();
+      if (mac) {
+        const quiet = button("Quiet mode");
+        await quiet.click();
+        source.info.tag_name = "v0.2.0";
+        await button("Check for updates").click();
+        await dialog.waitFor();
+        await page.evaluate(() => window.sylUpdates.command("status"));
+        assert.equal(calls.length, 3, "manual check must refresh a cached offer in Quiet mode");
+        await dialog.getByText("No newer release").waitFor();
+        assert.equal(await button("Download update").count(), 0);
+        await dialog.getByText("Close", { exact: true }).click();
+        await quiet.click();
+        source.info.tag_name = "v0.10.0";
+        console.log("Quiet mode checked the feed again and removed the withdrawn offer.");
+      } else if (width === 681) {
+        await tip.getByText("View update").click();
+        await dialog.getByText(/Keep drafts/).waitFor();
+        await dialog.getByText("Later").click();
+      } else await tip.getByText("Later").click();
       await tip.waitFor({ state: "hidden" });
-      assert.equal(calls.length, 2);
+      assert.equal(calls.length, mac ? 3 : 2);
       if (width <= 680) await page.keyboard.press("Control+k");
       await button("Check for updates").click();
       await dialog.getByText(/Keep drafts/).waitFor();
