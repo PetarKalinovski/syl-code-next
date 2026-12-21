@@ -1,4 +1,4 @@
-import { agentDefaults, localProviders, taskAgent } from "../src/agent-options.mjs";
+import { localProviders } from "../src/agent-options.mjs";
 import { accountField, bindAccount } from "./agent-choice.mjs";
 import { escape, icon } from "./icons.mjs";
 
@@ -23,13 +23,14 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
   const buttons = dialog.querySelectorAll("[data-provider]");
   const footer = get("[data-action=agent-settings]");
   const message = get(".consequence");
-  let target;
+  let provider;
   let account;
   let state;
   let options;
-  const current = () => target.provider === initial.provider && account === initial.account;
+  const current = () => provider === initial.provider && account === initial.account &&
+    (!initial.profile || state?.profile === initial.profile);
   function choice(model) {
-    return { ...target, model, account, profile: state?.profile };
+    return { provider, model, account, profile: state?.profile, effort: current() ? initial.effort : "" };
   }
 
   function render() {
@@ -57,15 +58,14 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
     account = label;
     state = result;
     get(".account").hidden = !state?.named && !state?.error;
-    if (state?.profile && !current()) target = taskAgent(target.provider, agentDefaults);
     render();
   }, (models) => { options = models; render(); });
 
-  function select(provider) {
-    target = provider === initial.provider ? initial : taskAgent(provider, agentDefaults);
+  function select(name) {
+    provider = name;
     search.value = "";
     for (const el of buttons) el.setAttribute("aria-pressed", String(el.dataset.provider === provider));
-    selectAccount(target);
+    selectAccount({ provider, account: provider === initial.provider ? initial.account : "" });
   }
 
   for (const button of buttons) button.onclick = () => select(button.dataset.provider);

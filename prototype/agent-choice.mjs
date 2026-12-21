@@ -1,4 +1,4 @@
-import { claudeModels, effortLevels, localProviders, taskAgent } from "../src/agent-options.mjs";
+import { agentDefaults, claudeModels, effortLevels, localProviders, taskAgent } from "../src/agent-options.mjs";
 import { escape, icon } from "./icons.mjs";
 
 // Keep the provider's label for display. Only the actual ID goes into saved settings.
@@ -117,7 +117,7 @@ export function bindAccount(dialog, agents, changed, models) {
   return select;
 }
 
-export function bindAgentFields(dialog, initial, changed, agents = window.sylAgents) {
+export function bindAgentFields(dialog, preset, changed, agents = window.sylAgents, start = preset) {
   const get = (name) => dialog.querySelector('.agent-choice [name="' + name + '"]');
   const provider = get("provider"), model = get("model"), effort = get("effort"), custom = get("custom");
   const summary = dialog.querySelector(".agent-options summary span");
@@ -125,10 +125,20 @@ export function bindAgentFields(dialog, initial, changed, agents = window.sylAge
   let state;
   let account;
   let selected;
+  let fieldsProfile;
+
+  function fields(value) {
+    fieldsProfile = value.profile;
+    selected = value.model;
+    effort.value = value.effort;
+    custom.parentElement.hidden = true;
+    custom.value = "";
+  }
 
   function notify() {
     const value = taskAgent(provider.value, { account, profile: state?.profile,
       model: selected, effort: effort.value });
+    if (value.profile && value.profile === preset.profile) preset = value;
     if (summary) {
       summary.textContent = [value.provider, value.account, modelLabel(value) || "Default model", value.effort]
         .filter(Boolean).join(" · ");
@@ -152,27 +162,28 @@ export function bindAgentFields(dialog, initial, changed, agents = window.sylAge
   }
 
   const selectAccount = bindAccount(dialog, agents, (label, result) => {
-    if (state && label !== account) {
-      selected = custom.value = effort.value = "";
-      custom.parentElement.hidden = true;
-    }
+    if (label !== account) fields(agentDefaults);
     account = label;
     state = result;
+    // A profile includes the provider, account label and current CLI sign-in.
+    if (state?.profile && fieldsProfile !== state.profile) {
+      if (state.profile === preset.profile) fields(preset);
+      else if (fieldsProfile) fields(agentDefaults);
+      catalog();
+    }
     notify();
   }, catalog);
 
   function select(value) {
     provider.value = value.provider;
-    selected = value.model;
-    effort.value = value.effort;
-    custom.parentElement.hidden = true;
-    custom.value = "";
+    account = value.account;
+    fields(value);
     state = undefined;
     selectAccount(value);
   }
 
-  provider.onchange = () => select(provider.value === initial.provider ? initial :
-    { provider: provider.value, model: "", effort: "", account: "" });
+  provider.onchange = () => select(provider.value === preset.provider ? preset :
+    taskAgent(provider.value, agentDefaults));
   model.onchange = () => {
     const typing = model.value === "@";
     custom.parentElement.hidden = !typing;
@@ -182,10 +193,10 @@ export function bindAgentFields(dialog, initial, changed, agents = window.sylAge
   };
   custom.oninput = () => { selected = custom.value.trim(); notify(); };
   effort.onchange = notify;
-  select(initial);
+  select(start);
   return {
     reset(value) {
-      initial = value;
+      preset = value;
       select(value);
     },
   };

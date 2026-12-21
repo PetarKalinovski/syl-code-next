@@ -30,15 +30,17 @@ async function exercise(width) {
   const dir = dirname(profile);
   const bin = await installTaskAgents(dir);
   const work = join(dir, "work");
+  const personal = join(dir, "personal");
   await installAntigravity(bin);
   await symlink(gitPath, join(bin, "git"));
   await mkdir(work);
+  await mkdir(personal);
   await mkdir(join(dir, ".codex"));
   await writeFile(join(dir, ".codex/models_cache.json"), JSON.stringify({
     models: [{ slug: "test-coder", display_name: "Test Coder", visibility: "list" },
       { slug: "private-hidden", visibility: "hide" }],
   }));
-  await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ "Claude Code": { Work: work } }));
+  await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ "Claude Code": { Work: work, Personal: personal } }));
   const env = process.env;
   process.env = { ...env, HOME: dir, PATH: bin, TMPDIR: dir };
   for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_HOME"]) delete process.env[key];
@@ -366,6 +368,87 @@ async function exercise(width) {
       assert.equal(delegated[0].claudeHome, work);
       assert.equal((await current()).chat.taskKey, start.chat.taskKey);
       console.log(width, "An open delegation followed the new coordinator only after review. One task ran on Claude Work with Sonnet.");
+
+      // A checked Resume box alone doesn't prove the session survived.
+      const askWork = async (text) => {
+        const count = await find(".response").count();
+        await send(text);
+        await find(".response").nth(count).waitFor();
+        return (await log("calls")).at(-1);
+      };
+      assert.equal((await askWork("Plan the herb bed.")).claudeHome, work);
+      const original = (await current()).chat;
+      assert.equal(original.agent.effort, "low");
+      assert.ok(original.agentSession?.id);
+      const calls = (await log("calls")).length;
+      const settings = async () => {
+        await picker.locator("[data-action=agent-settings]").click();
+        await prefs.locator(".apply:enabled").waitFor();
+      };
+      const browse = async (root, label) => {
+        await root.locator("[name=account]").selectOption(label);
+        if (root === picker) await picker.getByRole("button", { name: "Sonnet", exact: true }).waitFor();
+        else await prefs.locator(".apply:enabled").waitFor();
+      };
+      for (const route of ["unchanged", "picker", "settings", "both"]) {
+        await button.click();
+        if (route === "picker" || route === "both") await browse(picker, "Personal");
+        if (route === "picker") await browse(picker, "Work");
+        await settings();
+        if (route === "settings") await browse(prefs, "Personal");
+        if (route === "settings" || route === "both") {
+          assert.ok(!await resume.isChecked());
+          assert.equal(await prefs.locator("[name=effort]").inputValue(), "");
+          await browse(prefs, "Work");
+        }
+        if (route === "both") await capture("models-return");
+        await prefs.locator(".apply").click();
+        await restart();
+        const restored = (await current()).chat;
+        assert.deepEqual([restored.agent.effort, restored.agentSession?.id],
+          ["low", original.agentSession.id], route + " lost effort or the saved session");
+        assert.deepEqual(restored, original);
+        assert.equal((await log("calls")).length, calls);
+      }
+      const resumed = await askWork("Continue the herb plan.");
+      assert.equal(resumed.claudeHome, work);
+      assert.ok(resumed.args.includes("--resume"));
+      assert.equal(resumed.args[resumed.args.indexOf("--resume") + 1], original.agentSession.id);
+      assert.equal(resumed.args[resumed.args.indexOf("--effort") + 1], "low");
+      await button.click();
+      await settings();
+      await resume.uncheck();
+      await prefs.locator("[name=effort]").selectOption("high");
+      await browse(prefs, "Personal");
+      await browse(prefs, "Work");
+      assert.ok(!await resume.isChecked());
+      assert.equal(await prefs.locator("[name=effort]").inputValue(), "high");
+      await prefs.locator("footer [data-dismiss]").click();
+      await button.click();
+      await browse(picker, "Personal");
+      await browse(picker, "Work");
+      await picker.getByRole("button", { name: "Haiku", exact: true }).click();
+      const changed = (await current()).chat;
+      assert.equal(changed.agent.model, "haiku");
+      assert.equal(changed.agent.effort, "low");
+      assert.equal(changed.agentSession, undefined);
+      const freshCall = await askWork("Start the new plan.");
+      assert.ok(!freshCall.args.includes("--resume"));
+      assert.ok((await current()).chat.agentSession?.id);
+      await button.click();
+      await browse(picker, "Personal");
+      await writeFile(join(work, "settings.json"), "{}");
+      await browse(picker, "Work");
+      await settings();
+      assert.ok(!await resume.isChecked());
+      assert.equal(await prefs.locator("[name=effort]").inputValue(), "");
+      await prefs.locator(".apply").click();
+      await restart();
+      const replacement = (await current()).chat;
+      assert.notEqual(replacement.agent.profile, original.agent.profile);
+      assert.equal(replacement.agentSession, undefined);
+      assert.equal((await log("calls")).length, calls + 2);
+      console.log(width, "Work → Personal → Work in and across both menus kept Low and the saved session through reload. The next call resumed its exact ID. A model change kept Low and dropped the session. A replacement profile inherited neither.");
       console.log(width, "Claude Work → Antigravity → Codex → Antigravity. Paused and resumed one queued message, kept one task branch through a live switch, restarted one coordinator message, then restored the mission, draft and both dynamic model names. A missing catalog recovered on reopening the picker.");
     });
   } finally {

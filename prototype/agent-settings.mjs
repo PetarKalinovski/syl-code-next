@@ -26,7 +26,8 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
   dialog.setAttribute("aria-labelledby", "agent-title");
   const options = settingsFor(chat);
   const preset = pending?.options ?? options;
-  let identity = taskAgent(pending?.provider ?? provider, preset);
+  const saved = taskAgent(pending?.provider ?? provider, preset);
+  let resume = preset.remember;
   dialog.innerHTML = `<form autocomplete="off">
     <div class="heading"><h2 id="agent-title">${mission ? "Mission coordinator" : escape(initial?.provider ?? provider)}</h2>
       <button type="button" class="square" data-dismiss aria-label="Close settings">${icon("close", 16)}</button>
@@ -84,6 +85,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     if (remember) {
       remember.disabled = limited || !choice.profile;
       if (limited) remember.checked = false;
+      if (choice.profile && choice.profile === saved.profile) resume = remember.checked;
       dialog.querySelector(".remember-hint").textContent = limited
         ? "Shorter context starts each request without a saved session."
         : "A resumed session keeps its own history in the CLI, including older messages.";
@@ -132,12 +134,9 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     else dialog.close();
   };
   dialog.showModal();
-  bindAgentFields(dialog, initial ?? identity, (current, state) => {
-    if (state && remember) {
-      if (current.provider !== identity.provider || current.account !== identity.account ||
-          (identity.profile && current.profile !== identity.profile)) remember.checked = false;
-      identity = current;
-    }
+  bindAgentFields(dialog, saved, (current, state) => {
+    if (remember && current.profile !== choice?.profile)
+      remember.checked = Boolean(current.profile && current.profile === saved.profile && resume);
     choice = current;
     clearTimeout(refresh);
     alert.textContent = state?.error ?? "";
@@ -145,5 +144,5 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     if (!state) usage.textContent = "Checking this account…";
     else display(state.report);
     update();
-  }, agents);
+  }, agents, initial ?? saved);
 }
