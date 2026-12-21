@@ -52,6 +52,9 @@ export function phoneDrafts(storage, warn) {
     if (damaged) warn("Couldn’t recover phone drafts. Remove the damaged copy under Drafts.");
   }
 
+  const serialized = () => JSON.stringify([...drafts].filter(([, draft]) => draft.text).map(([id, draft]) =>
+    record(...JSON.parse(id), draft)));
+
   function write(enabled) {
     try {
       if (!storage) throw new Error();
@@ -61,8 +64,7 @@ export function phoneDrafts(storage, warn) {
         warn("Drafts changed in another tab. Copy unsaved text before reloading.");
         return false;
       }
-      const data = enabled ? JSON.stringify([...drafts].filter(([, draft]) => draft.text).map(([id, draft]) =>
-        record(...JSON.parse(id), draft))) : null;
+      const data = enabled ? serialized() : null;
       if (enabled) storage.setItem(slot, data);
       else storage.removeItem(slot);
       previous = data;
@@ -78,6 +80,13 @@ export function phoneDrafts(storage, warn) {
   return {
     get enabled() { return previous !== null; },
     get size() { return drafts.size; },
+    get canReload() {
+      if (conflict || damaged) return false;
+      if (previous === null) return drafts.size === 0;
+      if ([...drafts.values()].some((draft) => draft.files?.length || draft.attempt)) return false;
+      try { return serialized() === previous && storage.getItem(slot) === previous; }
+      catch { return false; }
+    },
     entries() {
       return [...drafts].map(([id, draft]) => {
         const [machine, chat] = JSON.parse(id);

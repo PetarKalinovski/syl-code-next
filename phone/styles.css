@@ -39,6 +39,15 @@ small, #count, #project { font-size:13px; color:var(--muted) }
 .preview { border:1px solid #ffffff24; padding:2px 7px; font-size:11px; border-radius:6px }
 #refresh, #back, #clear { width:44px; border-radius:50%; color:var(--muted); flex:none }
 #refresh { margin-left:auto; margin-right:-10px }
+#workspace-update {
+  flex:none; display:flex; flex-wrap:wrap; gap:4px; align-items:center; margin:6px var(--pad);
+  border:1px solid #c9b8ff2b; border-radius:14px; padding:7px 9px 7px 14px;
+  background:linear-gradient(115deg,#302940,#252431); font-size:14px;
+}
+#workspace-update strong { flex:1; font-weight:550; overflow-wrap:anywhere }
+#workspace-update button { padding:0 10px; border-radius:10px; color:var(--muted) }
+#workspace-update button + button { background:var(--lavender); color:#231a38; font-weight:600 }
+#workspace-update small { flex-basis:100%; padding:2px 5px 6px 0; color:#e3dbf8 }
 .search { gap:9px; background:var(--panel); border:1px solid var(--line); color:var(--muted); border-radius:13px; padding-left:13px; height:46px }
 .search input { flex:1; height:100%; color:var(--text); appearance:none }
 .search input::-webkit-search-cancel-button { display:none }
@@ -97,6 +106,10 @@ article p { white-space:pre-wrap; line-height:1.58 }
   .chat strong { font-size:15px }
 }
 @container (max-height:510px) {
+  #workspace-update { margin-block:2px; padding-block:3px }
+  #workspace-update:has(small:not([hidden])) strong { display:none }
+  #workspace-update small { order:-1; flex:1; padding:0; line-height:1.25 }
+  #inbox:has(.search input:not(:placeholder-shown)) #workspace-update { display:none }
   .top { min-height:48px }
   .wordmark { font-size:27px }
   #inbox header { display:grid; grid-template-columns:1fr 1fr; gap:4px 14px; padding-block:6px }

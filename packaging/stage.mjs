@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { build } from "esbuild";
@@ -26,12 +24,6 @@ const vendors = {
   "@xterm/addon-fit": ["LICENSE"],
   diff: ["LICENSE", "package.json"],
 };
-
-export async function digest(path) {
-  const sha = createHash("sha256");
-  for await (const chunk of createReadStream(path)) sha.update(chunk);
-  return sha.digest("hex");
-}
 
 // Use the module graph as an allowlist while keeping import.meta.url and the
 // on-disk locations that Python helpers and linked-chat assets depend on.

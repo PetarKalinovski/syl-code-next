@@ -11,6 +11,11 @@ contextBridge.exposeInMainWorld("sylWorkspace", {
   save: (snapshot) => ipcRenderer.sendSync("syl:workspace", "save", snapshot),
 });
 
+contextBridge.exposeInMainWorld("sylUpdates", {
+  command: (action, token) => ipcRenderer.invoke("syl:updates", action, token),
+  onChange: (receive) => { ipcRenderer.on("syl:update-state", (_, state) => receive(state)); },
+});
+
 contextBridge.exposeInMainWorld("sylTasks", {
   command: (action, value) => ipcRenderer.invoke("syl:tasks", action, value),
   onChange: (receive) => { ipcRenderer.on("syl:task-state", (_, view) => receive(view)); },

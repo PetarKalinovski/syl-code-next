@@ -8,12 +8,19 @@ node phone/build.mjs
 node phone/smoke.mjs
 node phone/live-smoke.mjs
 node phone/workspace-smoke.mjs
+node phone/updates-smoke.mjs
 node phone/rollout-smoke.mjs
 ```
 
 The build writes a standalone gateway page at `dist/phone-workspace.html`, a local compatibility copy at `dist/phone.html` and the existing offline sample at `dist/phone-demo.html`. The workspace smoke opens the staged page against simulated hosts. It does not install anything on the gateway. Set `SYL_SCREENSHOTS` to a local directory for Chromium screenshots.
 
 The rollout smoke uses two isolated loopback origins. It first reproduces the old offline homepage replacement, then verifies that the protected worker keeps both the home and the offline manifest.
+
+## Update an open phone workspace
+
+Publishing a [GitHub release](../packaging/RELEASES.md) leaves the private gateway unchanged. After a separately authorized rollout, an open workspace checks its own page when you return to the tab, hourly while visible and when you tap **Refresh chats**. The check requests the version at the start of the page and omits credentials, query strings and fragments. The offline preview and direct single-chat links have no update check.
+
+The notice appears only in **Saved chats**. Choose **Later** to keep using this tab, or **Reload** to check the offered version once more and open it. A different version needs another tap. With unsaved text, enable recovery under **Drafts** on a private phone or finish sending first. Resolve pending deliveries and send or remove attached files before reloading. If saving failed or another tab changed the stored copy, keep the tab open and copy your text somewhere safe.
 
 ## Before a separately authorized rollout
 

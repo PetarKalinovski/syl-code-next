@@ -6,6 +6,7 @@ import { sampleRequest } from "./sample.mjs";
 import { phoneReader } from "./reader.mjs";
 import { phoneDrafts } from "../src/phone-drafts.mjs";
 import { phoneWorkspace } from "./workspace.mjs";
+import { watchWorkspaceUpdates } from "./updates.mjs";
 
 const source = phoneSource(__DEMO__ ? sampleRequest : undefined, denied);
 const find = (selector) => document.querySelector(selector);
@@ -423,7 +424,11 @@ for (const button of find("#dock").children) button.onclick = () => {
   showWorkspace(button.dataset.view);
 };
 find("#back").onclick = () => history.back();
-find("#refresh").onclick = refresh;
+const checkUpdate = __DEMO__ ? null : watchWorkspaceUpdates(inbox, drafts);
+find("#refresh").onclick = () => {
+  checkUpdate?.();
+  refresh();
+};
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && (!reader.hidden || !work.hidden) && !find("dialog[open]")) history.back();
 });

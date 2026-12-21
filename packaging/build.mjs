@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { config, digest, id, manifest, name, root, stage, wordmark } from "./stage.mjs";
+import { config, id, manifest, name, root, stage, wordmark } from "./stage.mjs";
+import { digest, fedoraInstaller, macInstaller } from "../src/releases.mjs";
 
 const run = (program, args) => execFileSync(program, args, {
   cwd: root, env: { ...process.env, COPYFILE_DISABLE: "1" }, encoding: "utf8",
@@ -49,7 +50,7 @@ async function mac(dir, work, out, icons) {
   await writeFile(rules, JSON.stringify(records));
   run("plutil", ["-convert", "xml1", rules]);
   run("pkgbuild", ["--root", payload, "--component-plist", rules, "--install-location", "/Applications",
-    "--identifier", id + ".pkg", "--version", config.version, join(out, "Syl-Code-Next-mac-arm64.pkg")]);
+    "--identifier", id + ".pkg", "--version", config.version, join(out, macInstaller)]);
   console.log("Prepared the arm64 Mac installer with an ad hoc app signature.");
 }
 
@@ -69,7 +70,7 @@ async function fedora(dir, work, out, icons, revision) {
   }
   await writeFile(join(wrapper, "manifest.json"), JSON.stringify({ revision, files }, null, 2) + "\n");
   await cp(join(root, "packaging/install.py"), join(wrapper, "install.py"));
-  run("tar", ["-czf", join(out, "syl-code-next-fedora-x64.tar.gz"), "-C", work, config.name]);
+  run("tar", ["-czf", join(out, fedoraInstaller), "-C", work, config.name]);
   console.log("Prepared the x64 Fedora installer with", Object.keys(files).length, "checked files.");
 }
 

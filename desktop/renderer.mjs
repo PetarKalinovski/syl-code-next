@@ -7,6 +7,10 @@ if (window.sylFolders) {
     registerRemote((options) => mountRemotes({ ...options, names, annotate }));
   }
   registerTerminal(async () => (await import("./terminal-view.mjs")).createDrawer);
+  if (window.sylUpdates) {
+    const { mountUpdates } = await import("./updates.mjs");
+    await mountUpdates(window.sylUpdates);
+  }
 }
 
 if (window.sylComputer) {

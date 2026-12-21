@@ -1,6 +1,10 @@
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { stableVersion } from "../src/versions.mjs";
+
+const { version } = JSON.parse(await readFile("package.json", "utf8"));
+if (!stableVersion(version)) throw new Error("Expected a stable workspace version.");
 
 const css =
   (await readFile("phone/styles.css", "utf8")) + (await readFile("prototype/handoff.css", "utf8")) +
@@ -37,6 +41,7 @@ try {
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="syl-workspace-version" content="${version}">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">

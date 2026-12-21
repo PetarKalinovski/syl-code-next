@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { headlessDesktop } from "../desktop/headless.mjs";
-import { config, digest, id, name, root } from "./stage.mjs";
+import { config, id, name, root } from "./stage.mjs";
+import { digest, fedoraInstaller, macInstaller } from "../src/releases.mjs";
 
 const run = (program, args, options = {}) => execFileSync(program, args, { encoding: "utf8", ...options }).trim();
 
@@ -41,6 +42,7 @@ async function renderer(resources, revision, temp, target) {
     "desktop/agent-accounts.mjs", "desktop/task-ipc.mjs", "desktop/remote-files.mjs", "prototype/attachments.mjs",
     "desktop/feedback.mjs", "desktop/media-viewer.mjs", "desktop/computer-screen.mjs",
     "desktop/computer-ipc.mjs", "desktop/computer-view.mjs", "src/computer.mjs",
+    "desktop/updates.css", "desktop/updates.mjs", "desktop/release-download.mjs", "src/update-key.mjs",
     "node_modules/diff/libesm/index.js", "phone/join.html",
   ]) await access(join(resources, asset));
   for (const absent of ["test", ".git", "dist", "desktop/headless.mjs", "desktop/agent-smoke.mjs", "node_modules/playwright"]) {
@@ -48,11 +50,23 @@ async function renderer(resources, revision, temp, target) {
   }
   await dependencies(resources);
   const platform = target === "mac" ? "darwin" : "linux";
+  const { attachUpdates } = await import(pathToFileURL(join(resources, "desktop/update-ipc.mjs")));
   for (const width of [1170, 681, 390]) {
     const profile = join(temp, target + "-" + width);
     await mkdir(profile);
-    await headlessDesktop({ resources, profile, width, platform }, async ({ page, restart, capture }) => {
+    const setup = (bridge) => attachUpdates({
+      ...bridge, platform, arch: target === "mac" ? "arm64" : "x64", packaged: true,
+      version: metadata.version, revision, fetch: async () => new Response(null, { status: 404 }),
+    });
+    await headlessDesktop({ resources, profile, width, platform, setup }, async ({ page, restart, capture }) => {
       assert.equal(await page.locator("header .host").innerText(), target === "mac" ? "This Mac" : "This computer");
+      if (width === 1170) {
+        await page.getByRole("button", { name: "Check for updates" }).click();
+        const dialog = page.locator("#update-dialog");
+        await dialog.getByText("You’re running Syl Code Next " + config.version + ".").waitFor();
+        await dialog.getByText("Close", { exact: true }).click();
+        console.log("Checked the packaged", target, "update controls against an empty offline feed.");
+      }
       const draft = page.locator("#compose textarea");
       await draft.fill("Keep this draft after reopening");
       await restart();
@@ -89,7 +103,7 @@ async function renderer(resources, revision, temp, target) {
 export async function inspect(out, revision) {
   const temp = await mkdtemp(join(tmpdir(), "syl-installer-"));
   try {
-    const mac = "Syl-Code-Next-mac-arm64.pkg", linux = "syl-code-next-fedora-x64.tar.gz";
+    const mac = macInstaller, linux = fedoraInstaller;
     const sums = await readFile(join(out, "SHA256SUMS"), "utf8");
     for (const file of [mac, linux]) assert.ok(sums.includes(await digest(join(out, file)) + "  " + file + "\n"));
     const expanded = join(temp, "expanded");

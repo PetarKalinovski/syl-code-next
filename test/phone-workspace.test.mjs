@@ -54,6 +54,27 @@ test("recovery is opt-in, preserves destination and retry IDs, and drops only co
   assert.equal(open().enabled, false);
 });
 
+test("a voluntary phone update needs a current copy and no files or pending delivery", () => {
+  const { storage, open } = local();
+  const drafts = open();
+  assert.equal(drafts.canReload, true);
+  drafts.save("pi", "one", { text: "first" });
+  assert.equal(drafts.canReload, false);
+  drafts.enable();
+  assert.equal(drafts.canReload, true);
+  for (const extra of [{ files: [{}] }, { attempt: { id: "pending" } }]) {
+    drafts.save("pi", "one", { text: "first", ...extra });
+    assert.equal(drafts.canReload, false);
+  }
+  drafts.save("pi", "one", { text: "first" });
+  const other = open();
+  storage.setItem = () => { throw new Error("full"); };
+  drafts.save("pi", "one", { text: "second" });
+  assert.equal(drafts.canReload, false);
+  other.erase();
+  assert.equal(drafts.canReload, false);
+});
+
 test("stale tabs cannot resurrect deleted text or erase a newer draft", () => {
   const { open, warnings } = local();
   const first = open();

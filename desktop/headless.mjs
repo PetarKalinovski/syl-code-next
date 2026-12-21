@@ -61,6 +61,7 @@ export async function headlessDesktop({
       verifyGrant: (root, path) => access.verifyGrant(root, path),
     };
     attachFolders(bridge);
+    bridge.ipcMain.handle("syl:updates", () => null);
     let destroyed = false;
     contents.isDestroyed = () => destroyed;
     contents.on("destroyed", () => { destroyed = true; });

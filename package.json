@@ -1,11 +1,14 @@
 {
   "name": "syl-code-next",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "package": "node packaging/build.mjs",
     "smoke:package": "node packaging/smoke.mjs",
+    "release:prepare": "node packaging/release.mjs prepare",
+    "release:verify": "node packaging/release.mjs verify",
+    "release:publish": "node packaging/release.mjs publish",
     "build": "node prototype/build.mjs",
     "build:github": "node prototype/build.mjs --github",
     "build:phone": "node phone/build.mjs",
