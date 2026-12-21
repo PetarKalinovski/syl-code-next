@@ -66,11 +66,17 @@ export async function taskFolder(profile, project, id, signal, remember) {
   await mkdir(home, { recursive: true, mode: 0o700 });
   await identity(home);
   return inTurn(common.path, async () => {
-    // The task may have been canceled or the project replaced while it waited.
+    // While it waited, the task may have been canceled or the repository replaced.
     signal.throwIfAborted();
+    try {
+      await checkIdentity(project);
+      if (await git(project.path, "rev-parse", "--path-format=absolute", "--git-common-dir") !== common.path) throw changed();
+      await checkIdentity(common);
+    } catch {
+      throw new Error("The project’s Git repository changed. Open the project again before starting a task.");
+    }
     await mkdir(path, { mode: 0o700 });
     const folder = await identity(path);
-    await checkIdentity(project);
     signal.throwIfAborted();
     remember({ path, branch, base });
     // Let Git finish registration even on cancel. Never automatically remove a
@@ -86,24 +92,27 @@ export async function taskFolder(profile, project, id, signal, remember) {
 
 export async function checkTaskFolder(folder, expectedHead) {
   try {
-    const { path, parent, common } = folder;
-    const ref = "refs/heads/" + folder.branch;
-    await checkIdentity(folder);
-    const source = await git(parent, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir");
-    if (source !== [parent, common.path].join("\n")) throw changed();
-    await checkIdentity(common);
-    const details = await git(path, "rev-parse", "--path-format=absolute", "--show-toplevel",
-      "--git-common-dir", "--verify", "HEAD^{commit}");
-    const head = details.slice(details.lastIndexOf("\n") + 1);
-    if (details !== [path, common.path, head].join("\n") || (expectedHead && head !== expectedHead) ||
-        await git(path, "symbolic-ref", "--quiet", "--no-recurse", "HEAD") !== ref) throw changed();
-    if (!expectedHead) await git(path, "merge-base", "--is-ancestor", folder.base, head);
-    const worktrees = await inTurn(common.path, () => git(parent, "worktree", "list", "--porcelain", "-z"));
-    if (!worktrees.split("\0\0").some((record) => {
-      const fields = record.split("\0");
-      return fields[0] === "worktree " + path && fields.includes("branch " + ref) && fields.includes("HEAD " + head);
-    })) throw changed();
-    return head;
+    // Check everything in one turn, so nothing can go stale during a wait.
+    return await inTurn(folder.common.path, async () => {
+      const { path, parent, common } = folder;
+      const ref = "refs/heads/" + folder.branch;
+      await checkIdentity(folder);
+      const source = await git(parent, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir");
+      if (source !== [parent, common.path].join("\n")) throw changed();
+      await checkIdentity(common);
+      const details = await git(path, "rev-parse", "--path-format=absolute", "--show-toplevel",
+        "--git-common-dir", "--verify", "HEAD^{commit}");
+      const head = details.slice(details.lastIndexOf("\n") + 1);
+      if (details !== [path, common.path, head].join("\n") || (expectedHead && head !== expectedHead) ||
+          await git(path, "symbolic-ref", "--quiet", "--no-recurse", "HEAD") !== ref) throw changed();
+      if (!expectedHead) await git(path, "merge-base", "--is-ancestor", folder.base, head);
+      const worktrees = await git(parent, "worktree", "list", "--porcelain", "-z");
+      if (!worktrees.split("\0\0").some((record) => {
+        const fields = record.split("\0");
+        return fields[0] === "worktree " + path && fields.includes("branch " + ref) && fields.includes("HEAD " + head);
+      })) throw changed();
+      return head;
+    });
   } catch {
     throw changed();
   }
