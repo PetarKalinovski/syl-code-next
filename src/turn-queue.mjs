@@ -72,7 +72,6 @@ export class TurnQueue {
     }
     if (reset) {
       if (turn.partial.trim()) turn.notes.push(turn.partial);
-      if (turn.notes.length > 40) turn.notes.shift();
       turn.partial = "";
     }
     if (delta) {
@@ -81,10 +80,13 @@ export class TurnQueue {
     }
   }
 
-  // The last message is the answer itself, so the record holds what came before it.
-  record(now = Date.now()) {
-    const { notes, steps, startedAt } = this.active;
-    return { notes: [...notes], steps, time: now - startedAt };
+  // The last message is usually the answer itself, whole or cut short. An agent
+  // can also answer without streaming it, so compare before leaving one out.
+  record(answer, now = Date.now()) {
+    const { notes, partial, steps, startedAt } = this.active;
+    const final = answer.trim(), last = partial.trim();
+    const rest = last.endsWith(final) ? last.slice(0, -final.length) : final.startsWith(last) ? "" : last;
+    return { notes: [...notes, rest].filter((note) => note.trim() && note.trim() !== final), steps, time: now - startedAt };
   }
 
   enqueue(text) {

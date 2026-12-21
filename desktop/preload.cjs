@@ -17,10 +17,6 @@ contextBridge.exposeInMainWorld("sylUpdates", {
   onChange: (receive) => { ipcRenderer.on("syl:update-state", (_, state) => receive(state)); },
 });
 
-contextBridge.exposeInMainWorld("sylWeb", {
-  open: (url) => navigator.userActivation?.isActive ? ipcRenderer.invoke("syl:open-link", url) : Promise.resolve(false),
-});
-
 contextBridge.exposeInMainWorld("sylTasks", {
   command: (action, value) => ipcRenderer.invoke("syl:tasks", action, value),
   onChange: (receive) => { ipcRenderer.on("syl:task-state", (_, view) => receive(view)); },
@@ -155,11 +151,23 @@ contextBridge.exposeInMainWorld("sylFolders", {
   create: (root, parent, names) => invoke("create", root, parent, names),
 });
 
-let piButton;
+// These actions need the user's own click on their button. A recent click elsewhere isn't enough.
+let piButton, webUrl;
 window.addEventListener("click", (event) => {
-  piButton = event.isTrusted && event.target.closest?.("#computer button")?.dataset.pi;
+  const target = event.isTrusted ? event.target : null;
+  piButton = target?.closest?.("#computer button")?.dataset.pi;
+  webUrl = target?.closest?.(".web-link")?.dataset.url;
 }, true);
-window.addEventListener("click", () => { piButton = null; });
+window.addEventListener("click", () => { piButton = webUrl = null; });
+
+contextBridge.exposeInMainWorld("sylWeb", {
+  open(url) {
+    if (!webUrl || webUrl !== url) return Promise.resolve(false);
+    webUrl = null;
+    return ipcRenderer.invoke("syl:open-link", url);
+  },
+});
+
 function piAction(action, id, key, data) {
   if (piButton !== action) return Promise.resolve({ error: "Use the Pi screen controls." });
   piButton = null;

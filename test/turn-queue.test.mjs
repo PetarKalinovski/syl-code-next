@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { agentOutput } from "../src/agent-output.mjs";
 import { duration, TurnQueue } from "../src/turn-queue.mjs";
 
 const success = { answer: "Done", scope: "verified" };
@@ -163,12 +164,40 @@ test("earlier messages stay readable during a turn and never enter recovery data
   assert.equal(turn.partial, "The answer");
   // The last tool has finished once text arrives again.
   assert.deepEqual([turn.action, work.label], ["Writing", "Working"]);
-  assert.deepEqual(work.record(turn.startedAt + 61_500), { notes: ["Reading first."], steps: 2, time: 61_500 });
+  assert.deepEqual(work.record("The answer", turn.startedAt + 61_500), { notes: ["Reading first."], steps: 2, time: 61_500 });
   assert.equal(JSON.stringify(work.snapshot()).includes("Reading first"), false);
-  for (let i = 0; i < 60; i++) work.progress({ reset: true, delta: "Note " + i });
-  assert.equal(turn.notes.length, 40);
-  assert.equal(turn.notes.at(-1), "Note 58");
   assert.deepEqual([0, 59_999, 60_000, 3_720_000].map(duration), ["0s", "59s", "1m 0s", "1h 2m"]);
   work.finish(turn, {});
   assert.deepEqual(work.begin("Next").notes, []);
+});
+
+function replay(provider, events) {
+  const work = new TurnQueue();
+  work.begin("Fix the schedule");
+  const output = agentOutput({ provider, onProgress: (update) => work.progress(update) });
+  output.write(Buffer.from(events.map((event) => JSON.stringify(event) + "\n").join("")));
+  const { answer } = output.finish();
+  return { answer, notes: work.record(answer).notes, recovery: JSON.stringify(work.snapshot()) };
+}
+
+test("a long Codex turn keeps every earlier message and leaves the answer out of them", () => {
+  const message = (phase, text) => ({ type: "item.completed", item: { type: "agent_message", phase, text } });
+  const notes = Array.from({ length: 120 }, (_, i) => "Note " + i);
+  const result = replay("Codex", [...notes.map((text) => message("commentary", text)), message("final_answer", "Done."), { type: "turn.completed" }]);
+  assert.deepEqual(result, { answer: "Done.", notes, recovery: '{"inFlight":"Fix the schedule"}' });
+  // Older versions mark no phase. The last message is the answer.
+  assert.deepEqual(replay("Codex", [message(null, "First."), message(null, "Last."), { type: "turn.completed" }]).notes, ["First."]);
+});
+
+test("a Claude turn keeps its last message when the answer arrives without being streamed", () => {
+  const stream = (event) => ({ type: "stream_event", event });
+  const say = (...parts) => [stream({ type: "message_start" }),
+    ...parts.map((text) => stream({ type: "content_block_delta", delta: { type: "text_delta", text } }))];
+  const end = (result) => ({ type: "result", subtype: "success", is_error: false, result });
+  const notes = (...events) => replay("Claude Code", events.flat()).notes;
+  assert.deepEqual(notes(say("Reading ", "first."), say("Checking now."), end("Done.")), ["Reading first.", "Checking now."]);
+  assert.deepEqual(notes(say("Reading first."), say("Do", "ne."), end("Done.")), ["Reading first."]);
+  // One message can hold a remark and the answer. A cut-off answer is still the answer.
+  assert.deepEqual(notes(say("One more check. ", "Done."), end("Done.")), ["One more check. "]);
+  assert.deepEqual(notes(say("Reading first."), say("All do"), end("All done.")), ["Reading first."]);
 });

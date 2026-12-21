@@ -60,7 +60,11 @@ test("tables, nested steps and checklists keep the structure the agent wrote", (
   const table = compact("| File | Lines |\n| :-- | --: |\n| a \\| b | 12 |\n| `x|y` | 3 |\nAfter");
   assert.match(table, /<thead><tr><th>File<\/th><th class="right">Lines<\/th><\/tr><\/thead>/);
   assert.match(table, /<td>a \| b<\/td><td class="right">12<\/td>/);
+  assert.match(table, /<td><code>x\|y<\/code><\/td><td class="right">3<\/td>/);
   assert.match(table, /<\/table><\/div><p>After<\/p>/);
+  // A row with too many cells keeps all its text in the last column.
+  assert.match(compact("| a | b |\n| - | - |\n| 1 | 2 | 3 |\n| `c \\| d` | |\n| ` | 4 |"), new RegExp("<tr><td>1</td><td>2 \\| 3</td></tr>" +
+    "<tr><td><code>c \\| d</code></td><td></td></tr><tr><td>`</td><td>4</td></tr>"));
   assert.doesNotMatch(compact("a | b\nplain words"), /<table>/);
   assert.equal(compact("1. Open\n   - find\n   - remove\n\n2. Run\n\n   Twice\n3. Done"),
     '<div class="markdown" dir="auto"><ol><li>Open<ul><li>find</li><li>remove</li></ul></li>' +
@@ -77,20 +81,55 @@ test("web links open only plain pages and never hide where they go", () => {
   assert.deepEqual(webLink("https://date-fns.org/docs"), { href: "https://date-fns.org/docs", host: "date-fns.org" });
   assert.equal(webLink("http://localhost:5173/a").host, "localhost:5173");
   for (const unsafe of ["javascript:alert(1)", "file:///etc/passwd", "https://user:pass@example.com/", "https://me@example.com",
-    "syl-media://x", "//example.com", "example.com", "https://a.b/\u202eexe", "https://a.b/ c", "https://a.b/" + "x".repeat(2048), null, {}])
+    "syl-media://x", "//example.com", "example.com", "https://a.b/\u202eexe", "https://a.b/ c", "https://a.b\\@c.d/", "https://a.b/" + "x".repeat(2048), null, {}])
     assert.equal(webLink(unsafe), undefined, String(unsafe));
   const markup = compact("[docs](https://date-fns.org/a) and https://example.com/a_(b).");
   assert.match(markup, /data-url="https:\/\/date-fns.org\/a" title="https:\/\/date-fns.org\/a">docs<\/button> and /);
   assert.match(markup, /data-url="https:\/\/example.com\/a_\(b\)"[^>]*>https:\/\/example.com\/a_\(b\)<\/button>\.<\/p>/);
   assert.match(compact("[apple.com](https://evil.invalid/x)"), /<span class="link-host">\(evil.invalid\)<\/span>/);
-  assert.match(compact("[https://apple.com](https://evil.invalid/x)"), /\(evil.invalid\)/);
+  for (const label of ["https://apple.com", "http://localhost:5173", "localhost", "192.0.2.1", "[::1]/a", "mybox:8080", "http://intranet",
+    "http://3232235777", "apple\u3002com", "apple.\u200bcom", "\u202emoc.elppa", "date-fns.org.evil", "date-fns.org@evil", "d\u0430te-fns.org"])
+    assert.match(compact("[" + label.replace(/^\[(.*?)\]/, "$1") + "](https://date-fns.org/a)"), /\(date-fns.org\)<\/span>/, label);
+  for (const label of ["the docs", "date-fns.org", "date-fns.org/a", "https://date-fns.org/b", "Step 2: read"])
+    assert.doesNotMatch(compact("[" + label + "](https://date-fns.org/a)"), /link-host/, label);
+  assert.match(compact("https://\u0430pple.com/a"), /\(xn--pple-43d.com\)/);
   assert.match(compact('[x](https://a.b/"onclick=alert(1))'), /data-url="https:\/\/a.b\/%22onclick=alert\(1\)" title=/);
   assert.doesNotMatch(compact("[go](javascript:alert(1)) [in](https://a:b@c.d/)"), /data-url/);
 });
 
+test("a link in a reply opens exactly the address the agent wrote", () => {
+  const cases = {
+    "https://example.org/file_name_": "https://example.org/file_name_",
+    "https://example.org/~": "https://example.org/~",
+    "https://example.org/a* now": "https://example.org/a*",
+    "https://example.org/it's' now": "https://example.org/it's'",
+    "https://example.org/a_(b)": "https://example.org/a_(b)",
+    "(see https://example.org/a_(b)).": "https://example.org/a_(b)",
+    "[https://example.org/a].": "https://example.org/a",
+    "'https://example.org/a', and": "https://example.org/a",
+    "Is it https://example.org/a?b=1?": "https://example.org/a?b=1",
+    "**See https://example.org/a_**": "https://example.org/a_",
+    "**See *this* https://example.org/a.**": "https://example.org/a",
+    "_see https://example.org/file_name_": "https://example.org/file_name",
+    "~~Old *page* https://example.org/a~~": "https://example.org/a",
+    "~5 pages at https://example.org/~": "https://example.org/~",
+    "<https://example.org/a.>": "https://example.org/a.",
+    "https://example.org/a\\_b": "https://example.org/a_b",
+    "[page](https://example.org/a\\_b_)": "https://example.org/a_b_",
+    "[a\\_b](https://example.org/a)": "https://example.org/a",
+  };
+  for (const [text, target] of Object.entries(cases))
+    assert.deepEqual([...compact(text).matchAll(/data-url="([^"]*)"/g)].map((match) => match[1]), [target], text);
+  assert.match(compact("[a\\_b](https://example.org/a)"), />a_b<\/button>/);
+  assert.equal(compact("<https://example.org/a>").replace(/<[^>]*>/g, ""), "https://example.org/a");
+});
+
 test("an unfinished or hostile reply still renders quickly", () => {
   const inputs = ["- a" + "\n".repeat(200_000) + "  b", "[".repeat(200_000), "> ".repeat(100_000), "```\n".repeat(50_000),
-    "# a" + " ".repeat(200_000) + "x", "- ".repeat(100_000), "**a".repeat(60_000), "```js\n" + "/*".repeat(9_000)];
+    "# a" + " ".repeat(200_000) + "x", "- ".repeat(100_000), "**a".repeat(60_000),
+    "| a | b |\n| - | - |\n" + "`|".repeat(100_000), ("**x https://a.b/" + "*_~".repeat(600) + " ").repeat(100),
+    ("https://a.b/" + ")".repeat(2_000) + " ").repeat(100), "https://a.b/~ ".repeat(15_000), "https://a.b/_".repeat(15_000),
+    "```js\n" + "/*".repeat(9_000)];
   const start = performance.now();
   for (const text of inputs) assert.ok(markdown(text, root).endsWith("</div>"));
   assert.ok(performance.now() - start < 5_000);

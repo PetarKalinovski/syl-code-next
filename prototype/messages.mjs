@@ -21,19 +21,53 @@ const token = new RegExp([
   String.raw`\*\*(?<bold>[^*\n]{1,2048})\*\*|(?<!\w)__(?<strong>[^_\n]{1,2048})__(?!\w)`,
   String.raw`~~(?<strike>[^~\n]{1,2048})~~`,
   String.raw`\*(?<italic>[^*\s](?:[^*\n]{0,2046}[^*\s])?)\*|(?<!\w)_(?<emphasis>[^_\n]{1,2048})_(?!\w)`,
-  String.raw`(?<lineBreak><br ?\/?>)`,
+  String.raw`(?<lineBreak><br ?\/?>)|<(?<exact>https?:\/\/[^\s<>]{1,2048})>`,
   String.raw`(?<![\w./:@-])(?<bare>https?:\/\/[^\s<>"\x60|]{1,2048})`,
   String.raw`(?<![\w./:@-])(?<path>(?:\.?\/?[\w@+-])[\w./@+-]{0,511}?(?::[1-9]\d{0,7}(?::[1-9]\d{0,7})?|#L[1-9]\d{0,7}))(?![\w/:-])`,
 ].join("|"), "g");
 
+const unescaped = (text) => text.replace(/\\([!-\/:-@[-`{-~])/g, "$1");
+
+// Names, IP addresses, local hosts and ports. Lookalike letters and invisible
+// marks count too, because only the parsed host says where a link goes.
+const address = /:\/\/|\S[.\u3002\uff0e\uff61]\p{L}{2}|\d(?:\.\d+){3}|localhost|[\p{L}\d]:\d|::|\p{Bidi_Control}/iu;
+
 function linkButton(raw, label) {
   const link = webLink(raw);
   if (!link) return;
-  // A label that reads like an address must not hide a different destination.
-  const named = label && label !== link.host && webLink(label)?.href !== link.href;
-  const host = named && /\S\.\p{L}{2,}/u.test(label) ? ` <span class="link-host">(${escape(link.host)})</span>` : "";
+  const shown = label.replace(/^https?:\/\//i, "").toLowerCase();
+  const honest = shown.startsWith(link.host) && /^(?:$|[/?#])/.test(shown.slice(link.host.length));
+  const hidden = !honest && (address.test(label) || address.test(label.replace(/\p{Cf}/gu, "")));
+  const host = hidden ? ` <span class="link-host">(${escape(link.host)})</span>` : "";
   return `<button type="button" class="web-link" data-url="${escape(link.href)}" title="${escape(link.href)}">${
     escape(label || link.host)}</button>${host}`;
+}
+
+// A bare address ends where the sentence or the emphasis around it does.
+// Every other character belongs to it, or the link opens a different page.
+function bareAddress(raw, before) {
+  const open = { ")": 0, "]": 0, "}": 0 };
+  for (const char of raw) {
+    if (char in open) open[char]--;
+    else if ("([{".includes(char)) open[{ "(": ")", "[": "]", "{": "}" }[char]]++;
+  }
+  let end = raw.length;
+  while (end) {
+    const last = raw[end - 1];
+    let size = 1;
+    if (last in open) {
+      if (open[last] >= 0) break;
+      open[last]++;
+    } else if (last === "'") {
+      if (!before.endsWith("'")) break;
+    } else if ("*_~".includes(last)) {
+      while (raw[end - 1 - size] === last) size++;
+      const mark = last === "*" ? "\\*" : last;
+      if ((last === "~" && size < 2) || !new RegExp(`(?<![\\w${mark}])(?:${mark}){${size}}(?![\\s${mark}])`).test(before)) break;
+    } else if (!".,;:!?".includes(last)) break;
+    end -= size;
+  }
+  return raw.slice(0, end);
 }
 
 function inline(text, root, nested = 0) {
@@ -45,8 +79,8 @@ function inline(text, root, nested = 0) {
     if (part.literal) markup = escape(part.literal);
     else if (part.label !== undefined) {
       const target = part.angled ?? part.target;
-      const label = part.label.replace(/[`*]/g, "").trim();
-      markup = (!part.image && fileButton(target, root)) || linkButton(target, label) || escape(raw);
+      const label = part.label.replace(/\\([!-\/:-@[-`{-~])|[`*]/g, "$1").trim();
+      markup = (!part.image && fileButton(target, root)) || linkButton(unescaped(target), label) || escape(raw);
     } else if (part.code) {
       const file = (part.code.includes("/") || /(:\d+|#L\d+)/.test(part.code)) && fileButton(part.code, root);
       markup = file || "<code>" + escape(part.code) + "</code>";
@@ -54,10 +88,11 @@ function inline(text, root, nested = 0) {
     else if (part.strike) markup = "<s>" + inner(part.strike) + "</s>";
     else if (part.italic || part.emphasis) markup = "<em>" + inner(part.italic ?? part.emphasis) + "</em>";
     else if (part.lineBreak) markup = "<br>";
+    else if (part.exact) markup = linkButton(part.exact, part.exact) || escape(raw);
     else if (part.bare) {
-      raw = raw.replace(/[.,;:!?'*_~\]}]+$/, "");
-      if (raw.endsWith(")") && !raw.includes("(")) raw = raw.slice(0, -1);
-      markup = linkButton(raw, raw) || escape(raw);
+      raw = bareAddress(raw, text.slice(Math.max(0, match.index - 512), match.index));
+      const url = unescaped(raw);
+      markup = linkButton(url, url) || escape(raw);
     } else markup = fileButton(part.path, root) || escape(part.path);
     result += escape(text.slice(start, match.index)) + markup;
     start = match.index + raw.length;
@@ -76,9 +111,17 @@ function fenceAt(line) {
   return match && !(match[2][0] === "`" && match[3].includes("`")) ? match : null;
 }
 
-function cells(line) {
-  return line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/)
-    .map((cell) => cell.replaceAll("\\|", "|").trim());
+// A pipe inside inline code belongs to the code. Extra cells join the last
+// column, so a row never loses text.
+function cells(line, columns = Infinity) {
+  const result = [""];
+  for (const [part] of line.trim().replace(/^\|/, "").matchAll(/`[^`]+`|\\?[^]/g)) {
+    if (part === "|") result.push("");
+    else result[result.length - 1] += part.replaceAll("\\|", "|");
+  }
+  if (result.length > 1 && !result.at(-1).trim()) result.pop();
+  if (result.length > columns) result.push(result.splice(columns - 1).join("|"));
+  return result.map((cell) => cell.trim());
 }
 
 function tableAt(lines, i) {
@@ -192,7 +235,7 @@ function blocks(lines, root, depth = 0, tight = false) {
     const align = tableAt(lines, i);
     if (align) {
       flush();
-      const row = (source, tag) => "<tr>" + cells(source).slice(0, align.length).map((cell, n) =>
+      const row = (source, tag) => "<tr>" + cells(source, align.length).map((cell, n) =>
         `<${tag}${align[n] ? ` class="${align[n]}"` : ""}>${inline(cell, root)}</${tag}>`).join("") + "</tr>";
       const head = row(line, "th"), rows = [];
       for (i += 2; i < lines.length && lines[i].includes("|"); i++) rows.push(row(lines[i], "td"));
@@ -314,8 +357,8 @@ export function messageActions(root, { read, output, onPreview, replyText } = {}
       await copyText(button, code.textContent, code);
     } else if (replyText && button.hasAttribute("data-copy-reply")) {
       const text = replyText(Number(button.dataset.copyReply));
-      if (text) await copyText(button, text, button.closest(".response").querySelector(".markdown"));
-    } else if (button.dataset.url) {
+      if (text) await copyText(button, text, button.closest(".response").querySelector(":scope > .markdown"));
+    } else if (button.dataset.url && event.isTrusted) {
       const opened = await Promise.resolve(openLink(button.dataset.url)).catch(() => false);
       if (!opened && button.isConnected) button.title = "Couldn’t open " + button.dataset.url;
     } else if (read && button.dataset.file) {

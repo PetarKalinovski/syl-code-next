@@ -143,9 +143,10 @@ agents?.onProgress(({ id, turnId, action, delta, reset }) => {
     const root = chat.project;
     $(".working small").textContent = modelFor(chat) + " · " + turn.action;
     const notes = $(".work-notes");
-    if (Number(notes.dataset.count) !== turn.notes.length || turn.notes.length === 40) {
+    const added = turn.notes.slice(Number(notes.dataset.count));
+    if (added.length) {
       notes.dataset.count = turn.notes.length;
-      notes.innerHTML = turn.notes.map((note) => markdown(note, root)).join("");
+      notes.insertAdjacentHTML("beforeend", added.map((note) => markdown(note, root)).join(""));
     }
     $(".partial").innerHTML = turn.partial ? markdown(turn.partial, root) : "";
     showElapsed();
@@ -1351,7 +1352,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   const draft = session.draft(chat);
   if (response.interrupted) delete chat.agentSession;
   if (response.answer) {
-    response.work = work.record();
+    response.work = work.record(response.answer);
     const result = recordAnswer(chat, text, project, model, response);
     if (result.ok) {
       if (current === chat) current = result.chat;

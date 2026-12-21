@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron as electron } from "playwright";
@@ -54,6 +54,7 @@ async function exercise(width) {
       shell.openExternal = async (url) => { globalThis.opened.push(url); };
     }, [project, width]);
     const opened = () => app.evaluate(() => globalThis.opened);
+    const saved = () => readFile(join(dir, "profile", "workspace.json"), "utf8");
     await input.fill("Why does it run twice?");
     await find("#feed [data-action=projects]").click();
     await find("[data-view=open]").click();
@@ -67,6 +68,9 @@ async function exercise(width) {
     assert.equal(await find(".work-notes strong").innerText(), "schedule");
     assert.equal(await find(".working small").innerText(), "Claude Code · Writing");
     assert.match(await find(".elapsed").innerText(), /^2 steps · [1-9]\d*s$/);
+    const during = await saved();
+    assert.match(during, /"inFlight":\s*"Why does it run twice\?"/);
+    assert.doesNotMatch(during, /schedule/);
     console.log(width, "While working, the earlier message, a formatted answer, the step count and the time were all visible.");
     await writeFile(join(bin, "finish"), "");
     const reply = find(".response");
@@ -77,20 +81,43 @@ async function exercise(width) {
     assert.match(await find(".work-log summary").innerText(), /^Worked for \d+s · 2 steps$/);
     await find(".work-log summary").click();
     assert.equal(await find(".work-log .markdown").innerText(), "I will read the schedule first.");
+    const [{ chat }] = JSON.parse(await saved()).rows.filter((row) => row.chat.history.length);
+    assert.deepEqual(chat.history.map(({ role, text }) => [role, text]), [["user", "Why does it run twice?"], ["assistant", answer]]);
+    assert.doesNotMatch(await saved(), /read the \*\*schedule/);
     console.log(width, "The finished reply kept its table, nested steps, checklist and code. The earlier message opened on request.");
+    console.log(width, "The saved workspace held the question and the answer, and never the earlier message.");
 
-    await reply.locator(".web-link").click();
-    // Playwright counts evaluate as a click for a few seconds. Wait for that to lapse.
-    assert.equal(await page.evaluate(async () => {
-      while (navigator.userActivation.isActive) await new Promise((done) => setTimeout(done, 100));
-      return window.sylWeb.open("https://example.com/no-click");
-    }), false);
-    for (const url of ["file:///etc/passwd", "javascript:alert(1)", "https://me:secret@example.com/"])
-      assert.equal(await page.evaluate((value) => window.sylWeb.open(value), url), false, url);
+    const link = reply.locator(".web-link");
+    await link.click();
     assert.deepEqual(await opened(), ["https://example.com/docs"]);
-    console.log(width, "One click opened one web page. A page script, a local file and a link with a password opened nothing.");
+    // The browser still counts the click as recent, so only the link's own click can decide.
+    assert.deepEqual(await page.evaluate(async () => {
+      const link = document.querySelector(".response .web-link");
+      const results = [await window.sylWeb.open("https://example.com/other"), await window.sylWeb.open(link.dataset.url)];
+      link.click();
+      link.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      return [navigator.userActivation.isActive, ...results];
+    }), [true, false, false]);
+    // A real click on a link that asks for something else gets stopped by the main process.
+    for (const url of ["file:///etc/passwd", "javascript:alert(1)", "https://me:secret@example.com/"]) {
+      await link.evaluate((node, value) => { node.dataset.url = value; }, url);
+      await link.click();
+      await page.waitForFunction((value) => document.querySelector(".response .web-link").title.endsWith(value), url);
+    }
+    assert.deepEqual(await opened(), ["https://example.com/docs"]);
+    await link.evaluate((node) => { node.dataset.url = "https://example.com/keyboard"; node.focus(); });
+    await page.keyboard.press("Enter");
+    while ((await opened()).length < 2) await page.waitForTimeout(20);
+    assert.deepEqual(await opened(), ["https://example.com/docs", "https://example.com/keyboard"]);
+    console.log(width, "A click and the Enter key each opened one web page. Scripts right after a click, local files and a link with a password opened nothing.");
 
     // Capture the text in the page. The real clipboard belongs to whoever runs this.
+    await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("Denied"); }; });
+    await reply.locator(".copy-reply").click();
+    await find('.copy-reply[data-label="Select and copy"]').waitFor();
+    const selection = await page.evaluate(() => String(window.getSelection()));
+    assert.match(selection, /^What I found[^]*Done\.\s*$/);
+    assert.doesNotMatch(selection, /schedule first/);
     await page.evaluate(() => { navigator.clipboard.writeText = async (text) => { window.copied = text; }; });
     await reply.locator(".copy-reply").click();
     await find('.copy-reply[data-label="Copied"]').waitFor();
@@ -99,7 +126,7 @@ async function exercise(width) {
     const wide = await page.evaluate(() => [...document.querySelectorAll("#feed, main, body")]
       .filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.id || node.tagName));
     assert.deepEqual([wide, errors], [[], []]);
-    console.log(width, "Copy returned the whole reply as written. Nothing overflowed and there were no page errors.");
+    console.log(width, "Copy returned the whole reply as written. When copying was refused, it selected the answer and not the earlier message. Nothing overflowed and there were no page errors.");
   } finally {
     await app?.close();
     await rm(dir, { recursive: true, force: true });
