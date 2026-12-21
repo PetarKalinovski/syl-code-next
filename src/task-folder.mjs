@@ -31,6 +31,20 @@ async function checkIdentity(expected) {
   if (current.device !== expected.device || current.inode !== expected.inode) throw changed();
 }
 
+// Git reads every registered worktree when it adds or lists one, and stops if
+// another command is still writing its entry. Tasks sharing a repository take turns.
+const turns = new Map();
+async function inTurn(repository, work) {
+  const turn = (turns.get(repository) ?? Promise.resolve()).then(work);
+  const settled = turn.catch(() => {});
+  turns.set(repository, settled);
+  try {
+    return await turn;
+  } finally {
+    if (turns.get(repository) === settled) turns.delete(repository);
+  }
+}
+
 export async function taskFolder(profile, project, id, signal, remember) {
   if (!validSessionId(id)) throw new Error("Invalid task ID.");
   const home = join(await realpath(profile), "task-folders");
@@ -51,19 +65,23 @@ export async function taskFolder(profile, project, id, signal, remember) {
 
   await mkdir(home, { recursive: true, mode: 0o700 });
   await identity(home);
-  await mkdir(path, { mode: 0o700 });
-  const folder = await identity(path);
-  await checkIdentity(project);
-  signal.throwIfAborted();
-  remember({ path, branch, base });
-  // Let Git finish registration even on cancel. Never automatically remove a
-  // worktree, including a partial one that may already contain user edits.
-  try {
-    await git(project.path, "worktree", "add", "--no-track", "-b", branch, path, base);
-  } catch {
-    throw new Error("Couldn’t prepare the branch. Check the repository and task folder.");
-  }
-  return { ...folder, base, branch, common, parent: project.path };
+  return inTurn(common.path, async () => {
+    // The task may have been canceled or the project replaced while it waited.
+    signal.throwIfAborted();
+    await mkdir(path, { mode: 0o700 });
+    const folder = await identity(path);
+    await checkIdentity(project);
+    signal.throwIfAborted();
+    remember({ path, branch, base });
+    // Let Git finish registration even on cancel. Never automatically remove a
+    // worktree, including a partial one that may already contain user edits.
+    try {
+      await git(project.path, "worktree", "add", "--no-track", "-b", branch, path, base);
+    } catch {
+      throw new Error("Couldn’t prepare the branch. Check the repository and task folder.");
+    }
+    return { ...folder, base, branch, common, parent: project.path };
+  });
 }
 
 export async function checkTaskFolder(folder, expectedHead) {
@@ -80,7 +98,7 @@ export async function checkTaskFolder(folder, expectedHead) {
     if (details !== [path, common.path, head].join("\n") || (expectedHead && head !== expectedHead) ||
         await git(path, "symbolic-ref", "--quiet", "--no-recurse", "HEAD") !== ref) throw changed();
     if (!expectedHead) await git(path, "merge-base", "--is-ancestor", folder.base, head);
-    const worktrees = await git(parent, "worktree", "list", "--porcelain", "-z");
+    const worktrees = await inTurn(common.path, () => git(parent, "worktree", "list", "--porcelain", "-z"));
     if (!worktrees.split("\0\0").some((record) => {
       const fields = record.split("\0");
       return fields[0] === "worktree " + path && fields.includes("branch " + ref) && fields.includes("HEAD " + head);
