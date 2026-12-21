@@ -144,6 +144,7 @@ contextBridge.exposeInMainWorld("sylFolders", {
   clone: (root, parent, repository, name) => invoke("clone", root, parent, { repository, name }),
   cancelClone: () => invoke("cancelClone"),
   list: (root, path) => invoke("list", root, path),
+  browse: (root, path, relative, directory) => invoke("browse", root, path, { relative, directory }),
   verify: (root, path) => invoke("verify", root, path),
   open: (root, path) => invoke("open", root, path),
   create: (root, parent, names) => invoke("create", root, parent, names),

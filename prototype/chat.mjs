@@ -31,6 +31,7 @@ import {
 import { escape, icon } from "./icons.mjs";
 import { folderLabel, parentPath } from "../src/projects.mjs";
 import { pickProject } from "./project-picker.mjs";
+import { projectFiles } from "./project-files.mjs";
 import { paint } from "./landscape.mjs";
 
 const local = window.sylFolders;
@@ -167,6 +168,7 @@ let computer = local ? "local" : chats[0].machineId;
 let period = "Evening";
 let showClosed = false;
 let terminalOpen = false;
+let filesPanel;
 let drawer;
 let loadDrawer;
 let query = "";
@@ -190,6 +192,7 @@ export function registerRemote(mount) {
     },
     enter() {
       speech?.cancel();
+      filesPanel?.close(false);
       navigation++;
       terminalOpen = false;
       terminal();
@@ -502,9 +505,34 @@ function header() {
     ${window.sylBranches && projectOf(current) && current.machineId === "local"
       ? button("branch-review", "Review branch and pull request", "repository", 19) : ""}
     ${window.sylComputer ? `<button class="square" data-action="computer" aria-haspopup="dialog" aria-label="Open Pi screen" title="Open Pi screen">${icon("desktop", 19)}</button>` : ""}
+    ${local?.browse && current.machineId === "local" && projectOf(current)
+      ? button("files", "Project files", "folderOpen", 19) : ""}
     ${button("terminal", "Toggle terminal", "terminal", 19)}
     ${button("new", "New chat", "write", 19)}`;
   if (local) updateTerminalTrigger();
+  updateFilesTrigger();
+}
+
+function updateFilesTrigger() {
+  const trigger = $('header [data-action="files"]');
+  if (trigger) {
+    trigger.setAttribute("aria-expanded", String(Boolean(filesPanel)));
+    if (filesPanel) trigger.setAttribute("aria-controls", "project-files");
+    else trigger.removeAttribute("aria-controls");
+  }
+  return trigger;
+}
+
+function toggleFiles() {
+  if (filesPanel) return filesPanel.close();
+  const project = projectOf(current);
+  if (remote?.active || !local?.browse || project?.machineId !== "local") return;
+  filesPanel = projectFiles(project, local, (restoreFocus) => {
+    filesPanel = null;
+    const trigger = updateFilesTrigger();
+    if (restoreFocus) trigger?.focus();
+  });
+  updateFilesTrigger();
 }
 
 function preview(enlarged = false) {
@@ -789,6 +817,7 @@ async function continueHere(copy, project = null) {
 
 function openChat(chat, persist = true, read = true) {
   speech?.cancel();
+  filesPanel?.close(false);
   navigation++;
   remote?.leave();
   $("main").hidden = false;
@@ -942,6 +971,7 @@ function chooseProject(action) {
       return session.machines();
     },
     accept(machineId, project, added, pending) {
+      filesPanel?.close(false);
       if (added) {
         folders.push(...pending);
         projects.unshift({ ...project, tone: projects.length });
@@ -1476,6 +1506,9 @@ $("#app").addEventListener("click", (event) => {
     case "branch-review":
       if (!remote?.active) openBranchReview(projectOf(current), target);
       break;
+    case "files":
+      toggleFiles();
+      break;
     case "terminal":
       toggleTerminal();
       break;
@@ -1599,7 +1632,10 @@ document.addEventListener("keydown", (event) => {
     if (remote?.active) return remote.start();
     start();
   } else if (key === "escape") {
-    if ((query || showClosed || $("#chat-filter").value) && !$("aside").inert) {
+    if (filesPanel && !event.target.closest("aside")) {
+      event.preventDefault();
+      filesPanel.close();
+    } else if ((query || showClosed || $("#chat-filter").value) && !$("aside").inert) {
       event.preventDefault();
       const leavingList = event.target.closest("nav, #shelf");
       if (query || showClosed) {

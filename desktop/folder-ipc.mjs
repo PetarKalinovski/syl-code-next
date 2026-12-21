@@ -1,11 +1,14 @@
 import { listRepositories } from "../src/git-clone.mjs";
+import { browseProject } from "../src/change-files.mjs";
 
 export function attachFolders({ win, trusted, dialog, ipcMain, access }) {
   let listing;
   let cloning;
+  let browsing;
   function stop() {
     listing?.abort();
     cloning?.abort();
+    browsing?.abort();
   }
   win.webContents.on("did-start-navigation", (event) => {
     if (event.isMainFrame && !event.isSameDocument) stop();
@@ -17,6 +20,20 @@ export function attachFolders({ win, trusted, dialog, ipcMain, access }) {
     const active = access();
     if (!trusted(event) || !active) return { error: "Folder access is unavailable here." };
     try {
+      if (action === "browse") {
+        browsing?.abort();
+        const request = (browsing = new AbortController());
+        try {
+          const grant = await active.verifyGrant(root, path);
+          const value = await browseProject(grant, options.relative, options.directory, request.signal);
+          const current = await active.verifyGrant(root, path);
+          if (request.signal.aborted || current !== grant || access() !== active || !trusted(event))
+            return { error: "Project access changed. Reopen Files." };
+          return { value };
+        } finally {
+          if (request === browsing) browsing = undefined;
+        }
+      }
       if (action === "choose") {
         const result = await dialog.showOpenDialog(win, {
           title: "Choose a folder to browse",
