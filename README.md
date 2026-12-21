@@ -44,6 +44,12 @@ On a Mac, you can also double-click [Syl Code Next.command](desktop/Syl%20Code%2
 
 The project picker manages folders on this computer. Local chats, drafts, closed chats, recent projects and the last local selection return on the next launch. Created directories remain on disk.
 
+### Browse project files
+
+In a local chat with a folder, choose **Project files** in the header. Open a folder or use **Filter this folder** to narrow the list. Select a file to read it beside the conversation. Use the path above the preview to move back up or **Refresh files** to read changes from disk. On a narrow window, close the overlay to return to your draft.
+
+The preview is read-only. It neither attaches files nor sends them to the agent. It shows UTF-8 text up to 256 KiB and PNG, JPEG, GIF or WebP images up to 4 MiB. Links, hidden files, common credentials and some generated folders are excluded. Large directories can show a partial listing. Imported project names need a folder before you can browse them.
+
 ### Import a copy from Syl Code
 
 Quit the old app and make a separate, complete copy of `statev2.sqlite`. Use a consistent offline backup if the database still has a write-ahead log. Keep that original backup. Choose **Projects → Add → Import from Syl Code** in Next and select the copy. The preview reads the file without changing it. Expand a chat to read its opening messages. Check the new projects, closed count and recovery location before you choose **Import copies**.
@@ -55,6 +61,8 @@ The import includes saved user and assistant text, including attachment captions
 Use **Undo import** before dismissing the confirmation. Next also saves a private, unencrypted `workspace-before-import-….json` in its profile before adding any copies. For later recovery, quit Next, set aside your current `workspace.json`, then copy the recovery file to `workspace.json` in the same folder. This restores the entire earlier workspace, including drafts and folder choices. Keep subsequent changes separately.
 
 ### Keep track of background work
+
+Click **Missions**, **Projects** or **Computers** to collapse or expand a section. Use the arrow beside an individual mission, project or computer to fold just that item. Your choices survive reload. Searching also finds chats inside collapsed groups. Clear the search to return to your previous view. Folding a group leaves chats open and computers connected.
 
 Use **…** beside a saved chat to rename it, pin it within its group or mark it unread. Open the chat to clear a manual mark. In a connected chat, the dot stays until you see each new or edited reply. Scroll up to read an edit to an earlier reply, or choose **Mark read** to clear the dot for the whole chat.
 
@@ -78,11 +86,17 @@ Opening the terminal requires a verified project on this computer. If you replac
 
 ### Ask a coding agent
 
-Install and sign in to the Codex or Claude Code CLI on this computer. Choose an agent under the message field. Open **Account, model & Syl context** in the same menu to override the CLI defaults. Use a model ID and an effort level supported by that account. Changing the provider, account, model or reasoning effort in a working chat starts a separate chat on the same computer and project. Your previous conversation, drafts and queue stay together.
+Install and sign in to Codex, Claude Code or Antigravity on the computer where you want to work. Below the message field, click the model name, such as **Codex · Default**. Pick a provider, choose an account if you have several, then click a model by name. You can search the list or keep **Provider default**. Press **Esc** to cancel.
+
+Codex reads suggestions from the selected profile’s local model cache. Claude Code offers Sonnet, Opus and Haiku. Antigravity uses the current `agy` sign-in and the models its CLI lists. Availability depends on the account. If you need another model, open **Account, effort & context** and select **Custom ID…** under **Model**. The same settings let you adjust reasoning effort, conversation context and session history.
+
+A new unsent draft follows the model you pick. For an existing agent conversation, recovered work or a queue, changing the provider, account, model or effort can start a separate chat on the same computer and project. The previous conversation, drafts and queue stay together. [Missions](#missions) let you change coordinators in place.
 
 When a recovered message has no verified sign-in, check the selected CLI profile and choose **Verify sign-in**. Review the draft or queue, then choose **Send** or **Resume**. Verifying alone sends nothing.
 
-**Auto** is the default for a chat with a project. The CLI's own classifier checks each action: Claude Code's auto mode, or Codex's automatic review inside its workspace sandbox. Choose **Full access** to run without any checks, or **Read only** to limit the agent to reading files with restricted tools and no custom configuration. Auto and Full access use your own CLI configuration, tools, MCP servers and skills. Neither asks you to approve messages, and neither has a time limit. A Read only reply stops after five minutes. A chat without a project is always read only. Changing the project or agent returns to Auto. Only open projects you trust. The selected CLI can still apply its managed restrictions.
+**Auto** is the default for a project. Codex uses automatic review inside its workspace sandbox. Claude Code uses its auto mode. Antigravity uses its sandbox and automatic mode. **Full access** lets the agent act without those checks. Both modes can use the CLI’s own configuration and tools. Only open projects you trust. The provider may apply its own restrictions.
+
+**Read only** limits Codex and Claude Code to restricted tools and stops the reply after five minutes. A chat without a project is always read only. Switching models leaves Read only in place. Antigravity requires a project with Auto or Full access. Choose that access explicitly if you want to use it.
 
 Without a project, the CLI starts in a private temporary folder on this computer. This sets its working directory. It does not isolate the CLI from all files it can read. Use **Syl context for this chat** to send just your message, include the previous pair or include up to 20 recent messages. Syl limits earlier messages to 32,768 characters. The CLI can also gather its own context. Changing the project keeps this chat’s history and resets edit permission.
 
@@ -92,7 +106,7 @@ You can switch chats as work progresses. The sidebar shows which chat is working
 
 #### Optional accounts
 
-The default uses your CLI sign-in. For multiple accounts, prepare separate signed-in CLI profiles and put their labels and absolute directories in `agent-accounts.json` in the Syl Code Next user profile. The directories correspond to `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. Keep tokens and passwords out of this file.
+The default uses your CLI sign-in. If multiple profiles are already configured, pick a label in the model menu. To add labels for Codex or Claude Code, prepare separate signed-in CLI profiles and put their labels and absolute directories in `agent-accounts.json` in the Syl Code Next user profile. The directories correspond to `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. Keep tokens and passwords out of this file. Antigravity uses its current CLI sign-in.
 
 ```json
 {
@@ -107,7 +121,7 @@ The desktop stores local workspace data as plain text in `workspace.json` in its
 
 ### Direct work during a reply
 
-Keep typing while Codex or Claude Code works. **Enter** or **Queue** adds a follow-up to this chat. **Shift + Enter** adds a line break. Follow-ups run in order after the preceding reply finishes.
+Keep typing while a local agent works. **Enter** or **Queue** adds a follow-up to this chat. **Shift + Enter** adds a line break. Follow-ups run in order after the preceding reply finishes.
 
 - Select a queued message to edit it, or use its **×** to remove it. **Pause** holds the queue while the current reply continues. If the reply finishes during an edit, the queue waits for you.
 - **Stop** cancels the current reply. To change direction, type a new message and choose **Stop & send**. The current CLI connections take one prompt at a time. Syl sends the replacement only after it confirms cancellation. Other follow-ups stay paused. If the original run finishes or fails first, the replacement stays unsent.
@@ -119,9 +133,11 @@ Closing a chat pauses queued follow-ups. Switching chats lets them continue. Res
 
 In a saved local chat with a Git project, choose **Delegate a task**. If prompted, check the account, choose **Verify sign-in**, then choose **Delegate a task** again. Verification alone starts no task and sends no messages.
 
-Write instructions and choose **Start task**. Each task starts on a new branch in a separate working folder at the current commit. Commit any changes the child needs first. The child receives the task instructions and uses the parent’s sign-in and access limits. It starts without the parent’s conversation history.
+Write instructions and choose **Start task**. By default the task inherits the parent’s agent settings. Expand **Task agent** to pick a different provider, account, model or effort. **Use parent settings** restores the inherited choice. The chat’s access limits still apply.
 
-Select a task beneath its parent in the sidebar. **Redirect** stops the current attempt and keeps the files for the next one. Tasks run with the parent chat's access. **Cancel task** stops further work and keeps the working folder. Expand the result in the parent chat to see the branch and folder. You decide what to bring back into your project.
+Each task starts on a new branch in a separate working folder at the current commit. Commit any changes the child needs first. The child receives the task instructions without the parent’s conversation history.
+
+Select a task beneath its parent in the sidebar. **Redirect** stops the current attempt and keeps the files for the next one. To change who runs it, expand **Task agent** and choose **Switch & restart**. You can leave the instructions blank to reuse the current ones. The task keeps its branch, folder and prior file edits. **Cancel task** stops work and keeps the folder. Expand the result in the parent chat to see the branch and folder. You decide what to bring back into your project.
 
 If saving fails, restore access to the profile and choose **Retry tasks**. If you moved the original workspace, restore it before retrying. Syl keeps the result for the original chat in `pending-tasks.json`. Opening a saved result or restarting Syl won’t run the task again.
 
@@ -129,15 +145,19 @@ When Syl can’t verify that the task uses the shared chat’s sign-in, sharing 
 
 ### Tasks the agent starts
 
-In Auto and Full access, the agent in a project chat can start, list, wait for, redirect and cancel tasks itself, from the chat’s first message on. Each task works like one you delegate: a new branch and folder from the last commit, this chat’s sign-in and access, and none of the conversation. The agent may pick another model or effort for a task. Results return to the agent and appear in the chat. A chat can have eight unfinished tasks. Tasks can’t start their own tasks, but Claude Code and Codex can still use their own subagents inside one.
+In a project with Auto or Full access, the agent can start, list, wait for, redirect and cancel tasks from the first message. Each task starts on a new branch and in a separate folder at the last commit. It inherits the chat’s sign-in and access limits. The agent can select a model or effort for a task. Only you can assign a different provider or account. Results return to the agent and appear in the chat. A chat can have eight unfinished tasks. A child cannot create other Syl tasks.
 
-Syl offers these tools to the CLI as an MCP server named `syl` on `127.0.0.1`. Its key reaches the CLI through the environment, works only for that chat’s tasks and ends with the reply. If a new chat started tasks and its reply failed or was stopped, the draft stays in the sidebar with its tasks, even when empty. Their results arrive once you send it again. Choosing another agent or account for it starts a separate chat. An agent replying in a closed chat can start tasks too.
+Syl offers these tools to the CLI as an MCP server named `syl` on `127.0.0.1`. The key is valid for that chat’s tasks until the reply ends. Codex and Claude Code receive it through the environment. Antigravity receives it in its session setup over standard input. If a new chat started tasks and its reply failed or was stopped, the draft stays in the sidebar with its tasks, even when empty. Their results arrive once you send it again. Choosing another agent or account for it starts a separate chat. An agent replying in a closed chat can start tasks too.
 
 ### Missions
 
-A mission is a chat whose agent coordinates bigger work. Choose **New** next to **Missions** in the sidebar. Give the mission a name, choose a project on this computer, an agent and Auto or Full access, and write a brief: the goal, the constraints and what done looks like (up to 16 KiB). **Start mission** opens the coordinator and sends “Start the mission.”
+A mission is a chat whose agent coordinates bigger work. Add a folder on this computer first. Choose **New** beside **Missions**, name the mission, choose a project and write a brief with the goal, constraints and what done looks like (up to 16 KiB). You can leave **Coordinator** closed to use the defaults or expand it to choose a provider, account, model and effort. **Start mission** opens the coordinator and sends “Start the mission.”
 
 The coordinator gets the brief with every message, including queued messages, messages from a linked device and resumed sessions. It plans the work, runs independent parts as tasks, follows them and merges their branches, and it can pick a cheaper model or lower effort for simple tasks. Its tasks appear beneath it under **Missions**. The start of the brief is shown at the top of the mission. **Edit brief** changes it for the next message. A mission stays on this computer, keeps a project and keeps Auto or Full access. Close and reopen it like any chat. If its first message fails, the mission stays under **Missions** until you send it again or choose **Discard**. Remove its queued messages and attachments before discarding it.
+
+Use the model menu under the message to change coordinators. During a local text reply, choose the coordinator control and **After this reply**, or **Stop and restart this message** to repeat the prompt once the previous attempt has stopped. Choose **Keep current** to cancel a pending change. Wait for replies with attachments or messages from a linked device to finish before switching.
+
+A coordinator switch keeps the mission, brief, project and transcript. The new session gets the brief and the context you selected. Existing tasks keep their own agent until you change them. File edits already made stay on disk. Check any paused follow-ups before choosing **Resume**.
 
 ### Review changes from a reply
 
@@ -148,7 +168,7 @@ After a reply that edits files, choose **3 files changed** under the answer. The
 
 The desktop keeps up to 16 reviews in memory until you reload or quit. Snapshots stay out of saved chats, exports and agent prompts. Excerpts you add to a draft follow the usual draft and message rules.
 
-Only successful Codex file changes and Claude Code Edit or Write operations are included. Shell commands may change other files. Syl compares local UTF-8 text files up to 256 KiB each, skipping links, hidden files, common secrets and generated folders. Large projects or overlapping edits can leave an incomplete review. Check your project for any remaining changes.
+Syl can show successful Codex file changes, Claude Code Edit or Write operations and completed Antigravity edits that report file locations. Shell commands may change other files. Syl compares local UTF-8 text files up to 256 KiB each, skipping links, hidden files, common secrets and generated folders. Large projects or overlapping edits can leave an incomplete review. Check your project for any remaining changes.
 
 ### Review a branch or pull request
 
@@ -167,7 +187,7 @@ Open the top folder of a trusted local Git checkout and choose **Review branch a
 Keep Syl Code Next open on the Mac or Fedora computer that owns the chat. This route works independently of the previous Syl Code app, Syl Connect and the Pi. Local chats work with sharing off.
 
 1. Connect both devices to your tailnet. On the host, set up [Tailscale Serve with HTTPS](https://tailscale.com/docs/features/tailscale-serve). Next uses the [Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli/serve) to start a temporary private route on port 8899 when you copy a link. Leave this port free. If setup fails, check `tailscale serve status` and your tailnet permissions.
-2. Open a saved, active local Codex or Claude Code chat and wait for any current reply to finish. Choose **Computers → Link a chat** in the sidebar. Check the chat and permissions, give the device a name if you like, choose 15 minutes, 1 hour, 4 hours or 8 hours and select **Copy private link**. The clock starts when the link opens. All devices share the original eight-hour host limit.
+2. Open a saved, active local Codex, Claude Code or Antigravity chat and wait for any current reply to finish. Choose **Computers → Link a chat** in the sidebar. Check the chat and permissions, give the device a name if you like, choose 15 minutes, 1 hour, 4 hours or 8 hours and select **Copy private link**. The clock starts when the link opens. All devices share the original eight-hour host limit.
 3. Open the link in a browser on your phone. On a second desktop, choose **Link a chat**, paste the link under **Open a link** and select **Open**. Each link works once for up to ten minutes. Copying another replaces any unused link. You can link up to eight devices to one chat.
 4. Check the computer and project above the messages. Send your reply when the host is free. Work stays on that computer, including for **No project**. Messages run with the chat's own access, without approval on the host. A device running an older Syl Code Next can join only a Read only chat. If the sign-in can’t be verified, select **Review linked request** on the host, read the full message and choose **Allow once** or **Decline**. The sending device shows when the host needs your decision.
 
@@ -181,7 +201,7 @@ Choose **Manage sharing** on the host to check expiry times, rename a device, ca
 
 **Stop sharing** revokes every device and cancels the unused link. Sharing also ends after eight hours, when a save fails, or when you close the chat, change its project or agent settings, reload or quit the host. Reopening a closed chat keeps its history and requires a fresh link.
 
-**Stop sharing before switching accounts.** Next checks the default or named profile folder and the metadata of the [Codex](https://developers.openai.com/codex/auth) or [Claude Code](https://code.claude.com/docs/en/authentication) login cache and configuration when devices join, reconnect or read messages, before starting work and before sharing saved results. It never reads the credential contents. Changing these files can end a link, including after a token refresh.
+**Stop sharing before switching accounts.** Next checks the default or named profile folder and the metadata of the [Codex](https://developers.openai.com/codex/auth) or [Claude Code](https://code.claude.com/docs/en/authentication) login cache and configuration when devices join, reconnect or read messages, before starting work and before sharing saved results. It never reads the credential contents. Changing these files can end a link, including after a token refresh. Antigravity uses its current sign-in. Each linked message with an unverifiable sign-in needs approval on the host.
 
 Some sign-ins, such as those kept in an operating system keychain, can change independently of the profile. When Next can’t verify the sign-in, you approve each linked request on the host. Sending a message on the host or starting a queued follow-up ends sharing automatically. Your local work continues. Copy a fresh link after the reply finishes if you want to share the updated chat.
 
@@ -244,7 +264,7 @@ When Fedora is online, **Show live chats** brings its chat list into the sidebar
 
 Paste a screenshot, drop files over the chat or use **Attach files**. On a phone, choose **Photos** or **Files** in a live chat or a new message. Check the destination and remove any files you don’t need. Add a message and send when ready. If an upload fails, check the destination before retrying. Reconnecting keeps the draft unsent. Reselect files after a reload. Phone draft recovery saves text and a reminder about missing files. If delivery was unconfirmed before a reload, check the chat for both your message and its files. Delete the recovered draft if it arrived. Otherwise, edit the draft and attach the files again before sending a new message.
 
-Choose up to eight files totaling 20 MiB. PNG, JPEG, GIF and WebP images can be up to 10 MiB each. Wait for the local queue to finish before attaching files. For local Claude Code, use supported images or UTF-8 text files totaling up to 128 KiB. Guest links and chat copies carry text only.
+Choose up to eight files totaling 20 MiB. PNG, JPEG, GIF and WebP images can be up to 10 MiB each. Wait for the local queue to finish before attaching files. Local Claude Code and Antigravity support up to 128 KiB of UTF-8 text across attachments. For images, Antigravity accepts PNG, JPEG and WebP. Guest links and chat copies carry text only.
 
 Copy code from a fenced block or expand tool output below a response. Select a file reference to read the surrounding lines in the chosen project. Remote previews require separate read access and a host that can refuse symbolic links in every part of a path. On older hosts, open the file on its original computer instead. File previews support UTF-8 text up to 256 KiB. External links and image references in Markdown remain plain text. Local tool details and attachment names disappear on reload.
 
@@ -300,6 +320,12 @@ For the cross-device check, run `node phone/build.mjs` and then `node desktop/cr
 Run `node desktop/connections-smoke.mjs` for the manager at desktop and phone widths. It checks gateway and saved-list status, nicknames, timed access, lost connections, explicit disconnect and draft recovery with simulated hosts.
 
 Run `node desktop/legacy-smoke.mjs` with Node’s built-in SQLite support to check preview, import, undo, repeat import, restart and folder selection against a temporary database in headless Chromium.
+
+Run `node desktop/files-smoke.mjs` to browse temporary projects, open text and images, check unavailable paths and return to the same draft at three window widths.
+
+Run `node desktop/models-smoke.mjs` to select a model in chat, change a Mission coordinator during a reply and restart one task on its original branch. Stand-in CLIs exercise default and explicit choices without using a real account.
+
+Run `node desktop/sidebar-folds-smoke.mjs` to collapse and expand sections, individual missions, imported and local projects, and connected computers across search and reload.
 
 Run `node desktop/sidebar-smoke.mjs` to check sidebar filters, quiet mode, linked approval, focus, Close and Reopen with temporary profiles and simulated computers at desktop and narrow widths.
 
