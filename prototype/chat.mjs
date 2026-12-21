@@ -20,6 +20,8 @@ import { reviewCopy } from "./handoff.mjs";
 import { dictation } from "./dictation.mjs";
 import { localProviders, accessFor, accessModes, agentDefaults, editAccess, hasAgentHistory, settingsFor, taskAgent } from "../src/agent-options.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
+import { modelLabel } from "./agent-choice.mjs";
+import { modelPicker } from "./model-picker.mjs";
 import { createSession } from "../src/session.mjs";
 import {
   machines,
@@ -158,7 +160,7 @@ function toggleFold(key) {
 const drafts = new Set();
 // Restoring drafts reads it before the task list exists.
 let tasks;
-const unverifiedWork = new WeakSet();
+const recoveredWork = new WeakSet();
 const log = new Map();
 let serial = 0;
 for (const row of restored) {
@@ -168,7 +170,7 @@ for (const row of restored) {
   // A cancelled CLI may have recorded more than our last completed answer.
   if (row.inFlight) delete chat.agentSession;
   const work = workFor(chat);
-  if (!chat.agent?.profile && (row.draft || row.inFlight || row.queue?.length)) unverifiedWork.add(work);
+  if (row.draft || row.inFlight || row.queue?.length) recoveredWork.add(work);
   session.setDraft(chat, work.restore(row));
   trackDraft(chat);
 }
@@ -594,7 +596,7 @@ function feed() {
         ${local ? "" : `<button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>`}
         <button data-action="projects" title="${escape(current.project ?? "Choose project")}">${icon("folder")}<span class="clip">${escape(folderLabel(current.project) ?? (local ? "Choose project" : "No project"))}</span>${icon("down", 14)}</button>
       </div>
-    <small>${local ? "Choose an account and Syl context in agent settings." : "Demo · Messages stay in this tab"}</small></div>`;
+    <small>${local ? "Choose a model below or send with the default." : "Demo · Messages stay in this tab"}</small></div>`;
     return;
   }
   $("#feed").innerHTML = `<article class="column">${missionCard(current, running)}${current.history
@@ -652,7 +654,7 @@ function notice(error) {
   const turn = work?.active;
   if (turn?.handoff && !error) {
     const { provider, options } = turn.handoff;
-    status.textContent = "Next coordinator · " + [provider, options.account, options.model].filter(Boolean).join(" · ");
+    status.textContent = "Next coordinator · " + [provider, options.account, modelLabel(options)].filter(Boolean).join(" · ");
     if (!turn.stopping) status.insertAdjacentHTML("beforeend", ' <button data-action="keep-agent">Keep current</button>');
   }
   if (turn?.fromLink && !$("#review-linked").hidden)
@@ -663,10 +665,10 @@ function notice(error) {
 }
 
 function idleControls() {
-  const agentLabel = [current.agent?.account, modelFor(current), current.agent?.model, current.agent?.effort]
+  const agentLabel = [modelFor(current), current.agent?.account, modelLabel(current.agent) || (agents && "Default"), current.agent?.effort]
     .filter(Boolean).join(" · ");
   return `
-        <button data-action="models" title="${escape(agentLabel)}">${icon("model", 17)}<span class="clip">${escape(agentLabel)}</span>${icon("down", 14)}</button>
+        <button data-action="models" aria-haspopup="dialog" title="Choose model · ${escape(agentLabel)}">${icon("model", 17)}<span class="clip">${escape(agentLabel)}</span>${icon("down", 14)}</button>
         ${local ? `<button data-action="mode">${icon("shield", 16)}${accessFor(current)}${icon("down", 14)}</button>` : `<button data-action="mode">${icon("shield", 16)}${escape(current.mode ?? "Ask first")}${icon("down", 14)}</button>`}
         ${agents ? button("dictate", "Dictate a draft", "mic", 18) : ""}
         <button data-action="send" class="send" title="${local ? "Send" : "Send demo message"}" aria-label="Send">${icon("arrow", 21)}</button>`;
@@ -710,7 +712,7 @@ function composer() {
   controls.classList.toggle("running", Boolean(turn));
   controls.innerHTML = turn
     ? runningControls(modelFor(current), accessFor(current), turn.stopping, current.mission && !turn.fromLink && !turn.withFiles
-      ? [modelFor(current), current.agent?.model].filter(Boolean).join(" · ") : "")
+      ? [modelFor(current), modelLabel(current.agent)].filter(Boolean).join(" · ") : "")
     : idleControls();
   const input = $("#compose textarea");
   input.readOnly = Boolean(turn?.withFiles);
@@ -787,23 +789,16 @@ function menu(kind) {
     ${items
       .map((item, i) => {
         const m = kind === "machines" && session.machines()[i];
-        const unavailable = kind === "models" && item === "Antigravity" && !current.project;
         const blocked = kind === "mode" && (item !== "Read only" ? !current.project :
           current.mission || modelFor(current) === "Antigravity");
         return `<button class="option" data-action="select" data-kind="${kind}" data-index="${i}" data-value="${item}"
-          ${local && (unavailable || blocked) ? "disabled" : ""}>
+          ${local && blocked ? "disabled" : ""}>
         ${m ? icon(m.icon) : ""}${item}
         ${m ? `<small>${m.online ? "Online" : "Offline"}</small>` : ""}
         ${item === selected && (current.unsent || !m) ? icon("check", 16) : ""}
       </button>`;
       })
       .join("")}
-    ${local && kind === "models" ? '<button class="connection" data-action="agent-settings">Account, model &amp; Syl context</button>' : ""}
-    ${agents && kind === "models" && !current.project ? '<p class="mode-note">Antigravity needs a project with Auto or Full access.</p>' : ""}
-    ${agents && kind === "models" && current.mission
-      ? '<p class="mode-note">Choose a coordinator for this mission. Running tasks keep their own settings.</p>'
-      : agents && kind === "models" && hasContent(current)
-        ? '<p class="mode-note">Switching agents starts a separate chat on this computer.</p>' : ""}
     ${local && kind === "mode" ? `<p class="mode-note">${current.project
         ? "Auto: the agent’s own check approves each action. Full access: nothing is checked. Read only: the agent can only read files." +
           (current.mission ? " A mission needs Auto or Full access to run tasks." :
@@ -871,7 +866,7 @@ function openChat(chat, persist = true, read = true) {
   if (persist) saveWorkspace();
 }
 
-function start(machineId = computer, project = null, model, agent) {
+function start(machineId = computer, project = null, model, agent, mode) {
   let id;
   do {
     id = "draft-" + ++serial;
@@ -882,6 +877,7 @@ function start(machineId = computer, project = null, model, agent) {
     project,
     title: "New chat",
     ...(model && { model, agent }),
+    ...(mode && { mode }),
     history: [],
     unsent: true,
   });
@@ -1040,7 +1036,7 @@ function chooseProject(action) {
 
 function needsVerification(chat) {
   const work = workByChat.get(chat);
-  return !chat.agent?.profile && Boolean(chat.agent?.account || work?.items.length || unverifiedWork.has(work));
+  return !chat.agent?.profile && Boolean(chat.agent?.account || work?.items.length || recoveredWork.has(work));
 }
 
 function applyCoordinator(chat, { provider, options, reset }) {
@@ -1055,13 +1051,59 @@ function applyCoordinator(chat, { provider, options, reset }) {
   return false;
 }
 
+function chooseModel(chat, anchor) {
+  const previous = settingsFor(chat);
+  const initial = taskAgent(modelFor(chat), previous);
+  const work = workFor(chat);
+  const separate = !chat.mission && hasContent(chat);
+  const active = () => current === chat && !remote?.active && !work.active && !work.files;
+  modelPicker({
+    agents, initial, anchor, editable: editAccess(chat), mission: chat.mission, separate,
+    picked() {
+      if (!$("dialog[open]") && !remote?.active) $("#compose textarea").focus();
+    },
+    settings(choice) {
+      if (active()) configureAgent(chat, needsVerification(chat), choice);
+    },
+    apply(choice) {
+      if (!active()) return "The chat changed. Open the model picker again.";
+      const { provider, ...fields } = choice;
+      const same = initial.provider === provider && initial.account === choice.account;
+      if (needsVerification(chat) || (same && previous.profile && previous.profile !== choice.profile)) {
+        configureAgent(chat, needsVerification(chat), choice);
+        return;
+      }
+      if (same && previous.model === choice.model) return;
+      const options = { ...previous, ...fields, remember: same && previous.remember };
+      if (chat.mission) {
+        if (!applyCoordinator(chat, { provider, options, reset: true }))
+          return "Restore saving before switching the coordinator.";
+      } else if (separate) {
+        startAgentChat(chat, provider, options);
+        return;
+      } else {
+        chat.model = provider;
+        chat.agent = options;
+        delete chat.agentSession;
+        if (!same && editAccess(chat)) delete chat.mode;
+        saveWorkspace();
+      }
+      refreshTurn(chat);
+    },
+  });
+}
+
+function startAgentChat(chat, provider, options) {
+  const mode = chat.project && !editAccess(chat) ? "Read only" : undefined;
+  start(chat.machineId, chat.project, provider, options, mode);
+}
+
 function configureAgent(chat, verify = needsVerification(chat), selected) {
   const provider = modelFor(chat);
   const work = workFor(chat);
   const turn = work.active;
   if (turn && (!chat.mission || turn.withFiles || turn.fromLink || turn.stopping)) return;
-  const initial = selected && selected !== provider ? taskAgent(selected, agentDefaults)
-    : turn?.handoff && taskAgent(turn.handoff.provider, turn.handoff.options);
+  const initial = selected ?? (turn?.handoff && taskAgent(turn.handoff.provider, turn.handoff.options));
   editAgentSettings({
     agents, provider, chat, hasContent: hasContent(chat), verify,
     initial, running: Boolean(turn), queued: Boolean(work.items.length),
@@ -1081,7 +1123,9 @@ function configureAgent(chat, verify = needsVerification(chat), selected) {
         }
         return;
       }
-      if (separate) return start(chat.machineId, chat.project, provider, options);
+      if (separate) return startAgentChat(chat, chosen, options);
+      if (editAccess(chat) && (chosen !== provider || options.account !== settingsFor(chat).account)) delete chat.mode;
+      chat.model = chosen;
       if (forget) delete chat.agentSession;
       chat.agent = options;
       saveWorkspace();
@@ -1092,8 +1136,11 @@ function configureAgent(chat, verify = needsVerification(chat), selected) {
 }
 
 function hasContent(chat) {
-  return Boolean((!chat.unsent && hasAgentHistory(chat)) ||
-    session.draft(chat) || workByChat.get(chat)?.items.length || holdsTasks(chat));
+  const work = workByChat.get(chat);
+  // A new, never-sent draft can follow the user's model choice. A restored
+  // draft or a failed turn stays with the chat and account it came from.
+  return Boolean((!chat.unsent && hasAgentHistory(chat)) || (session.draft(chat) && recoveredWork.has(work)) ||
+    work?.items.length || holdsTasks(chat));
 }
 
 function select({ kind, index, value }) {
@@ -1103,13 +1150,6 @@ function select({ kind, index, value }) {
     return setDraftDestination(id, id === current.machineId ? current.project : null);
   }
   if (kind === "models") {
-    if (agents && current.mission) return configureAgent(current, needsVerification(current), value);
-    if (agents && modelFor(current) !== value) {
-      if (hasContent(current)) return start(current.machineId, current.project, value);
-      delete current.agent;
-      delete current.agentSession;
-      delete current.mode;
-    }
     current.model = value;
   } else {
     if (agents && workByChat.get(current)?.items.length)
@@ -1170,7 +1210,7 @@ function refreshTurn(chat, jump = false) {
 window.sylHost?.onMessage(({ id, length, ticket, text }) => {
   const chat = session.list().active.find((row) => row.id === id && row.machineId === "local");
   // An open picker can replace the chat or reset its session before an answer arrives.
-  const configuring = chat === current && $("#project-picker[open], #options[open], #agent-settings[open]");
+  const configuring = chat === current && $("#project-picker[open], #options[open], #model-picker[open], #agent-settings[open]");
   if (!chat || configuring || needsVerification(chat) || chat.history.length !== length ||
       workFor(chat).active || workFor(chat).items.length || workFor(chat).files)
     return window.sylHost.finish(ticket, "declined");
@@ -1277,7 +1317,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
     else work.fileError = response.error || "The files weren’t sent.";
   }
   const result = work.finish(turn, response, draft);
-  if (!chat.agent?.profile && (result.draft || work.items.length)) unverifiedWork.add(work);
+  if (result.draft || work.items.length) recoveredWork.add(work);
   session.setDraft(chat, result.draft);
   if (turn.handoff) {
     // Finish records any reply that won the race, or restores the unsent text.
@@ -1621,7 +1661,6 @@ $("#app").addEventListener("click", (event) => {
       speech.start(input, () => chat === current && !remote?.active && !workByChat.get(chat)?.active);
       break;
     }
-    case "agent-settings":
     case "coordinator":
       configureAgent(current);
       break;
@@ -1631,8 +1670,11 @@ $("#app").addEventListener("click", (event) => {
       updateQueue();
       break;
     }
-    case "mode":
     case "models":
+      if (agents) return chooseModel(current, target);
+      menu(action);
+      break;
+    case "mode":
     case "machines":
       menu(action);
       break;

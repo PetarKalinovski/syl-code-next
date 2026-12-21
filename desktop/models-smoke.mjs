@@ -35,7 +35,8 @@ async function exercise(width) {
   await mkdir(work);
   await mkdir(join(dir, ".codex"));
   await writeFile(join(dir, ".codex/models_cache.json"), JSON.stringify({
-    models: [{ slug: "test-coder", visibility: "list" }],
+    models: [{ slug: "test-coder", display_name: "Test Coder", visibility: "list" },
+      { slug: "private-hidden", visibility: "hide" }],
   }));
   await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ "Claude Code": { Work: work } }));
   const env = process.env;
@@ -72,9 +73,8 @@ async function exercise(width) {
       const choose = async (root, provider, id, effort, account = "") => {
         await root.locator("[name=provider]").selectOption(provider);
         await root.locator("[name=account]").selectOption(account);
-        await model(root).focus();
-        await root.locator('datalist option[value="' + id + '"]').waitFor({ state: "attached" });
-        await model(root).fill(id);
+        await model(root).selectOption(id);
+        assert.ok(!await root.locator("[name=custom]").isVisible());
         await root.locator("[name=effort]").selectOption(effort);
       };
       const fits = async () => {
@@ -84,17 +84,65 @@ async function exercise(width) {
           .map((e) => [e.className || e.nodeName, e.scrollWidth, e.clientWidth]));
         assert.deepEqual(overflow, []);
       };
+      const note = "Which herbs need sun?";
+      await input.fill(note);
+      const fresh = (await current()).chat.id;
       await click("[data-action=models]");
-      const agy = find('#options [data-value="Antigravity"]');
+      const picker = find("#model-picker");
+      const agy = picker.locator('[data-provider="Antigravity"]');
+      const coder = picker.getByRole("button", { name: "Test Coder", exact: true });
+      await coder.waitFor();
       assert.ok(await agy.isDisabled());
-      assert.match(await find("#options").innerText(), /Antigravity needs a project/);
+      assert.match(await picker.innerText(), /Antigravity needs a project/);
+      assert.doesNotMatch(await picker.innerText(), /private-hidden/);
+      await capture("chat-models");
+      await coder.click();
+      assert.equal(await input.inputValue(), note);
+      assert.match(await find("[data-action=models]").innerText(), /Test Coder/);
+      assert.equal((await current()).chat.agent.model, "test-coder");
+      assert.equal((await current()).chat.project, null);
+      await click("[data-action=models]");
+      await picker.locator('[data-provider="Claude Code"]').click();
+      await picker.locator("[name=account]").selectOption("Work");
+      await picker.getByRole("button", { name: "Sonnet", exact: true }).waitFor();
+      await capture("chat-claude");
       await page.keyboard.press("Escape");
+      assert.equal((await current()).chat.agent.model, "test-coder");
+      await click("[data-action=models]");
+      await picker.locator('[data-provider="Claude Code"]').click();
+      await picker.locator("[name=account]").selectOption("Work");
+      const search = picker.getByRole("searchbox");
+      await search.fill("Sonnet");
+      await picker.getByRole("button", { name: "Sonnet", exact: true }).waitFor();
+      await search.press("Enter");
+      await picker.waitFor({ state: "detached" });
+      assert.equal(await input.inputValue(), note);
+      const switched = (await current()).chat;
+      assert.equal(switched.id, fresh);
+      assert.equal(switched.model, "Claude Code");
+      assert.equal(switched.agent.account, "Work");
+      assert.equal(switched.agent.model, "sonnet");
+      assert.equal(switched.history.length, 0);
+      assert.equal(await input.evaluate((el) => el === document.activeElement), true);
+      await input.fill("");
       await click("[data-action=projects]");
       await click("[data-view=open]");
       await click("#project-picker .confirm");
+      await click("[data-action=mode]");
+      await click('[data-value="Read only"]');
+      await click("[data-action=models]");
+      assert.ok(await agy.isDisabled(), "A model switch must not give a Read only project edit access");
+      await picker.locator('[data-provider="Codex"]').click();
+      await picker.getByRole("button", { name: "Test Coder", exact: true }).click();
+      assert.equal((await current()).chat.mode, "Read only");
+      await click("[data-action=mode]");
+      await click('[data-value="Auto"]');
       await click("[data-action=models]");
       assert.ok(await agy.isEnabled());
-      await page.keyboard.press("Escape");
+      await agy.click();
+      await picker.getByRole("button", { name: "Garden", exact: true }).click();
+      assert.equal((await current()).chat.model, "Antigravity");
+      assert.equal((await current()).chat.agent.model, "garden");
       await nav();
       await click("[data-action=new-mission]");
       await mission.locator("[name=name]").fill("Garden notes");
@@ -129,7 +177,7 @@ async function exercise(width) {
       await prefs.locator(".apply").click();
       await rm(join(bin, "hold"));
       await find(".response").filter({ hasText: "Tools ready" }).waitFor();
-      await find("[data-action=models]").filter({ hasText: "orchard" }).waitFor();
+      await find("[data-action=models]").filter({ hasText: "Orchard" }).waitFor();
       const paused = await current();
       assert.equal(paused.chat.taskKey, start.chat.taskKey);
       assert.equal(paused.chat.model, "Antigravity");
@@ -146,10 +194,10 @@ async function exercise(width) {
       await task.locator("textarea").fill("Write rose");
       await task.locator(".agent-options summary").click();
       assert.equal(await model(task).inputValue(), "orchard");
-      await model(task).fill("garden");
+      await model(task).selectOption("garden");
       await task.locator("[data-inherit]").click();
       assert.equal(await model(task).inputValue(), "orchard");
-      await model(task).fill("garden");
+      await model(task).selectOption("garden");
       await task.locator("[data-go]").click();
       await task.waitFor({ state: "detached" });
       await find(".child-row small").filter({ hasText: "Working" }).waitFor({ state: "attached" });
@@ -162,7 +210,8 @@ async function exercise(width) {
       const child = (await log("agy-calls"))[1];
       assert.ok(!child.tools && !child.input.includes("Tools ready"));
       await click("[data-action=models]");
-      await click('[data-value="Codex"]');
+      await picker.locator('[data-provider="Codex"]').click();
+      await click("[data-action=agent-settings]");
       await choose(prefs, "Codex", "test-coder", "high");
       await prefs.locator("[name=remember]").check();
       await prefs.locator(".apply").click();

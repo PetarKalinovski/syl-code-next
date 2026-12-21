@@ -55,7 +55,8 @@ try {
   );
   assert.equal(await page.locator(".response strong").count(), 0);
   await click("[data-action=models]");
-  await click('[data-value="Claude Code"]');
+  await click('[data-provider="Claude Code"]');
+  await click('[data-model=""]');
   await send("Follow up");
   await page.locator(".response").waitFor();
   assert.equal(await page.locator(".response p").innerText(), "Claude in No project <strong>text</strong>");

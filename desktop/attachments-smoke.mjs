@@ -245,7 +245,8 @@ async function exercise(width) {
       assert.doesNotMatch(followUp.stdin, /Unpublished note|hidden input|Unit suite|iVBOR/);
       assert.ok(!followUp.args.includes("--image"), "A follow-up must not resend earlier images");
       await click("[data-action=models]");
-      await click('[data-value="Claude Code"]');
+      await click('[data-provider="Claude Code"]');
+      await click('[data-model=""]');
       // Changing the agent of a chat with replies starts a separate chat.
       assert.notEqual((await snapshot()).selected, original);
       await field.fill("Check the next image");

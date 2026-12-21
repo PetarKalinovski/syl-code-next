@@ -85,7 +85,7 @@ async function exercise(width) {
       const settings = async () => {
         await click("[data-action=models]");
         await click("[data-action=agent-settings]");
-        await usage.filter({ hasText: /input|unknown/ }).waitFor();
+        await usage.filter({ hasText: /input|unknown/ }).waitFor({ state: "attached" });
       };
       const send = async (message) => { await draft.fill(message); await draft.press("Enter"); };
       const reply = (number) => find(".response").nth(number - 1).waitFor();
@@ -131,7 +131,7 @@ async function exercise(width) {
       assert.ok(await apply.isDisabled());
       await shot("work-usage");
       await account.selectOption("Personal");
-      await usage.filter({ hasText: "Remaining limit unknown" }).waitFor();
+      await usage.waitFor({ state: "hidden" });
       assert.ok(!await remember.isChecked());
       assert.equal(await apply.innerText(), "Start new chat");
       assert.match(await find("#agent-settings .separate").innerText(), /new chat starts in Auto/);
@@ -295,7 +295,7 @@ async function exercise(width) {
       await find("#compose .notice").filter({ hasText: /sign-in changed/ }).waitFor();
       assert.equal(await draft.inputValue(), "I typed instead");
       await settings();
-      assert.match(await usage.innerText(), /Token usage unknown/);
+      await usage.waitFor({ state: "hidden" });
       assert.equal(await apply.innerText(), "Start new chat");
       await apply.click();
       assert.equal(await draft.inputValue(), "");
@@ -308,7 +308,10 @@ async function exercise(width) {
         const previous = (await selected()).chat;
         await settings();
         const control = find("#agent-settings[open] [name=" + field + "]");
-        if (field === "model") await control.fill(value);
+        if (field === "model") {
+          await control.selectOption("@");
+          await find("#agent-settings [name=custom]").fill(value);
+        }
         else await control.selectOption(value);
         assert.equal(await apply.innerText(), "Start new chat");
         await apply.click();

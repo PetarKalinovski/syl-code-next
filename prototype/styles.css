@@ -570,7 +570,6 @@ body:has(.handoff[open]) #computers, body:has(.handoff[open]) #computers::backdr
 #mission-brief .model-settings:has([name="project"]) { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) }
 #agent-settings input, #agent-settings select, #agent-settings label { min-width: 0 }
 #agent-settings .account-usage { padding: 9px 12px; border-radius: 10px; color: #d8d3e5; background: #ffffff08; white-space: pre-line; font-variant-numeric: tabular-nums }
-#agent-settings .account-help { margin-top: 8px }
 #agent-settings .separate:not(:empty) { color: #efd4b2; margin-top: 10px }
 #agent-settings .context-hint { margin: -7px 0 8px }
 #agent-settings .fresh[hidden], #dictation button[hidden] { display: none }

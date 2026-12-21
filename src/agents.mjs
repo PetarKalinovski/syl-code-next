@@ -89,9 +89,15 @@ function executable(command, directories) {
 
 // Suggestions only. Keep custom IDs available when a CLI has no local catalog.
 export async function modelSuggestions(provider, accountHome) {
-  if (provider === "Claude Code") return ["sonnet", "opus", "haiku"];
+  if (provider === "Claude Code") return ["Sonnet", "Opus", "Haiku"].map((name) => ({ id: name.toLowerCase(), name }));
   const env = environment(provider, accountHome);
-  let ids;
+  const models = new Map();
+  function add(id, label) {
+    if (!id || !validOptions({ ...agentDefaults, model: id }) || models.has(id) || models.size >= 128) return;
+    const name = typeof label === "string" && label.trim() && label.length <= 100 &&
+      !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(label) ? label.trim() : id;
+    models.set(id, { id, name });
+  }
   if (provider === "Codex") {
     const home = env.CODEX_HOME || join(env.HOME, ".codex");
     if (!isAbsolute(home)) return [];
@@ -99,8 +105,8 @@ export async function modelSuggestions(provider, accountHome) {
     try {
       const info = await file.stat();
       if (!info.isFile() || info.size > 8 * 1024 * 1024) return [];
-      ids = JSON.parse(await file.readFile("utf8")).models
-        .filter((item) => item.visibility === "list").map((item) => item.slug);
+      for (const item of JSON.parse(await file.readFile("utf8")).models)
+        if (item?.visibility === "list") add(item.slug, item.display_name);
     } finally {
       await file.close();
     }
@@ -111,10 +117,13 @@ export async function modelSuggestions(provider, accountHome) {
       env, cwd: env.HOME, timeout: 10_000, maxBuffer: 256 * 1024,
     });
     // `agy models` combines an ACP model and its thought level in a single slug.
-    ids = stdout.split(/\r?\n/).filter((line) => line.includes("\t"))
-      .map((line) => line.split("\t")[0].replace(/-(?:low|medium|high|xhigh|max)$/, ""));
+    for (const line of stdout.split(/\r?\n/)) {
+      const [slug, label] = line.split("\t");
+      if (label) add(slug.replace(/-(?:low|medium|high|xhigh|max)$/, ""),
+        label.replace(/ \((?:low|medium|high|xhigh|max)\)$/i, ""));
+    }
   } else return [];
-  return [...new Set(ids.filter((model) => model && validOptions({ ...agentDefaults, model })))].slice(0, 128);
+  return [...models.values()];
 }
 
 // Sent before every turn of a mission's coordinator, with the mission's brief.

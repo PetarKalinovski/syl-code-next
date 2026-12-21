@@ -55,7 +55,11 @@ async function exercise(width) {
         await settings();
         const dialog = page.locator("#agent-settings");
         await dialog.locator("select[name=account]").selectOption("Studio");
-        await dialog.locator("[name=model]").fill(model);
+        if (model === "sonnet") await dialog.locator("[name=model]").selectOption(model);
+        else {
+          await dialog.locator("[name=model]").selectOption("@");
+          await dialog.locator("[name=custom]").fill(model);
+        }
         await dialog.locator("[name=effort]").selectOption("high");
         await dialog.locator("[name=remember]").check();
         await capture("agent-settings");
@@ -136,7 +140,8 @@ async function exercise(width) {
       assert.ok(!(await calls()).at(-1).args.includes("resume"));
 
       await click("[data-action=models]");
-      await click('[data-value="Claude Code"]');
+      await click('[data-provider="Claude Code"]');
+      await click('[data-model=""]');
       assert.match(await page.locator("[data-action=mode]").innerText(), /Auto/);
       await configure("sonnet");
       await access("Full access");

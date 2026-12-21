@@ -95,7 +95,7 @@ test("the native CLI account and model lists stay separate from Claude and Codex
   const accounts = agentAccounts(dir);
   assert.deepEqual(await accounts.list("Antigravity"), []);
   await assert.rejects(accounts.resolve("Antigravity", "Work"), /unavailable/);
-  assert.deepEqual(await modelSuggestions("Antigravity"), ["garden", "orchard"]);
+  assert.deepEqual(await modelSuggestions("Antigravity"), [{ id: "garden", name: "Garden" }, { id: "orchard", name: "Orchard" }]);
   const profile = profileKey("Antigravity", "");
   const claude = profileKey("Claude Code", "");
   await fs.writeFile(join(home, "settings.json"), "{}");
@@ -103,9 +103,13 @@ test("the native CLI account and model lists stay separate from Claude and Codex
   assert.equal(profileKey("Claude Code", ""), claude);
   await fs.mkdir(join(dir, ".codex"));
   await fs.writeFile(join(dir, ".codex", "models_cache.json"), JSON.stringify({ models: [
-    { slug: "shown", visibility: "list" }, { slug: "hidden", visibility: "hide" },
+    { slug: "shown", display_name: "Shown model", visibility: "list" }, { slug: "hidden", visibility: "hide" },
+    { slug: "shown", display_name: "Repeated", visibility: "list" },
+    { slug: "safe", display_name: "Name\nSpoof", visibility: "list" },
     { slug: "<other>", visibility: "list" },
   ] }));
-  assert.deepEqual(await modelSuggestions("Codex"), ["shown"]);
-  assert.deepEqual(await modelSuggestions("Claude Code"), ["sonnet", "opus", "haiku"]);
+  assert.deepEqual(await modelSuggestions("Codex"), [{ id: "shown", name: "Shown model" }, { id: "safe", name: "safe" }]);
+  assert.deepEqual(await modelSuggestions("Claude Code"), [
+    { id: "sonnet", name: "Sonnet" }, { id: "opus", name: "Opus" }, { id: "haiku", name: "Haiku" },
+  ]);
 });

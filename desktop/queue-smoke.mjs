@@ -229,7 +229,8 @@ async function exercise(width) {
       await click("[data-view=open]");
       await click("#project-picker .confirm");
       await click("[data-action=models]");
-      await click('[data-value="Claude Code"]');
+      await click('[data-provider="Claude Code"]');
+      await click('[data-model=""]');
       await click("[data-action=models]");
       await click("[data-action=agent-settings]");
       await find("#agent-settings [name=remember]").check();

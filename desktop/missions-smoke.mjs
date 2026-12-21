@@ -256,7 +256,8 @@ async function exercise(width) {
       // attachment, Discard opens a clean chat in the project.
       await click("[data-action=models]");
       await click("[data-action=agent-settings]");
-      await find("#agent-settings [name=model]").fill("custom-model");
+      await find("#agent-settings [name=model]").selectOption("@");
+      await find("#agent-settings [name=custom]").fill("custom-model");
       await find("#agent-settings [name=remember]").check();
       await click("#agent-settings .apply");
       await find("#agent-settings").waitFor({ state: "detached" });

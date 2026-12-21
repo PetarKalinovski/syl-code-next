@@ -26,12 +26,11 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
   dialog.setAttribute("aria-labelledby", "agent-title");
   const options = settingsFor(chat);
   dialog.innerHTML = `<form autocomplete="off">
-    <div class="heading"><h2 id="agent-title">${mission ? "Mission coordinator" : escape(provider)}</h2>
+    <div class="heading"><h2 id="agent-title">${mission ? "Mission coordinator" : escape(initial?.provider ?? provider)}</h2>
       <button type="button" class="square" data-dismiss aria-label="Close settings">${icon("close", 16)}</button>
     </div>
     ${agentFields(mission ? "Provider" : "")}
     <p class="account-usage" role="status">Checking this account…</p>
-    <p class="account-help" hidden>For work and personal accounts, list separate CLI profile folders in agent-accounts.json.</p>
     <p class="separate"></p>
     <label>Syl context for this chat<select name="context">
       <option value="none">This message only</option>
@@ -74,7 +73,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
       : "";
     dialog.querySelector(".separate").textContent = branch
       ? "Your history, drafts and queue stay in the original chat. The new chat starts in " +
-        accessFor({ project: chat.project }) + " on this computer."
+        (accessFor(chat) === "Read only" ? "Read only" : "Auto") + " on this computer."
       : verify ? "Check the CLI sign-in for this chat. Verifying keeps your draft and queue here without sending messages or starting a task."
       : details || (queued ? "Finish or remove queued messages before changing this chat’s settings." : "");
     dialog.querySelector(".context-hint").textContent = context.value === "none"
@@ -137,10 +136,9 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     choice = current;
     clearTimeout(refresh);
     alert.textContent = state?.error ?? "";
-    usage.hidden = mission && Boolean(state) && !state.report;
+    usage.hidden = Boolean(state) && !state.report;
     if (!state) usage.textContent = "Checking this account…";
     else display(state.report);
-    dialog.querySelector(".account-help").hidden = !state || state.named || Boolean(state.error) || current.provider === "Antigravity";
     update();
   }, agents);
 }
