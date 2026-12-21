@@ -20,6 +20,7 @@ import { taskTools } from "./task-tools.mjs";
 import { attachDictation } from "./dictation-permission.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { projectAccess } from "./projects.mjs";
+import { webLink } from "../src/web-links.mjs";
 import { attachHosting } from "./hosting.mjs";
 import { attachLinkedChats } from "./linked-ipc.mjs";
 
@@ -71,6 +72,11 @@ else
       event.sender === contents &&
       event.senderFrame === contents.mainFrame &&
       event.senderFrame?.url === pathToFileURL(page).href;
+    // The page asks only after a click. The address is checked again here.
+    ipcMain.handle("syl:open-link", async (event, url) => {
+      const link = trusted(event) && webLink(url);
+      return link ? shell.openExternal(link.href).then(() => true, () => false) : false;
+    });
     attachDictation({ contents, trusted, ipcMain, page: pathToFileURL(page).href });
     const checkForUpdates = attachUpdates({
       contents, trusted, ipcMain, packaged: app.isPackaged, version: app.getVersion(),

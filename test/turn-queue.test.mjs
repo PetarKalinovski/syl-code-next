@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TurnQueue } from "../src/turn-queue.mjs";
+import { duration, TurnQueue } from "../src/turn-queue.mjs";
 
 const success = { answer: "Done", scope: "verified" };
 const stopped = { error: "Stopped.", stopped: true, scope: "verified" };
@@ -149,4 +149,26 @@ test("an open edit follows its own message when failure prepends an identical pr
   work.editing = false;
   assert.deepEqual(work.snapshot().queue, ["Check spacing", "Check spacing", "Check the title"]);
   assert.equal(work.paused, true);
+});
+
+test("earlier messages stay readable during a turn and never enter recovery data", () => {
+  const work = new TurnQueue();
+  const turn = work.begin("Fix the schedule");
+  work.progress({ action: "Working" });
+  work.progress({ reset: true, delta: "Reading " });
+  work.progress({ delta: "first." });
+  work.progress({ action: "Reading files" });
+  work.progress({ action: "Reading files" });
+  work.progress({ reset: true, delta: "The answer" });
+  assert.equal(turn.partial, "The answer");
+  // The last tool has finished once text arrives again.
+  assert.deepEqual([turn.action, work.label], ["Writing", "Working"]);
+  assert.deepEqual(work.record(turn.startedAt + 61_500), { notes: ["Reading first."], steps: 2, time: 61_500 });
+  assert.equal(JSON.stringify(work.snapshot()).includes("Reading first"), false);
+  for (let i = 0; i < 60; i++) work.progress({ reset: true, delta: "Note " + i });
+  assert.equal(turn.notes.length, 40);
+  assert.equal(turn.notes.at(-1), "Note 58");
+  assert.deepEqual([0, 59_999, 60_000, 3_720_000].map(duration), ["0s", "59s", "1m 0s", "1h 2m"]);
+  work.finish(turn, {});
+  assert.deepEqual(work.begin("Next").notes, []);
 });

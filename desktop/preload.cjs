@@ -17,6 +17,10 @@ contextBridge.exposeInMainWorld("sylUpdates", {
   onChange: (receive) => { ipcRenderer.on("syl:update-state", (_, state) => receive(state)); },
 });
 
+contextBridge.exposeInMainWorld("sylWeb", {
+  open: (url) => navigator.userActivation?.isActive ? ipcRenderer.invoke("syl:open-link", url) : Promise.resolve(false),
+});
+
 contextBridge.exposeInMainWorld("sylTasks", {
   command: (action, value) => ipcRenderer.invoke("syl:tasks", action, value),
   onChange: (receive) => { ipcRenderer.on("syl:task-state", (_, view) => receive(view)); },

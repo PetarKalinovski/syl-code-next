@@ -1,89 +1,232 @@
 import { escape, icon } from "./icons.mjs";
 import { fileReference } from "../src/file-links.mjs";
+import { webLink } from "../src/web-links.mjs";
+import { highlight } from "./highlight.mjs";
 
 function fileButton(raw, root) {
   const ref = fileReference(raw, root);
   if (!ref) return;
-  const label = escape(ref.path + ":" + ref.line);
+  const label = escape(ref.path + (/(?::\d+|#L\d+)/.test(raw) ? ":" + ref.line : ""));
   return `<button type="button" class="file-link" data-file="${escape(ref.path)}" data-line="${ref.line}"
     aria-label="Open ${label}" aria-haspopup="dialog">${label}</button>`;
 }
 
 // A bounded Markdown subset with fixed tags. User input never supplies HTML,
-// attribute names, URLs, image loads or app actions.
-const token = /!?(?:\[([^\]\n]{0,512})\]\((?:<([^<>\n]{1,3072})>|([^()\n]{1,3072}))\))|`([^`\n]{1,2048})`|\*\*([^*\n]{1,2048})\*\*|__([^_\n]{1,2048})__|~~([^~\n]{1,2048})~~|\*([^*\n]{1,2048})\*|(?<!\w)_([^_\n]{1,2048})_(?!\w)|(?<![\w./:@-])((?:\.?\/?[\w@+-])[\w./@+-]{0,511}?(?::[1-9]\d{0,7}(?::[1-9]\d{0,7})?|#L[1-9]\d{0,7}))(?![\w/:-])/g;
+// attribute names, image loads or app actions. A web address is only data on a
+// button, checked here and again by the process that opens it.
+const token = new RegExp([
+  String.raw`\\(?<literal>[!-\/:-@\[-\x60{-~])`,
+  String.raw`(?<image>!?)\[(?<label>[^\]\n]{0,512})\]\((?:<(?<angled>[^<>\n]{1,3072})>|(?<target>(?:[^()\n]|\([^()\n]{0,512}\)){1,3072}))\)`,
+  String.raw`\x60(?<code>[^\x60\n]{1,2048})\x60`,
+  String.raw`\*\*(?<bold>[^*\n]{1,2048})\*\*|(?<!\w)__(?<strong>[^_\n]{1,2048})__(?!\w)`,
+  String.raw`~~(?<strike>[^~\n]{1,2048})~~`,
+  String.raw`\*(?<italic>[^*\s](?:[^*\n]{0,2046}[^*\s])?)\*|(?<!\w)_(?<emphasis>[^_\n]{1,2048})_(?!\w)`,
+  String.raw`(?<lineBreak><br ?\/?>)`,
+  String.raw`(?<![\w./:@-])(?<bare>https?:\/\/[^\s<>"\x60|]{1,2048})`,
+  String.raw`(?<![\w./:@-])(?<path>(?:\.?\/?[\w@+-])[\w./@+-]{0,511}?(?::[1-9]\d{0,7}(?::[1-9]\d{0,7})?|#L[1-9]\d{0,7}))(?![\w/:-])`,
+].join("|"), "g");
 
-function inline(text, root) {
+function linkButton(raw, label) {
+  const link = webLink(raw);
+  if (!link) return;
+  // A label that reads like an address must not hide a different destination.
+  const named = label && label !== link.host && webLink(label)?.href !== link.href;
+  const host = named && /\S\.\p{L}{2,}/u.test(label) ? ` <span class="link-host">(${escape(link.host)})</span>` : "";
+  return `<button type="button" class="web-link" data-url="${escape(link.href)}" title="${escape(link.href)}">${
+    escape(label || link.host)}</button>${host}`;
+}
+
+function inline(text, root, nested = 0) {
   let result = "", start = 0;
+  const inner = (value) => nested < 2 ? inline(value, root, nested + 1) : escape(value);
   for (const match of text.matchAll(token)) {
-    const [raw, label, angled, url, code, bold, strong, strike, italic, emphasis, path] = match;
-    result += escape(text.slice(start, match.index));
+    const part = match.groups;
+    let raw = match[0], markup;
+    if (part.literal) markup = escape(part.literal);
+    else if (part.label !== undefined) {
+      const target = part.angled ?? part.target;
+      const label = part.label.replace(/[`*]/g, "").trim();
+      markup = (!part.image && fileButton(target, root)) || linkButton(target, label) || escape(raw);
+    } else if (part.code) {
+      const file = (part.code.includes("/") || /(:\d+|#L\d+)/.test(part.code)) && fileButton(part.code, root);
+      markup = file || "<code>" + escape(part.code) + "</code>";
+    } else if (part.bold || part.strong) markup = "<strong>" + inner(part.bold ?? part.strong) + "</strong>";
+    else if (part.strike) markup = "<s>" + inner(part.strike) + "</s>";
+    else if (part.italic || part.emphasis) markup = "<em>" + inner(part.italic ?? part.emphasis) + "</em>";
+    else if (part.lineBreak) markup = "<br>";
+    else if (part.bare) {
+      raw = raw.replace(/[.,;:!?'*_~\]}]+$/, "");
+      if (raw.endsWith(")") && !raw.includes("(")) raw = raw.slice(0, -1);
+      markup = linkButton(raw, raw) || escape(raw);
+    } else markup = fileButton(part.path, root) || escape(part.path);
+    result += escape(text.slice(start, match.index)) + markup;
     start = match.index + raw.length;
-    if (label !== undefined) {
-      const href = angled ?? url;
-      const file = !raw.startsWith("!") && fileButton(href, root);
-      if (file) result += file;
-      else if (/^https?:\/\//i.test(href)) result += escape(label || "Link") + " (" + escape(href) + ")";
-      else result += escape(raw);
-    } else if (code) {
-      const file = (code.includes("/") || /(:\d+|#L\d+)/.test(code)) && fileButton(code, root);
-      result += file || "<code>" + escape(code) + "</code>";
-    } else if (bold || strong) result += "<strong>" + escape(bold ?? strong) + "</strong>";
-    else if (strike) result += "<s>" + escape(strike) + "</s>";
-    else if (italic || emphasis) result += "<em>" + escape(italic ?? emphasis) + "</em>";
-    else result += fileButton(path, root) || escape(path);
   }
   return result + escape(text.slice(start));
 }
 
-export function markdown(text, root) {
-  if (text.length > 256 * 1024) return '<div class="markdown"><p>' + escape(text) + '</p></div>';
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  const blocks = [];
-  let group = "", body = [];
+const rule = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;
+const heading = /^ {0,3}(#{1,6})\s+(.+)$/;
+const quote = /^ {0,3}> ?/;
+const bullet = /^( {0,3})(?:[-+*]|(\d{1,9})[.)])(?:\s+|$)/;
+const spaces = (line) => line.length - line.trimStart().length;
+
+function fenceAt(line) {
+  const match = /^( *)(`{3,}|~{3,})(.*)$/.exec(line);
+  return match && !(match[2][0] === "`" && match[3].includes("`")) ? match : null;
+}
+
+function cells(line) {
+  return line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/)
+    .map((cell) => cell.replaceAll("\\|", "|").trim());
+}
+
+function tableAt(lines, i) {
+  if (!lines[i].includes("|") || !lines[i + 1]?.includes("-")) return;
+  const marks = cells(lines[i + 1]);
+  if (!marks.every((mark) => /^:?-+:?$/.test(mark)) || marks.length !== cells(lines[i]).length ||
+      (marks.length === 1 && !lines[i + 1].includes("|"))) return;
+  return marks.map((mark) => mark.endsWith(":") ? mark.startsWith(":") ? "center" : "right" : "");
+}
+
+const startsBlock = (line) => rule.test(line) || heading.test(line) || quote.test(line) || Boolean(fenceAt(line));
+
+// One list item owns its indented lines, so steps keep their nested points and code.
+function itemAt(lines, start, mark) {
+  const body = [lines[start].slice(mark[0].length)];
+  const nested = mark[1].length + 2;
+  let i = start + 1, open = fenceAt(body[0]), loose = false;
+  for (; i < lines.length; i++) {
+    const line = lines[i].replace(/^\t+/, (tabs) => "    ".repeat(tabs.length));
+    if (!line.trim()) {
+      let next = i + 1;
+      while (next < lines.length && !lines[next].trim()) next++;
+      const indent = next < lines.length && (/^\t/.test(lines[next]) ? 4 : spaces(lines[next]));
+      if (next === lines.length || indent < nested) break;
+      for (; i < next; i++) body.push("");
+      loose ||= !open;
+      i--;
+      continue;
+    }
+    const inside = spaces(line) >= nested;
+    if (!inside && (open || !body.at(-1).trim() || bullet.test(line) || startsBlock(line))) break;
+    const text = inside ? line.slice(Math.min(spaces(line), mark[0].length)) : line.trim();
+    if (open) open = closes(text, open) ? null : open;
+    else open = fenceAt(text);
+    body.push(text);
+  }
+  return { body, loose, next: i };
+}
+
+function closes(line, fence) {
+  const end = line.trim();
+  return end.startsWith(fence[2]) && end === fence[2][0].repeat(end.length);
+}
+
+function listAt(lines, start, root, depth) {
+  const ordered = bullet.exec(lines[start])[2] !== undefined;
+  const first = Number(bullet.exec(lines[start])[2]);
+  const items = [];
+  let i = start;
+  while (i < lines.length) {
+    const mark = bullet.exec(lines[i]);
+    if (!mark || (mark[2] !== undefined) !== ordered || rule.test(lines[i])) break;
+    const { body, loose, next } = itemAt(lines, i, mark);
+    const task = /^\[([ xX])\]\s+/.exec(body[0]);
+    if (task) body[0] = body[0].slice(task[0].length);
+    const done = task && task[1] !== " ";
+    items.push(`<li${task ? ' class="task-item"' : ""}>${task
+      ? `<span class="task-box" role="img" aria-label="${done ? "Done" : "Not done"}">${done ? "✓" : ""}</span>` : ""}${
+      blocks(body, root, depth + 1, !loose)}</li>`);
+    i = next;
+    let after = i;
+    while (after < lines.length && !lines[after].trim()) after++;
+    if (after < lines.length && bullet.test(lines[after])) i = after;
+  }
+  const tag = ordered ? "ol" : "ul";
+  return { markup: `<${tag}${ordered && first !== 1 ? ` start="${first}"` : ""}>${items.join("")}</${tag}>`, next: i };
+}
+
+function blocks(lines, root, depth = 0, tight = false) {
+  if (depth > 8) return "<p>" + inline(lines.join("\n"), root) + "</p>";
+  const result = [];
+  let body = [];
   function flush() {
-    if (!group) return;
-    const list = group === "ul" || group === "ol";
-    const markup = list ? body.map((item) => "<li>" + inline(item, root) + "</li>").join("") :
-      inline(body.join("\n"), root);
-    blocks.push("<" + group + ">" + markup + "</" + group + ">");
+    if (body.length) {
+      const text = inline(body.join("\n"), root);
+      result.push(tight ? text : "<p>" + text + "</p>");
+    }
     body = [];
-    group = "";
   }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!line.trim()) { flush(); continue; }
-    const fence = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(line);
+    const fence = fenceAt(line);
     if (fence) {
       flush();
-      const language = fence[2].trim().split(/\s+/)[0].slice(0, 32);
+      const language = fence[3].trim().split(/\s+/)[0].slice(0, 32);
       const code = [];
-      while (++i < lines.length) {
-        const end = lines[i].trim();
-        if (end.startsWith(fence[1]) && /^[~]+$|^`+$/.test(end)) break;
-        code.push(lines[i]);
-      }
-      blocks.push(`<div class="code-block"><div><span>${escape(language || "Code")}</span>
+      while (++i < lines.length && !closes(lines[i], fence))
+        code.push(lines[i].slice(Math.min(spaces(lines[i]), fence[1].length)));
+      result.push(`<div class="code-block"><div><span>${escape(language || "Code")}</span>
         <button type="button" data-copy-code>${icon("copy", 14)}Copy code</button></div>
-        <pre tabindex="0"><code>${escape(code.join("\n"))}</code></pre></div>`);
+        <pre tabindex="0"><code>${highlight(code.join("\n"), language)}</code></pre></div>`);
       continue;
     }
-    const title = /^ {0,3}(#{1,6})\s+(.+)$/.exec(line);
+    const title = heading.exec(line);
     if (title) {
       flush();
       const tag = "h" + Math.min(title[1].length + 1, 6);
-      blocks.push("<" + tag + ">" + inline(title[2], root) + "</" + tag + ">");
+      result.push("<" + tag + ">" + inline(title[2].trimEnd().replace(/ #+$/, ""), root) + "</" + tag + ">");
       continue;
     }
-    if (/^ {0,3}(?:-{3,}|\*{3,})\s*$/.test(line)) { flush(); blocks.push("<hr>"); continue; }
-    const lead = /^ {0,3}(>|[-+*]|\d{1,6}[.)])\s+/.exec(line);
-    const kind = !lead ? "p" : lead[1] === ">" ? "blockquote" : /^\d/.test(lead[1]) ? "ol" : "ul";
-    if (group !== kind) flush();
-    group = kind;
-    body.push(lead ? line.slice(lead[0].length) : line);
+    if (rule.test(line)) { flush(); result.push("<hr>"); continue; }
+    if (quote.test(line)) {
+      flush();
+      const quoted = [];
+      for (; i < lines.length && quote.test(lines[i]); i++) quoted.push(lines[i].replace(quote, ""));
+      i--;
+      result.push("<blockquote>" + blocks(quoted, root, depth + 1) + "</blockquote>");
+      continue;
+    }
+    const align = tableAt(lines, i);
+    if (align) {
+      flush();
+      const row = (source, tag) => "<tr>" + cells(source).slice(0, align.length).map((cell, n) =>
+        `<${tag}${align[n] ? ` class="${align[n]}"` : ""}>${inline(cell, root)}</${tag}>`).join("") + "</tr>";
+      const head = row(line, "th"), rows = [];
+      for (i += 2; i < lines.length && lines[i].includes("|"); i++) rows.push(row(lines[i], "td"));
+      i--;
+      result.push(`<div class="table" tabindex="0" role="region" aria-label="Table"><table><thead>${head}</thead><tbody>${
+        rows.join("")}</tbody></table></div>`);
+      continue;
+    }
+    const mark = bullet.exec(line);
+    // Prose can wrap onto a line that starts with a number, so only 1. interrupts it.
+    if (mark && (!body.length || mark[2] === undefined || mark[2] === "1")) {
+      flush();
+      const list = listAt(lines, i, root, depth);
+      result.push(list.markup);
+      i = list.next - 1;
+      continue;
+    }
+    body.push(line);
   }
   flush();
-  return '<div class="markdown" dir="auto">' + blocks.join("") + '</div>';
+  return result.join("");
+}
+
+export function markdown(text, root) {
+  const content = text.length > 256 * 1024 ? "<p>" + escape(text) + "</p>" :
+    blocks(text.replace(/\r\n?/g, "\n").split("\n"), root);
+  return '<div class="markdown" dir="auto">' + content + "</div>";
+}
+
+// Desktop asks its main process to open the browser. The web and phone builds open a tab.
+async function openLink(url) {
+  if (globalThis.sylWeb) return globalThis.sylWeb.open(url);
+  window.open(url, "_blank", "noopener,noreferrer");
+  return true;
 }
 
 export function toolDetails(tools) {
@@ -144,19 +287,37 @@ function preview(ref, read, onPreview) {
   });
 }
 
-export function messageActions(root, { read, output, onPreview } = {}) {
+async function copyText(button, text, target) {
+  let label = "Copied";
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    window.getSelection()?.selectAllChildren(target);
+    label = "Select and copy";
+  }
+  if (button.dataset.label) {
+    button.dataset.label = label;
+    button.setAttribute("aria-label", label);
+  } else button.lastChild.textContent = label;
+}
+
+// The label is drawn by CSS, so selecting a reply never picks up the word itself.
+export const copyReply = (index) => `<button type="button" class="copy-reply" data-copy-reply="${index}"
+  data-label="Copy" aria-label="Copy reply">${icon("copy", 14)}</button>`;
+
+export function messageActions(root, { read, output, onPreview, replyText } = {}) {
   root.addEventListener("click", async (event) => {
     const button = event.target.closest("button");
     if (!button) return;
     if (button.hasAttribute("data-copy-code")) {
       const code = button.closest(".code-block").querySelector("code");
-      try {
-        await navigator.clipboard.writeText(code.textContent);
-        button.textContent = "Copied";
-      } catch {
-        window.getSelection()?.selectAllChildren(code);
-        button.textContent = "Select and copy";
-      }
+      await copyText(button, code.textContent, code);
+    } else if (replyText && button.hasAttribute("data-copy-reply")) {
+      const text = replyText(Number(button.dataset.copyReply));
+      if (text) await copyText(button, text, button.closest(".response").querySelector(".markdown"));
+    } else if (button.dataset.url) {
+      const opened = await Promise.resolve(openLink(button.dataset.url)).catch(() => false);
+      if (!opened && button.isConnected) button.title = "Couldn’t open " + button.dataset.url;
     } else if (read && button.dataset.file) {
       preview({ path: button.dataset.file, line: Number(button.dataset.line) }, read, onPreview);
     }

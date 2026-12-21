@@ -1,3 +1,14 @@
+const waiting = new Set(["Starting", "Working", "Waiting for approval"]);
+
+export function duration(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(seconds / 60);
+  if (minutes >= 60) return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
+  return minutes ? minutes + "m " + (seconds % 60) + "s" : seconds + "s";
+}
+
+export const stepCount = (steps) => steps ? steps + (steps === 1 ? " step" : " steps") : "";
+
 // Each queue belongs to a conversation, independent of the visible composer.
 // Only text is recoverable across reload. Sending always needs a new user action.
 export class TurnQueue {
@@ -46,8 +57,34 @@ export class TurnQueue {
     if (this.active || !text.trim()) return;
     this.error = "";
     this.status = "";
-    this.active = { turnId: crypto.randomUUID(), text, fromLink, action: "Starting", partial: "" };
+    this.active = { turnId: crypto.randomUUID(), text, fromLink, action: "Starting", partial: "",
+      notes: [], steps: 0, startedAt: Date.now() };
     return this.active;
+  }
+
+  // An agent often writes a few short messages before its answer. Keep them
+  // readable while it works. Only the final answer joins the saved history.
+  progress({ action, delta, reset }) {
+    const turn = this.active;
+    if (action) {
+      turn.action = action;
+      if (!waiting.has(action)) turn.steps++;
+    }
+    if (reset) {
+      if (turn.partial.trim()) turn.notes.push(turn.partial);
+      if (turn.notes.length > 40) turn.notes.shift();
+      turn.partial = "";
+    }
+    if (delta) {
+      turn.action = "Writing";
+      turn.partial += delta;
+    }
+  }
+
+  // The last message is the answer itself, so the record holds what came before it.
+  record(now = Date.now()) {
+    const { notes, steps, startedAt } = this.active;
+    return { notes: [...notes], steps, time: now - startedAt };
   }
 
   enqueue(text) {

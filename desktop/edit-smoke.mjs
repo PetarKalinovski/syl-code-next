@@ -106,7 +106,7 @@ async function exercise(width) {
       await row("Change the sample").locator(".turn-status").filter({ hasText: "Finished" }).waitFor({ state: "attached" });
       assert.equal(await draft.inputValue(), "An unrelated draft");
       assert.equal(await page.locator(".partial").count(), 0);
-      assert.equal(await page.locator(".response p").innerText(), "Read only");
+      assert.equal(await page.locator(".response > .markdown p").innerText(), "Read only");
       await row("Change the sample").locator("[data-action=open]").click();
       await waitReply(1);
       assert.equal(await readFile(sample, "utf8"), "Codex edit");

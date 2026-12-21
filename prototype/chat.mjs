@@ -6,12 +6,13 @@ import {
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { searchSaved } from "./saved-search.mjs";
 import { clearFiles, fileTray, readFiles } from "./attachments.mjs";
-import { fileNames, markdown, messageActions, toolDetails } from "./messages.mjs";
+import { copyReply, fileNames, markdown, messageActions, toolDetails } from "./messages.mjs";
+import { workLog } from "./work-log.mjs";
 import { picked } from "../src/attachments.mjs";
 import { deliverTask, isTaskParent } from "../src/task-data.mjs";
 import { editMission } from "./missions.mjs";
 import { taskList, taskReceipt } from "./tasks.mjs";
-import { TurnQueue } from "../src/turn-queue.mjs";
+import { duration, stepCount, TurnQueue } from "../src/turn-queue.mjs";
 import { messageDialog, queueMarkup, runningControls, statusBadge } from "./follow-ups.mjs";
 import { openBranchReview } from "./branch-review.mjs";
 import { rememberReview, reviewAction, openReview } from "./review.mjs";
@@ -123,7 +124,7 @@ agents?.onProgress(({ id, turnId, action, delta, reset }) => {
   const turn = work.active;
   if (!turn || turn.turnId !== turnId || turn.stopping) return;
   const prior = work.label;
-  if (action) turn.action = action;
+  work.progress({ action, delta, reset });
   if (prior !== work.label) {
     if (work.label === "Approval") {
       incoming(chat);
@@ -132,18 +133,31 @@ agents?.onProgress(({ id, turnId, action, delta, reset }) => {
     sidebar();
     if (current === chat) notice();
   }
-  if (reset) turn.partial = "";
-  if (delta) turn.partial += delta;
   if (current !== chat || turn.scheduled) return;
   turn.scheduled = true;
-  requestAnimationFrame(() => {
+  // Formatting grows with the text, so a long answer redraws less often.
+  setTimeout(() => requestAnimationFrame(() => {
     turn.scheduled = false;
     if (current !== chat || work.active !== turn || turn.stopping || !$(".working")) return;
+    const root = chat.project;
     $(".working small").textContent = modelFor(chat) + " · " + turn.action;
-    $(".partial").textContent = turn.partial;
+    const notes = $(".work-notes");
+    if (Number(notes.dataset.count) !== turn.notes.length || turn.notes.length === 40) {
+      notes.dataset.count = turn.notes.length;
+      notes.innerHTML = turn.notes.map((note) => markdown(note, root)).join("");
+    }
+    $(".partial").innerHTML = turn.partial ? markdown(turn.partial, root) : "";
+    showElapsed();
     if (followLatest) goToLatest();
-  });
+  }), Math.min(400, turn.partial.length / 100));
 });
+
+function showElapsed() {
+  const turn = current && workByChat.get(current)?.active;
+  const label = $(".elapsed");
+  if (turn && label) label.textContent = [stepCount(turn.steps), duration(Date.now() - turn.startedAt)].filter(Boolean).join(" · ");
+}
+if (agents) setInterval(showElapsed, 1000);
 const models = agents ? localProviders : ["Sonnet 4.6", "GPT-5.5", "Opus 4.7"];
 const modelFor = (chat) => models.includes(chat.model) ? chat.model :
   agents && chat.model ? "Unavailable provider" : models[0];
@@ -246,6 +260,7 @@ $("#chat-filter").onchange = () => sidebar();
 
 const messages = $("#feed");
 messageActions(messages, {
+  replyText: (index) => current.history[index]?.text,
   async read(ref) {
     const chat = current;
     const project = projectOf(chat);
@@ -611,15 +626,20 @@ function feed() {
       if (role === "user") return `<div class="sent">${markdown(text, root)}${fileNames(extra?.files)}</div>`;
       return `<div class="response">
       <div class="byline"><i>Syl</i>${local ? "<small>" + escape(provider ?? "Assistant") + "</small>" : `<time>${current.age} ago</time>`}</div>
-      ${markdown(text, root)}${toolDetails(extra?.tools)}
+      ${workLog(extra?.work, root)}${markdown(text, root)}${toolDetails(extra?.tools)}
       ${taskReceipt(task)}
       ${reviewAction(current, i, running)}
+      ${copyReply(i)}
       ${same(current, chats[0]) && i === 1 ? preview() : ""}
     </div>`;
     })
     .join("")}
-  ${running ? `<p class="sent">${running.fromLink && quietMode() ? "Linked message" : escape(running.text)}</p><div class="byline working" role="status"><i>Syl</i><small>${modelFor(current)} · ${escape(running.stopping ? "Stopping" : running.action)}</small></div><p class="partial">${escape(running.partial)}</p>` : !local && current.history.at(-1).role === "user" ? '<small class="receipt">Demo · Saved in this tab only</small>' : ""}
+  ${running ? `<div class="sent">${running.fromLink && quietMode() ? "Linked message" : markdown(running.text, agents ? current.project : null)}</div><div class="byline working" role="status"><i>Syl</i><small>${modelFor(current)} · ${escape(running.stopping ? "Stopping" : running.action)}</small>
+    <span class="elapsed" aria-hidden="true"></span></div>
+    <div class="work-notes" data-count="${running.notes.length}">${running.notes.map((note) => markdown(note, current.project)).join("")}</div>
+    <div class="partial">${running.partial ? markdown(running.partial, current.project) : ""}</div>` : !local && current.history.at(-1).role === "user" ? '<small class="receipt">Demo · Saved in this tab only</small>' : ""}
   </article>`;
+  showElapsed();
   if ($("article canvas")) paint($("article canvas"), period);
 }
 
@@ -1199,7 +1219,7 @@ function recordAnswer(chat, text, project, model, response) {
   if (response) {
     if (response.files) rememberResult(next.history.at(-1), { files: response.files });
     next.history.push({ role: "assistant", text: response.answer, provider: model });
-    if (response.tools) rememberResult(next.history.at(-1), { tools: response.tools });
+    rememberResult(next.history.at(-1), { tools: response.tools, work: response.work });
     if (response.review) rememberReview(next, response.review);
     next.agent = chat.agent;
     next.agentSession = response.session;
@@ -1328,6 +1348,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   const draft = session.draft(chat);
   if (response.interrupted) delete chat.agentSession;
   if (response.answer) {
+    response.work = work.record();
     const result = recordAnswer(chat, text, project, model, response);
     if (result.ok) {
       if (current === chat) current = result.chat;

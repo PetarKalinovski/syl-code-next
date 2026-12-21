@@ -386,10 +386,11 @@ async function exercise(width) {
       await dialog.waitFor({ state: "detached" });
       assert.equal(await card.locator("p").textContent(), "Peek");
       await keepsView(before, "Saving a shorter brief with the card partly in view");
-      // From the composer, Shift+Tab reaches Edit brief and may scroll a little. Saving moves nothing more.
+      // From the composer, Shift+Tab passes each reply's Copy button, reaches Edit brief and may scroll a little. Saving moves nothing more.
       await page.evaluate(() => { const feed = document.querySelector("#feed"); feed.scrollTop = feed.scrollHeight; });
       await find("#compose textarea").focus();
-      await page.keyboard.press("Shift+Tab");
+      do await page.keyboard.press("Shift+Tab");
+      while (await page.evaluate(() => document.activeElement?.matches(".copy-reply")));
       assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), "Edit brief");
       before = await view();
       // The reviewer's case: on phones the last line is still in view here.

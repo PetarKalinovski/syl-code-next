@@ -6,7 +6,8 @@ import { maxHandoffBytes } from "./handoff.mjs";
 
 const assets = new Map([
   ["/prototype/messages.mjs", "/prototype/messages.mjs"], ["/prototype/messages.css", "/prototype/messages.css"],
-  ["/src/file-links.mjs", "/src/file-links.mjs"],
+  ["/src/file-links.mjs", "/src/file-links.mjs"], ["/src/web-links.mjs", "/src/web-links.mjs"],
+  ["/prototype/highlight.mjs", "/prototype/highlight.mjs"],
   ["/prototype/icons.mjs", "/prototype/icons.mjs"],
   ["/", "/phone/join.html"], ["/phone/join.css", "/phone/join.css"],
   ["/phone/join.mjs", "/phone/join.mjs"], ["/src/shared-chat.mjs", "/src/shared-chat.mjs"],

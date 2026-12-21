@@ -104,6 +104,8 @@ In a project, enable **Resume the CLI session** in agent settings to keep a sess
 
 You can switch chats as work progresses. The sidebar shows which chat is working, waiting for approval, finished or needs attention. Only completed replies and their prompts join the saved history.
 
+While the agent works, its earlier messages stay above the text it’s writing, with the number of steps and the time so far. After the reply, open **Worked for** to read those messages again. They clear when the app reloads.
+
 #### Optional accounts
 
 The default uses your CLI sign-in. If multiple profiles are already configured, pick a label in the model menu. To add labels for Codex or Claude Code, prepare separate signed-in CLI profiles and put their labels and absolute directories in `agent-accounts.json` in the Syl Code Next user profile. The directories correspond to `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. Keep tokens and passwords out of this file. Antigravity uses its current CLI sign-in.
@@ -266,7 +268,7 @@ Paste a screenshot, drop files over the chat or use **Attach files**. On a phone
 
 Choose up to eight files totaling 20 MiB. PNG, JPEG, GIF and WebP images can be up to 10 MiB each. Wait for the local queue to finish before attaching files. Local Claude Code and Antigravity support up to 128 KiB of UTF-8 text across attachments. For images, Antigravity accepts PNG, JPEG and WebP. Guest links and chat copies carry text only.
 
-Copy code from a fenced block or expand tool output below a response. Select a file reference to read the surrounding lines in the chosen project. Remote previews require separate read access and a host that can refuse symbolic links in every part of a path. On older hosts, open the file on its original computer instead. File previews support UTF-8 text up to 256 KiB. External links and image references in Markdown remain plain text. Local tool details and attachment names disappear on reload.
+Copy a whole reply, copy code from a fenced block or expand tool output below a response. Click a web link to open it in your browser. Hover to see the full address. Links to local files, other apps or addresses containing sign-in details stay as text. Select a file reference to read the surrounding lines in the chosen project. Remote previews require separate read access and a host that can refuse symbolic links in every part of a path. On older hosts, open the file on its original computer instead. File previews support UTF-8 text up to 256 KiB. External links and image references in Markdown remain plain text. Local tool details and attachment names disappear on reload.
 
 ## Continue on another computer
 

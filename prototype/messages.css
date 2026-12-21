@@ -7,6 +7,21 @@
 .markdown h2 { font-size: 1.28em }
 .markdown h3 { font-size: 1.14em }
 .markdown :is(ul,ol) { padding-left: 1.45em }
+.markdown li > :is(p,ul,ol,.code-block,.table,blockquote) { margin: .3em 0 }
+.markdown li > p:first-child { margin-top: 0 }
+.markdown .task-item { list-style: none; position: relative }
+.markdown .task-box {
+  position: absolute; left: -1.45em; top: .28em; width: 1.05em; height: 1.05em; display: grid; place-content: center;
+  border: 1px solid #ffffff3d; border-radius: 4px; font-size: .92em; line-height: 1; color: #c5b2f6;
+}
+.markdown .task-box:not(:empty) { border-color: #b7a4ea99; background: #b7a4ea26 }
+.markdown .table { overflow-x: auto; max-width: 100%; border: 1px solid #ffffff1a; border-radius: 12px }
+.markdown table { border-collapse: collapse; min-width: 100%; font-size: .94em; line-height: 1.5 }
+.markdown :is(th,td) { padding: 8px 14px; text-align: start; vertical-align: top; min-width: 6em; overflow-wrap: break-word }
+.markdown :is(th,td).center { text-align: center }
+.markdown :is(th,td).right { text-align: end }
+.markdown th { background: #ffffff08; color: #cfcbdc; font-weight: 570 }
+.markdown tbody tr { border-top: 1px solid #ffffff14 }
 .markdown li + li { margin-top: .3em }
 .markdown li::marker { color: #c5b2f6 }
 .markdown hr { border: 0; border-top: 1px solid #ffffff24 }
@@ -15,9 +30,34 @@
   font: 13px/1.6 ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; tab-size: 2;
 }
 .markdown :not(pre) > code { padding: .1em .32em; background: #ffffff12; border-radius: 5px }
-.markdown .file-link {
+.markdown :is(.file-link, .web-link) {
   display: inline; padding: 0; min-height: auto; font: inherit; color: #cdbbf9;
   text-decoration: underline; text-underline-offset: .18em; overflow-wrap: anywhere;
+  background: none; border: 0; text-align: start; cursor: pointer;
+}
+.markdown .link-host { color: #a7a3b3 }
+.code-note { color: #918ca6 }
+.code-text { color: #a9d8b8 }
+.code-number { color: #f0bd8f }
+.code-word { color: #c5b2f6 }
+.code-added { color: #9fdcb4 }
+.code-removed { color: #f3a9a4 }
+.work-notes { color: #c2bfce }
+.work-notes > .markdown { margin-bottom: .9em }
+.elapsed { color: var(--dim, #a7a3b3); font-size: 12px; font-variant-numeric: tabular-nums }
+.work-summary, .work-log { color: #a7a3b3; font-size: 13px; margin: 0 0 .7em }
+.work-log summary { cursor: pointer; width: fit-content }
+.work-log summary:hover { color: #eeeef5 }
+.work-log > .markdown { border-inline-start: 2px solid #ffffff1a; padding-inline-start: 14px; margin: .7em 0; color: #c2bfce }
+.response { position: relative }
+.copy-reply {
+  position: absolute; left: -7px; top: 100%; min-height: 24px; padding: 0 7px; gap: 5px; border: 0; border-radius: 7px;
+  display: inline-flex; align-items: center; background: none; color: #a7a3b3; font: inherit; font-size: 12px; cursor: pointer;
+}
+.copy-reply::after { content: attr(data-label) }
+.copy-reply:hover { color: #eeeef5; background: #ffffff12 }
+@media (hover: hover) and (not (any-pointer: coarse)) {
+  .response:not(:hover, :focus-within, :last-of-type) .copy-reply { opacity: 0 }
 }
 .code-block, .tool-output {
   border: 1px solid #ffffff1a; background: #141418; border-radius: 12px;

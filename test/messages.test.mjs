@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { markdown, toolDetails } from "../prototype/messages.mjs";
+import { workLog } from "../prototype/work-log.mjs";
 import { fileReference, projectText } from "../src/file-links.mjs";
+import { webLink } from "../src/web-links.mjs";
 
 const root = "/work/notes";
 
@@ -17,7 +19,7 @@ test("Markdown is inert. Fences preserve code and tool output never becomes mark
     assert.ok(result.includes("<" + tag + ">"));
   assert.doesNotMatch(result, /<(?:script|img|a|link|style|object|iframe)\b|data-file=|href=/i);
   assert.match(result, /data-copy-code/);
-  assert.match(result, /  if \(i &lt; 2\) return .*\*\*strong\*\*/);
+  assert.match(result.replace(/<\/?span[^>]*>/g, ""), /  if \(i &lt; 2\) return .*\*\*strong\*\*/);
   const tool = toolDetails([{ label: "<script>", output: "</pre><img src='tracking'>" }]);
   assert.doesNotMatch(tool, /<(?:script|img)\b/);
   assert.match(tool, /&lt;img/);
@@ -50,4 +52,56 @@ test("only matching complete, bounded project text is previewed", () => {
     { exists: false }, { truncated: true }, { relativePath: "elsewhere" }, { contents: "\0" },
     { contents: "😀".repeat(65537) },
   ]) assert.ok(projectText({ ...result, ...patch }, "one.js", "Fedora").error);
+});
+
+const compact = (text, project = root) => markdown(text, project).replace(/<svg.*?<\/svg>/gs, "").replace(/>\s+</g, "><");
+
+test("tables, nested steps and checklists keep the structure the agent wrote", () => {
+  const table = compact("| File | Lines |\n| :-- | --: |\n| a \\| b | 12 |\n| `x|y` | 3 |\nAfter");
+  assert.match(table, /<thead><tr><th>File<\/th><th class="right">Lines<\/th><\/tr><\/thead>/);
+  assert.match(table, /<td>a \| b<\/td><td class="right">12<\/td>/);
+  assert.match(table, /<\/table><\/div><p>After<\/p>/);
+  assert.doesNotMatch(compact("a | b\nplain words"), /<table>/);
+  assert.equal(compact("1. Open\n   - find\n   - remove\n\n2. Run\n\n   Twice\n3. Done"),
+    '<div class="markdown" dir="auto"><ol><li>Open<ul><li>find</li><li>remove</li></ul></li>' +
+    "<li><p>Run</p><p>Twice</p></li><li>Done</li></ol></div>");
+  assert.match(compact("Intro\n\n```sh\nrun\n```\n2. Second"), /<ol start="2"><li>Second<\/li><\/ol>/);
+  assert.match(compact("- ```js\n  let a = 1;\n\n    b()\n  ```\n- next"), /<pre tabindex="0"><code><span class="code-word">let<\/span> a = <span class="code-number">1<\/span>;\n\n  b\(\)<\/code><\/pre>.*<li>next<\/li>/s);
+  const tasks = compact("- [x] Fixed\n- [ ] Docs");
+  assert.match(tasks, /aria-label="Done">✓<\/span>Fixed/);
+  assert.match(tasks, /aria-label="Not done"><\/span>Docs/);
+  assert.match(compact("It shipped in\n2024. Then nothing."), /<p>It shipped in\n2024. Then nothing.<\/p>/);
+});
+
+test("web links open only plain pages and never hide where they go", () => {
+  assert.deepEqual(webLink("https://date-fns.org/docs"), { href: "https://date-fns.org/docs", host: "date-fns.org" });
+  assert.equal(webLink("http://localhost:5173/a").host, "localhost:5173");
+  for (const unsafe of ["javascript:alert(1)", "file:///etc/passwd", "https://user:pass@example.com/", "https://me@example.com",
+    "syl-media://x", "//example.com", "example.com", "https://a.b/\u202eexe", "https://a.b/ c", "https://a.b/" + "x".repeat(2048), null, {}])
+    assert.equal(webLink(unsafe), undefined, String(unsafe));
+  const markup = compact("[docs](https://date-fns.org/a) and https://example.com/a_(b).");
+  assert.match(markup, /data-url="https:\/\/date-fns.org\/a" title="https:\/\/date-fns.org\/a">docs<\/button> and /);
+  assert.match(markup, /data-url="https:\/\/example.com\/a_\(b\)"[^>]*>https:\/\/example.com\/a_\(b\)<\/button>\.<\/p>/);
+  assert.match(compact("[apple.com](https://evil.invalid/x)"), /<span class="link-host">\(evil.invalid\)<\/span>/);
+  assert.match(compact("[https://apple.com](https://evil.invalid/x)"), /\(evil.invalid\)/);
+  assert.match(compact('[x](https://a.b/"onclick=alert(1))'), /data-url="https:\/\/a.b\/%22onclick=alert\(1\)" title=/);
+  assert.doesNotMatch(compact("[go](javascript:alert(1)) [in](https://a:b@c.d/)"), /data-url/);
+});
+
+test("an unfinished or hostile reply still renders quickly", () => {
+  const inputs = ["- a" + "\n".repeat(200_000) + "  b", "[".repeat(200_000), "> ".repeat(100_000), "```\n".repeat(50_000),
+    "# a" + " ".repeat(200_000) + "x", "- ".repeat(100_000), "**a".repeat(60_000), "```js\n" + "/*".repeat(9_000)];
+  const start = performance.now();
+  for (const text of inputs) assert.ok(markdown(text, root).endsWith("</div>"));
+  assert.ok(performance.now() - start < 5_000);
+  assert.match(compact("| a | b |\n| -"), /<p>\| a \| b \|\n\| -<\/p>/);
+  assert.match(compact("```js\nconst a"), /<code><span class="code-word">const<\/span> a<\/code>/);
+});
+
+test("a finished reply keeps the earlier messages, steps and time", () => {
+  assert.equal(workLog(undefined, root), "");
+  assert.equal(workLog({ notes: [], steps: 1, time: 9_999 }, root), "");
+  assert.equal(workLog({ notes: [], steps: 1, time: 14_000 }, root), '<div class="work-summary">Worked for 14s · 1 step</div>');
+  assert.match(workLog({ notes: ["<b>Looking</b>"], steps: 2, time: 134_000 }, root),
+    /^<details class="work-log"><summary>Worked for 2m 14s · 2 steps<\/summary>.*&lt;b&gt;Looking/s);
 });

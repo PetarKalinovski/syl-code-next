@@ -206,7 +206,7 @@ async function exercise(width) {
       await child.waitFor();
       assert.equal(await child.locator("[data-file]").count(), 0);
       const parent = find("#feed .response").filter({ hasText: "Reply to Review the trail" });
-      await parent.getByRole("button", { name: "Open notes.txt:1" }).click();
+      await parent.getByRole("button", { name: "Open notes.txt" }).click();
       await find(".file-preview mark").filter({ hasText: "Private unsaved work" }).waitFor();
       await click(".file-preview button");
       await find(".task-receipt summary").last().click();
