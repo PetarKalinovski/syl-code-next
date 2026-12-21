@@ -21,7 +21,7 @@ function taskRequest(call) {
 
 // One ACP session per process. Only send the prompt after the CLI confirms
 // the requested account's mode, model and effort in this exact session.
-export function antigravityTurn(options, cwd, input, stdin, checkTarget) {
+export function antigravityTurn(options, cwd, input, stdin, whenReady) {
   const { editable, model, effort, sessionId, tools, persist, signal, onFileEdit, onProgress } = options;
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const config = [["mode", editable === "auto" ? "auto" : "default"], ["model", model], ["thought_level", effort]]
@@ -60,8 +60,12 @@ export function antigravityTurn(options, cwd, input, stdin, checkTarget) {
           "This Antigravity model or effort is unavailable. Choose another or use the CLI default.");
       return request("session/set_config_option", { sessionId: session, configId: name, value });
     }
-    checkTarget();
-    request("session/prompt", { sessionId: session, prompt: Array.isArray(input) ? input : [{ type: "text", text: input }] });
+    // The final account check can yield while resolving a new coordinator.
+    // No response is outstanding until it actually dispatches the prompt.
+    method = undefined;
+    whenReady(() => request("session/prompt", {
+      sessionId: session, prompt: Array.isArray(input) ? input : [{ type: "text", text: input }],
+    }));
   }
 
   function update(event) {
@@ -98,7 +102,7 @@ export function antigravityTurn(options, cwd, input, stdin, checkTarget) {
       return send({ id: message.id, result: { outcome: choice?.optionId
         ? { outcome: "selected", optionId: choice.optionId } : { outcome: "cancelled" } } });
     }
-    if (message.id !== id) throw new Error();
+    if (!method || message.id !== id) throw new Error();
     const result = message.result;
     requireState(!message.error && result, method === "session/resume"
       ? "Antigravity couldn’t resume this session. Start fresh in agent settings."

@@ -199,9 +199,17 @@ function execute(options, cwd, input, env) {
     );
     const incomplete = new Error(`${provider} returned no complete answer. Check the CLI version and try again.`);
     const output = provider === "Antigravity"
-      ? antigravityTurn(options, cwd, input, child.stdin, () => {
-          if (!stillGranted(cwd, options.projectGrant) || options.beforeStart?.(env) === false)
-            throw new AntigravityError("The project or sign-in changed before sending. Check your selection.");
+      ? antigravityTurn(options, cwd, input, child.stdin, async (send) => {
+          try {
+            await options.preparePrompt?.();
+            if (failure || exited || signal?.aborted) return;
+            if (stillGranted(cwd, options.projectGrant) && options.beforeStart?.(env) !== false)
+              return send();
+          } catch {
+            // Profile lookups and permission errors can include private paths.
+          }
+          if (!exited && !signal?.aborted)
+            stop(new AntigravityError("The project or sign-in changed before sending. Check your selection."));
         })
       : agentOutput(options);
     let bytes = 0;
@@ -304,7 +312,7 @@ function execute(options, cwd, input, env) {
 
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
-  accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart,
+  accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart, preparePrompt,
   tools, brief,
 }) {
   if (!localProviders.includes(provider)) throw new Error("Choose Codex, Claude Code or Antigravity.");
@@ -327,7 +335,7 @@ export async function runAgent({
     throw new Error("A mission needs Auto or Full access and a brief up to 16 KiB.");
   }
   const options = { provider, editable, model, effort, persist, sessionId, signal, onTool, onProgress, tools,
-    accountHome, accountGrant, projectGrant, beforeStart, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
+    accountHome, accountGrant, projectGrant, beforeStart, preparePrompt, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
   const env = environment(provider, accountHome);
   if (tools && provider !== "Antigravity") env[toolKey] = tools.token;
   const input = prompt(sessionId ? [] : history, text, editable, brief);

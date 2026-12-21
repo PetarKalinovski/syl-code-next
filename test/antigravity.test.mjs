@@ -7,6 +7,38 @@ import test from "node:test";
 import { agentAccounts, profileKey } from "../desktop/agent-accounts.mjs";
 import { installAntigravity } from "../desktop/antigravity-fixture.mjs";
 import { modelSuggestions, runAgent } from "../src/agents.mjs";
+import { antigravityTurn } from "../src/antigravity.mjs";
+
+test("Antigravity replays a recorded answer only after the final sign-in check and ends its input", async () => {
+  // agy 1.6.1 session/load from one text-only turn. Only the session ID was
+  // normalized in the captured event. Setup and end_turn below are synthetic.
+  const [event] = JSON.parse(await fs.readFile(new URL("./fixtures/antigravity-ack.json", import.meta.url), "utf8"));
+  const { sessionId } = event.params;
+  const requests = [], updates = [];
+  let dispatch, closed = 0;
+  const turn = antigravityTurn({ editable: "auto", onProgress: (value) => updates.push(value) },
+    "/empty", "Reply with exactly OK. Do not use tools.", {
+      write(line) { requests.push(JSON.parse(line)); },
+      end() { closed++; },
+    }, (send) => { dispatch = send; });
+  const receive = (message) => turn.write(Buffer.from(JSON.stringify(message) + "\n"));
+  turn.start();
+  receive({ jsonrpc: "2.0", id: 1, result: { protocolVersion: 1 } });
+  receive({ jsonrpc: "2.0", id: 2, result: { sessionId, configOptions: [{ id: "mode", currentValue: "auto" }] } });
+  assert.deepEqual(requests.map((item) => item.method), ["initialize", "session/new"]);
+  receive(event);
+  assert.deepEqual(updates, []);
+  dispatch();
+  assert.equal(requests[2].method, "session/prompt");
+  assert.equal(requests[2].params.sessionId, sessionId);
+  receive(event);
+  assert.deepEqual(updates, [{ reset: true, delta: "OK" }]);
+  assert.equal(turn.done(), false);
+  receive({ jsonrpc: "2.0", id: 3, result: { stopReason: "end_turn" } });
+  assert.equal(turn.done(), true);
+  assert.deepEqual(turn.finish(), { answer: "OK" });
+  assert.equal(closed, 1);
+});
 
 async function fixture(t) {
   const dir = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "syl-agy-")));
@@ -73,6 +105,21 @@ test("unavailable models, a changed sign-in, unsupported access or a different C
   await assert.rejects(send({ beforeStart: () => ++checks === 1 }), /changed before sending/);
   await flag("ignore");
   await assert.rejects(send(), /did not confirm/);
+  await assert.rejects(log("agy-calls"), { code: "ENOENT" });
+});
+
+test("canceling during the final profile lookup never dispatches an Antigravity prompt", async (t) => {
+  const { send, log } = await fixture(t);
+  const stop = new AbortController();
+  const lookup = Promise.withResolvers(), ready = Promise.withResolvers();
+  const result = send({ signal: stop.signal, preparePrompt() {
+    ready.resolve();
+    return lookup.promise;
+  } });
+  await ready.promise;
+  stop.abort();
+  lookup.resolve();
+  await assert.rejects(result, (error) => error === stop.signal.reason);
   await assert.rejects(log("agy-calls"), { code: "ENOENT" });
 });
 

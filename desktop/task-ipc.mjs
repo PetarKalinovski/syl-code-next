@@ -163,6 +163,18 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
       accountProfile(child.provider, child.account, job.account, env) === child.profile;
   }
 
+  async function resolveParent(job, signal) {
+    // A coordinator switch leaves a running child's own sign-in pinned.
+    // If it happens during startup, check the newly saved parent too.
+    let parent;
+    do {
+      parent = job.origin;
+      const account = await accounts.resolve(parent.provider, parent.options.account, job.parentAccount);
+      signal.throwIfAborted();
+      if (parent === job.origin) job.parentAccount = account;
+    } while (parent !== job.origin);
+  }
+
   async function check(job, signal) {
     signal.throwIfAborted();
     const { project } = job.origin;
@@ -174,15 +186,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
     signal.throwIfAborted();
     if (job.folder) job.head = await checkTaskFolder(job.folder, job.head);
     signal.throwIfAborted();
-    // A coordinator switch leaves a running child's own sign-in pinned.
-    // If it happens during startup, check the newly saved parent too.
-    let parent;
-    do {
-      parent = job.origin;
-      const account = await accounts.resolve(parent.provider, parent.options.account, job.parentAccount);
-      signal.throwIfAborted();
-      if (parent === job.origin) job.parentAccount = account;
-    } while (parent !== job.origin);
+    await resolveParent(job, signal);
     checkParent(job);
     if (!sameSignIn(job))
       throw new Error("The account sign-in changed. Switch back to this chat’s sign-in or start a new chat.");
@@ -217,6 +221,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
             history: [], text: record.instruction, editable,
             model: choice.model, effort: choice.effort,
             accountHome: job.account?.path, accountGrant: job.account, signal,
+            preparePrompt: () => resolveParent(job, signal),
             beforeStart(env) {
               if (signal.aborted || job.choice !== choice) return false;
               const parent = checkParent(job);

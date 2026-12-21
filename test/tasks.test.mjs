@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { agentAccounts, profileKey } from "../desktop/agent-accounts.mjs";
 import { attachAgents } from "../desktop/agent-ipc.mjs";
+import { installAntigravity } from "../desktop/antigravity-fixture.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 import { runAgent } from "../src/agents.mjs";
 import { taskFixture, git } from "../desktop/task-fixture.mjs";
@@ -885,6 +886,50 @@ test("a coordinator switch becomes effective on save, keeping its existing child
   }
   await wait(id, "canceled");
   await wait(second, "canceled");
+});
+
+test("switching to a named coordinator during Antigravity startup rechecks the parent without moving the child", async (t) => {
+  const { chat, snapshot, store, options, profile, call, wait, launchEnv } = await setup(t, true);
+  const bin = join(profile, "bin");
+  const work = join(profile, "work");
+  await mkdir(bin);
+  await mkdir(work);
+  await installAntigravity(bin);
+  await symlink(execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim(), join(bin, "git"));
+  await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ "Claude Code": { Work: work } }));
+  const env = process.env;
+  process.env = { HOME: profile, PATH: bin, TMPDIR: profile };
+  t.after(() => { process.env = env; });
+  chat.mission = { brief: "Preserve each task" };
+  const original = structuredClone(chat);
+  const choice = { provider: "Antigravity", model: "garden", effort: "", account: "",
+    profile: profileKey("Antigravity", "", undefined, launchEnv) };
+  let invalid;
+  const controller = attachTasks({ ...options, run(input) {
+    return runAgent({ ...input, onStart() {
+      chat.model = "Claude Code";
+      chat.agent = { ...agentDefaults, account: "Work", profile: invalid ? "b".repeat(64) :
+        profileKey("Claude Code", "Work", { path: work }, launchEnv) };
+      const transfer = controller.saving(snapshot, chat.taskKey);
+      store.save(snapshot);
+      transfer();
+    } });
+  } });
+  for (invalid of [false, true]) {
+    Object.assign(chat, structuredClone(original));
+    store.save(snapshot);
+    const text = invalid ? "Must not send" : "Keep the branch";
+    const { id, error } = await call("start", { parent: chat.id, parentKey: chat.taskKey, text, choice });
+    assert.ok(id, error);
+    const task = await wait(id, invalid ? "failed" : "complete");
+    assert.equal(task.provider, "Antigravity");
+    assert.equal(store.load().rows[0].chat.agent.account, "Work");
+    if (invalid) assert.match(task.answer, /sign-in changed/);
+    else assert.equal(task.answer, "Ready 🌱 garden");
+  }
+  const sent = (await readFile(join(bin, "agy-calls"), "utf8")).trim().split("\n").map(JSON.parse);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].input, /Keep the branch/);
 });
 
 test("a chosen task profile cannot override parent verification, route to the Pi or increase access", async (t) => {
