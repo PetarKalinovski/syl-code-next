@@ -1,6 +1,20 @@
 import { accessFor, effortLevels, hasAgentHistory, settingsFor, validOptions } from "../src/agent-options.mjs";
 import { escape, icon } from "./icons.mjs";
 
+export function suggestModels(input, provider, account) {
+  const list = input.parentNode.querySelector("datalist") ?? document.createElement("datalist");
+  if (!list.id) list.id = "models-" + crypto.randomUUID();
+  list.replaceChildren();
+  input.after(list);
+  input.setAttribute("list", list.id);
+  const load = async () => {
+    const models = await window.sylAgents?.models?.(provider, account).catch(() => []);
+    if (input.isConnected && input.onfocus === load && models)
+      list.replaceChildren(...models.map((name) => new Option(name, name)));
+  };
+  input.onfocus = load;
+}
+
 function describeUsage(report) {
   const number = new Intl.NumberFormat();
   const time = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" });
@@ -106,6 +120,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     clearTimeout(refresh);
     const request = ++sequence;
     const selected = account.value;
+    suggestModels(model, provider, selected);
     profile = undefined;
     apply.disabled = true;
     usage.textContent = "Checking this account…";
@@ -161,7 +176,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     if (options.account && !accounts?.includes(options.account)) {
       account.add(new Option(options.account + " (unavailable)", options.account));
     }
-    dialog.querySelector(".account-help").hidden = Boolean(accounts?.length || error);
+    dialog.querySelector(".account-help").hidden = Boolean(accounts?.length || error || provider === "Antigravity");
     account.value = options.account;
     account.disabled = false;
     if (error) {

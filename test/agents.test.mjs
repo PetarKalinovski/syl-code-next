@@ -118,7 +118,7 @@ test("refuses unavailable or unrecognized providers and relative projects withou
   process.env.PATH = ".:" + process.env.PATH;
   await assert.rejects(send(), /codex.*PATH/);
   assert.deepEqual(await send({ provider: "Claude Code" }), { answer: "Hello!" });
-  await assert.rejects(send({ provider: "claude" }), /Choose Codex or Claude Code/);
+  await assert.rejects(send({ provider: "claude" }), /Choose Codex, Claude Code or Antigravity/);
   await assert.rejects(send({ cwd: "." }), /project folder/);
 });
 

@@ -1,6 +1,6 @@
 import { validTask, validTaskMessage } from "./task-data.mjs";
 import { validAlias } from "./sidebar.mjs";
-import { validMission, validOptions, validSession, validSessionId } from "./agent-options.mjs";
+import { localProviders, validMission, validOptions, validSession, validSessionId } from "./agent-options.mjs";
 import { computers, connectionName } from "./connection-options.mjs";
 import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
@@ -25,7 +25,7 @@ function validMessage(message, parent) {
   return (
     fields(message, ["role", "text", "provider", "task"]) &&
     (message.task === undefined || validTaskMessage(message, parent)) &&
-    (message.provider === undefined || ["Codex", "Claude Code"].includes(message.provider)) &&
+    (message.provider === undefined || localProviders.includes(message.provider)) &&
     typeof message.text === "string" &&
     (message.role === "user" || message.role === "assistant")
   );

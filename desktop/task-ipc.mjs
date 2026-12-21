@@ -3,7 +3,7 @@ import { EventEmitter, once } from "node:events";
 import { isDeepStrictEqual } from "node:util";
 import { runAgent } from "../src/agents.mjs";
 import { profileKey } from "./agent-accounts.mjs";
-import { agentDefaults, editAccess, effortLevels, validOptions } from "../src/agent-options.mjs";
+import { localProviders, agentDefaults, editAccess, effortLevels, validOptions } from "../src/agent-options.mjs";
 import { finished, isTaskParent, sameTask, taskLimit } from "../src/task-data.mjs";
 import { checkTaskFolder, taskFolder } from "../src/task-folder.mjs";
 import { createTaskStore } from "../src/workspace.mjs";
@@ -28,7 +28,7 @@ function delivered(snapshot, record) {
 function destination(snapshot, key) {
   const chat = parentRow(snapshot, key)?.chat;
   const project = snapshot?.projects.find((p) => p.path === chat?.project);
-  if (!chat || !project || (chat.model && !["Codex", "Claude Code"].includes(chat.model))) {
+  if (!chat || !project || (chat.model && !localProviders.includes(chat.model))) {
     throw new Error("Choose a local chat in a Git project first.");
   }
   if (!chat.agent?.profile)

@@ -18,7 +18,7 @@ import { rememberReview, reviewAction, openReview } from "./review.mjs";
 import { showComputers, updateExportAvailability } from "./computers.mjs";
 import { reviewCopy } from "./handoff.mjs";
 import { dictation } from "./dictation.mjs";
-import { accessFor, accessModes, editAccess, hasAgentHistory, settingsFor } from "../src/agent-options.mjs";
+import { localProviders, accessFor, accessModes, editAccess, hasAgentHistory, settingsFor } from "../src/agent-options.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
 import { createSession } from "../src/session.mjs";
 import {
@@ -142,8 +142,9 @@ agents?.onProgress(({ id, turnId, action, delta, reset }) => {
     if (followLatest) goToLatest();
   });
 });
-const models = agents ? ["Codex", "Claude Code"] : ["Sonnet 4.6", "GPT-5.5", "Opus 4.7"];
-const modelFor = (chat) => (models.includes(chat.model) ? chat.model : models[0]);
+const models = agents ? localProviders : ["Sonnet 4.6", "GPT-5.5", "Opus 4.7"];
+const modelFor = (chat) => models.includes(chat.model) ? chat.model :
+  agents && chat.model ? "Unavailable provider" : models[0];
 const periods = { Morning: "sun", Evening: "dusk", Night: "moon" };
 const folded = new Set();
 const drafts = new Set();
@@ -765,7 +766,8 @@ function menu(kind) {
       .map((item, i) => {
         const m = kind === "machines" && session.machines()[i];
         return `<button class="option" data-action="select" data-kind="${kind}" data-index="${i}" data-value="${item}"
-          ${local && kind === "mode" && (item !== "Read only" ? !current.project : current.mission) ? "disabled" : ""}>
+          ${local && kind === "mode" && (item !== "Read only" ? !current.project :
+            current.mission || modelFor(current) === "Antigravity") ? "disabled" : ""}>
         ${m ? icon(m.icon) : ""}${item}
         ${m ? `<small>${m.online ? "Online" : "Offline"}</small>` : ""}
         ${item === selected && (current.unsent || !m) ? icon("check", 16) : ""}
@@ -777,7 +779,8 @@ function menu(kind) {
       ? '<p class="mode-note">Switching agents starts a separate chat on this computer.</p>' : ""}
     ${local && kind === "mode" ? `<p class="mode-note">${current.project
         ? "Auto: the agent’s own check approves each action. Full access: nothing is checked. Read only: the agent can only read files." +
-          (current.mission ? " A mission needs Auto or Full access to run tasks." : "")
+          (current.mission ? " A mission needs Auto or Full access to run tasks." :
+            modelFor(current) === "Antigravity" ? " Antigravity needs Auto or Full access." : "")
         : "Choose a project to enable editing."}</p>` : ""}
     ${
       kind === "machines"

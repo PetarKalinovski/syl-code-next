@@ -13,9 +13,11 @@ const launch = randomUUID();
 // reading credentials. A keychain or environment sign-in needs host consent.
 export function linkedProfile(provider, account, env = process.env) {
   const codex = provider === "Codex";
-  const key = codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR";
+  const agy = provider === "Antigravity";
+  const key = codex ? "CODEX_HOME" : agy ? "GEMINI_HOME" : "CLAUDE_CONFIG_DIR";
   const home = env.HOME || homedir();
-  const path = account?.path ?? (env[key] || join(home, codex ? ".codex" : ".claude"));
+  const path = agy ? join(env[key] || join(home, ".gemini"), "antigravity-cli")
+    : account?.path ?? (env[key] || join(home, codex ? ".codex" : ".claude"));
   if (!isAbsolute(path)) throw new Error("Use an absolute profile path.");
   const stat = (path) => lstatSync(path, { bigint: true, throwIfNoEntry: false });
   const dir = stat(path);
@@ -27,9 +29,10 @@ export function linkedProfile(provider, account, env = process.env) {
     const { dev, ino, size, ctimeNs, mtimeNs } = file;
     return { dev, ino, size, ctimeNs, mtimeNs };
   };
-  const login = metadata(codex ? "auth.json" : ".credentials.json");
+  const login = agy ? undefined : metadata(codex ? "auth.json" : ".credentials.json");
   const override = !account && Object.keys(env).some((name) => name !== key &&
-    (codex ? /^(CODEX_API_KEY|OPENAI_|AZURE_OPENAI_|CHATGPT_)/ : /^(ANTHROPIC_|CLAUDE_)/).test(name));
+    (codex ? /^(CODEX_API_KEY|OPENAI_|AZURE_OPENAI_|CHATGPT_)/ : agy ? /^(GEMINI_|GOOGLE_|ANTIGRAVITY_)/ :
+      /^(ANTHROPIC_|CLAUDE_)/).test(name));
   return {
     path,
     directory: dir && [dir.dev, dir.ino, dir.birthtimeNs],
@@ -58,6 +61,7 @@ export function agentAccounts(directory) {
   const reports = new Map();
 
   async function profiles(provider) {
+    if (provider === "Antigravity") return {};
     let data;
     try {
       data = JSON.parse(await readFile(join(directory, "agent-accounts.json"), "utf8"));

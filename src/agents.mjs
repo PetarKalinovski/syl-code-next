@@ -1,9 +1,11 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import { agentDefaults, editLevels, validBrief, validOptions, validSessionId } from "./agent-options.mjs";
+import { promisify } from "node:util";
+import { agentDefaults, editLevels, localProviders, validBrief, validOptions, validSessionId } from "./agent-options.mjs";
+import { antigravityTurn, AntigravityError } from "./antigravity.mjs";
 import { withAgentFiles } from "./agent-files.mjs";
 import { agentOutput } from "./agent-output.mjs";
 
@@ -11,6 +13,9 @@ import { agentOutput } from "./agent-output.mjs";
 export const toolKey = "SYL_TASK_TOKEN";
 
 function commandLine({ provider, editable, model, effort, persist, sessionId, imagePaths, streamInput, tools }) {
+  if (provider === "Antigravity")
+    return ["agy", "acp", "--stdio", "--disable-telemetry",
+      editable === "full" ? "--dangerously-skip-permissions" : "--sandbox"];
   const selection = model ? ["--model", model] : [];
   if (provider === "Codex") {
     const access = {
@@ -46,6 +51,11 @@ function commandLine({ provider, editable, model, effort, persist, sessionId, im
 
 function environment(provider, accountHome) {
   const env = { ...process.env };
+  delete env[toolKey];
+  if (provider === "Antigravity") {
+    if (accountHome !== undefined) throw new Error("Use the current Antigravity CLI sign-in.");
+    return { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: "true", BROWSER: "/usr/bin/false" };
+  }
   if (accountHome !== undefined) {
     try {
       if (!isAbsolute(accountHome) || !lstatSync(accountHome).isDirectory()) throw new Error();
@@ -75,6 +85,36 @@ function executable(command, directories) {
       continue;
     }
   }
+}
+
+// Suggestions only. Keep custom IDs available when a CLI has no local catalog.
+export async function modelSuggestions(provider, accountHome) {
+  if (provider === "Claude Code") return ["sonnet", "opus", "haiku"];
+  const env = environment(provider, accountHome);
+  let ids;
+  if (provider === "Codex") {
+    const home = env.CODEX_HOME || join(env.HOME, ".codex");
+    if (!isAbsolute(home)) return [];
+    const file = await open(join(home, "models_cache.json"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size > 8 * 1024 * 1024) return [];
+      ids = JSON.parse(await file.readFile("utf8")).models
+        .filter((item) => item.visibility === "list").map((item) => item.slug);
+    } finally {
+      await file.close();
+    }
+  } else if (provider === "Antigravity") {
+    const path = executable("agy", (env.PATH ?? "").split(delimiter).filter(isAbsolute));
+    if (!path) return [];
+    const { stdout } = await promisify(execFile)(path, ["models"], {
+      env, cwd: env.HOME, timeout: 10_000, maxBuffer: 256 * 1024,
+    });
+    // `agy models` combines an ACP model and its thought level in a single slug.
+    ids = stdout.split(/\r?\n/).filter((line) => line.includes("\t"))
+      .map((line) => line.split("\t")[0].replace(/-(?:low|medium|high|xhigh|max)$/, ""));
+  } else return [];
+  return [...new Set(ids.filter((model) => model && validOptions({ ...agentDefaults, model })))].slice(0, 128);
 }
 
 // Sent before every turn of a mission's coordinator, with the mission's brief.
@@ -149,7 +189,12 @@ function execute(options, cwd, input, env) {
       `${provider} couldn’t reply. Check your CLI sign-in and connection, then try again.`,
     );
     const incomplete = new Error(`${provider} returned no complete answer. Check the CLI version and try again.`);
-    const output = agentOutput(options);
+    const output = provider === "Antigravity"
+      ? antigravityTurn(options, cwd, input, child.stdin, () => {
+          if (!stillGranted(cwd, options.projectGrant) || options.beforeStart?.(env) === false)
+            throw new AntigravityError("The project or sign-in changed before sending. Check your selection.");
+        })
+      : agentOutput(options);
     let bytes = 0;
     let failure;
     let cancelSent = false;
@@ -195,9 +240,9 @@ function execute(options, cwd, input, env) {
       }
       try {
         output.write(chunk);
-      } catch {
+      } catch (error) {
         // Decoder and JSON errors can include private text from the CLI.
-        stop(incomplete);
+        stop(error instanceof AntigravityError ? error : incomplete);
       }
       decided();
     });
@@ -243,7 +288,8 @@ function execute(options, cwd, input, env) {
       }
       reject(incomplete);
     });
-    child.stdin.end(input);
+    if (output.start) output.start();
+    else child.stdin.end(input);
   });
 }
 
@@ -252,9 +298,9 @@ export async function runAgent({
   accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart,
   tools, brief,
 }) {
-  if (provider !== "Codex" && provider !== "Claude Code") {
-    throw new Error("Choose Codex or Claude Code.");
-  }
+  if (!localProviders.includes(provider)) throw new Error("Choose Codex, Claude Code or Antigravity.");
+  if (provider === "Antigravity" && (!editable || cwd === null))
+    throw new Error("Antigravity needs a project with Auto or Full access. Choose another provider for Read only.");
   if (!editLevels.includes(editable) || !validOptions({ ...agentDefaults, model, effort, remember: persist })) {
     throw new Error("Check your model, effort and permission settings.");
   }
@@ -274,7 +320,7 @@ export async function runAgent({
   const options = { provider, editable, model, effort, persist, sessionId, signal, onTool, onProgress, tools,
     accountHome, accountGrant, projectGrant, beforeStart, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
   const env = environment(provider, accountHome);
-  if (tools) env[toolKey] = tools.token;
+  if (tools && provider !== "Antigravity") env[toolKey] = tools.token;
   const input = prompt(sessionId ? [] : history, text, editable, brief);
   const run = (directory) => withAgentFiles(provider, files, input, signal, (stdin, imagePaths, streamInput) =>
     execute({ ...options, imagePaths, streamInput }, directory, stdin, env));

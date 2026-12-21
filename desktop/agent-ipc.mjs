@@ -4,8 +4,8 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { linkedProfile, profileKey } from "./agent-accounts.mjs";
 import { attachReviews } from "./change-review.mjs";
-import { runAgent } from "../src/agents.mjs";
-import { agentDefaults, chatContext, editLevels, validBrief, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
+import { modelSuggestions, runAgent } from "../src/agents.mjs";
+import { localProviders, agentDefaults, chatContext, editLevels, validBrief, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
 
 function identifyTurn(project, provider, account, options, editable) {
   const profile = profileKey(provider, options.account, account);
@@ -65,8 +65,18 @@ export function attachAgents({
     target.abort();
     return true;
   });
+  ipcMain.handle("syl:models", async (event, provider, label) => {
+    if (!trusted(event) || !localProviders.includes(provider) || !validOptions({ ...agentDefaults, account: label }))
+      return [];
+    try {
+      const account = await accounts.resolve(provider, label);
+      return await modelSuggestions(provider, account?.path);
+    } catch {
+      return [];
+    }
+  });
   ipcMain.handle("syl:accounts", async (event, provider, label) => {
-    if (!trusted(event) || !["Codex", "Claude Code"].includes(provider)) {
+    if (!trusted(event) || !localProviders.includes(provider)) {
       return { error: "Choose a local agent." };
     }
     try {
@@ -95,7 +105,7 @@ export function attachAgents({
   ipcMain.handle("syl:file-scope", async (event, input) => {
     if (!trusted(event) || !localChat(input)) return {};
     const { provider, options = agentDefaults, project, editable } = input;
-    if (!["Codex", "Claude Code"].includes(provider) || !validOptions(options) || !editLevels.includes(editable)) return {};
+    if (!localProviders.includes(provider) || !validOptions(options) || !editLevels.includes(editable)) return {};
     if (!project && (editable || options.remember)) return {};
     try {
       const grant = project === null ? null : await verifyGrant(project.root, project.path);
@@ -113,7 +123,7 @@ export function attachAgents({
     const { id, turnId, expectedScope, provider, project, history, text, files, taskKey, brief,
       options = agentDefaults, editable = false } = request;
     if (!validSessionId(turnId)) return { error: "Start a new turn and try again." };
-    if (!["Codex", "Claude Code"].includes(provider) || !validOptions(options) ||
+    if (!localProviders.includes(provider) || !validOptions(options) ||
         !editLevels.includes(editable)) return { error: "Check the agent settings." };
     if (brief !== undefined && (!editable || !validBrief(brief)))
       return { error: "A mission needs Auto or Full access and a brief up to 16 KiB." };

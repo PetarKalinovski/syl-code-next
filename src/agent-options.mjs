@@ -1,3 +1,5 @@
+export const localProviders = Object.freeze(["Codex", "Claude Code", "Antigravity"]);
+
 export const agentDefaults = Object.freeze({
   model: "",
   effort: "",
