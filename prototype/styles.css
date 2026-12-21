@@ -41,8 +41,8 @@ aside {
 .brand button, kbd, #shelf span, .send, .demo-terminal button { margin-left: auto }
 kbd { font-size: 11px; white-space: nowrap }
 #new, .find, #shelf button { flex: none; width: 100%; padding: 0 12px; height: 39px; gap: 10px }
-#new { color: #e1d7ff; background: #b89aff1b; font-weight: 550; border: 1px solid #cbadff16; border-radius: 10px }
-#new:hover { background: #b89aff2a }
+#new { color: #e1d7ff; background: #ffffff08; font-weight: 550; border: 1px solid #ffffff1f; border-radius: 10px }
+#new:hover { background: #b89aff1b }
 #new kbd { color: #b3a4cd }
 .find { color: var(--dim); margin: 4px 0 14px; border-radius: 8px }
 .find:focus-within, .find:hover { background: var(--hover) }
@@ -75,7 +75,7 @@ nav section { margin-bottom: 16px }
 .tone2 { --tint: #eeb387 }
 .tone3 { --tint: var(--dim) }
 .tree { border-left: 1px solid #ffffff12; margin: 3px 0 0 17px; padding-left: 7px }
-.tree > small { margin-left: 10px }
+.tree > small { display: block; margin-left: 10px }
 .row { display: flex; position: relative; align-items: center; margin: 1px 0; border-radius: 8px; color: #b4b2c1; font-size: 13px; font-weight: 410 }
 .row:hover { background: var(--hover) }
 .row:has([aria-current="true"]) { background: #b399ff23; color: #e6deff; font-weight: 510 }
@@ -91,7 +91,11 @@ nav section { margin-bottom: 16px }
 .row-action:hover { background: #ffffff13; color: white }
 .row:is(:hover, :focus-within, :has([aria-current="true"])) time { display: none }
 @media (min-width: 681px) and (hover: hover) and (not (any-pointer: coarse)) {
-  .row:not(:hover, :focus-within, :has([aria-current="true"])) .row-action { opacity: 0; pointer-events: none }
+  /* Hidden actions stay focusable but leave their space to the title. */
+  .row:not(:hover, :focus-within, :has([aria-current="true"])) .row-action {
+    position: absolute; right: 0; opacity: 0; pointer-events: none;
+  }
+  .row:not(:hover, :focus-within, :has([aria-current="true"])) time { position: static; padding-right: 7px }
 }
 @media (max-width: 680px), (hover: none), (any-pointer: coarse) {
   .row time { display: none }

@@ -181,7 +181,18 @@ async function exercise(width) {
       assert.deepEqual(await snapshot(), { ...first, rows: [...retried.rows, ...first.rows.slice(1)] });
       assert.equal(await input.inputValue(), "Latest visible words");
       await nav();
-      assert.equal(await find("nav .legacy-project").count(), 3);
+      // A project without open chats takes no space. Reopening one brings it back.
+      const groups = () => find("nav .legacy-project .project-label .clip").allTextContents();
+      assert.deepEqual(await groups(), ["Field notes", "Without a project"]);
+      if (width > 680) await chat("Compare routes").hover();
+      await chat("Compare routes").locator("[data-action=close]").click();
+      await nav();
+      assert.deepEqual(await groups(), ["Field notes"]);
+      await click("[data-action=closed]");
+      if (width > 680) await chat("Compare routes").hover();
+      await chat("Compare routes").locator("[data-action=reopen]").click();
+      await click("[data-action=closed]");
+      assert.deepEqual(await groups(), ["Field notes", "Without a project"]);
       assert.equal(await find(".legacy-project [data-action^=add-]").count(), 0);
       await shot("groups");
       await click("[data-action=closed]");

@@ -46,6 +46,7 @@ const loaded = workspace?.load();
 const saved = loaded?.value;
 const restored = saved?.rows ?? [];
 const legacyProjects = new Map(saved?.legacyProjects?.map((p) => [p.key, p]));
+const importedName = (project) => project && (project.name === "No project" ? "Without a project" : project.name);
 const importedGroup = (chat) => !chat.project && legacyProjects.get(chat.legacy?.project);
 const sent = restored.filter(({ chat }) => !chat.unsent);
 const session = createSession(
@@ -395,7 +396,7 @@ function row(chat, closed = false, mission = false) {
   const state = stateOf(chat);
   const title = displayName(state, chat.unsent && !chat.mission ? prompt.trim().slice(0, 72) || "New chat" : chat.title, chat.unsent);
   const badge = statusBadge(work, session.draft(chat));
-  const project = quietMode() && chat.project ? folderLabel(chat.project) : importedGroup(chat)?.name ?? chat.project;
+  const project = quietMode() && chat.project ? folderLabel(chat.project) : importedName(importedGroup(chat)) || chat.project;
   const subtitle = [reference, (query || showClosed || $("#chat-filter").value) && project, closed && !showClosed && "Closed"]
     .filter(Boolean)
     .join(" · ");
@@ -435,16 +436,18 @@ function importedProjects(active) {
     groups.get(project).push(chat);
   }
   return [...legacyProjects.values()].map((project, index) => {
-    const chats = groups.get(project) ?? [];
+    const chats = groups.get(project);
+    // Closed chats stay under Closed and in search. Reopening one brings its group back.
+    if (!chats) return "";
     const closed = folded.has(projectKey(project));
     return `<section class="legacy-project">
       <div class="group tone3">
         <button data-action="fold-import" data-index="${index}" aria-expanded="${!closed}">
-          ${icon("archive", 17)}<span class="project-label"><span class="clip">${escape(project.name)}</span>
+          ${icon("archive", 17)}<span class="project-label"><span class="clip">${escape(importedName(project))}</span>
           <small>Imported · No folder</small></span>${icon(closed ? "right" : "down", 13)}
         </button>
       </div>
-      ${closed ? "" : `<div class="tree">${chats.map((c) => row(c)).join("") || "<small>All caught up</small>"}</div>`}
+      ${closed ? "" : `<div class="tree">${chats.map((c) => row(c)).join("")}</div>`}
     </section>`;
   }).join("");
 }
@@ -493,7 +496,7 @@ function sidebar() {
       if (![own, ...tasks?.activities(chat) ?? []].some((activity) => includesChat(category, state, activity)))
         return false;
       return !filter || matchesChat(words, [chat.title, state.alias, displayName(state, "", chat.unsent),
-        importedGroup(chat)?.name, chat.project || "No project", machine(chat).name,
+        importedName(importedGroup(chat)), chat.project || "No project", machine(chat).name,
         session.draft(chat), work?.active?.text], work?.items.length ? [...work.items, ...chat.history] : chat.history);
     });
     const closed = new Set(settled);
