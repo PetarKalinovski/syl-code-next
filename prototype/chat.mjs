@@ -787,9 +787,11 @@ function menu(kind) {
     ${items
       .map((item, i) => {
         const m = kind === "machines" && session.machines()[i];
+        const unavailable = kind === "models" && item === "Antigravity" && !current.project;
+        const blocked = kind === "mode" && (item !== "Read only" ? !current.project :
+          current.mission || modelFor(current) === "Antigravity");
         return `<button class="option" data-action="select" data-kind="${kind}" data-index="${i}" data-value="${item}"
-          ${local && kind === "mode" && (item !== "Read only" ? !current.project :
-            current.mission || modelFor(current) === "Antigravity") ? "disabled" : ""}>
+          ${local && (unavailable || blocked) ? "disabled" : ""}>
         ${m ? icon(m.icon) : ""}${item}
         ${m ? `<small>${m.online ? "Online" : "Offline"}</small>` : ""}
         ${item === selected && (current.unsent || !m) ? icon("check", 16) : ""}
@@ -797,6 +799,7 @@ function menu(kind) {
       })
       .join("")}
     ${local && kind === "models" ? '<button class="connection" data-action="agent-settings">Account, model &amp; Syl context</button>' : ""}
+    ${agents && kind === "models" && !current.project ? '<p class="mode-note">Antigravity needs a project with Auto or Full access.</p>' : ""}
     ${agents && kind === "models" && current.mission
       ? '<p class="mode-note">Choose a coordinator for this mission. Running tasks keep their own settings.</p>'
       : agents && kind === "models" && hasContent(current)

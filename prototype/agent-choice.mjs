@@ -82,7 +82,7 @@ export function bindAgentFields(dialog, initial, changed, agents = window.sylAge
     model.value = value.model;
     effort.value = value.effort;
     account.disabled = true;
-    account.replaceChildren(new Option("Current CLI", ""));
+    account.replaceChildren(new Option("Current CLI sign-in", ""));
     list.replaceChildren();
     model.onfocus = null;
     state = undefined;

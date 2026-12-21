@@ -84,9 +84,17 @@ async function exercise(width) {
           .map((e) => [e.className || e.nodeName, e.scrollWidth, e.clientWidth]));
         assert.deepEqual(overflow, []);
       };
+      await click("[data-action=models]");
+      const agy = find('#options [data-value="Antigravity"]');
+      assert.ok(await agy.isDisabled());
+      assert.match(await find("#options").innerText(), /Antigravity needs a project/);
+      await page.keyboard.press("Escape");
       await click("[data-action=projects]");
       await click("[data-view=open]");
       await click("#project-picker .confirm");
+      await click("[data-action=models]");
+      assert.ok(await agy.isEnabled());
+      await page.keyboard.press("Escape");
       await nav();
       await click("[data-action=new-mission]");
       await mission.locator("[name=name]").fill("Garden notes");
