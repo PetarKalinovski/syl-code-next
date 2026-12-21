@@ -417,6 +417,25 @@ async function exercise(width) {
       assert.equal(resumed.args[resumed.args.indexOf("--effort") + 1], "low");
       await button.click();
       await settings();
+      await browse(prefs, "Personal");
+      await page.evaluate(() => {
+        const accounts = window.sylAgents.accounts;
+        const gate = Promise.withResolvers();
+        window.sylAgents.accounts = async (...args) => {
+          window.sylAgents.accounts = accounts;
+          await gate.promise;
+          return accounts(...args);
+        };
+        window.releaseWork = gate.resolve;
+      });
+      const account = prefs.locator("[name=account]");
+      await account.selectOption("Work");
+      assert.ok(await account.isEnabled());
+      for (const name of ["effort", "model", "custom"])
+        assert.ok(await prefs.locator("[name=" + name + "]").isDisabled(), name + " editable during account check");
+      await page.evaluate(() => window.releaseWork());
+      await prefs.locator(".apply:enabled").waitFor();
+      assert.equal(await prefs.locator("[name=effort]").inputValue(), "low");
       await resume.uncheck();
       await prefs.locator("[name=effort]").selectOption("high");
       await browse(prefs, "Personal");
@@ -424,6 +443,7 @@ async function exercise(width) {
       assert.ok(!await resume.isChecked());
       assert.equal(await prefs.locator("[name=effort]").inputValue(), "high");
       await prefs.locator("footer [data-dismiss]").click();
+      console.log(width, "Model, custom ID and effort waited for Work verification. An explicit change to High and disabling Resume then survived browsing.");
       await button.click();
       await browse(picker, "Personal");
       await browse(picker, "Work");

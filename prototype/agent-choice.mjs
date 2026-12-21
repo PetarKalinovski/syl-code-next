@@ -165,6 +165,7 @@ export function bindAgentFields(dialog, preset, changed, agents = window.sylAgen
     if (label !== account) fields(agentDefaults);
     account = label;
     state = result;
+    model.disabled = effort.disabled = custom.disabled = !state?.profile;
     // A profile includes the provider, account label and current CLI sign-in.
     if (state?.profile && fieldsProfile !== state.profile) {
       if (state.profile === preset.profile) fields(preset);
