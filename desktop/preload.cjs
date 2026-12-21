@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld("sylWorkspace", {
 
 contextBridge.exposeInMainWorld("sylUpdates", {
   command: (action, token) => ipcRenderer.invoke("syl:updates", action, token),
+  onCheck: (check) => { ipcRenderer.on("syl:check-updates", () => check()); },
   onChange: (receive) => { ipcRenderer.on("syl:update-state", (_, state) => receive(state)); },
 });
 

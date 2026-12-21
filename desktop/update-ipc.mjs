@@ -10,6 +10,14 @@ import { downloadUpdate, findUpdate } from "./release-download.mjs";
 
 const run = promisify(execFile);
 
+export function updateMenu(items, check) {
+  const command = { label: "Check for Updates…", click: check };
+  const [first, ...rest] = items;
+  if (first?.role !== "appmenu") return [...items, { role: "help", submenu: [command] }];
+  const [about, ...actions] = first.submenu.items;
+  return [{ role: "appMenu", submenu: [about, command, ...actions] }, ...rest];
+}
+
 async function apply({ directory, offer, openPackage, home, revision, active }) {
   const path = join(directory, offer.name);
   const stat = await lstat(path);
@@ -123,4 +131,8 @@ export function attachUpdates({
     }
     return state;
   });
+
+  return () => {
+    if (!contents.isDestroyed()) contents.send("syl:check-updates");
+  };
 }

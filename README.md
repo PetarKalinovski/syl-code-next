@@ -8,7 +8,8 @@ Install Syl Code Next 0.2.0 or newer once on each computer. Packaged builds chec
 
 - On an Apple silicon Mac, choose **Open Installer**. Finish your work, quit Syl, follow Installer and reopen Syl. This package is unnotarized and macOS may block it.
 - On Fedora x86-64, choose **Install update**. The update applies to your account. Finish your work, then quit and reopen Syl when ready.
-- Choose **Later** to dismiss this version until you restart Syl. **Check for updates** near the bottom of the sidebar checks again at any time, including in Quiet mode. Leaving a verified download for later discards that copy.
+- Choose **Later** to dismiss this version until you restart Syl. Leaving a verified download for later discards that copy.
+- To check manually, choose **Syl Code Next → Check for Updates…** on Mac or **Help → Check for Updates…** on Fedora. This also works in Quiet mode. In version 0.2.0, use **Check for updates** at the bottom of the sidebar.
 
 On your phone, **Saved chats** offers **Reload** once a newer workspace is available on your private gateway. **Later** leaves this tab open. **Refresh chats** checks again. Save your drafts or finish sending before reloading. See [phone rollout](phone/WORKSPACE.md) and [preparing a GitHub release](packaging/RELEASES.md).
 

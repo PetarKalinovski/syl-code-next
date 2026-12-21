@@ -54,19 +54,22 @@ async function renderer(resources, revision, temp, target) {
   for (const width of [1170, 681, 390]) {
     const profile = join(temp, target + "-" + width);
     await mkdir(profile);
-    const setup = (bridge) => attachUpdates({
-      ...bridge, platform, arch: target === "mac" ? "arm64" : "x64", packaged: true,
-      version: metadata.version, revision, fetch: async () => new Response(null, { status: 404 }),
-    });
+    let check;
+    const setup = (bridge) => {
+      check = attachUpdates({
+        ...bridge, platform, arch: target === "mac" ? "arm64" : "x64", packaged: true,
+        version: metadata.version, revision, fetch: async () => new Response(null, { status: 404 }),
+      });
+    };
     await headlessDesktop({ resources, profile, width, platform, setup }, async ({ page, restart, capture }) => {
       assert.equal(await page.locator("header .host").innerText(), target === "mac" ? "This Mac" : "This computer");
-      if (width === 1170) {
-        await page.getByRole("button", { name: "Check for updates" }).click();
-        const dialog = page.locator("#update-dialog");
-        await dialog.getByText("You’re running Syl Code Next " + config.version + ".").waitFor();
-        await dialog.getByText("Close", { exact: true }).click();
-        console.log("Checked the packaged", target, "update controls against an empty offline feed.");
-      }
+      const dialog = page.locator("#update-dialog");
+      await dialog.waitFor({ state: "attached" });
+      check();
+      await dialog.getByText("You’re running Syl Code Next " + config.version + ".").waitFor();
+      await dialog.getByText("Close", { exact: true }).click();
+      assert.equal(await page.locator("#check-updates, .update-tip:visible").count(), 0);
+      console.log("Checked the packaged", target, "update command at", width, "against an empty offline feed.");
       const draft = page.locator("#compose textarea");
       await draft.fill("Keep this draft after reopening");
       await restart();

@@ -30,7 +30,7 @@ pnpm run release:publish v0.2.1
 
 The command checks the signed bundle, rejects an existing or higher stable tag and targets the signed commit. [GitHub CLI](https://cli.github.com/manual/gh_release_create) uploads the assets through a draft and then publishes it as Latest. If publication is interrupted, inspect any draft and tag before retrying. Keep published version numbers unique. For a correction, publish a higher version.
 
-Open **Check for updates** on a computer with the preceding version. Verify the version, notes and platform. Choosing **Later** or cancelling the download must leave the app running. An unavailable or invalid release can be retried manually. Source runs and unsupported architectures skip the check. The desktop sends public requests to GitHub without an account token, project information or chat data.
+Run a [manual update check](../README.md#get-updates) on a computer with the preceding version. Verify the version, notes and platform. Choosing **Later** or cancelling the download must leave the app running. An unavailable or invalid release can be retried manually. Source runs and unsupported architectures skip the check. The desktop sends public requests to GitHub without an account token, project information or chat data.
 
 ## Phone rollout and recovery
 

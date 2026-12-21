@@ -1,8 +1,8 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, shell } from "electron";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { attachUpdates } from "./update-ipc.mjs";
+import { attachUpdates, updateMenu } from "./update-ipc.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 import { gatewayHost } from "../src/fedora.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
@@ -72,11 +72,15 @@ else
       event.senderFrame === contents.mainFrame &&
       event.senderFrame?.url === pathToFileURL(page).href;
     attachDictation({ contents, trusted, ipcMain, page: pathToFileURL(page).href });
-    attachUpdates({
+    const checkForUpdates = attachUpdates({
       contents, trusted, ipcMain, packaged: app.isPackaged, version: app.getVersion(),
       revision: JSON.parse(readFileSync(new URL("../package.json", import.meta.url))).revision,
       home: app.getPath("home"), openPackage: (path) => shell.openPath(path),
     });
+    if (checkForUpdates) {
+      const template = updateMenu(Menu.getApplicationMenu().items, checkForUpdates);
+      Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+    }
     const profile = app.getPath("userData");
     const store = createWorkspaceStore(profile);
     let access;

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { findUpdate } from "../desktop/release-download.mjs";
 import { fakeFedora, fakeRelease, revision } from "../desktop/update-fixture.mjs";
-import { attachUpdates } from "../desktop/update-ipc.mjs";
+import { attachUpdates, updateMenu } from "../desktop/update-ipc.mjs";
 import { checkBundle, publish, signBundle } from "../packaging/release.mjs";
 import { fedoraInstaller, macInstaller, manifestName, releaseFiles, repository, verifiedRelease } from "../src/releases.mjs";
 import { newerVersion, stableVersion } from "../src/versions.mjs";
@@ -23,7 +23,7 @@ function updater(temp, source, options) {
   const changes = [], opened = [];
   const event = {};
   let handle;
-  attachUpdates({
+  const check = attachUpdates({
     ipcMain: { handle(channel, callback) { assert.equal(channel, "syl:updates"); handle = callback; } },
     contents: Object.assign(contents, { isDestroyed: () => false, send: (_, state) => changes.push(state) }),
     trusted: (sender) => sender === event, version: "0.2.0", revision,
@@ -31,7 +31,7 @@ function updater(temp, source, options) {
     openPackage: async (file) => { opened.push(await readFile(file, "utf8")); return ""; }, ...options,
   });
   const command = (action, token) => handle(event, action, token);
-  return { command, changes, opened, contents, handle };
+  return { command, changes, opened, contents, handle, check };
 }
 
 test("update versions are stable, strictly newer numeric triples", () => {
@@ -48,11 +48,22 @@ test("update versions are stable, strictly newer numeric triples", () => {
 test("no automatic network or update controls for source, unknown builds or unsupported hardware", async () => {
   const source = fakeRelease();
   for (const options of [{ packaged: false }, { revision: undefined }, { platform: "linux" }, { arch: "x64" }, { platform: "win32" }]) {
-    const { command } = updater(undefined, source, options);
+    const { command, check } = updater(undefined, source, options);
+    assert.equal(check, undefined);
     assert.equal(await command("status"), null);
     assert.equal(await command("check"), null);
   }
   assert.deepEqual(source.calls, []);
+});
+
+test("manual updates use the Mac app menu or Fedora Help and keep the standard commands", () => {
+  const common = [{ role: "filemenu" }, { role: "editmenu" }, { role: "viewmenu" }, { role: "windowmenu" }];
+  const about = { role: "about" }, quit = { role: "quit" };
+  const { check } = updater(undefined, fakeRelease());
+  const command = { label: "Check for Updates…", click: check };
+  assert.deepEqual(updateMenu([{ role: "appmenu", submenu: { items: [about, quit] } }, ...common], check),
+    [{ role: "appMenu", submenu: [about, command, quit] }, ...common]);
+  assert.deepEqual(updateMenu(common, check), [...common, { role: "help", submenu: [command] }]);
 });
 
 test("older versions, preview releases and an empty release feed need no further requests", async () => {

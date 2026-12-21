@@ -20,9 +20,10 @@ for (const width of [1170, 681, 390]) {
     const { download, key, fetch, calls } = source;
     const current = () => readlink(join(home, ".local/share/syl-code-next/current"));
     const opened = [];
+    let check;
     await headlessDesktop({
       profile, width, platform, setup(bridge) {
-        attachUpdates({
+        check = attachUpdates({
           ...bridge, fetch, key, revision, home, temp, platform, arch: mac ? "arm64" : "x64",
           packaged: true, version: "0.2.0", openPackage: async (file) => {
             opened.push(await readFile(file, "utf8"));
@@ -35,6 +36,15 @@ for (const width of [1170, 681, 390]) {
       const dialog = page.locator("#update-dialog");
       const button = (name) => page.getByRole("button", { name, exact: true });
       const draft = page.locator("#compose textarea");
+      async function clearSidebar() {
+        await tip.waitFor({ state: "hidden" });
+        assert.equal(await page.locator("#check-updates").count(), 0);
+        assert.ok(await page.locator("aside nav").isVisible());
+        const gap = await page.evaluate(() =>
+          document.querySelector("#shelf").getBoundingClientRect().top -
+          document.querySelector("aside nav").getBoundingClientRect().bottom);
+        assert.equal(gap, 0, "idle updater must leave every pixel for chats");
+      }
       await draft.fill("Keep this draft");
       await tip.waitFor();
       assert.equal(await tip.count(), 1);
@@ -51,8 +61,10 @@ for (const width of [1170, 681, 390]) {
       if (mac) {
         const quiet = button("Quiet mode");
         await quiet.click();
+        await capture("update-quiet");
+        await clearSidebar();
         source.info.tag_name = "v0.2.0";
-        await button("Check for updates").click();
+        check();
         await dialog.waitFor();
         await page.evaluate(() => window.sylUpdates.command("status"));
         assert.equal(calls.length, 3, "manual check must refresh a cached offer in Quiet mode");
@@ -67,17 +79,30 @@ for (const width of [1170, 681, 390]) {
         await dialog.getByText(/Keep drafts/).waitFor();
         await dialog.getByText("Later").click();
       } else await tip.getByText("Later").click();
-      await tip.waitFor({ state: "hidden" });
       assert.equal(calls.length, mac ? 3 : 2);
       if (width <= 680) await page.keyboard.press("Control+k");
-      await button("Check for updates").click();
+      await clearSidebar();
+      await capture("update-idle");
+      if (width === 681) {
+        const signature = source.envelope.signature;
+        source.envelope.signature = "";
+        check();
+        await dialog.getByText("Update unavailable").waitFor();
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+        await clearSidebar();
+        source.envelope.signature = signature;
+      }
+      check();
       await dialog.getByText(/Keep drafts/).waitFor();
       assert.ok(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth));
       await capture("update-details");
       source.download = (signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
       await button("Download update").click();
       await button("Cancel download").click();
-      await button("Check for updates").click();
+      await page.waitForFunction(async () => (await window.sylUpdates.command("status")).stage === "available");
+      await clearSidebar();
+      check();
       source.download = () => new Response("damaged");
       await button("Download update").click();
       await dialog.getByText(/didn’t match/).waitFor();
@@ -96,8 +121,9 @@ for (const width of [1170, 681, 390]) {
         assert.equal(await readlink(join(home, ".local/share/syl-code-next/previous")), "builds/" + revision);
       }
       await dialog.getByText("Close", { exact: true }).click();
+      await clearSidebar();
       assert.equal(await draft.inputValue(), "Keep this draft");
-      console.log(width, "Offered only metadata, deferred and reopened, cancelled, rejected damaged bytes and retried.",
+      console.log(width, "No idle row or gap. Opened from the menu, cancelled, rejected damaged bytes and retried.",
         mac ? "Handed one verified package to the simulated Mac opener." : "Updated an isolated Fedora installation with rollback intact.",
         "The draft stayed open.");
     });

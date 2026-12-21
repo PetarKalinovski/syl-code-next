@@ -3,16 +3,11 @@ import { escape, icon } from "../prototype/icons.mjs";
 export async function mountUpdates(api) {
   let view = await api.command("status");
   if (!view) return;
-  const entry = document.createElement("div");
-  entry.id = "update-entry";
-  entry.innerHTML = '<button id="check-updates" aria-haspopup="dialog"></button>';
-  document.querySelector("#shelf").before(entry);
-  const check = entry.firstChild;
   const card = document.createElement("div");
   card.className = "update-tip";
   card.innerHTML = '<div role="status">' + icon("save", 17) + '<strong></strong></div>' +
     '<div><button data-review aria-haspopup="dialog">View update</button><button data-later>Later</button></div>';
-  entry.append(card);
+  document.querySelector("#shelf").before(card);
   const floating = card.cloneNode(true);
   const dialog = document.createElement("dialog");
   dialog.id = "update-dialog";
@@ -36,7 +31,7 @@ export async function mountUpdates(api) {
     } else render();
   }
   function review(fresh) {
-    if (dialog.open || document.querySelector("dialog[open]")) return;
+    if (dialog.open) return;
     details();
     dialog.showModal();
     renderEntry();
@@ -53,12 +48,6 @@ export async function mountUpdates(api) {
       tip.hidden = !prompt;
       tip.querySelector("strong").textContent = "Syl " + view.version + " is available";
     }
-    const label = {
-      ready: "Update ready", installing: "Updating…", installed: "Reopen for update",
-      downloading: "Downloading update", cancelling: "Cancelling…",
-    }[view.stage] ?? "Check for updates";
-    check.innerHTML = icon("refresh", 15) + label + '<small>' + escape(view.installed) + "</small>";
-    check.setAttribute("aria-label", label);
   }
   function renderError(text) {
     dialog.innerHTML = '<h2 id="update-title">Update unavailable</h2><p role="alert">' + escape(text) +
@@ -110,7 +99,7 @@ export async function mountUpdates(api) {
     tip.querySelector("[data-review]").onclick = () => review(false);
     tip.querySelector("[data-later]").onclick = later;
   }
-  check.onclick = () => review(true);
+  api.onCheck(() => review(true));
   dialog.oncancel = (event) => { event.preventDefault(); later(); };
   dialog.onclose = renderEntry;
   dialog.onclick = (event) => {
