@@ -1,12 +1,16 @@
 import { finished, isTaskParent, stages, taskActivity } from "../src/task-data.mjs";
+import { editAccess, settingsFor, taskAgent, validTaskAgent } from "../src/agent-options.mjs";
+import { optionalAgent, bindAgentFields } from "./agent-choice.mjs";
 import { escape, icon } from "./icons.mjs";
 import { quietMode } from "./sidebar.mjs";
 
 export function taskReceipt(task) {
   if (!task) return "";
   return `<details class="task-receipt"><summary>${icon("branch", 15)}Task · ${stages.get(task.stage)}</summary>
-    <p>${escape(task.instruction)}</p>${location(task.folder)}</details>`;
+    <small>${escape(agentName(task))}</small><p>${escape(task.instruction)}</p>${location(task.folder)}</details>`;
 }
+
+const agentName = (task) => [task.provider, task.model, task.effort].filter(Boolean).join(" · ");
 
 function location(folder) {
   return folder ? `<div class="task-location"><code>${escape(folder.branch)}</code>
@@ -14,8 +18,9 @@ function location(folder) {
 }
 
 // ready(task) is false while the result has to wait, such as for a draft parent.
-export function taskList({ api, redraw, saveResult, save, ready = () => true }) {
+export function taskList({ api, redraw, saveResult, save, parentFor, ready = () => true }) {
   let revision = -1, list = [], viewer;
+  let selections = {};
   let warning = "";
   const pending = new Set();
   const failures = new Map();
@@ -37,6 +42,7 @@ export function taskList({ api, redraw, saveResult, save, ready = () => true }) 
     if (view.revision < revision || (view.revision === revision && !retryFailed)) return;
     revision = view.revision;
     list = view.tasks;
+    selections = view.selections ?? {};
     warning = view.warning;
     for (const id of failures.keys()) if (!list.some((task) => task.id === id)) failures.delete(id);
     deliverReady(retryFailed);
@@ -88,9 +94,14 @@ export function taskList({ api, redraw, saveResult, save, ready = () => true }) 
       <small>${!finished(task) ? stages.get(task.stage) : ready(task) ? "Save result" : "Waiting for first reply"}</small></button>`).join("");
   }
 
-  function open({ parent, id, provider, editable }) {
+  function open({ parent, id }) {
     let task = id && list.find((t) => t.id === id);
     if (id && !task) return;
+    if (task) parent = parentFor(task);
+    const editable = parent && editAccess(parent);
+    const inherited = parent && taskAgent(parent.model ?? "Codex", settingsFor(parent));
+    const original = task ? selections[id]?.choice : inherited;
+    const generation = task && selections[id]?.generation;
     // A reply can replace the parent object while the user is typing.
     if (!id) parent.taskKey ??= crypto.randomUUID();
     const dialog = document.createElement("dialog");
@@ -99,7 +110,12 @@ export function taskList({ api, redraw, saveResult, save, ready = () => true }) 
     dialog.innerHTML = `<div class="heading"><h2 id="task-title"></h2>
       <button class="square" data-close aria-label="Close task">${icon("close", 17)}</button></div>
       <div class="task-details"></div>
-      <label>${task ? "New instructions" : "Instructions"}<textarea placeholder="What should the agent do?" rows="4"></textarea></label>
+      <div class="task-input">
+        <label>${task ? "New instructions (optional)" : "Instructions"}<textarea
+          placeholder="${task ? "Keep the same instructions" : "What should the agent do?"}" rows="3"></textarea></label>
+        ${optionalAgent("Task agent", editable)}
+        <button data-inherit>Use parent settings</button>
+      </div>
       <div class="task-note" role="alert"></div>
       <div class="task-actions">
         <button data-cancel>Cancel task</button>
@@ -111,29 +127,40 @@ export function taskList({ api, redraw, saveResult, save, ready = () => true }) 
     const field = get("textarea");
     const actionError = get(".task-note");
     let busy = false;
+    let choice;
+    let lookupError;
+
+    function different(from) {
+      return choice && from && ["provider", "account", "model", "effort"].some((key) => choice[key] !== from[key]);
+    }
 
     function update() {
       if (id) task = list.find((t) => t.id === id) ?? task;
       const complete = task && finished(task);
       const unsaved = complete && list.some((t) => t.id === id);
-      const canChange = !task || task.stage === "working";
-      get("h2").textContent = task ? task.provider + " · " + stages.get(task.stage) : "Delegate a task";
+      const stale = task && !complete && generation !== selections[id]?.generation;
+      const canChange = !task || (task.stage === "working" && !stale && original && parent);
+      get("h2").textContent = task ? agentName(task) + " · " + stages.get(task.stage) : "Delegate a task";
+      const expanded = get(".task-details details")?.open;
       get(".task-details").innerHTML = task ? `
         <p>${escape(task.instruction)}</p>
-        ${location(task.folder)}
-        ${task.stage === "working" ? "<small>Redirect stops the current attempt and keeps its files.</small>" : ""}
+        ${task.folder ? `<details ${expanded ? "open" : ""}><summary>Branch and working folder</summary>${location(task.folder)}</details>` : ""}
+        ${stale ? "<small>This task changed. Reopen it before switching agents.</small>" :
+          task.stage === "working" ? "<small>Redirect stops the current attempt. The new agent gets the instructions and the same working folder, including edits.</small>" : ""}
         ${complete ? `<small>${!unsaved ? "Find the result in the parent chat." : !ready(task) ?
           "The result is saved once the chat has its first reply." :
           escape(failures.get(id)?.message || warning || "Saving result…")}</small>` : ""}` :
-        `<p>${escape(provider)} · ${{ auto: "Auto", full: "Full access" }[editable] ?? "Read only"}</p>
+        `<p>${escape(agentName(inherited))} · ${{ auto: "Auto", full: "Full access" }[editable] ?? "Read only"}</p>
         <small>${escape(parent.project)}</small>
-        <p>Start a new branch and folder from the last commit. Local edits stay here. Only these instructions go to the agent. The agent uses this chat’s sign-in and access limits.</p>`;
+        <p>The task starts from the last commit in its own folder. It gets your instructions and this chat’s access limits. Local edits and chat history stay here.</p>`;
       get("[data-cancel]").hidden = !task || complete || task.stage === "stopping";
       get("[data-retry]").hidden = !unsaved || !ready(task);
-      get("label").hidden = go.hidden = !canChange;
+      get(".task-input").hidden = go.hidden = !canChange;
+      get("[data-inherit]").hidden = !different(inherited);
+      if (task) go.textContent = different(original) ? "Switch & restart" : "Redirect";
       for (const button of dialog.querySelectorAll(".task-actions button")) button.disabled = busy;
       get("[data-retry]").disabled = busy || pending.has(id);
-      go.disabled = busy || !field.value.trim();
+      go.disabled = busy || !choice?.profile || Boolean(lookupError) || (!field.value.trim() && !(task && different(original)));
     }
 
     async function act(action, value) {
@@ -153,9 +180,15 @@ export function taskList({ api, redraw, saveResult, save, ready = () => true }) 
         update();
       }
     }
-    field.oninput = () => { go.disabled = busy || !field.value.trim(); };
-    go.onclick = () => task ? act("redirect", { id, text: field.value }) :
-      act("start", { parent: parent.id, parentKey: parent.taskKey, text: field.value });
+    field.oninput = update;
+    go.onclick = () => {
+      if (!validTaskAgent(choice)) {
+        actionError.textContent = "Check the model ID, or leave it blank for the CLI default.";
+        return;
+      }
+      if (task) act("redirect", { id, generation, choice, text: field.value.trim() ? field.value : task.instruction });
+      else act("start", { parent: parent.id, parentKey: parent.taskKey, text: field.value, choice });
+    };
     get("[data-retry]").onclick = () => deliver(task);
     get("[data-cancel]").onclick = () => act("cancel", { id });
     get("[data-close]").onclick = () => dialog.close();
@@ -167,6 +200,17 @@ export function taskList({ api, redraw, saveResult, save, ready = () => true }) 
     document.body.append(dialog);
     update();
     dialog.showModal();
+    if (original && inherited) {
+      const picker = bindAgentFields(dialog, original, (selected, state) => {
+        choice = selected;
+        const replaced = choice.profile && choice.provider === original.provider &&
+          choice.account === original.account && choice.profile !== original.profile;
+        lookupError = replaced ? "The account sign-in changed. Check the original sign-in." : state?.error;
+        actionError.textContent = lookupError ?? "";
+        update();
+      });
+      get("[data-inherit]").onclick = () => picker.select(inherited);
+    }
     if (!id) field.focus();
   }
   return {

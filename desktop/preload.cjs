@@ -8,7 +8,7 @@ async function invoke(...args) {
 
 contextBridge.exposeInMainWorld("sylWorkspace", {
   load: () => ipcRenderer.sendSync("syl:workspace", "load"),
-  save: (snapshot) => ipcRenderer.sendSync("syl:workspace", "save", snapshot),
+  save: (snapshot, switchKey) => ipcRenderer.sendSync("syl:workspace", "save", snapshot, switchKey),
 });
 
 contextBridge.exposeInMainWorld("sylUpdates", {

@@ -11,6 +11,17 @@ export function settingsFor(chat) {
   return chat.agent ?? agentDefaults;
 }
 
+export function taskAgent(provider, { model, effort, account, profile }) {
+  return { provider, model, effort, account, profile };
+}
+
+export function validTaskAgent(value) {
+  if (!value || typeof value !== "object" || !localProviders.includes(value.provider) || !value.profile) return false;
+  const { provider, ...options } = value;
+  return Object.keys(options).length === 4 && validOptions({ ...options, remember: false }) &&
+    (provider !== "Antigravity" || !options.account);
+}
+
 export const accessModes = ["Auto", "Full access", "Read only"];
 
 // A mission's brief goes to its coordinator with every turn.

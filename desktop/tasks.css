@@ -4,8 +4,27 @@
 .task-panel { width: min(500px, 94vw); padding: 17px; max-height: 94dvh; overflow: auto }
 .task-panel [hidden] { display: none }
 .task-panel .heading { justify-content: space-between; margin: 0 0 10px; color: var(--ink) }
-.task-panel h2 { font-size: 17px; font-weight: 550; margin: 0 }
+.task-panel h2 { font-size: 17px; font-weight: 550; margin: 0; overflow-wrap: anywhere; min-width: 0 }
+.agent-options { margin: 12px 0; background: #ffffff06; border: 1px solid var(--line); border-radius: 11px }
+.agent-options summary {
+  cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 12px;
+  list-style: none; font-size: 13px; font-weight: 510; color: var(--ink); white-space: nowrap;
+}
+.agent-options summary:hover { background: var(--hover); border-radius: 11px }
+.agent-options summary span { margin-left: auto; font-weight: 450; color: var(--lilac) }
+.agent-options summary svg { color: var(--lilac) }
+.agent-options[open] summary svg:last-child { transform: rotate(180deg) }
+.agent-options .agent-choice { padding: 0 12px 12px }
+:is(#mission-brief, .task-panel) .agent-options .model-settings:first-child label { margin-top: 0 }
+.task-panel .model-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+.task-panel .model-settings label { display: grid; min-width: 0; margin: 10px 0 0; gap: 5px }
+.task-panel .model-settings :is(input, select) {
+  background: #1c1c21; border: 1px solid #ffffff1b; border-radius: 9px; color: var(--ink);
+  min-width: 0; width: 100%; padding: 0 10px; height: 40px; font: inherit;
+}
+.task-panel [data-inherit] { color: var(--lilac); font-size: 13px; padding: 7px 0 }
 .task-details, .task-receipt { overflow-wrap: anywhere; color: var(--dim); font-size: 13px }
+.task-details summary { color: var(--lilac); cursor: pointer; padding-block: 4px; margin-bottom: 6px }
 .task-details p, .task-receipt p { margin: 8px 0; white-space: pre-wrap; max-height: 31dvh; overflow: auto }
 .task-details p:first-child { color: var(--ink); font-size: 14px }
 .task-details small, .task-location small { font-size: 12px; color: var(--dim) }

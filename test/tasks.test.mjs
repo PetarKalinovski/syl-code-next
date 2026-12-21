@@ -814,3 +814,94 @@ test("a canceled task settles 30 seconds after its CLI exits despite a writer in
   const task = await stage(id, 5_000);
   assert.deepEqual([task.stage, task.result], ["canceled", "Task canceled. Any changes remain in its working folder."]);
 });
+
+test("the user's redirect pins the new task provider, profile and model and rejects stale picker choices", async (t) => {
+  const { chat, start, wait, call, runs, controller, profile } = await setup(t, true);
+  const work = join(profile, "work");
+  await mkdir(work);
+  await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ "Claude Code": { Work: work } }));
+  const id = await start("Keep the branch");
+  const first = await wait(id, "working");
+  const { generation, choice: original } = (await call("list")).selections[id];
+  assert.equal(original.provider, "Codex");
+  const choice = { provider: "Claude Code", model: "haiku", effort: "low", account: "Work",
+    profile: profileKey("Claude Code", "Work", { path: work }, { HOME: profile }) };
+  const redirect = (choice) => call("redirect", { id, text: "Keep the branch", choice, generation });
+  assert.match((await redirect({ ...choice, profile: "b".repeat(64) })).error, /sign-in changed/);
+  assert.match((await redirect({ ...choice, provider: "Pi" })).error, /changed/);
+  assert.equal(runs[0].signal.aborted, false);
+  assert.deepEqual(await redirect(choice), {});
+  assert.equal(runs[0].signal.aborted, true);
+  runs[0].resolve({ answer: "Too late" });
+  const next = await wait(id, "working");
+  assert.deepEqual(next.folder, first.folder);
+  assert.equal(runs[1].accountHome, work);
+  assert.deepEqual([runs[1].provider, runs[1].model, runs[1].effort, runs[1].editable],
+    ["Claude Code", "haiku", "low", "auto"]);
+  assert.deepEqual(runs[1].history, []);
+  assert.match((await redirect(original)).error, /changed/);
+  assert.throws(() => controller.agentTasks.redirect(chat.taskKey, id, "Replace"), /Only the user/);
+  assert.equal(runs[1].signal.aborted, false);
+  runs[1].resolve({ answer: "Kept" });
+  const done = await wait(id, "complete");
+  assert.equal(done.answer, "Kept");
+  assert.equal(deliverTask(chat, done), true);
+  assert.equal(chat.history.at(-1).task.provider, choice.provider);
+  assert.ok(!JSON.stringify(chat.history).includes(choice.profile));
+});
+
+test("a coordinator switch becomes effective on save, keeping its existing child pinned and revoking on access change", async (t) => {
+  const { chat, snapshot, store, controller, runs, start, call, wait, launchEnv } = await setup(t, true);
+  chat.mission = { brief: "Build the project" };
+  chat.agent.model = "original";
+  store.save(snapshot);
+  const id = await start("Earlier task");
+  await wait(id, "working");
+  const earlier = structuredClone(snapshot);
+  chat.model = "Antigravity";
+  chat.agent = { ...agentDefaults, model: "garden", profile: profileKey("Antigravity", "", undefined, launchEnv) };
+  controller.saving(snapshot, chat.taskKey); // simulate a failed write
+  controller.saving(earlier);
+  assert.equal(runs[0].signal.aborted, false);
+  const switched = controller.saving(snapshot, chat.taskKey);
+  store.save(snapshot);
+  switched();
+  controller.saving(snapshot);
+  assert.equal(runs[0].signal.aborted, false);
+  assert.deepEqual(await call("redirect", { id, text: "Again" }), {});
+  runs[0].resolve({ answer: "Old" });
+  await wait(id, "working");
+  assert.equal(runs[1].provider, "Codex");
+  assert.equal(runs[1].model, "original");
+  const second = await start("Later task");
+  await wait(second, "working");
+  assert.equal(runs[2].provider, "Antigravity");
+  assert.equal(runs[2].model, "garden");
+  chat.mode = "Full access";
+  controller.saving(snapshot, chat.taskKey);
+  for (const run of runs.slice(1)) {
+    assert.ok(run.signal.aborted);
+    run.reject(run.signal.reason);
+  }
+  await wait(id, "canceled");
+  await wait(second, "canceled");
+});
+
+test("a chosen task profile cannot override parent verification, route to the Pi or increase access", async (t) => {
+  const { chat, profile, call, wait, runs } = await setup(t);
+  const create = (provider, profile) => call("start", { parent: chat.id, parentKey: chat.taskKey,
+    text: "Inspect", choice: { provider, profile, account: "", model: "", effort: "" } });
+  assert.match((await create("Pi", chat.agent.profile)).error, /Verify/);
+  assert.match((await create("OpenRouter", chat.agent.profile)).error, /Verify/);
+  assert.match((await create("Antigravity", chat.agent.profile)).error, /requires/);
+  const claude = profileKey("Claude Code", "", undefined, { HOME: profile });
+  const { id } = await create("Claude Code", claude);
+  await wait(id, "working");
+  assert.equal(runs[0].editable, false);
+  runs[0].resolve({ answer: "OK" });
+  await wait(id, "complete");
+  await mkdir(join(profile, ".codex"));
+  const bad = await create("Claude Code", claude);
+  assert.match((await wait(bad.id, "failed")).answer, /sign-in changed/);
+  assert.equal(runs.length, 1);
+});

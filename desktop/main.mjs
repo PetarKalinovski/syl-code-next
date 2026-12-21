@@ -104,7 +104,7 @@ else
     contents.on("did-start-navigation", (event) => {
       if (event.isMainFrame && !event.isSameDocument) access = undefined;
     });
-    ipcMain.on("syl:workspace", (event, action, snapshot) => {
+    ipcMain.on("syl:workspace", (event, action, snapshot, switchKey) => {
       if (!trusted(event)) {
         event.returnValue = { error: "This workspace is unavailable." };
         return;
@@ -131,10 +131,11 @@ else
         if (loadError || !access || action !== "save")
           throw new Error(loadError || "Workspace is not ready.");
         // Revoke access even when the updated workspace cannot be written.
-        tasks.saving(snapshot);
+        const switched = tasks.saving(snapshot, switchKey);
         const data = { ...snapshot, version: 1, grants: access.remember(snapshot.projects) };
         quiet = snapshot.quiet === true;
         store.save(data);
+        switched();
         // Check delegated results before waking readers of the shared history.
         tasks.saved(data);
         hosting.saved(data);

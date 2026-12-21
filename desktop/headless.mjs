@@ -75,10 +75,12 @@ export async function headlessDesktop({
       ? { revision: 0, tasks: [], warning: "" }
       : { error: "Tasks unavailable in this fixture." });
     setup?.(bridge);
-    if (bridge.saved) await page.exposeFunction("persist", (snapshot) => {
+    if (bridge.saved || bridge.saving) await page.exposeFunction("persist", (snapshot, switchKey) => {
       const data = { ...snapshot, version: 1, grants: access.remember(snapshot.projects) };
+      const switched = bridge.saving?.(data, switchKey);
       store.save(data);
-      bridge.saved(data);
+      switched?.();
+      bridge.saved?.(data);
     });
     await page.exposeFunction("invoke", (name, ...args) => callbacks.get(name)(event, ...args));
     const preload = await readFile(join(resources, "desktop/preload.cjs"), "utf8");
@@ -100,11 +102,11 @@ export async function headlessDesktop({
           listeners.get(name).add(handler);
         },
         removeListener(name, handler) { listeners.get(name)?.delete(handler); },
-        sendSync(channel, action, value) {
+        sendSync(channel, action, value, switchKey) {
           if (channel !== "syl:workspace") throw Error(channel);
           if (action === "load") return { value: JSON.parse(sessionStorage.getItem(channel)) };
           sessionStorage.setItem(channel, JSON.stringify(value));
-          if (window.persist) saved = window.persist(value);
+          if (window.persist) saved = window.persist(value, switchKey);
           return {};
         },
       };

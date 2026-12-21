@@ -236,6 +236,7 @@ async function exercise(width) {
       await writeFile(join(bin, "fail"), "");
       await click("[data-action=new-mission]");
       await dialog.locator("[name=name]").fill("Retry later");
+      await dialog.locator(".agent-options summary").click();
       await dialog.locator("[name=provider]").selectOption("Claude Code");
       await dialog.locator("[name=brief]").fill("Peek");
       await click("#mission-brief .apply");

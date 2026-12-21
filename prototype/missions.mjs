@@ -1,4 +1,5 @@
-import { briefLimit, validBrief } from "../src/agent-options.mjs";
+import { agentDefaults, briefLimit, taskAgent, validBrief, validTaskAgent } from "../src/agent-options.mjs";
+import { optionalAgent, bindAgentFields } from "./agent-choice.mjs";
 import { validAlias } from "../src/sidebar.mjs";
 import { escape, icon } from "./icons.mjs";
 
@@ -15,17 +16,14 @@ export function editMission({ projects, providers, brief = "", save }) {
       <button type="button" class="square" data-dismiss aria-label="Close">${icon("close", 16)}</button>
     </div>
     ${creating ? `<label>Name<input name="name" maxlength="72" placeholder="What this mission is for"></label>
-      <label>Project<select name="project">${projects.map((project, index) =>
+      <div class="model-settings"><label>Project<select name="project">${projects.map((project, index) =>
         `<option value="${index}">${escape(project.name)} · ${escape(project.path)}</option>`).join("")}</select></label>
-      <div class="model-settings">
-        <label>Agent<select name="provider">${providers.map((provider) =>
-          `<option>${escape(provider)}</option>`).join("")}</select></label>
         <label>Access<select name="mode"><option>Auto</option><option>Full access</option></select></label>
       </div>` : ""}
-    <label>Brief<textarea name="brief" rows="9"
+    <label>Brief<textarea name="brief" rows="${creating ? 5 : 9}"
       placeholder="The goal, the constraints and what done looks like."></textarea></label>
-    <p>${creating ? `The coordinator gets this brief with every message. It plans the work, runs tasks on their own
-      branches and merges what's ready. Start mission sends “${kickoff}”` :
+    ${creating ? optionalAgent("Coordinator") : ""}
+    <p>${creating ? `Start mission sends “${kickoff}” with your brief. You can switch the coordinator or any task as you go.` :
       "The coordinator gets the new brief with your next message."}</p>
     <p role="alert"></p>
     <footer><button type="button" data-dismiss>Cancel</button>
@@ -37,19 +35,21 @@ export function editMission({ projects, providers, brief = "", save }) {
   form.elements.brief.value = brief;
   const alert = dialog.querySelector("[role=alert]");
   const blocked = creating && !projects.length;
+  let choice;
   if (blocked) alert.textContent = "Add a project on this computer first.";
   form.oninput = () => { if (!blocked) alert.textContent = ""; };
   for (const button of dialog.querySelectorAll("[data-dismiss]")) button.onclick = () => dialog.close();
   form.onsubmit = (event) => {
     event.preventDefault();
-    const { name, project, provider, mode } = form.elements;
+    const { name, project, mode } = form.elements;
     const text = form.elements.brief.value;
     const title = name?.value.trim();
     if (creating && (!validAlias(title) || title.length > 72)) alert.textContent = "Give the mission a name.";
+    else if (creating && !validTaskAgent(choice)) alert.textContent = "Check the sign-in and model ID, or leave the model blank.";
     else if (!validBrief(text)) alert.textContent = `Write a brief up to ${briefLimit / 1024} KiB.`;
     else {
       const error = save(creating ? {
-        title, project: projects[Number(project.value)], provider: provider.value, mode: mode.value, brief: text, kickoff,
+        title, project: projects[Number(project.value)], choice, mode: mode.value, brief: text, kickoff,
       } : { brief: text });
       if (error) alert.textContent = error;
       else dialog.close();
@@ -57,5 +57,10 @@ export function editMission({ projects, providers, brief = "", save }) {
   };
   dialog.onclose = () => dialog.remove();
   dialog.showModal();
+  if (creating && !blocked) bindAgentFields(dialog, taskAgent(providers[0], agentDefaults), (selected, state) => {
+    choice = selected;
+    dialog.querySelector(".apply").disabled = !choice.profile;
+    alert.textContent = state?.error ?? "";
+  });
   (form.elements.name ?? form.elements.brief).focus();
 }

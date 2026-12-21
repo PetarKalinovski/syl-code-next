@@ -18,7 +18,7 @@ import { rememberReview, reviewAction, openReview } from "./review.mjs";
 import { showComputers, updateExportAvailability } from "./computers.mjs";
 import { reviewCopy } from "./handoff.mjs";
 import { dictation } from "./dictation.mjs";
-import { localProviders, accessFor, accessModes, editAccess, hasAgentHistory, settingsFor } from "../src/agent-options.mjs";
+import { localProviders, accessFor, accessModes, agentDefaults, editAccess, hasAgentHistory, settingsFor, taskAgent } from "../src/agent-options.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
 import { createSession } from "../src/session.mjs";
 import {
@@ -261,7 +261,7 @@ if (agents) {
 let saveTimer;
 let saveFailed = false;
 let saveRevision = 0;
-function saveWorkspace(incoming = null) {
+function saveWorkspace(incoming = null, switchKey) {
   if (!workspace || loaded.error) return;
   saveFailed = true;
   saveRevision++;
@@ -294,7 +294,7 @@ function saveWorkspace(incoming = null) {
   };
   let reason = "Try again before closing Syl.";
   try {
-    const result = workspace.save(snapshot);
+    const result = workspace.save(snapshot, switchKey);
     if (result && Object.getPrototypeOf(result) === Object.prototype && Reflect.ownKeys(result).length === 0) {
       saveFailed = false;
     } else if (typeof result?.error === "string" && result.error.trim()) {
@@ -339,7 +339,7 @@ syncSidebar();
 const taskParent = (task) => [...session.snapshot().map((row) => row.chat), ...drafts, current]
   .find((chat) => isTaskParent(chat, task));
 tasks = window.sylTasks && taskList({
-  api: window.sylTasks, save: saveWorkspace,
+  api: window.sylTasks, save: saveWorkspace, parentFor: taskParent,
   redraw() {
     for (const chat of [...drafts]) trackDraft(chat);
     sidebar();
@@ -609,8 +609,8 @@ function resizeComposer() {
   const send = $(".send");
   send.disabled = Boolean(tray?.render() || turn?.stopping || turn?.withFiles) || !input.value.trim();
   if (turn) {
-    $('#compose [data-action="replace"]').hidden = send.disabled;
-    $(".run-agent").hidden = !send.disabled;
+    $('#compose [data-action="replace"]').hidden = send.disabled || Boolean(turn.handoff);
+    $(".run-agent").hidden = !send.disabled && !current.mission;
   }
 }
 
@@ -634,6 +634,11 @@ function notice(error) {
     }
   }
   const turn = work?.active;
+  if (turn?.handoff && !error) {
+    const { provider, options } = turn.handoff;
+    status.textContent = "Next coordinator · " + [provider, options.account, options.model].filter(Boolean).join(" · ");
+    if (!turn.stopping) status.insertAdjacentHTML("beforeend", ' <button data-action="keep-agent">Keep current</button>');
+  }
   if (turn?.fromLink && !$("#review-linked").hidden)
     status.insertAdjacentHTML("beforeend", ' <button data-action="review-linked">Review linked request</button>');
   if (!host.online) {
@@ -688,7 +693,8 @@ function composer() {
   const controls = $("#compose .controls");
   controls.classList.toggle("running", Boolean(turn));
   controls.innerHTML = turn
-    ? runningControls(modelFor(current), accessFor(current), turn.stopping)
+    ? runningControls(modelFor(current), accessFor(current), turn.stopping, current.mission && !turn.fromLink && !turn.withFiles
+      ? [modelFor(current), current.agent?.model].filter(Boolean).join(" · ") : "")
     : idleControls();
   const input = $("#compose textarea");
   input.readOnly = Boolean(turn?.withFiles);
@@ -775,8 +781,10 @@ function menu(kind) {
       })
       .join("")}
     ${local && kind === "models" ? '<button class="connection" data-action="agent-settings">Account, model &amp; Syl context</button>' : ""}
-    ${agents && kind === "models" && hasContent(current)
-      ? '<p class="mode-note">Switching agents starts a separate chat on this computer.</p>' : ""}
+    ${agents && kind === "models" && current.mission
+      ? '<p class="mode-note">Choose a coordinator for this mission. Running tasks keep their own settings.</p>'
+      : agents && kind === "models" && hasContent(current)
+        ? '<p class="mode-note">Switching agents starts a separate chat on this computer.</p>' : ""}
     ${local && kind === "mode" ? `<p class="mode-note">${current.project
         ? "Auto: the agent’s own check approves each action. Full access: nothing is checked. Read only: the agent can only read files." +
           (current.mission ? " A mission needs Auto or Full access to run tasks." :
@@ -861,8 +869,9 @@ function start(machineId = computer, project = null, model, agent) {
   });
 }
 
-function startMission({ title, project, provider, mode, brief, kickoff }) {
-  start(project.machineId, project.path, provider);
+function startMission({ title, project, choice, mode, brief, kickoff }) {
+  const { provider, ...options } = choice;
+  start(project.machineId, project.path, provider, { ...agentDefaults, ...options });
   Object.assign(current, { title, mode, mission: { brief } });
   session.setDraft(current, kickoff);
   if (compact.matches) toggleNav(false);
@@ -1010,13 +1019,44 @@ function needsVerification(chat) {
   return !chat.agent?.profile && Boolean(chat.agent?.account || work?.items.length || unverifiedWork.has(work));
 }
 
-function configureAgent(chat, verify = needsVerification(chat)) {
+function applyCoordinator(chat, { provider, options, reset }) {
+  const previous = { model: chat.model, agent: chat.agent, agentSession: chat.agentSession };
+  const work = workFor(chat);
+  work.pause();
+  chat.model = provider;
+  chat.agent = options;
+  if (reset) delete chat.agentSession;
+  if (saveWorkspace(null, chat.taskKey)) return true;
+  Object.assign(chat, previous);
+  return false;
+}
+
+function configureAgent(chat, verify = needsVerification(chat), selected) {
   const provider = modelFor(chat);
+  const work = workFor(chat);
+  const turn = work.active;
+  if (turn && (!chat.mission || turn.withFiles || turn.fromLink || turn.stopping)) return;
+  const initial = selected && selected !== provider ? taskAgent(selected, agentDefaults)
+    : turn?.handoff && taskAgent(turn.handoff.provider, turn.handoff.options);
   editAgentSettings({
     agents, provider, chat, hasContent: hasContent(chat), verify,
-    queued: Boolean(workByChat.get(chat)?.items.length),
-    save(options, separate, forget) {
-      if (current !== chat || remote?.active || workByChat.get(chat)?.active) return;
+    initial, running: Boolean(turn), queued: Boolean(work.items.length),
+    save(options, separate, forget, chosen, when) {
+      if (current !== chat || remote?.active || work.active !== turn || turn?.stopping || work.files)
+        return "This reply changed. Reopen settings to make a new choice.";
+      if (chat.mission) {
+        const change = { provider: chosen, options, reset: forget, restart: when === "restart" };
+        if (turn) {
+          turn.handoff = change;
+          work.pause();
+          if (change.restart) stopTurn(chat, turn);
+          else updateQueue();
+        } else {
+          if (!applyCoordinator(chat, change)) return "Restore saving before switching the coordinator.";
+          refreshTurn(chat);
+        }
+        return;
+      }
       if (separate) return start(chat.machineId, chat.project, provider, options);
       if (forget) delete chat.agentSession;
       chat.agent = options;
@@ -1039,6 +1079,7 @@ function select({ kind, index, value }) {
     return setDraftDestination(id, id === current.machineId ? current.project : null);
   }
   if (kind === "models") {
+    if (agents && current.mission) return configureAgent(current, needsVerification(current), value);
     if (agents && modelFor(current) !== value) {
       if (hasContent(current)) return start(current.machineId, current.project, value);
       delete current.agent;
@@ -1214,6 +1255,21 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   const result = work.finish(turn, response, draft);
   if (!chat.agent?.profile && (result.draft || work.items.length)) unverifiedWork.add(work);
   session.setDraft(chat, result.draft);
+  if (turn.handoff) {
+    // Finish records any reply that won the race, or restores the unsent text.
+    // A stop acknowledgement alone is never enough to resend it.
+    result.advance = false;
+    if (!applyCoordinator(chat, turn.handoff)) {
+      work.error = "Couldn’t save the new coordinator. Your previous settings are still selected.";
+    } else if (turn.handoff.restart && response.stopped && response.scope && !response.answer) {
+      if (work.items.length) work.items.shift();
+      else session.setDraft(chat, "");
+      work.pause();
+      return runTurn(chat, turn.text);
+    } else if (turn.handoff.restart && response.answer) {
+      work.error = "The reply finished before Stop. The new coordinator will handle the next message.";
+    }
+  }
   // A draft that just became a chat can now take its task results.
   if (response.answer) tasks?.deliverReady();
   if (linkTicket) {
@@ -1252,6 +1308,7 @@ function send() {
     const work = workFor(chat);
     if (!work.active && needsVerification(chat)) return configureAgent(chat);
     if (work.active && (work.files || !work.enqueue(text))) return;
+    if (work.active?.handoff) work.pause();
     session.setDraft(chat, "");
     if (work.active) updateQueue();
     else runTurn(chat, text, undefined, undefined, Boolean(work.files));
@@ -1269,6 +1326,7 @@ function stopTurn(chat, turn, replacement) {
   agents.stop(chat.id, turn.turnId).catch(() => {
     if (work.active !== turn) return;
     turn.stopping = false;
+    if (turn.handoff?.restart) delete turn.handoff;
     if (turn.replacement) work.items.unshift({ text: turn.replacement });
     delete turn.replacement;
     work.pause();
@@ -1283,6 +1341,8 @@ function queueAction(action, index) {
   const work = workFor(chat);
   const turn = work.active;
   if (action === "stop") return stopTurn(chat, turn);
+  if (turn?.handoff && ["replace", "queue-toggle"].includes(action))
+    return notice("Wait for the coordinator change or choose Keep current.");
   if (action === "replace") {
     const text = session.draft(chat);
     if (!turn || turn.stopping || !text.trim()) return;
@@ -1465,7 +1525,7 @@ $("#app").addEventListener("click", (event) => {
         if (workByChat.get(current)?.active) return notice("Wait for the current reply or stop it before delegating.");
         return configureAgent(current, true);
       }
-      tasks?.open({ parent: current, provider: modelFor(current), editable: editAccess(current) });
+      tasks?.open({ parent: current });
       break;
     case "task":
       tasks?.open({ id: target.dataset.id });
@@ -1528,8 +1588,15 @@ $("#app").addEventListener("click", (event) => {
       break;
     }
     case "agent-settings":
+    case "coordinator":
       configureAgent(current);
       break;
+    case "keep-agent": {
+      const turn = workFor(current).active;
+      if (turn && !turn.stopping) delete turn.handoff;
+      updateQueue();
+      break;
+    }
     case "mode":
     case "models":
     case "machines":

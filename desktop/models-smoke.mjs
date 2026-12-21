@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, rm, symlink, watch, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { agentAccounts } from "./agent-accounts.mjs";
+import { attachAgents } from "./agent-ipc.mjs";
+import { installTaskAgents } from "./agent-tasks-fixture.mjs";
+import { installAntigravity } from "./antigravity-fixture.mjs";
+import { headlessDesktop } from "./headless.mjs";
+import { git, taskFixture } from "./task-fixture.mjs";
+import { attachTasks } from "./task-ipc.mjs";
+import { taskTools } from "./task-tools.mjs";
+
+const gitPath = execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim();
+async function written(path) {
+  const events = watch(dirname(path), { signal: AbortSignal.timeout(6000) });
+  try {
+    for (;;) {
+      try { return await readFile(path, "utf8"); }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+      await events.next();
+    }
+  } finally {
+    await events.return();
+  }
+}
+
+async function exercise(width) {
+  const { project, profile, cleanup } = await taskFixture();
+  const dir = dirname(profile);
+  const bin = await installTaskAgents(dir);
+  const work = join(dir, "work");
+  await installAntigravity(bin);
+  await symlink(gitPath, join(bin, "git"));
+  await mkdir(work);
+  await mkdir(join(dir, ".codex"));
+  await writeFile(join(dir, ".codex/models_cache.json"), JSON.stringify({
+    models: [{ slug: "test-coder", visibility: "list" }],
+  }));
+  await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ "Claude Code": { Work: work } }));
+  const env = process.env;
+  process.env = { ...env, HOME: dir, PATH: bin, TMPDIR: dir };
+  for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_HOME"]) delete process.env[key];
+  let server;
+  const log = async (name) => (await readFile(join(bin, name), "utf8")).trim().split("\n").map(JSON.parse);
+  try {
+    await headlessDesktop({
+      profile, width, choose: () => project,
+      setup(bridge) {
+        const accounts = agentAccounts(profile);
+        const controller = attachTasks({ ...bridge, profile, accounts });
+        server = taskTools(controller.agentTasks);
+        bridge.saving = controller.saving;
+        bridge.saved = controller.saved;
+        attachAgents({ ...bridge, accounts, taskTools: server });
+      },
+    }, async ({ page, snapshot, restart, capture }) => {
+      const find = (selector) => page.locator(selector);
+      const click = (selector) => find(selector).click();
+      const current = async () => {
+        const state = await snapshot();
+        return state.rows.find(({ chat }) => chat.id === state.selected);
+      };
+      const nav = async () => { if (!await find("aside").isVisible()) await click("main [data-action=show]"); };
+      const hide = async () => { if (width <= 680 && await find("aside").isVisible()) await click("aside [data-action=hide]"); };
+      const input = find("#compose textarea");
+      const send = async (text) => { await input.fill(text); await click(".send"); };
+      const prefs = find("#agent-settings");
+      const task = find(".task-panel");
+      const mission = find("#mission-brief");
+      const model = (root) => root.locator("[name=model]");
+      const choose = async (root, provider, id, effort, account = "") => {
+        await root.locator("[name=provider]").selectOption(provider);
+        await root.locator("[name=account]").selectOption(account);
+        await model(root).focus();
+        await root.locator('datalist option[value="' + id + '"]').waitFor({ state: "attached" });
+        await model(root).fill(id);
+        await root.locator("[name=effort]").selectOption(effort);
+      };
+      const fits = async () => {
+        const overflow = await page.evaluate(() => [...document.querySelectorAll(
+          "dialog[open], main header, #compose, #compose .controls, .model-settings, .task-actions, .agent-options, .agent-choice",
+        )].filter((e) => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1)
+          .map((e) => [e.className || e.nodeName, e.scrollWidth, e.clientWidth]));
+        assert.deepEqual(overflow, []);
+      };
+      await click("[data-action=projects]");
+      await click("[data-view=open]");
+      await click("#project-picker .confirm");
+      await nav();
+      await click("[data-action=new-mission]");
+      await mission.locator("[name=name]").fill("Garden notes");
+      await mission.locator("[name=brief]").fill("Draft a guide for planting the garden.");
+      assert.equal(await mission.locator("details").getAttribute("open"), null);
+      await mission.locator("summary").click();
+      assert.deepEqual(await mission.locator("[name=provider] option").allInnerTexts(), ["Codex", "Claude Code", "Antigravity"]);
+      await choose(mission, "Claude Code", "sonnet", "low", "Work");
+      await fits();
+      await capture("models-new");
+      await writeFile(join(bin, "hold"), "");
+      await mission.locator(".apply").click();
+      await find(".working").waitFor();
+      await written(join(bin, "calls"));
+      const start = await current();
+      assert.equal(start.chat.model, "Claude Code");
+      assert.equal(start.chat.agent.account, "Work");
+      assert.deepEqual(start.chat.mission, { brief: "Draft a guide for planting the garden." });
+      const [first] = await log("calls");
+      assert.ok(first.args.includes("sonnet") && first.args.includes("low") && first.tools);
+      await send("List tasks now");
+      await click("[data-action=coordinator]");
+      await choose(prefs, "Antigravity", "orchard", "low");
+      await fits();
+      await capture("models-coordinator");
+      await prefs.locator(".apply").click();
+      await find("[data-action=keep-agent]").waitFor();
+      assert.equal((await current()).chat.model, "Claude Code");
+      await click("[data-action=keep-agent]");
+      await click("[data-action=coordinator]");
+      await choose(prefs, "Antigravity", "orchard", "low");
+      await prefs.locator(".apply").click();
+      await rm(join(bin, "hold"));
+      await find(".response").filter({ hasText: "Tools ready" }).waitFor();
+      await find("[data-action=models]").filter({ hasText: "orchard" }).waitFor();
+      const paused = await current();
+      assert.equal(paused.chat.taskKey, start.chat.taskKey);
+      assert.equal(paused.chat.model, "Antigravity");
+      assert.deepEqual(paused.queue, ["List tasks now"]);
+      assert.equal(paused.chat.history.length, 2);
+      await click('[aria-label="Resume queue"]');
+      await find(".response").filter({ hasText: "Found 0 tasks. Ready" }).waitFor();
+      const [coordinator] = await log("agy-calls");
+      assert.equal(coordinator.tools, true);
+      assert.ok(coordinator.input.includes("Tools ready") && coordinator.input.includes(start.chat.mission.brief));
+
+      await writeFile(join(bin, "hold-agy"), "");
+      await click("[data-action=delegate]");
+      await task.locator("textarea").fill("Write rose");
+      await task.locator(".agent-options summary").click();
+      assert.equal(await model(task).inputValue(), "orchard");
+      await model(task).fill("garden");
+      await task.locator("[data-inherit]").click();
+      assert.equal(await model(task).inputValue(), "orchard");
+      await model(task).fill("garden");
+      await task.locator("[data-go]").click();
+      await task.waitFor({ state: "detached" });
+      await page.waitForFunction(async () => (await window.sylTasks.command("list")).tasks[0]?.stage === "working");
+      const active = await page.evaluate(async () => (await window.sylTasks.command("list")).tasks[0]);
+      assert.equal(active.provider, "Antigravity");
+      assert.equal(active.model, "garden");
+      const priorFile = join(active.folder.path, "in-progress.txt");
+      assert.equal(await written(priorFile), "preserve\n");
+      const child = (await log("agy-calls"))[1];
+      assert.ok(!child.tools && !child.input.includes("Tools ready"));
+      await click("[data-action=models]");
+      await click('[data-value="Codex"]');
+      await choose(prefs, "Codex", "test-coder", "high");
+      await prefs.locator("[name=remember]").check();
+      await prefs.locator(".apply").click();
+      assert.equal((await current()).chat.id, paused.chat.id);
+      assert.equal((await current()).chat.model, "Codex");
+
+      await nav();
+      await click(".child-row");
+      await task.locator(".agent-options summary").click();
+      await choose(task, "Claude Code", "haiku", "low", "Work");
+      await fits();
+      await capture("models-task");
+      assert.equal(await task.locator("textarea").inputValue(), "");
+      await task.getByRole("button", { name: "Switch & restart" }).click();
+      await task.waitFor({ state: "detached" });
+      await hide();
+      await find(".response").filter({ hasText: "Wrote rose.txt" }).waitFor();
+      const delivered = (await current()).chat.history.at(-1);
+      assert.equal(delivered.provider, "Claude Code");
+      assert.equal(delivered.task.model, "haiku");
+      assert.equal(delivered.task.id, active.id);
+      assert.deepEqual(delivered.task.folder, active.folder);
+      assert.equal(await readFile(priorFile, "utf8"), "preserve\n");
+      assert.equal(await readFile(join(active.folder.path, "rose.txt"), "utf8"), "rose\n");
+      assert.equal(await git(active.folder.path, "branch", "--show-current"), active.folder.branch);
+      const assigned = (await log("calls")).at(-1);
+      assert.ok(assigned.args.includes("haiku") && assigned.args.includes("low") && !assigned.tools);
+      await rm(join(bin, "hold-agy"));
+
+      await send("Peek");
+      await find(".response").filter({ hasText: "Listed complete" }).waitFor();
+      assert.ok((await current()).chat.agentSession);
+      await writeFile(join(bin, "hold"), "");
+      await send("Summarize the flowers.");
+      await find(".working").filter({ hasText: "Working" }).waitFor();
+      await input.fill("Save this draft for later");
+      await fits();
+      await click("[data-action=coordinator]");
+      await choose(prefs, "Antigravity", "orchard", "high");
+      await prefs.locator("[name=when]").selectOption("restart");
+      await prefs.locator(".apply").click();
+      await find(".response").filter({ hasText: "Ready 🌱 orchard" }).nth(1).waitFor();
+      await rm(join(bin, "hold"));
+      assert.equal(await input.inputValue(), "Save this draft for later");
+      const done = await current();
+      assert.equal(done.chat.history.filter((m) => m.text === "Summarize the flowers.").length, 1);
+      assert.equal(done.chat.history.filter((m) => m.task).length, 1);
+      assert.equal(done.chat.model, "Antigravity");
+      assert.equal(done.chat.agentSession, undefined);
+      assert.equal(done.chat.project, project);
+      assert.equal(done.chat.machineId, "local");
+      assert.equal(done.chat.taskKey, start.chat.taskKey);
+      assert.equal(done.chat.id, paused.chat.id);
+      assert.equal(done.queue, undefined);
+      await fits();
+      await capture("models-result");
+      await restart();
+      assert.deepEqual((await current()).chat, done.chat);
+      assert.equal(await input.inputValue(), done.draft);
+      assert.equal(await readFile(join(project, "notes.txt"), "utf8"), "Private unsaved work\n");
+      console.log(width, "Claude Work → Antigravity → Codex → Antigravity. Paused and resumed one queued message, kept one task branch through a live switch, restarted one coordinator message, then restored the mission and draft.");
+    });
+  } finally {
+    await server?.close();
+    process.env = env;
+    await cleanup();
+  }
+}
+
+for (const width of [1170, 390]) await exercise(width);

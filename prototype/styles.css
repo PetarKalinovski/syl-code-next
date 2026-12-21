@@ -552,6 +552,13 @@ body:has(.handoff[open]) #computers, body:has(.handoff[open]) #computers::backdr
 
 :is(#agent-settings, #mission-brief) .model-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px }
 :is(#agent-settings, #mission-brief) .model-settings label { margin-bottom: 0; min-width: 0 }
+#agent-settings .agent-choice label[hidden] { display: none }
+#agent-settings .model-settings:has(label[hidden]) { grid-template-columns: minmax(0,1fr) }
+#agent-settings .agent-choice { margin-bottom: 12px }
+#agent-settings footer button { min-width: 0 }
+#mission-brief .apply:disabled { opacity: .55 }
+#mission-brief .model-settings:has([name="project"]) label { margin-top: 0 }
+#mission-brief .model-settings:has([name="project"]) { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) }
 #agent-settings input, #agent-settings select, #agent-settings label { min-width: 0 }
 #agent-settings .account-usage { padding: 9px 12px; border-radius: 10px; color: #d8d3e5; background: #ffffff08; white-space: pre-line; font-variant-numeric: tabular-nums }
 #agent-settings .account-help { margin-top: 8px }

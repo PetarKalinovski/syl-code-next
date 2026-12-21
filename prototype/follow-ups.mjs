@@ -8,12 +8,14 @@ export function statusBadge(work, draft) {
   return `<em class="turn-status" data-state="${label}">${description}${extra}</em>`;
 }
 
-export function runningControls(model, access, stopping) {
+export function runningControls(model, access, stopping, coordinator) {
   return `
     <button data-action="stop" aria-label="Stop" title="Stop this reply" ${stopping ? "disabled" : ""}>
       <span class="stop"></span>${stopping ? "Stopping…" : "Stop"}
     </button>
-    <span class="run-agent clip">${escape(model)} · ${escape(access)}</span>
+    ${coordinator ? `<button class="run-agent" data-action="coordinator" title="Change coordinator · ${escape(coordinator)}"
+      aria-label="Change coordinator" ${stopping ? "disabled" : ""}>${icon("model", 16)}<span class="clip">${escape(coordinator)}</span>${icon("down", 14)}</button>` :
+      `<span class="run-agent clip">${escape(model)} · ${escape(access)}</span>`}
     <button data-action="replace" title="Stop this reply and send the new message" hidden>Stop &amp; send</button>
     <button data-action="send" class="send queue-send" title="Queue a follow-up" disabled>Queue ${icon("arrow", 16)}</button>`;
 }
@@ -24,7 +26,7 @@ export function queueMarkup(work, quiet = false) {
   return `<section class="follow-ups" aria-label="Follow-ups">
     <div class="queue-header">
       <strong>${work.items.length} queued${work.paused ? " · Paused" : ""}</strong>
-      <button data-action="queue-toggle" aria-label="${action} queue" ${work.active?.stopping ? "disabled" : ""}>${action}</button>
+      <button data-action="queue-toggle" aria-label="${action} queue" ${work.active?.stopping || work.active?.handoff ? "disabled" : ""}>${action}</button>
     </div>
     <ol>${work.items.map(({ text }, index) => `
       <li><span>${index + 1}</span>
