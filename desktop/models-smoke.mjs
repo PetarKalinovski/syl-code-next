@@ -144,8 +144,9 @@ async function exercise(width) {
       await model(task).fill("garden");
       await task.locator("[data-go]").click();
       await task.waitFor({ state: "detached" });
-      await page.waitForFunction(async () => (await window.sylTasks.command("list")).tasks[0]?.stage === "working");
+      await find(".child-row small").filter({ hasText: "Working" }).waitFor({ state: "attached" });
       const active = await page.evaluate(async () => (await window.sylTasks.command("list")).tasks[0]);
+      assert.equal(active.stage, "working");
       assert.equal(active.provider, "Antigravity");
       assert.equal(active.model, "garden");
       const priorFile = join(active.folder.path, "in-progress.txt");
