@@ -4,7 +4,7 @@ import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import { agentDefaults, editLevels, localProviders, validBrief, validOptions, validSessionId } from "./agent-options.mjs";
+import { agentDefaults, claudeModels, editLevels, localProviders, validBrief, validOptions, validSessionId } from "./agent-options.mjs";
 import { antigravityTurn, AntigravityError } from "./antigravity.mjs";
 import { withAgentFiles } from "./agent-files.mjs";
 import { agentOutput } from "./agent-output.mjs";
@@ -89,7 +89,7 @@ function executable(command, directories) {
 
 // Suggestions only. Keep custom IDs available when a CLI has no local catalog.
 export async function modelSuggestions(provider, accountHome) {
-  if (provider === "Claude Code") return ["Sonnet", "Opus", "Haiku"].map((name) => ({ id: name.toLowerCase(), name }));
+  if (provider === "Claude Code") return claudeModels;
   const env = environment(provider, accountHome);
   const models = new Map();
   function add(id, label) {

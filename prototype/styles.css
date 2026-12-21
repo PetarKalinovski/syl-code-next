@@ -84,6 +84,7 @@ nav section { margin-bottom: 16px }
 .row button > span { min-width: 0; flex: 1 }
 .row .clip { display: block }
 .row small { display: none; overflow-wrap: anywhere }
+.row .mission-status { display: block; font-size: 11px; color: var(--dim) }
 .row em { font-size: 11px; color: var(--lilac); font-style: normal }
 .row time { position: absolute; right: 10px; font-size: 11px; pointer-events: none }
 .row-action { flex: none; width: 32px; height: 32px; justify-content: center; color: var(--dim) }

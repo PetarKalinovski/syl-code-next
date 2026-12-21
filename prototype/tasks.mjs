@@ -1,6 +1,6 @@
 import { finished, isTaskParent, stages, taskActivity } from "../src/task-data.mjs";
 import { editAccess, settingsFor, taskAgent, validTaskAgent } from "../src/agent-options.mjs";
-import { optionalAgent, bindAgentFields } from "./agent-choice.mjs";
+import { optionalAgent, bindAgentFields, modelLabel } from "./agent-choice.mjs";
 import { escape, icon } from "./icons.mjs";
 import { quietMode } from "./sidebar.mjs";
 
@@ -10,7 +10,7 @@ export function taskReceipt(task) {
     <small>${escape(agentName(task))}</small><p>${escape(task.instruction)}</p>${location(task.folder)}</details>`;
 }
 
-const agentName = (task) => [task.provider, task.model, task.effort].filter(Boolean).join(" · ");
+const agentName = (task) => [task.provider, task.account, modelLabel(task), task.effort].filter(Boolean).join(" · ");
 
 function location(folder) {
   return folder ? `<div class="task-location"><code>${escape(folder.branch)}</code>
@@ -140,7 +140,7 @@ export function taskList({ api, redraw, saveResult, save, parentFor, ready = () 
       const unsaved = complete && list.some((t) => t.id === id);
       const stale = task && !complete && generation !== selections[id]?.generation;
       const canChange = !task || (task.stage === "working" && !stale && original && parent);
-      get("h2").textContent = task ? agentName(task) + " · " + stages.get(task.stage) : "Delegate a task";
+      get("h2").textContent = task ? agentName(selections[id]?.choice ?? task) + " · " + stages.get(task.stage) : "Delegate a task";
       const expanded = get(".task-details details")?.open;
       get(".task-details").innerHTML = task ? `
         <p>${escape(task.instruction)}</p>
@@ -150,7 +150,7 @@ export function taskList({ api, redraw, saveResult, save, parentFor, ready = () 
         ${complete ? `<small>${!unsaved ? "Find the result in the parent chat." : !ready(task) ?
           "The result is saved once the chat has its first reply." :
           escape(failures.get(id)?.message || warning || "Saving result…")}</small>` : ""}` :
-        `<p>${escape(agentName(inherited))} · ${{ auto: "Auto", full: "Full access" }[editable] ?? "Read only"}</p>
+        `<p>Access · ${{ auto: "Auto", full: "Full access" }[editable] ?? "Read only"}</p>
         <small>${escape(parent.project)}</small>
         <p>The task starts from the last commit in its own folder. It gets your instructions and this chat’s access limits. Local edits and chat history stay here.</p>`;
       get("[data-cancel]").hidden = !task || complete || task.stage === "stopping";

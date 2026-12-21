@@ -388,13 +388,17 @@ function row(chat, closed = false, mission = false) {
   const label = closed ? "Reopen" : "Close";
   const collapsed = mission && state.collapsed;
   const children = tasks?.rows(chat) ?? "";
+  const summary = mission && !children && !collapsed;
+  const target = children ? "tasks" : "details";
   return `<div class="row" data-key="${entryId(state)}">
     ${mission ? `<button data-action="fold-mission" data-index="${id}" aria-expanded="${!collapsed}"
-      aria-label="${collapsed ? "Expand" : "Collapse"} tasks for ${escape(title)}" title="${collapsed ? "Show tasks" : "Hide tasks"}">
+      aria-label="${collapsed ? "Expand" : "Collapse"} ${target} for ${escape(title)}" title="${collapsed ? "Show" : "Hide"} ${target}">
       ${icon(collapsed ? "right" : "down", 14)}${collapsed && children ? '<b class="dot"></b>' : ""}</button>` : ""}
     <button data-action="open" data-index="${id}" aria-current="${!remote?.active && same(current, chat)}"
         title="${escape(title)} · ${reference}">
-      <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span><small>${escape(subtitle)}</small>${badge}</span>
+      <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>${summary
+        ? `<small class="mission-status">${escape(modelFor(chat))} · No active tasks</small>`
+        : `<small>${escape(subtitle)}</small>`}${badge}</span>
       ${badge ? "" : session.draft(chat) || work?.files ? "<em>Draft</em>" : chat.legacy ? "" : `<time>${chat.age ?? "Now"}</time>`}
     </button>
     ${
@@ -654,7 +658,7 @@ function notice(error) {
   const turn = work?.active;
   if (turn?.handoff && !error) {
     const { provider, options } = turn.handoff;
-    status.textContent = "Next coordinator · " + [provider, options.account, modelLabel(options)].filter(Boolean).join(" · ");
+    status.textContent = "Next coordinator · " + [provider, options.account, modelLabel(options, provider)].filter(Boolean).join(" · ");
     if (!turn.stopping) status.insertAdjacentHTML("beforeend", ' <button data-action="keep-agent">Keep current</button>');
   }
   if (turn?.fromLink && !$("#review-linked").hidden)
@@ -665,7 +669,7 @@ function notice(error) {
 }
 
 function idleControls() {
-  const agentLabel = [modelFor(current), current.agent?.account, modelLabel(current.agent) || (agents && "Default"), current.agent?.effort]
+  const agentLabel = [modelFor(current), current.agent?.account, modelLabel(current.agent, modelFor(current)) || (agents && "Default"), current.agent?.effort]
     .filter(Boolean).join(" · ");
   return `
         <button data-action="models" aria-haspopup="dialog" title="Choose model · ${escape(agentLabel)}">${icon("model", 17)}<span class="clip">${escape(agentLabel)}</span>${icon("down", 14)}</button>
@@ -695,7 +699,7 @@ function composer() {
           draft, target: fileKey(current), localProvider: target.provider, locked: Boolean(draft.active),
           allow: !draft.active && !draft.items.length, busy: draft.active?.withFiles,
           label: [machine(current).name, current.title, current.project ?? "No project", modelFor(current),
-            current.agent?.account, current.agent?.model, accessFor(current)].filter(Boolean),
+            current.agent?.account, modelLabel(current.agent, modelFor(current)), accessFor(current)].filter(Boolean),
         };
       },
       changed() {
@@ -712,7 +716,7 @@ function composer() {
   controls.classList.toggle("running", Boolean(turn));
   controls.innerHTML = turn
     ? runningControls(modelFor(current), accessFor(current), turn.stopping, current.mission && !turn.fromLink && !turn.withFiles
-      ? [modelFor(current), modelLabel(current.agent)].filter(Boolean).join(" · ") : "")
+      ? [modelFor(current), modelLabel(current.agent, modelFor(current))].filter(Boolean).join(" · ") : "")
     : idleControls();
   const input = $("#compose textarea");
   input.readOnly = Boolean(turn?.withFiles);
@@ -1125,7 +1129,7 @@ function configureAgent(chat, verify = needsVerification(chat), selected) {
       }
       if (separate) return startAgentChat(chat, chosen, options);
       if (editAccess(chat) && (chosen !== provider || options.account !== settingsFor(chat).account)) delete chat.mode;
-      chat.model = chosen;
+      if (chosen !== provider) chat.model = chosen;
       if (forget) delete chat.agentSession;
       chat.agent = options;
       saveWorkspace();

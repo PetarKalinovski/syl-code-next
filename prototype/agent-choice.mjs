@@ -1,11 +1,13 @@
-import { effortLevels, localProviders, taskAgent } from "../src/agent-options.mjs";
+import { claudeModels, effortLevels, localProviders, taskAgent } from "../src/agent-options.mjs";
 import { escape, icon } from "./icons.mjs";
 
 // Keep the provider's label for display. Only the actual ID goes into saved settings.
 const catalogs = new Map();
-export function modelLabel({ model, profile } = {}) {
+export function modelLabel(options = {}, provider = options.provider) {
+  const { model, profile } = options;
   if (!model) return "";
-  return catalogs.get(profile)?.find((item) => item.id === model)?.name ?? model;
+  const models = provider === "Claude Code" ? claudeModels : catalogs.get(profile);
+  return models?.find((item) => item.id === model)?.name ?? model;
 }
 
 export function optionalAgent(title, editable = true) {

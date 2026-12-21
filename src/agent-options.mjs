@@ -1,4 +1,5 @@
 export const localProviders = Object.freeze(["Codex", "Claude Code", "Antigravity"]);
+export const claudeModels = ["Sonnet", "Opus", "Haiku"].map((name) => ({ id: name.toLowerCase(), name }));
 
 export const agentDefaults = Object.freeze({
   model: "",
