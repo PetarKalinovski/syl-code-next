@@ -71,20 +71,17 @@ export function bindAccount(dialog, agents, changed, models) {
   const account = dialog.querySelector("[name=account]");
   let revision = 0;
   let provider;
-  let state;
 
   async function inspect() {
     const id = ++revision;
     const selected = account.value;
-    state = undefined;
     changed(selected);
     models();
     const result = await agents.accounts(provider, selected).catch(() => ({ error: "Couldn’t check the account." }));
     if (id !== revision || !dialog.open) return;
-    state = { ...result, named: account.options.length > 1 };
-    changed(selected, state);
-    if (!state.profile) return models([]);
-    const options = await loadModels(agents, provider, selected, state.profile);
+    changed(selected, result);
+    if (!result.profile) return models([]);
+    const options = await loadModels(agents, provider, selected, result.profile);
     if (id !== revision || !dialog.open) return;
     models(options);
   }
@@ -92,7 +89,6 @@ export function bindAccount(dialog, agents, changed, models) {
   async function select(value) {
     const id = ++revision;
     provider = value.provider;
-    state = undefined;
     account.disabled = true;
     account.replaceChildren(new Option("Current CLI sign-in", ""));
     changed(value.account);
@@ -100,9 +96,8 @@ export function bindAccount(dialog, agents, changed, models) {
     const { accounts, error } = await agents.accounts(provider).catch(() => ({ error: "Couldn’t load accounts." }));
     if (id !== revision || !dialog.open) return;
     if (error) {
-      state = { error };
       models([]);
-      return changed(value.account, state);
+      return changed(value.account, { error });
     }
     for (const name of accounts ?? []) account.add(new Option(name, name));
     if (value.account && !accounts?.includes(value.account))

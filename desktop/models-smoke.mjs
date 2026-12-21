@@ -390,13 +390,39 @@ async function exercise(width) {
         if (root === picker) await picker.getByRole("button", { name: "Sonnet", exact: true }).waitFor();
         else await prefs.locator(".apply:enabled").waitFor();
       };
+      const delayWork = () => page.evaluate(() => {
+        const accounts = window.sylAgents.accounts;
+        window.sylAgents.accounts = (...args) => {
+          if (args[1] !== "Work") return accounts(...args);
+          window.sylAgents.accounts = accounts;
+          const gate = Promise.withResolvers();
+          const response = accounts(...args);
+          const pending = gate.promise.then(() => response);
+          window.releaseWork = () => { gate.resolve(); return pending; };
+          return pending;
+        };
+      });
+      const releaseWork = () => page.evaluate(() => window.releaseWork());
       for (const route of ["unchanged", "picker", "settings", "both"]) {
+        if (route === "both") await delayWork();
         await button.click();
+        if (route === "both") {
+          const chooser = picker.locator("[name=account]");
+          await chooser.locator('option[value="Personal"]').waitFor({ state: "attached" });
+          assert.ok(await chooser.isVisible() && await chooser.isEnabled(), "Named accounts hidden during Work verification");
+          assert.ok(await picker.locator("[data-action=agent-settings]").isDisabled());
+          await capture("models-checking");
+        }
         if (route === "picker" || route === "both") await browse(picker, "Personal");
         if (route === "picker") await browse(picker, "Work");
+        if (route === "both") {
+          await releaseWork();
+          assert.equal(await picker.locator("[data-model=sonnet]").getAttribute("aria-pressed"), "false");
+        }
         await settings();
         if (route === "settings") await browse(prefs, "Personal");
         if (route === "settings" || route === "both") {
+          assert.equal(await prefs.locator("[name=account]").inputValue(), "Personal");
           assert.ok(!await resume.isChecked());
           assert.equal(await prefs.locator("[name=effort]").inputValue(), "");
           await browse(prefs, "Work");
@@ -418,22 +444,13 @@ async function exercise(width) {
       await button.click();
       await settings();
       await browse(prefs, "Personal");
-      await page.evaluate(() => {
-        const accounts = window.sylAgents.accounts;
-        const gate = Promise.withResolvers();
-        window.sylAgents.accounts = async (...args) => {
-          window.sylAgents.accounts = accounts;
-          await gate.promise;
-          return accounts(...args);
-        };
-        window.releaseWork = gate.resolve;
-      });
+      await delayWork();
       const account = prefs.locator("[name=account]");
       await account.selectOption("Work");
       assert.ok(await account.isEnabled());
       for (const name of ["effort", "model", "custom"])
         assert.ok(await prefs.locator("[name=" + name + "]").isDisabled(), name + " editable during account check");
-      await page.evaluate(() => window.releaseWork());
+      await releaseWork();
       await prefs.locator(".apply:enabled").waitFor();
       assert.equal(await prefs.locator("[name=effort]").inputValue(), "low");
       await resume.uncheck();
@@ -443,7 +460,7 @@ async function exercise(width) {
       assert.ok(!await resume.isChecked());
       assert.equal(await prefs.locator("[name=effort]").inputValue(), "high");
       await prefs.locator("footer [data-dismiss]").click();
-      console.log(width, "Model, custom ID and effort waited for Work verification. An explicit change to High and disabling Resume then survived browsing.");
+      console.log(width, "Personal stayed selectable during a slow Work check. Its late result did not replace Personal. Model, custom ID and effort waited for verification. High and disabling Resume then survived browsing.");
       await button.click();
       await browse(picker, "Personal");
       await browse(picker, "Work");

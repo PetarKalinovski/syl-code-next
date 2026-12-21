@@ -57,7 +57,7 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
   const selectAccount = bindAccount(dialog, agents, (label, result) => {
     account = label;
     state = result;
-    get(".account").hidden = !state?.named && !state?.error;
+    get(".account").hidden = get("[name=account]").options.length === 1 && !state?.error;
     render();
   }, (models) => { options = models; render(); });
 
