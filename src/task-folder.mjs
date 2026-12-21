@@ -64,9 +64,10 @@ export async function taskFolder(profile, project, id, signal, remember) {
   }
 
   await mkdir(home, { recursive: true, mode: 0o700 });
-  await identity(home);
+  const folders = await identity(home);
   return inTurn(common.path, async () => {
-    // While it waited, the task may have been canceled or the repository replaced.
+    // Nothing checked before the wait still counts. The task may have been
+    // canceled, or the repository or the folder for tasks replaced.
     signal.throwIfAborted();
     try {
       await checkIdentity(project);
@@ -75,6 +76,7 @@ export async function taskFolder(profile, project, id, signal, remember) {
     } catch {
       throw new Error("The project’s Git repository changed. Open the project again before starting a task.");
     }
+    await checkIdentity(folders);
     await mkdir(path, { mode: 0o700 });
     const folder = await identity(path);
     signal.throwIfAborted();

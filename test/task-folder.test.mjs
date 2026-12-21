@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { git, taskFixture } from "../desktop/task-fixture.mjs";
@@ -13,9 +13,16 @@ const searchPath = process.env.PATH;
 // Git writes a new worktree's registration in steps. Any other worktree command
 // that meets the still empty commondir file stops with "failed to read". This
 // stand-in holds that moment open before each "worktree add" by the real Git.
+// It also marks each start's last Git call before it waits for its turn.
 const slowGit = `#!/bin/sh
+common="$('${realGit}' rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+case " $* " in *" rev-parse --verify HEAD^{commit} ")
+  '${realGit}' "$@"
+  code=$?
+  : > "$common/prepared-$$"
+  exit $code
+esac
 case " $* " in *" worktree add "*)
-  common="$('${realGit}' rev-parse --path-format=absolute --git-common-dir)"
   entry="$common/worktrees/half-$$"
   mkdir -p "$entry" && echo "$entry/.git" > "$entry/gitdir" && : > "$entry/commondir"
   while [ -e "$common/hold" ]; do sleep 0.02; done
@@ -34,6 +41,13 @@ exec '${realGit}' "$@"
 `;
 
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+async function until(ready, missing) {
+  const deadline = Date.now() + 10_000;
+  while (!await ready()) {
+    assert.ok(Date.now() < deadline, missing);
+    await pause(10);
+  }
+}
 
 async function setup(t) {
   const { project: path, profile, cleanup } = await taskFixture();
@@ -54,21 +68,26 @@ async function setup(t) {
     return { path, device: dev.toString(), inode: ino.toString() };
   };
   const project = await grant(path), linked = await grant(linkedPath);
-  const start = ({ signal = new AbortController().signal, id = randomUUID(), from = project } = {}) =>
-    taskFolder(profile, from, id, signal, () => {});
+  let begun = 0;
+  const start = ({ signal = new AbortController().signal, id = randomUUID(), from = project } = {}) => {
+    begun++;
+    return taskFolder(profile, from, id, signal, () => {});
+  };
+  const count = async (folder, prefix) => (await readdir(folder)).filter((name) => name.startsWith(prefix)).length;
   // Keep one start inside its Git command, so that everything after it waits.
   const block = async (options) => {
     await writeFile(hold, "");
     const started = start(options);
     started.catch(() => {});
-    const deadline = Date.now() + 10_000;
-    while (!(await readdir(join(path, ".git/worktrees"))).some((name) => name.startsWith("half-"))) {
-      assert.ok(Date.now() < deadline, "The stand-in Git never reached its half-written worktree record");
-      await pause(10);
-    }
+    await until(() => count(join(path, ".git/worktrees"), "half-"), "The stand-in Git never reached its half-written worktree record");
     return { started, release: () => rm(hold) };
   };
-  return { path, linked, folders, start, block };
+  // Every start has made its last Git call. Only two quick folder checks come before the wait.
+  const queued = async () => {
+    await until(async () => await count(join(path, ".git"), "prepared-") >= begun, "A start never finished preparing");
+    await pause(50);
+  };
+  return { path, linked, folders, start, block, queued };
 }
 
 const outcomes = async (promises) => (await Promise.allSettled(promises)).map(({ status, reason }) => reason?.message ?? status);
@@ -97,14 +116,14 @@ test("a running task can be checked while another one starts", async (t) => {
   const { start, block } = await setup(t);
   const running = await start();
   const { started, release } = await block();
+  // A check waits as soon as it is called.
   const checks = [checkTaskFolder(running, running.base), checkTaskFolder(running)];
-  await pause(200);
   await release();
   assert.deepEqual(await outcomes([...checks, started]), ["fulfilled", "fulfilled", "fulfilled"]);
 });
 
 test("a task canceled while waiting leaves nothing behind, and a failed one doesn't hold up the next", async (t) => {
-  const { path, folders, start, block } = await setup(t);
+  const { path, folders, start, block, queued } = await setup(t);
   const taken = randomUUID(), canceled = randomUUID(), stop = new AbortController(), order = [];
   await git(path, "branch", "syl/task-" + taken);
   const { started: failing, release } = await block({ id: taken });
@@ -113,7 +132,7 @@ test("a task canceled while waiting leaves nothing behind, and a failed one does
   const next = start();
   next.then(() => order.push("started"), () => {});
   const outcome = outcomes([failing, waiting, next]);
-  await pause(300);
+  await queued();
   assert.deepEqual(await readdir(folders), [taken], "Only the task whose turn it is may have a folder");
   stop.abort(new Error("Canceled."));
   await release();
@@ -139,11 +158,11 @@ test("a repository replaced while a task waits is never changed", async (t) => {
     },
   ]) {
     const fixture = await setup(t);
-    const { path, linked, folders, start, block } = fixture;
+    const { path, linked, folders, start, block, queued } = fixture;
     const { started, release } = await block();
     const id = randomUUID();
     const waiting = outcomes([start({ id, from: linked })]);
-    await pause(300);
+    await queued();
     await replace(fixture);
     await release();
     assert.deepEqual(await waiting, [refused]);
@@ -153,17 +172,41 @@ test("a repository replaced while a task waits is never changed", async (t) => {
   }
 });
 
+test("a task never writes through a folder replaced while it waits", async (t) => {
+  for (const replace of [symlink, async (elsewhere, folders) => rename(elsewhere, folders)]) {
+    const { path, folders, start, block, queued } = await setup(t);
+    // The start in progress fails on its own, so only the waiting one could write.
+    const taken = randomUUID(), elsewhere = path + "-elsewhere";
+    await git(path, "branch", "syl/task-" + taken);
+    const { release } = await block({ id: taken });
+    const id = randomUUID();
+    const waiting = outcomes([start({ id })]);
+    await queued();
+    await mkdir(elsewhere);
+    await rename(folders, folders + "-original");
+    await replace(elsewhere, folders);
+    await release();
+    assert.deepEqual(await waiting, ["The task folder or branch changed. Check the saved path before continuing."]);
+    assert.deepEqual(await readdir(folders), [], "The replacement must stay untouched");
+    assert.ok(!(await branches(path)).includes(id));
+  }
+});
+
 test("a task folder replaced while its check waits is refused", async (t) => {
-  const { path, start, block } = await setup(t);
+  const { path, start, block, queued } = await setup(t);
   const running = await start();
   const { started, release } = await block();
   const check = outcomes([checkTaskFolder(running, running.base)]);
-  await pause(300);
+  // A correct check reads nothing yet, so there is no mark to wait for. One that
+  // reads too early gets as long as a whole new start needs, and then some.
+  const later = start();
+  await queued();
+  await pause(200);
   await cp(join(path, ".git"), path + "-copy.git", { recursive: true });
   await writeFile(join(running.path, ".git"), "gitdir: " + path + "-copy.git/worktrees/" + running.path.split("/").at(-1) + "\n");
   await release();
   assert.deepEqual(await check, ["The task folder or branch changed. Check the saved path before continuing."]);
-  assert.equal((await started).parent, path);
+  assert.deepEqual(await outcomes([started, later]), ["fulfilled", "fulfilled"]);
 });
 
 test("a slow start in one repository doesn't delay another", async (t) => {
