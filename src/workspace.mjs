@@ -1,5 +1,6 @@
 import { validTask, validTaskMessage } from "./task-data.mjs";
 import { validAlias } from "./sidebar.mjs";
+import { validQuoted, validReferences, validSentReferences } from "./chat-references.mjs";
 import { localProviders, replyLabelLimit, validMission, validOptions, validSession, validSessionId } from "./agent-options.mjs";
 import { computers, connectionName } from "./connection-options.mjs";
 import { isUtf8 } from "node:buffer";
@@ -23,7 +24,8 @@ function decimal(value) {
 
 function validMessage(message, parent) {
   return (
-    fields(message, ["role", "text", "provider", "model", "task"]) &&
+    fields(message, ["role", "text", "provider", "model", "task", "references"]) &&
+    (message.references === undefined || (message.role === "user" && validSentReferences(message.references))) &&
     (message.task === undefined || validTaskMessage(message, parent)) &&
     (message.provider === undefined || localProviders.includes(message.provider)) &&
     (message.model === undefined || (message.provider !== undefined && typeof message.model === "string" &&
@@ -35,7 +37,7 @@ function validMessage(message, parent) {
 
 function validChat(chat, projects) {
   if (
-    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "owner", "taskKey", "legacy", "mission"]) ||
+    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "owner", "taskKey", "legacy", "mission", "linkKey"]) ||
     chat.machineId !== "local" ||
     typeof chat.id !== "string" ||
     typeof chat.title !== "string" ||
@@ -45,6 +47,7 @@ function validChat(chat, projects) {
     (chat.agent !== undefined && !validOptions(chat.agent)) ||
     (chat.owner !== undefined && (chat.unsent || typeof chat.owner !== "string" || !/^[a-f0-9]{64}$/.test(chat.owner))) ||
     (chat.taskKey !== undefined && !validSessionId(chat.taskKey)) ||
+    (chat.linkKey !== undefined && (chat.unsent || !validSessionId(chat.linkKey))) ||
     // A mission runs tasks, so it needs a project and write access.
     (chat.mission !== undefined && (!validMission(chat.mission) || chat.project === null || chat.mode === "Read only")) ||
     (chat.agentSession !== undefined && (!chat.agent?.remember || !chat.project || chat.unsent || !validSession(chat.agentSession))) ||
@@ -63,6 +66,11 @@ function validChat(chat, projects) {
 
 function validPrompt(text) {
   return typeof text === "string" && text.trim().length > 0;
+}
+
+// A message that waits or is being sent. One that quotes chats keeps them with it.
+function validPending(value) {
+  return validPrompt(value) || (fields(value, ["text", "quoted"]) && validPrompt(value.text) && validQuoted(value.quoted));
 }
 
 function legacyKey(value) {
@@ -151,24 +159,27 @@ function validWorkspace(value) {
 
   const ids = new Set();
   const keys = new Set();
+  const links = new Set();
   for (const row of value.rows) {
     if (
-      !fields(row, ["chat", "settled", "draft", "inFlight", "queue", "sidebar"]) ||
+      !fields(row, ["chat", "settled", "draft", "inFlight", "queue", "sidebar", "references"]) ||
       (row.sidebar !== undefined && !validSidebar(row.sidebar)) ||
-      (row.queue !== undefined && (!Array.isArray(row.queue) || !row.queue.length || !row.queue.every(validPrompt))) ||
+      (row.queue !== undefined && (!Array.isArray(row.queue) || !row.queue.length || !row.queue.every(validPending))) ||
+      (row.references !== undefined && !validReferences(row.references)) ||
       typeof row.settled !== "boolean" ||
       typeof row.draft !== "string" ||
       !validChat(row.chat, projects) ||
-      (row.inFlight !== undefined && !validPrompt(row.inFlight) &&
+      (row.inFlight !== undefined && !validPending(row.inFlight) &&
         (row.chat.unsent || !fields(row.inFlight, ["source"]) || row.inFlight.source !== "link")) ||
       // A draft whose agent started tasks, or a mission's, stays until it is sent or discarded.
-      (row.chat.unsent && (row.settled || (!row.draft && !row.inFlight && !row.queue && !row.chat.taskKey &&
+      (row.chat.unsent && (row.settled || (!row.draft && !row.references && !row.inFlight && !row.queue && !row.chat.taskKey &&
         !row.chat.mission && row.chat.id !== value.selected))) ||
-      ids.has(row.chat.id) || keys.has(row.chat.taskKey)
+      ids.has(row.chat.id) || keys.has(row.chat.taskKey) || links.has(row.chat.linkKey)
     )
       return false;
     ids.add(row.chat.id);
     if (row.chat.taskKey) keys.add(row.chat.taskKey);
+    if (row.chat.linkKey) links.add(row.chat.linkKey);
   }
   if (!ids.has(value.selected) || !validImports(value)) return false;
   if (value.folded === undefined) return true;
