@@ -37,7 +37,7 @@ import { escape, icon } from "./icons.mjs";
 import { folderLabel, parentPath } from "../src/projects.mjs";
 import { pickProject } from "./project-picker.mjs";
 import { projectFiles } from "./project-files.mjs";
-import { paint } from "./landscape.mjs";
+import { paint, periodAt } from "./landscape.mjs";
 
 const local = window.sylFolders;
 const shortcuts = !local || local.platform === "darwin"
@@ -578,8 +578,38 @@ function sidebar() {
     ${icon(showClosed ? "chat" : "archive", 17)}${showClosed ? "Active chats" : "Closed"}
     ${closedCount ? `<span>${closedCount}</span>` : ""}</button>`;
   usageRow();
+  homeChats();
   restoreFocus?.();
 }
+
+// The new chat page repeats what is at the top of the sidebar, which can be hidden.
+function homeChats() {
+  const list = $("#feed .home-chats");
+  if (!list || $("nav .results")) return;
+  const items = document.querySelectorAll("nav .now .row:not([data-top=open])");
+  const focus = document.activeElement?.closest(".home-chats button")?.dataset.key;
+  list.innerHTML = Array.from(items).slice(0, 4).map((item) => {
+    const { key, top } = item.dataset;
+    const part = (selector) => item.querySelector(selector)?.textContent.trim();
+    return `<button data-action="resume" data-key="${key}" data-top="${top}"><span class="clip">${escape(part(".row-name"))}</span>
+      <small class="clip">${escape([part(".turn-status"), part(".top-line small")].filter(Boolean).join(" · "))}</small></button>`;
+  }).join("");
+  if (focus) list.querySelector(`[data-key="${focus}"]`)?.focus();
+}
+
+// Paint once per part of the day. The new chat page is drawn again often.
+const backdrop = document.createElement("canvas");
+function showBackdrop() {
+  const holder = $("#feed .backdrop");
+  if (!holder) return;
+  const part = periodAt(new Date());
+  if (backdrop.dataset.period !== part) {
+    paint(backdrop, part);
+    backdrop.dataset.period = part;
+  }
+  holder.append(backdrop);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) showBackdrop(); });
 
 // The limit this chat's next message would run into first.
 function nextLimit() {
@@ -685,13 +715,16 @@ function showBrief(chat) {
 function feed() {
   const running = workByChat.get(current)?.active;
   if (current.unsent && !running) {
-    $("#feed").innerHTML = `${current.mission ? `<div class="column mission-draft">${missionCard(current)}</div>` : ""}<div class="empty">
+    $("#feed").innerHTML = `${current.mission ? `<div class="column mission-draft">${missionCard(current)}</div>` : '<div class="backdrop" aria-hidden="true"></div>'}<div class="empty">
       <i>What’s on your mind?</i>
       <div class="choose">
         ${local ? "" : `<button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>`}
         <button data-action="projects" title="${escape(current.project ?? "Choose project")}">${icon("folder")}<span class="clip">${escape(folderLabel(current.project) ?? (local ? "Choose project" : "No project"))}</span>${icon("down", 14)}</button>
       </div>
-    <small>${!local ? "Demo · Messages stay in this tab" : current.project ? "" : "Agents can read here. Choose a project to let them edit."}</small></div>`;
+    <small>${!local ? "Demo · Messages stay in this tab" : current.project ? "" : "Agents can read here. Choose a project to let them edit."}</small>
+      ${current.mission ? "" : '<div class="home-chats"></div>'}</div>`;
+    showBackdrop();
+    homeChats();
     return;
   }
   $("#feed").innerHTML = `<article class="column">${missionCard(current, running)}${current.history
@@ -1809,6 +1842,14 @@ $("#app").addEventListener("click", (event) => {
     case "open":
       openChat(rows[index]);
       break;
+    case "resume": {
+      if ($("nav .results")) {
+        resetSearch();
+        sidebar();
+      }
+      $(`nav [data-key="${target.dataset.key}"] :is([data-action=open], [data-remote=open], [data-remote=linked])`)?.click();
+      break;
+    }
     case "new":
       if (remote?.active) return remote.start();
       start();

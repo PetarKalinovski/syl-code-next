@@ -219,7 +219,22 @@ figcaption { color: #fff8ed; font: 500 clamp(28px,5.9cqi,68px)/1.03 var(--serif)
 @container (width < 333px) {
   .times button svg { display: none }
 }
-.empty { max-width: 100%; margin: auto; padding: 18px 0; text-align: center }
+main { position: relative }
+header { position: relative; z-index: 1 }
+.backdrop { position: absolute; inset: 0 0 auto; height: 58%; overflow: hidden; pointer-events: none;
+  -webkit-mask-image: linear-gradient(#000 45%, transparent); mask-image: linear-gradient(#000 45%, transparent) }
+.backdrop canvas { object-position: 74% 50% }
+.backdrop::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#77708f, #a18a9c 45%, #8d7f98); mix-blend-mode: multiply }
+main:has(.backdrop) header { border-color: transparent }
+.empty { position: relative; max-width: 100%; margin: auto; padding: 18px 0; text-align: center }
+.backdrop + .empty i { text-shadow: 0 1px 18px #15151a80 }
+.home-chats { width: min(440px, 100%); margin: 30px auto 0; text-align: left }
+.home-chats:empty { display: none }
+.home-chats button { position: relative; display: flex; align-items: center; width: 100%; min-height: 40px; padding: 0 12px 0 30px; gap: 14px }
+.home-chats button::before { content: ""; position: absolute; left: 12px; width: 7px; height: 7px; border-radius: 50%; background: var(--lilac) }
+.home-chats [data-top=attention]::before { background: var(--warm) }
+.home-chats button > .clip:first-child { flex: 1 }
+.home-chats button small { flex: none; max-width: 48%; margin: 0; color: var(--dim) }
 .empty small { display: block; margin-top: 17px }
 .empty i { font-size: clamp(29px,4vw,48px); color: #f2edf9 }
 .choose { flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px }
