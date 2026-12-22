@@ -59,7 +59,7 @@ test("only matching complete, bounded project text is previewed", () => {
 const compact = (text, project = root) => markdown(text, project).replace(/<svg.*?<\/svg>/gs, "").replace(/>\s+</g, "><");
 
 test("tables, nested steps and checklists keep the structure the agent wrote", () => {
-  const table = compact("| File | Lines |\n| :-- | --: |\n| a \\| b | 12 |\n| `x|y` | 3 |\nAfter");
+  const table = compact("| File | Lines |\n| :-- | --: |\n| a \\| b | 12 |\n| `x|y` | 3 |\n\nAfter");
   assert.match(table, /<thead><tr><th>File<\/th><th class="right">Lines<\/th><\/tr><\/thead>/);
   assert.match(table, /<td>a \| b<\/td><td class="right">12<\/td>/);
   assert.match(table, /<td><code>x\|y<\/code><\/td><td class="right">3<\/td>/);
@@ -69,8 +69,9 @@ test("tables, nested steps and checklists keep the structure the agent wrote", (
     "<tr><td><code>c \\| d</code></td><td></td></tr><tr><td>`</td><td>4</td></tr>"));
   assert.doesNotMatch(compact("a | b\nplain words"), /<table>/);
   assert.equal(compact("1. Open\n   - find\n   - remove\n\n2. Run\n\n   Twice\n3. Done"),
-    '<div class="markdown" dir="auto"><ol><li>Open<ul><li>find</li><li>remove</li></ul></li>' +
-    "<li><p>Run</p><p>Twice</p></li><li>Done</li></ol></div>");
+    '<div class="markdown" dir="auto"><ol><li><p>Open</p><ul><li>find</li><li>remove</li></ul></li>' +
+    "<li><p>Run</p><p>Twice</p></li><li><p>Done</p></li></ol></div>");
+  assert.match(compact("1. Open\n   - find\n2. Run"), /<ol><li>Open<ul><li>find<\/li><\/ul><\/li><li>Run<\/li><\/ol>/);
   assert.match(compact("Intro\n\n```sh\nrun\n```\n2. Second"), /<ol start="2"><li>Second<\/li><\/ol>/);
   assert.match(compact("- ```js\n  let a = 1;\n\n    b()\n  ```\n- next"), /<pre tabindex="0"><code><span class="code-word">let<\/span> a = <span class="code-number">1<\/span>;\n\n  b\(\)<\/code><\/pre>.*<li>next<\/li>/s);
   assert.match(compact("```js src/<a>.js\nlet a\n```"), /<span>js src\/&lt;a&gt;.js<\/span>.*code-word/);
@@ -89,20 +90,20 @@ test("web links open only plain pages and never hide where they go", () => {
     "syl-media://x", "//example.com", "example.com", "https://a.b/\u202eexe", "https://a.b/ c", "https://a.b\\@c.d/", "https://a.b/" + "x".repeat(2048), null, {}])
     assert.equal(webLink(unsafe), undefined, String(unsafe));
   const markup = compact("[docs](https://date-fns.org/a) and https://example.com/a_(b).");
-  assert.match(markup, /data-url="https:\/\/date-fns.org\/a" title="https:\/\/date-fns.org\/a">docs<\/button> and /);
+  assert.match(markup, /data-url="https:\/\/date-fns.org\/a" title="https:\/\/date-fns.org\/a">docs<\/button><bdi class="link-host">\(date-fns.org\)<\/bdi> and /);
   assert.match(markup, /data-url="https:\/\/example.com\/a_\(b\)"[^>]*>https:\/\/example.com\/a_\(b\)<\/button>\.<\/p>/);
-  assert.match(compact("[apple.com](https://evil.invalid/x)"), /<span class="link-host">\(evil.invalid\)<\/span>/);
-  for (const label of ["https://apple.com", "http://localhost:5173", "localhost", "192.0.2.1", "[::1]/a", "mybox:8080", "http://intranet",
-    "http://3232235777", "apple\u3002com", "apple\uff0ecom", "apple\u2024com", "apple.\u200bcom", "\u202emoc.elppa", "date-fns.org.evil", "date-fns.org@evil", "d\u0430te-fns.org"])
-    assert.match(compact("[" + label.replace(/^\[(.*?)\]/, "$1") + "](https://date-fns.org/a)"), /\(date-fns.org\)<\/span>/, label);
-  // Any script, with or without combining marks, and dots or letters that only look right.
-  for (const label of ["example.भारत", "उदाहरण.परीक्षा", "пример.рф", "例え.jp", "مثال.إختبار", "example.co\u0301m", "apple\u00b7com", "apple\ua4f8com", "apple\u0660com", "p\u0430ypal",
-    "127.1/docs", "//intranet/docs", "intranet/docs", "2130706433", "0x7f000001", "::", "me@example.org", "https:\\\\a.b", "example%2ecom", "apple\u200acom", "apple\uff61com", "\u043f\u0440\ua4f8\u0440\u0444", "example.orgs"])
-    assert.match(compact("[" + label + "](https://example.org)"), /\(example.org\)<\/span>/, label);
-  for (const label of ["Read more...", "What\u2019s new", "\u201cQuoted\u201d (R&D)", "Caf\u00e9 menu", "भाषा", "日本語", "Документација", "第3章", "٢٠٢٦", "Issue #12", "two-step file_name", "C++", "\ud83d\ude80 Next \u2192", "date-fns.org", "date-fns.org/a", "https://date-fns.org/b", "Step 2: read"])
-    assert.doesNotMatch(compact("[" + label + "](https://date-fns.org/a)"), /link-host/, label);
-  assert.match(compact("https://\u0430pple.com/a"), /\(xn--pple-43d.com\)/);
+  // The real site follows every label. No label can talk its way out of that.
+  for (const label of ["docs", "Read more...", "date-fns.org", "date-fns.org/a", "https://apple.com", "https://date-fns.org/b", "https://date-fns.org.evil/a",
+    "https://date-fns.org@evil", "https://d\u0430te-fns.org/a", "HTTPS://DATE-FNS.ORG/a", "127.1/docs", "//intranet/docs", "example.\ud83c\udf55", "example.भारत", "apple\u3002com", "\u202emoc.elppa", "`code`", "**bold**", "![x](https://a.b/c)", " "])
+    assert.match(compact("[" + label + "](https://date-fns.org/a)"), /<\/button><bdi class="link-host">\(date-fns.org\)<\/bdi><\/p>/, label);
+  // Only the address itself needs no site after it.
+  for (const text of ["https://date-fns.org/a", "<https://date-fns.org/a>", "[https://date-fns.org/a](https://date-fns.org/a)", "https://date-fns.org", "http://[::1]:80/a", "https://date-fns.org/\u00e9"])
+    assert.match(compact(text), /^<div[^>]*><p><button[^>]*>http[^<]*<\/button><\/p><\/div>$/, text);
+  assert.match(compact("https://\u0430pple.com/xn--pple-43d.com"), /\(xn--pple-43d.com\)/);
   assert.match(compact('[x](https://a.b/"onclick=alert(1))'), /data-url="https:\/\/a.b\/%22onclick=alert\(1\)" title=/);
+  assert.match(compact("![shot](https://a.b/c.png) and ![local](c.png)"), />shot<\/button><bdi class="link-host">\(a.b\)<\/bdi> and !\[local\]\(c.png\)<\/p>/);
+  assert.match(compact("[label]() ![shot]()"), /<p>\[label\]\(\) !\[shot\]\(\)<\/p>/);
+  assert.match(compact("See [the docs][1].\n\n[1]: https://a.b/c"), /data-url="https:\/\/a.b\/c"[^>]*>the docs<\/button><bdi class="link-host">\(a.b\)/);
   assert.doesNotMatch(compact("[go](javascript:alert(1)) [in](https://a:b@c.d/)"), /data-url/);
 });
 
@@ -135,7 +136,26 @@ test("a link in a reply opens exactly the address the agent wrote", () => {
     "_a_b_ then https://example.org/a_": "https://example.org/a_",
     "`_code` and \\_text then https://example.org/a_": "https://example.org/a_",
     "https://example.org/a_ then https://example.org/b_": ["https://example.org/a_", "https://example.org/b_"],
-    "_see https://example.org/file__": "https://example.org/file_",
+    // CommonMark ends the emphasis at the first underscore, and the label shows it.
+    "_see https://example.org/file__": "https://example.org/file",
+    "https://example.org/search?q=red|blue": "https://example.org/search?q=red|blue",
+    "[x](https://example.org/search?q=red|blue)": "https://example.org/search?q=red|blue",
+    "<https://example.org/search?q=red|blue>": "https://example.org/search?q=red|blue",
+    "| a |\n| - |\n| `x|y` https://example.org/a |": "https://example.org/a",
+    "https://example.org/?a=1&amp;b=2": "https://example.org/?a=1&amp;b=2",
+    "&lt;https://example.org/a&gt;": "https://example.org/a",
+    "HTTPS://EXAMPLE.ORG/a": "https://example.org/a",
+    "[HTTPS://EXAMPLE.ORG/a](HTTPS://EXAMPLE.ORG/a)": "https://example.org/a",
+    "<HTTPS://EXAMPLE.ORG/a>": "https://example.org/a",
+    "https://example.org/a._": "https://example.org/a._",
+    "(https://example.org/a)*": "https://example.org/a",
+    "https://example.org/~_*_": "https://example.org/~_*_",
+    "**https://example.org/_?_** and https://example.org/*,* *b*": ["https://example.org/_?_", "https://example.org/*,*"],
+    "\u201chttps://example.org/a\u201d and \u2018https://example.org/b\u2019": ["https://example.org/a", "https://example.org/b"],
+    "\u898bhttps://example.org/a\u3002\u6b21": "https://example.org/a",
+    "https://example.org/a_.": "https://example.org/a_",
+    "[see https://example.org/a](https://example.org/b)": "https://example.org/b",
+    "[https://example.org/a_b_](https://example.org/b)": "https://example.org/b",
     "**Bold *both https://example.org/a***": "https://example.org/a",
     "https://example.org/a~~": "https://example.org/a~~",
     "<https://example.org/a.>": "https://example.org/a.",
@@ -149,10 +169,12 @@ test("a link in a reply opens exactly the address the agent wrote", () => {
   // What the interface offers, the process that opens it accepts unchanged.
   for (const raw of ["https://example.org/" + "\u00e9".repeat(300), "https://b\u00fccher.example/?q=\u00e9 ".trim(), "HTTPS://Example.org:443/a/../b"])
     assert.deepEqual(webLink(webLink(raw).href), webLink(raw), raw);
-  for (const long of ["https://example.org/" + "\u00e9".repeat(400), "https://example.org/" + "a".repeat(2_010) + "))))))))))))))))))))))))))))))"]) {
+  for (const long of ["https://example.org/" + "\u00e9".repeat(400), "https://example.org/" + "a".repeat(2_100)]) {
     assert.equal(webLink(long), undefined);
     assert.doesNotMatch(compact("See " + long + " now"), /data-url/);
   }
+  const near = "https://example.org/" + "a".repeat(2_010);
+  assert.ok(compact("(See " + near + ")))))))))))))))))))))))))))))))").includes(`data-url="${near}"`));
   assert.equal(compact("<https://example.org/a>").replace(/<[^>]*>/g, ""), "https://example.org/a");
 });
 
@@ -178,6 +200,8 @@ test("an unfinished or hostile reply still renders quickly", () => {
     ("https://a.b/" + ")".repeat(2_000) + " ").repeat(100), "https://a.b/~ ".repeat(15_000), "https://a.b/_".repeat(15_000),
     "```js\n" + "/*".repeat(9_000), "*a ".repeat(80_000) + "b*".repeat(80_000), "_".repeat(250_000), "x" + "_".repeat(200_000) + "a:1", "x" + "_".repeat(250_000) + " a.js:1", "_".repeat(250_000) + "a.js:1",
     ("__ a.js:1 ").repeat(25_000), ("[x" + "\u0301".repeat(500) + "/](https://a.b) ").repeat(480), ("[" + "(".repeat(500) + "/](https://a.b) ").repeat(480),
+    "~".repeat(250_000) + "\u2028end", "![".repeat(80_000) + "a](https://a.b)", "![".repeat(15_000) + "a" + "](https://a.b)".repeat(15_000),
+    "https://a.b/" + "[".repeat(100_000) + "]".repeat(100_000), "[a]: https://a.b/" + "x".repeat(1_000) + "\n\n" + "[a] ".repeat(50_000), "| a |\n| - |\n" + "| `x|y` |\n".repeat(20_000),
     "*a_b~~".repeat(40_000), "*a **b ".repeat(10_000) + "[x](https://a.b/_) ".repeat(9_000)];
   const start = performance.now();
   for (const text of inputs) assert.ok(markdown(text, root).endsWith("</div>"));

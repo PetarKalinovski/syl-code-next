@@ -4,11 +4,13 @@ import { once } from "node:events";
 import { isNextOrigin } from "./next-link.mjs";
 import { maxHandoffBytes } from "./handoff.mjs";
 
+const reader = "/node_modules/markdown-it/dist/browser/markdown-it.esm.min.mjs";
 const assets = new Map([
   ["/prototype/messages.mjs", "/prototype/messages.mjs"], ["/prototype/messages.css", "/prototype/messages.css"],
   ["/src/file-links.mjs", "/src/file-links.mjs"], ["/src/web-links.mjs", "/src/web-links.mjs"],
   ["/prototype/highlight.mjs", "/prototype/highlight.mjs"],
   ["/prototype/icons.mjs", "/prototype/icons.mjs"],
+  [reader, reader],
   ["/", "/phone/join.html"], ["/phone/join.css", "/phone/join.css"],
   ["/phone/join.mjs", "/phone/join.mjs"], ["/src/shared-chat.mjs", "/src/shared-chat.mjs"],
   ["/src/next-client.mjs", "/src/next-client.mjs"], ["/src/next-link.mjs", "/src/next-link.mjs"],

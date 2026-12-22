@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { build } from "esbuild";
 import { chromium } from "playwright";
@@ -23,7 +23,10 @@ const vendors = {
   "@xterm/xterm": ["LICENSE"],
   "@xterm/addon-fit": ["LICENSE"],
   diff: ["LICENSE", "package.json"],
+  "markdown-it": ["LICENSE"],
 };
+// The browser build of markdown-it contains these.
+const bundled = ["entities", "linkify-it", "mdurl", "punycode.js", "uc.micro"];
 
 // Use the module graph as an allowlist while keeping import.meta.url and the
 // on-disk locations that Python helpers and linked-chat assets depend on.
@@ -57,6 +60,12 @@ export async function stage(dir, revision) {
     const { version } = JSON.parse(await readFile(join(root, base, "package.json")));
     if (version !== manifest.devDependencies[vendor]) throw new Error("Install the locked version of " + vendor);
     for (const file of files) await cp(join(root, base, file), join(dir, base, file));
+  }
+  const reader = await realpath(join(root, "node_modules/markdown-it"));
+  for (const name of bundled) {
+    const licenses = (await readdir(join(reader, "..", name))).filter((file) => /^LICENSE/i.test(file));
+    if (!licenses.length) throw new Error("Expected a license for " + name);
+    for (const file of licenses) await cp(join(reader, "..", name, file), join(dir, "node_modules/markdown-it/licenses", name, file));
   }
   await writeFile(join(dir, "package.json"), JSON.stringify({ ...config, revision }, null, 2) + "\n");
   return [...paths];

@@ -44,6 +44,7 @@ async function renderer(resources, revision, temp, target) {
     "desktop/computer-ipc.mjs", "desktop/computer-view.mjs", "src/computer.mjs",
     "desktop/updates.css", "desktop/updates.mjs", "desktop/release-download.mjs", "src/update-key.mjs",
     "node_modules/diff/libesm/index.js", "phone/join.html",
+    "node_modules/markdown-it/dist/browser/markdown-it.esm.min.mjs", "node_modules/markdown-it/licenses/entities/LICENSE",
   ]) await access(join(resources, asset));
   for (const absent of ["test", ".git", "dist", "desktop/headless.mjs", "desktop/agent-smoke.mjs", "node_modules/playwright"]) {
     await assert.rejects(access(join(resources, absent)), { code: "ENOENT" });
