@@ -15,16 +15,19 @@ const answer = [
 const script = `#!${process.execPath}
 const say = (event) => console.log(JSON.stringify({ type: "stream_event", parent_tool_use_id: null, event }));
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-const write = (text) => {
-  say({ type: "message_start" });
+const write = (id, text) => {
+  say({ type: "message_start", message: { id } });
   for (let i = 0; i < text.length; i += 12) say({ type: "content_block_delta", delta: { type: "text_delta", text: text.slice(i, i + 12) } });
 };
-const tool = (name) => say({ type: "content_block_start", content_block: { type: "tool_use", id: name, name } });
+const tools = ["Read", "Bash"].map((name) => ({ type: "tool_use", id: name, name }));
+const file = async (name) => { while (!require("node:fs").existsSync(__dirname + "/" + name)) await wait(50); };
 process.stdin.resume().on("end", async () => {
-  write("I will read the **schedule** first.");
-  await wait(150); tool("Read"); tool("Bash");
-  await wait(1300); write(${JSON.stringify(answer)});
-  while (!require("node:fs").existsSync(__dirname + "/finish")) await wait(50);
+  write("first", "I will read the");
+  await wait(150); for (const tool of tools) say({ type: "content_block_start", content_block: tool });
+  await wait(1300); write("second", "It *is* called twice."); write("answer", ${JSON.stringify(answer)});
+  await file("report");
+  console.log(JSON.stringify({ type: "assistant", message: { id: "first", content: [{ type: "text", text: "I will read the **schedule** first." }, ...tools] } }));
+  await file("finish");
   console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: ${JSON.stringify(answer)} }));
 });`;
 
@@ -60,13 +63,18 @@ async function exercise(width) {
     await input.press("Enter");
 
     await find(".partial table").waitFor();
-    assert.equal(await find(".work-notes strong").innerText(), "schedule");
+    const notes = (selector) => find(selector + " .markdown").allInnerTexts();
+    assert.deepEqual(await notes(".work-notes"), ["I will read the", "It is called twice."]);
+    await writeFile(join(bin, "report"), "");
+    await find(".work-notes strong").waitFor();
+    assert.deepEqual(await notes(".work-notes"), ["I will read the schedule first.", "It is called twice."]);
+    assert.equal(await find(".partial table").count(), 1);
     assert.equal(await find(".working small").innerText(), "Claude Code · Writing");
     assert.match(await find(".elapsed").innerText(), /^2 steps · [1-9]\d*s$/);
     const during = await saved();
     assert.match(during, /"inFlight":\s*"Why does it run twice\?"/);
     assert.doesNotMatch(during, /schedule/);
-    console.log(width, "While working, the earlier message, a formatted answer, the step count and the time were all visible.");
+    console.log(width, "While working, both earlier messages, a formatted answer, the step count and the time were all visible. A message cut short was completed in place.");
     await writeFile(join(bin, "finish"), "");
     const reply = find(".response");
     await reply.waitFor();
@@ -80,7 +88,7 @@ async function exercise(width) {
     assert.deepEqual(label, ["js src/garden/schedule-that-waters-every-plant-exactly-once.js", true, true]);
     assert.match(await find(".work-log summary").innerText(), /^Worked for \d+s · 2 steps$/);
     await find(".work-log summary").click();
-    assert.equal(await find(".work-log .markdown").innerText(), "I will read the schedule first.");
+    assert.deepEqual(await notes(".work-log"), ["I will read the schedule first.", "It is called twice."]);
     const [{ chat }] = JSON.parse(await saved()).rows.filter((row) => row.chat.history.length);
     assert.deepEqual(chat.history.map(({ role, text }) => [role, text]), [["user", "Why does it run twice?"], ["assistant", answer]]);
     assert.doesNotMatch(await saved(), /read the \*\*schedule/);

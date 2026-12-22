@@ -279,6 +279,23 @@ test("a Claude message that was never streamed is kept once, and only from the a
   assert.deepEqual(notes(part("Looking"), all, read), ["Looking first."]);
   assert.deepEqual(notes(stream({ type: "message_start" }), part("Looking first."), all, read), ["Looking first."]);
   assert.deepEqual(notes(begin, part("Something"), all, read), ["Something", "Looking first."]);
+  // A whole message can come after its tool call or during the next message.
+  // It corrects the note already shown and leaves the open text alone.
+  const tool = stream({ type: "content_block_start", content_block: { type: "tool_use", id: "t1", name: "Read" } });
+  const next = stream({ type: "message_start", message: { id: "n" } });
+  const both = whole("a", "Looking first.");
+  both.message.content.push(read.message.content[0]);
+  for (const start of [part("Looking"), part("Looking first."), []])
+    for (const late of [[all], [both], [both, both], [all, both]]) {
+      assert.deepEqual(notes(begin, start, tool, late), ["Looking first."]);
+      assert.deepEqual(notes(begin, start, tool, next, part("Next"), late, part(" one."), whole("n", "Next one."), read),
+        ["Looking first.", "Next one."]);
+    }
+  assert.deepEqual(notes(begin, part("One"), tool, next, part("Two"), tool, all, whole("n", "Two more.")), ["One", "Looking first.", "Two more."]);
+  assert.deepEqual(notes(begin, block("One"), block("One"), tool, whole("a", "One."), whole("a", "One more.")), ["One.", "One more."]);
+  assert.deepEqual(notes(begin, block("O"), block("One"), tool, whole("a", "One."), whole("a", "One more.")), ["One.", "One more."]);
+  assert.deepEqual(notes(begin, part("Looking"), all, part(" first."), part("Then."), read), ["Looking first.", "Then."]);
+  assert.deepEqual(notes(begin, tool, whole("a", "Done."), read), ["Done."]);
   assert.deepEqual(notes(whole(undefined, "Unidentified."), read), []);
   const error = whole("a", "API Error");
   error.message.model = "<synthetic>";

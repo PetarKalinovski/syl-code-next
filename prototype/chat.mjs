@@ -118,14 +118,14 @@ function trackDraft(chat) {
   else drafts.delete(chat);
 }
 
-agents?.onProgress(({ id, turnId, action, delta, reset }) => {
+agents?.onProgress(({ id, turnId, ...update }) => {
   const chat = activeChats.get(turnId);
   if (!chat || chat.id !== id) return;
   const work = workFor(chat);
   const turn = work.active;
   if (!turn || turn.turnId !== turnId || turn.stopping) return;
   const prior = work.label;
-  work.progress({ action, delta, reset });
+  work.progress(update);
   if (prior !== work.label) {
     if (work.label === "Approval") {
       incoming(chat);
@@ -143,8 +143,11 @@ agents?.onProgress(({ id, turnId, action, delta, reset }) => {
     const root = chat.project;
     $(".working small").textContent = modelFor(chat) + " · " + turn.action;
     const notes = $(".work-notes");
-    const added = turn.notes.slice(Number(notes.dataset.count));
+    const from = Math.min(notes.dataset.count, turn.revised ?? Infinity);
+    const added = turn.notes.slice(from);
+    delete turn.revised;
     if (added.length) {
+      while (notes.children.length > from) notes.lastElementChild.remove();
       notes.dataset.count = turn.notes.length;
       notes.insertAdjacentHTML("beforeend", added.map((note) => markdown(note, root)).join(""));
     }
