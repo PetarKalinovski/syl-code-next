@@ -252,8 +252,21 @@ for (const width of [1170, 390]) {
       await nav();
       await below("Dig a well").waitFor();
       await release("Dig");
+
+      // During a search a computer that can't be reached says so where it was chosen.
+      await find("#search").fill("tide");
+      remote.fedora.blockShell = 500;
+      await openComputers(page);
+      await connect(remote.fedora).click();
+      await find("#computer-list .connection-error").waitFor();
+      assert.equal(await find("#search").inputValue(), "tide");
+      delete remote.fedora.blockShell;
+      await connect(remote.fedora).click();
+      await connect(remote.fedora).waitFor({ state: "detached" });
+      await find("#search").fill("");
+      await shoreline.waitFor();
       assert.deepEqual(remote.commands, []);
-      console.log(width, "Working, finished and failed chats moved to the top once, stayed while open and went back after. A new chat listed them over the painted view. Quiet mode hid their names, also behind a filter. A connected computer’s chats joined them. Coming back to the window counted as seen, and a restart kept what wasn’t.");
+      console.log(width, "Working, finished and failed chats moved to the top once, stayed while open and went back after. A new chat listed them over the painted view. Quiet mode hid their names, also behind a filter. A connected computer’s chats joined them. Coming back to the window counted as seen, a restart kept what wasn’t, and a failed connection showed during a search.");
     });
   } finally {
     process.env = env;

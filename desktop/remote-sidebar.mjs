@@ -382,8 +382,8 @@ export function mountRemotes({
       case "home": return back();
       case "machines": return reveal(host);
       case "connect": {
-        // It moves to the list above, so the one it came from can close.
-        choosing = false;
+        // It moves to the list above, so the one it came from can close. Search results have no such list.
+        choosing = Boolean(document.querySelector("nav .results"));
         const connected = connect(host, host.minutes);
         document.querySelector(`nav [data-machine="${host.machineId}"]`)?.scrollIntoView({ block: "nearest" });
         return connected;
@@ -449,8 +449,8 @@ export function mountRemotes({
           class="connect" data-machine="${machineId}" aria-label="${action}${host.connecting ? "" : " to"} ${name}">
           ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><small>${action}</small>
           </button>${problem}</div>`;
-        if (!listed(host)) idle += row;
-        else if (!results) html += row;
+        if (results || !listed(host)) idle += row;
+        else html += row;
         continue;
       }
       const rows = [];
