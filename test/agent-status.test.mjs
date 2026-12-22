@@ -285,8 +285,12 @@ test("the limit shown is the one the chosen model reaches first", () => {
   assert.equal(amountLeft({ remaining: 0.4 }), "<1%");
   assert.equal(amountLeft({ remaining: 99.9 }), "99%");
   assert.equal(resetTime({ reset: now + hour / 2 }, now), "resets in 30 min");
-  assert.match(resetTime({ reset: now + 2 * hour }, now), /^resets at 0?6:00/);
-  assert.match(resetTime({ reset: now + 48 * hour }, now), /^resets Thu 0?4:00/);
+  // The computer's language decides how a day and an hour are written.
+  const written = (ms, options) => new Intl.DateTimeFormat(undefined, options).format(ms);
+  const clock = (ms) => written(ms, { hour: "numeric", minute: "2-digit" });
+  assert.equal(resetTime({ reset: now + 2 * hour }, now), "resets at " + clock(new Date(2026, 11, 22, 18, 0)));
+  assert.equal(resetTime({ reset: now + 48 * hour }, now),
+    `resets ${written(new Date(2026, 11, 24), { weekday: "short" })} ${clock(new Date(2026, 11, 24, 16, 0))}`);
   assert.doesNotMatch(resetTime({ reset: now + 240 * hour }, now), /:/);
   assert.equal(resetTime({}, now), "");
 });
