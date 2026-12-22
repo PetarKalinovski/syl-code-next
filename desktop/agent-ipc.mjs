@@ -165,6 +165,7 @@ export function attachAgents({
     if (brief !== undefined && (!editable || !validBrief(brief)))
       return { error: "A mission needs Auto or Full access and a brief up to 16 KiB." };
     if (!project && (editable || options.remember)) return { error: "Choose a project first." };
+    if (options.remember && provider === "Antigravity") return { error: "Antigravity can’t keep a session." };
     if (files !== undefined && (!Array.isArray(files) || !files.length || !expectedScope || request.linkTicket !== undefined))
       return { error: "Select these files in a local chat." };
     if (turns.has(id)) return { error: "Wait for the current reply or stop it." };

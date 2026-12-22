@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { localProviders, editAccess, settingsFor, validSessionId } from "./agent-options.mjs";
+import { localProviders, editAccess, sendOptions, validSessionId } from "./agent-options.mjs";
 import { connectionName, durations, maxLinkedDevices } from "./connection-options.mjs";
 import { folderLabel } from "./projects.mjs";
 import { validTaskMessage } from "./task-data.mjs";
@@ -20,10 +20,10 @@ export function chatToHost(snapshot, id) {
   if (!localProviders.includes(provider)) return;
   // A reviewed copy can pick up its first verified profile on a linked turn.
   // The host checks the sign-in independently of the user-selected options.
-  const { profile, ...options } = settingsFor(chat);
+  const { profile, ...options } = sendOptions(chat, provider);
   return {
     id, machineId: chat.machineId, taskKey: chat.taskKey,
-    title: chat.title, history: chat.history, session: chat.agentSession, profile,
+    title: chat.title, history: chat.history, session: options.remember ? chat.agentSession : undefined, profile,
     busy: Boolean(row.inFlight || row.queue?.length),
     turnSource: row.inFlight && (row.inFlight.source ?? "local"),
     route: {

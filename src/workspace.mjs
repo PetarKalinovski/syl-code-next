@@ -42,7 +42,7 @@ function validChat(chat, projects) {
     (chat.project !== null && !projects.has(chat.project)) ||
     (chat.model !== undefined && typeof chat.model !== "string") ||
     (chat.mode !== undefined && typeof chat.mode !== "string") ||
-    (chat.agent !== undefined && (!validOptions(chat.agent) || (chat.agent.remember && !chat.project))) ||
+    (chat.agent !== undefined && !validOptions(chat.agent)) ||
     (chat.taskKey !== undefined && !validSessionId(chat.taskKey)) ||
     // A mission runs tasks, so it needs a project and write access.
     (chat.mission !== undefined && (!validMission(chat.mission) || chat.project === null || chat.mode === "Read only")) ||

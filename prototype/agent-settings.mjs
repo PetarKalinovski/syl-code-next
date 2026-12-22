@@ -1,4 +1,4 @@
-import { accessFor, carriesSession, editAccess, hasAgentHistory, keepsSession, settingsFor, taskAgent, validOptions } from "../src/agent-options.mjs";
+import { accessFor, editAccess, hasAgentHistory, newChatDefaults, settingsFor, taskAgent, validOptions } from "../src/agent-options.mjs";
 import { escape, icon } from "./icons.mjs";
 import { agentFields, bindAgentFields } from "./agent-choice.mjs";
 import { amountLeft, currentLimits, resetTime, statusOf, windowName } from "./agent-status.mjs";
@@ -27,10 +27,8 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
   const preset = pending?.options ?? options;
   const saved = taskAgent(pending?.provider ?? provider, preset);
   // What the user set here, for this chat and for one another account would start.
-  const kept = new Map();
-  const place = () => (!mission && separate() ? "apart " : "here ") + choice.provider;
-  const usual = () => !mission && separate() ? keepsSession(chat.project, choice)
-    : carriesSession(chat.project, { ...preset, provider: saved.provider }, choice);
+  const kept = { here: preset.remember, apart: newChatDefaults.remember };
+  const place = () => !mission && separate() ? "apart" : "here";
   dialog.innerHTML = `<form autocomplete="off">
     <div class="heading"><h2 id="agent-title">${mission ? "Mission coordinator" : escape(initial?.provider ?? provider)}</h2>
       <button type="button" class="square" data-dismiss aria-label="Close settings">${icon("close", 16)}</button>
@@ -72,6 +70,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
   function update() {
     const branch = !mission && separate();
     const limited = context.value !== "recent";
+    const unowned = choice.provider === "Antigravity";
     const restart = when?.value === "restart";
     const details = mission && !verify
       ? "The coordinator gets the brief and your chosen context. Changing providers, models or accounts starts a fresh session here. " +
@@ -87,12 +86,11 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
       ? "Syl leaves out earlier messages. The agent still has its selected project access."
       : "Only this chat’s messages are included, up to 32,768 characters.";
     if (remember) {
-      remember.disabled = limited || !choice.profile;
-      remember.checked = !remember.disabled && (kept.get(place()) ?? usual());
+      remember.disabled = limited || unowned || !choice.profile;
+      remember.checked = !remember.disabled && kept[place()];
       dialog.querySelector(".remember-hint").textContent = limited
         ? "Shorter context starts each message without a session."
-        : choice.provider === "Antigravity"
-        ? "Syl can’t see which account Antigravity uses. If you switch accounts there, choose Start fresh next time here."
+        : unowned ? "Antigravity can’t say who is signed in, so each message starts without a session."
         : "The agent still knows the files it read and the commands it ran. The CLI stores this on your computer.";
     }
     if (fresh) fresh.hidden = separate() || limited || !remember.checked;
@@ -123,7 +121,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
   });
   context.onchange = update;
   if (remember) remember.onchange = () => {
-    kept.set(place(), remember.checked);
+    kept[place()] = remember.checked;
     update();
   };
   if (when) when.onchange = update;
@@ -131,7 +129,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     event.preventDefault();
     if (!dialog.open || apply.disabled || !choice?.profile) return;
     const { provider: selected, ...fields } = choice;
-    const value = { ...fields, context: context.value, remember: remember?.checked ?? false };
+    const value = { ...fields, context: context.value, remember: context.value === "recent" && kept[place()] };
     if (!validOptions(value)) {
       alert.textContent = "Enter a valid model ID or leave it blank for the CLI default.";
       return;

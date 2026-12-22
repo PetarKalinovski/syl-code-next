@@ -9,22 +9,24 @@ export const agentDefaults = Object.freeze({
   remember: false,
 });
 
-// A new project chat keeps the agent's session, so a follow-up still knows
-// the files it read and the commands it ran. A CLI session holds every
-// message, so it doesn't fit a chat that sends fewer. Antigravity can't say
-// who is signed in, so there it is only kept when the user asks for it.
-export function keepsSession(project, { provider, context = "recent" } = {}) {
-  return Boolean(project) && context === "recent" && provider !== "Antigravity";
-}
+// A new chat keeps the agent's session, so a follow-up still knows the files
+// it read and the commands it ran. Older chats keep the setting they had.
+export const newChatDefaults = Object.freeze({ ...agentDefaults, remember: true });
 
-// A chat that moves to another provider starts with what is usual there,
-// unless the user had turned it off.
-export function carriesSession(project, from, to) {
-  if (from.provider === to.provider) return from.remember;
-  return keepsSession(project, to) && (from.remember || !keepsSession(project, from));
+// The setting stays with a chat wherever it goes. It only counts in a project
+// and with every recent message, because a CLI session holds them all.
+// Antigravity can't say who is signed in, so its sessions could be anyone's.
+export function keepsSession({ remember, context = "recent" }, provider, project) {
+  return remember && Boolean(project) && context === "recent" && provider !== "Antigravity";
 }
 
 export const settingsFor = (chat) => chat.agent ?? agentDefaults;
+
+// What a message from this chat goes out with.
+export function sendOptions(chat, provider) {
+  const options = settingsFor(chat);
+  return { ...options, remember: keepsSession(options, provider, chat.project) };
+}
 
 export function taskAgent(provider, { model, effort, account, profile }) {
   return { provider, model, effort, account, profile };

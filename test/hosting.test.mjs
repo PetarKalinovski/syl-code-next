@@ -240,6 +240,7 @@ test("a chat whose session predates Auto is shared only after a message replaces
     const { snapshot, invite, profile, events } = fixture(t);
     writeFileSync(pathJoin(profile.path, "auth.json"), "fixture");
     const { chat } = snapshot.rows[0];
+    chat.agent.remember = true;
     const options = { ...chat.agent, profile: undefined };
     const scope = saved === "stale" ? "0".repeat(64) : sessionScope(grant, "Codex", profile, options, saved);
     chat.agentSession = { id: randomUUID(), scope };

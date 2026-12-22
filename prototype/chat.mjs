@@ -19,7 +19,7 @@ import { rememberReview, reviewAction, openReview } from "./review.mjs";
 import { showComputers, updateExportAvailability } from "./computers.mjs";
 import { reviewCopy } from "./handoff.mjs";
 import { dictation } from "./dictation.mjs";
-import { localProviders, effortName, accessFor, accessModes, agentDefaults, carriesSession, editAccess, hasAgentHistory, keepsSession, settingsFor, taskAgent } from "../src/agent-options.mjs";
+import { localProviders, effortName, accessFor, accessModes, agentDefaults, editAccess, hasAgentHistory, newChatDefaults, sendOptions, settingsFor, taskAgent } from "../src/agent-options.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
 import { modelLabel, modelNames, restoreModelName } from "./agent-choice.mjs";
 import { amountLeft, describeModel, effective, level, refreshStatus, resetTime, statuses, statusOf, tightest, windowName } from "./agent-status.mjs";
@@ -983,15 +983,16 @@ function openChat(chat, persist = true, read = true) {
 function lastChoice(project) {
   if (!agents) return;
   const last = choices.get(project);
-  if (last) return { model: last.model, agent: { ...agentDefaults, ...last.agent, remember: keepsSession(project, { ...last.agent, provider: last.model }) } };
+  if (last) return { model: last.model, agent: renewed(last.agent) };
   const usable = (chat) => chat?.machineId === "local" && chat.agent && !chat.mission && (project || modelFor(chat) !== "Antigravity");
   const { active, settled } = session.list();
   const chats = [current, ...active, ...settled].filter(usable);
   const chat = chats.find((item) => item.project === project) ?? chats[0];
   if (!chat) return;
-  const provider = modelFor(chat), agent = reusable(chat.agent);
-  return { model: provider, agent: { ...agent, remember: keepsSession(project, { ...agent, provider }) } };
+  return { model: modelFor(chat), agent: renewed(reusable(chat.agent)) };
 }
+
+const renewed = (agent) => ({ ...newChatDefaults, ...agent, remember: (agent.context ?? "recent") === "recent" });
 
 // Without a name the first message binds the sign-in in use by then.
 function reusable({ profile, remember, ...agent }) {
@@ -1001,7 +1002,7 @@ function reusable({ profile, remember, ...agent }) {
 function start(machineId = computer, project = null, model, agent, mode) {
   const picked = Boolean(model);
   if (!picked) ({ model, agent } = lastChoice(project) ?? {});
-  if (agents && keepsSession(project)) agent ??= { ...agentDefaults, remember: true };
+  if (agents) agent ??= { ...newChatDefaults };
   let id;
   do {
     id = "draft-" + ++serial;
@@ -1023,7 +1024,7 @@ function start(machineId = computer, project = null, model, agent, mode) {
 function startMission({ title, project, choice, mode, brief, kickoff }) {
   folded.delete("missions");
   const { provider, ...options } = choice;
-  start(project.machineId, project.path, provider, { ...agentDefaults, ...options, remember: keepsSession(project.path, choice) });
+  start(project.machineId, project.path, provider, { ...newChatDefaults, ...options });
   Object.assign(current, { title, mode, mission: { brief } });
   session.setDraft(current, kickoff);
   if (compact.matches) toggleNav(false);
@@ -1047,23 +1048,21 @@ async function startFromSidebar(project) {
   start(project?.machineId, project?.path);
 }
 
-// Keeping a session starts with a chat's first project. After that the
-// choice stays with the chat, and each project gets a session of its own.
-function resetProjectAccess(chat, project, previous) {
+// Each project has its own access and session. The chat keeps its settings.
+function resetProjectAccess(chat) {
   if (!agents) return;
   delete chat.mode;
   delete chat.agentSession;
-  const usual = keepsSession(project, { ...chat.agent, provider: modelFor(chat) });
-  if (chat.agent) chat.agent = { ...chat.agent, remember: usual && (!previous || chat.agent.remember) };
-  else if (chat.unsent && !previous && usual) chat.agent = { ...agentDefaults, remember: true };
 }
 
 function setDraftDestination(machineId, project) {
   if (current.machineId !== machineId || current.project !== project) {
     log.delete(current);
-    // A choice nobody made for this chat gives way to the one last used in the project.
-    const open = (inherited.has(current) || !current.agent) && !hasContent(current);
-    resetProjectAccess(current, project, current.project);
+    // A choice nobody made for this chat gives way to the one last used in the
+    // project. After a reload, a choice someone made still has its sign-in.
+    const untouched = inherited.has(current) || (current.agent && !current.agent.profile);
+    const open = untouched && !hasContent(current);
+    resetProjectAccess(current);
     if (open && choices.has(project)) {
       Object.assign(current, lastChoice(project));
       inherited.add(current);
@@ -1199,7 +1198,7 @@ function chooseProject(action) {
         log.delete(current);
         if (workByChat.has(current)) workByChat.set(result.chat, workFor(current));
         preferences.set(result.chat, stateOf(current));
-        resetProjectAccess(result.chat, path, current.project);
+        resetProjectAccess(result.chat);
         openChat(result.chat);
         $(".project-link").focus({ preventScroll: true });
       }
@@ -1256,12 +1255,11 @@ function chooseModel(chat, anchor) {
       }
       if (verified && previous.model === choice.model && previous.effort === choice.effort) return true;
       const options = { ...previous, ...fields };
-      options.remember = carriesSession(chat.project, { ...previous, provider: initial.provider }, { ...options, provider });
       if (chat.mission) {
         if (!applyCoordinator(chat, { provider, options, reset: true }))
           return "Restore saving before switching the coordinator.";
       } else if (separate && !verified) {
-        startAgentChat(chat, provider, { ...options, remember: keepsSession(chat.project, { ...options, provider }) });
+        startAgentChat(chat, provider, renewed(options));
         return;
       } else {
         chat.model = provider;
@@ -1407,15 +1405,16 @@ function localTarget(chat) {
   const project = projectOf(chat);
   return {
     machineId: chat.machineId, provider: modelFor(chat), editable: editAccess(chat),
-    id: chat.id, options: settingsFor(chat), project: project && { path: project.path, root: project.root },
+    id: chat.id, options: sendOptions(chat, modelFor(chat)), project: project && { path: project.path, root: project.root },
   };
 }
 
 // The first send binds the verified sign-in. The host checks that profile
 // itself, so binding it must not make staged files look misdirected.
 function fileKey(chat) {
-  const { profile, ...options } = settingsFor(chat);
-  return JSON.stringify({ ...localTarget(chat), options });
+  const target = localTarget(chat);
+  const { profile, ...options } = target.options;
+  return JSON.stringify({ ...target, options });
 }
 
 async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false) {
