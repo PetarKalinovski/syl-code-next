@@ -13,6 +13,16 @@ const taskActions = {
   redirect_task: "Redirecting a task", cancel_task: "Canceling a task",
 };
 for (const [tool, action] of Object.entries(taskActions)) claudeActions["mcp__syl__" + tool] = action;
+const codexActions = { command_execution: "Running a command", file_change: "Editing files", web_search: "Searching the web" };
+
+// Every tool call is a step. One without its own wording, such as a tool the
+// user configured, still counts, and its name stays out of progress.
+function codexAction(item) {
+  if (typeof item?.type !== "string") return;
+  if (Object.hasOwn(codexActions, item.type)) return codexActions[item.type];
+  if (item.server === "syl" && Object.hasOwn(taskActions, item.tool)) return taskActions[item.tool];
+  if (item.type.endsWith("tool_call")) return "Using tools";
+}
 
 // Keep provider tool arguments, raw commands, stderr and thinking out of progress.
 export function agentOutput({ provider, persist, sessionId, onProgress, onFileEdit, onTool, signal }) {
@@ -25,7 +35,8 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   let complete = false;
   let limit;
   let usage;
-  let reset = true;
+  let writing = false;
+  const started = new Set();
 
   function identify(value) {
     if (!persist) return;
@@ -41,8 +52,14 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
 
   function text(delta) {
     if (typeof delta !== "string" || !delta) return;
-    progress(reset ? { reset: true, delta } : { delta });
-    reset = false;
+    progress(writing ? { delta } : { reset: true, delta });
+    writing = true;
+  }
+
+  // Whatever follows, the text so far is a complete message.
+  function endMessage(update) {
+    if (writing || update) progress({ ...update, ...(writing && { reset: true }) });
+    writing = false;
   }
 
   function codex(event) {
@@ -50,12 +67,14 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (event.thread_id !== undefined) identify(event.thread_id);
     if (type === "turn.failed") throw new Error("Failed turn.");
     if (type === "turn.completed") complete = true;
-    if (type === "item.started") {
-      if (item?.type === "command_execution") progress({ action: "Running a command" });
-      if (item?.type === "file_change") progress({ action: "Editing files" });
-      if (item?.type === "web_search") progress({ action: "Searching the web" });
-      if (item?.type === "mcp_tool_call" && item.server === "syl" && Object.hasOwn(taskActions, item.tool))
-        progress({ action: taskActions[item.tool] });
+    if (type === "item.started" || type === "item.completed") {
+      const action = codexAction(item);
+      // Some calls are only reported once they finish. The id keeps each at one step.
+      const fresh = typeof item?.id === "string" ? !started.has(item.id) : type === "item.started";
+      if (action && fresh) {
+        started.add(item.id);
+        progress({ action });
+      }
     }
     if (type === "item.completed" && item?.type === "command_execution" && typeof item.id === "string") {
       const status = Number.isSafeInteger(item.exit_code) ? " · exit " + item.exit_code : "";
@@ -70,7 +89,7 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (type !== "item.completed" || item?.type !== "agent_message") return;
     if (item.phase === "final_answer" || item.phase == null) answer = item.text;
     else if (item.phase !== "commentary") return;
-    reset = true;
+    writing = false;
     text(item.text);
   }
 
@@ -106,18 +125,16 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     }
     if (event.type !== "stream_event") return;
     const { type, content_block: block, delta } = event.event;
-    if (type === "message_start") reset = true;
+    if (type === "message_start") endMessage();
     if (type === "content_block_delta" && delta?.type === "text_delta") text(delta.text);
     if (type === "content_block_start") {
       // A new block or a tool call completes the text before it.
       if (block?.type === "text") {
-        reset = true;
+        endMessage();
         text(block.text);
       }
-      if (block?.type === "tool_use") {
-        const action = Object.hasOwn(claudeActions, block.name) ? claudeActions[block.name] : "Using tools";
-        progress({ action, ...(!reset && { reset: true }) });
-        reset = true;
+      if (typeof block?.type === "string" && block.type.endsWith("tool_use")) {
+        endMessage({ action: Object.hasOwn(claudeActions, block.name) ? claudeActions[block.name] : "Using tools" });
       }
     }
   }

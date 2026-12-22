@@ -398,7 +398,7 @@ test("Claude streams visible UTF-8 before finishing, omitting thinking, tools an
     });
     assert.deepEqual(reply, { answer: "Hello!", sessionId });
     assert.deepEqual(progress, [
-      { action: "Reading files" }, { reset: true, delta: "Checking" }, { delta: " 📝" },
+      { action: "Reading files" }, { reset: true, delta: "Checking" }, { delta: " 📝" }, { reset: true },
       { reset: true, delta: "Hello" }, { delta: "!" },
     ]);
   });
@@ -497,14 +497,16 @@ test("Auto and Full access turns run past five minutes while Read only stops", a
   }
 });
 
-test("progress names Next's task tools and nothing else under that server name", async (t) => {
+test("progress names Next's task tools and counts every other tool without naming it", async (t) => {
   const { install, send } = fixture(t);
   const call = (server, tool) => ({ type: "item.started", item: { type: "mcp_tool_call", server, tool, arguments: { instruction: "PRIVATE" } } });
   install("codex", emit(thread, call("syl", "start_task"), call("syl", "wait_for_tasks"), call("other", "start_task"),
     call("syl", "constructor"), message, completed));
   const progress = [];
   await send({ onProgress: (event) => progress.push(event) });
-  assert.deepEqual(progress.map(({ action }) => action).filter(Boolean), ["Starting a task", "Waiting for tasks"]);
+  assert.deepEqual(progress.map(({ action }) => action).filter(Boolean),
+    ["Starting a task", "Waiting for tasks", "Using tools", "Using tools"]);
+  assert.doesNotMatch(JSON.stringify(progress), /other|constructor|PRIVATE/);
 
   const tool = (name) => stream({ type: "content_block_start", content_block: { type: "tool_use", name, input: {} } });
   const names = ["mcp__syl__start_task", "mcp__syl__wait_for_tasks", "mcp__syl__list_tasks", "mcp__syl__redirect_task",

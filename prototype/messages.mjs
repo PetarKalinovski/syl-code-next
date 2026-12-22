@@ -18,19 +18,21 @@ const token = new RegExp([
   String.raw`\\(?<literal>[!-\/:-@\[-\x60{-~])`,
   String.raw`(?<image>!?)\[(?<label>[^\]\n]{0,512})\]\((?:<(?<angled>[^<>\n]{1,3072})>|(?<target>(?:[^()\n]|\([^()\n]{0,512}\)){1,3072}))\)`,
   String.raw`\x60(?<code>[^\x60\n]{1,2048})\x60`,
-  String.raw`\*\*(?<bold>[^*\n]{1,2048})\*\*|(?<!\w)__(?<strong>[^_\n]{1,2048})__(?!\w)`,
-  String.raw`~~(?<strike>[^~\n]{1,2048})~~`,
-  String.raw`\*(?<italic>[^*\s](?:[^*\n]{0,2046}[^*\s])?)\*|(?<!\w)_(?<emphasis>[^_\n]{1,2048})_(?!\w)`,
   String.raw`<(?<exact>https?:\/\/[^\s<>]{1,2048})>`,
-  String.raw`(?<![\w./:@-])(?<bare>https?:\/\/[^\s<>"\x60|]{1,2048})`,
-  String.raw`(?<![\w./:@-])(?<path>(?:\.?\/?[\w@+-])[\w./@+-]{0,511}?(?::[1-9]\d{0,7}(?::[1-9]\d{0,7})?|#L[1-9]\d{0,7}))(?![\w/:-])`,
+  // Underscores before an address or path can be emphasis, so they don't hide it.
+  String.raw`(?<![A-Za-z0-9.\/:@-]_{0,8})(?:(?<bare>https?:\/\/[^\s<>"\x60|]{1,2048})|(?<path>(?:\.?\/[\w@+-]|\.[\w@+-]|[A-Za-z0-9@+-])[\w./@+-]{0,511}?(?::[1-9]\d{0,7}(?::[1-9]\d{0,7})?|#L[1-9]\d{0,7}))(?!_{0,8}[A-Za-z0-9\/:-]))`,
 ].join("|"), "g");
 
 const unescaped = (text) => text.replace(/\\([!-\/:-@[-`{-~])/g, "$1");
 
-// Names, IP addresses, local hosts and ports. Lookalike letters and invisible
-// marks count too, because only the parsed host says where a link goes.
-const address = /:\/\/|\S[.\u3002]\p{L}{2}|\d(?:\.\d+){3}|localhost|[\p{L}\d]:\d|::|\p{Bidi_Control}/iu;
+// Names in any script, IP addresses, local hosts and ports. Lookalike letters,
+// other dots and invisible marks count too, because only the parsed host says
+// where a link goes. Showing it once too often does no harm.
+const address = new RegExp([
+  String.raw`:\/\/|::|\S:\d|localhost|\d(?:\.\d+){3}|\p{Bidi_Control}`,
+  String.raw`\S[.\u3002][^\s\p{P}\d][^\s\p{P}]`,
+  String.raw`\p{Script=Latin}[^\s\x21-\x7e\p{Script=Latin}\p{M}\u2010-\u2019]\p{Script=Latin}`,
+].join("|"), "iu");
 
 function linkButton(raw, label) {
   const link = webLink(raw);
@@ -43,21 +45,59 @@ function linkButton(raw, label) {
     escape(label || link.host)}</button>${host}`;
 }
 
-// Track emphasis that is still open, in characters per mark. A mark opens or
-// closes by the spaces and punctuation around it, as in CommonMark.
-function countMarks(text, start, end, open) {
+// Emphasis pairs up as in CommonMark. It reads only the text between links, code
+// and paths, so a mark inside one of those never ends the emphasis around it.
+function emphasis(text) {
+  const open = [], found = [];
   const blank = (char) => !char || /\s/.test(char);
-  const loose = (char) => blank(char) || /[^\p{L}\p{N}]/u.test(char);
-  for (const { 0: run, index } of text.slice(start, end).matchAll(/([*_~])\1*/g)) {
-    const mark = run[0], size = run.length;
-    if (mark === "~" && size !== 2) continue;
-    const prior = text[start + index - 1], next = text[start + index + size];
-    const left = !blank(next) && (/[\p{L}\p{N}]/u.test(next) || loose(prior));
-    const right = !blank(prior) && (/[\p{L}\p{N}]/u.test(prior) || loose(next));
-    const closes = right && (mark !== "_" || !left || loose(next));
-    if (closes && open[mark]) open[mark] = Math.max(0, open[mark] - size);
-    else if (left && (mark !== "_" || !right || loose(prior))) open[mark] += size;
+  const edge = (char) => blank(char) || /[\p{P}\p{S}]/u.test(char);
+
+  function close(run) {
+    for (let i = open.length - 1; i >= 0 && run.size; i--) {
+      const from = open[i];
+      if (from.mark !== run.mark) continue;
+      // CommonMark's rule of three keeps ** inside * apart.
+      if ((from.both || run.both) && (from.length % 3 || run.length % 3) && (from.length + run.length) % 3 === 0) continue;
+      const size = from.size > 1 && run.size > 1 ? 2 : 1;
+      const tag = run.mark === "~" ? "s" : size === 2 ? "strong" : "em";
+      from.size -= size;
+      const start = from.start + from.size;
+      found.push({ start, end: start + size, markup: "<" + tag + ">" },
+        { start: run.start, end: run.start + size, markup: "</" + tag + ">" });
+      run.start += size;
+      run.size -= size;
+      open.length = from.size ? i + 1 : i;
+      if (from.size) i++;
+    }
   }
+
+  return {
+    found,
+    // Characters of each mark that could still close.
+    waiting() {
+      const count = { "*": 0, _: 0, "~": 0 };
+      for (const { mark, size } of open) count[mark] += size;
+      return count;
+    },
+    read(from, to) {
+      for (const { 0: { length }, 1: mark, index } of text.slice(from, to).matchAll(/([*_~])\1*/g)) {
+        if (length > 8 || (mark === "~" && length !== 2)) continue;
+        const start = from + index;
+        const prior = [...text.slice(Math.max(0, start - 2), start)].at(-1);
+        const next = [...text.slice(start + length, start + length + 2)][0];
+        const left = !blank(next) && (!edge(next) || edge(prior));
+        const right = !blank(prior) && (!edge(prior) || edge(next));
+        const opens = left && (mark !== "_" || !right || edge(prior));
+        const closes = right && (mark !== "_" || !left || edge(next));
+        const run = { mark, start, length, size: length, both: opens && closes };
+        if (closes) close(run);
+        if (!opens || !run.size) continue;
+        open.push(run);
+        // Bounded, so hostile text can't nest tags without end.
+        if (open.length > 32) open.shift();
+      }
+    },
+  };
 }
 
 // A bare address ends where the sentence or the emphasis around it does.
@@ -85,14 +125,13 @@ function bareAddress(raw, prior, open) {
   return raw.slice(0, end);
 }
 
-function inline(text, root, nested = 0) {
-  let result = "", start = 0;
-  const open = { "*": 0, _: 0, "~": 0 };
-  const inner = (value) => nested < 2 ? inline(value, root, nested + 1) : escape(value);
+function inline(text, root) {
+  const marks = emphasis(text), fixed = [];
+  let start = 0;
   for (const match of text.matchAll(token)) {
     const part = match.groups;
     let raw = match[0], markup;
-    countMarks(text, start, match.index, open);
+    marks.read(start, match.index);
     if (part.literal) markup = escape(part.literal);
     else if (part.label !== undefined) {
       const target = part.angled ?? part.target;
@@ -101,21 +140,32 @@ function inline(text, root, nested = 0) {
     } else if (part.code) {
       const file = (part.code.includes("/") || /(:\d+|#L\d+)/.test(part.code)) && fileButton(part.code, root);
       markup = file || "<code>" + escape(part.code) + "</code>";
-    } else if (part.bold || part.strong) markup = "<strong>" + inner(part.bold ?? part.strong) + "</strong>";
-    else if (part.strike) markup = "<s>" + inner(part.strike) + "</s>";
-    else if (part.italic || part.emphasis) markup = "<em>" + inner(part.italic ?? part.emphasis) + "</em>";
-    else if (part.exact) markup = linkButton(part.exact, part.exact) || escape(raw);
+    } else if (part.exact) markup = linkButton(part.exact, part.exact) || escape(raw);
     else if (part.bare) {
       // The token stops at its limit, so a longer address would be cut short.
       const whole = raw.length <= 2048;
-      if (whole) raw = bareAddress(raw, text[match.index - 1], open);
+      if (whole) raw = bareAddress(raw, text[match.index - 1], marks.waiting());
       const url = unescaped(raw);
       markup = (whole && linkButton(url, url)) || escape(raw);
-    } else markup = fileButton(part.path, root) || escape(part.path);
-    result += escape(text.slice(start, match.index)) + markup;
+    }
     start = match.index + raw.length;
+    fixed.push({ start: match.index, end: start, markup, path: part.path });
   }
-  return result + escape(text.slice(start));
+  marks.read(start, text.length);
+
+  let result = "", last = 0;
+  for (const { start, end, markup, path } of fixed.concat(marks.found).sort((a, b) => a.start - b.start)) {
+    let plain = text.slice(last, start), name = path;
+    // Underscores that turned out not to be emphasis belong to the file name.
+    if (path) {
+      const [lead] = /_*$/.exec(plain);
+      plain = plain.slice(0, plain.length - lead.length);
+      name = lead + path;
+    }
+    result += escape(plain) + (markup ?? (fileButton(name, root) || escape(name)));
+    last = end;
+  }
+  return result + escape(text.slice(last));
 }
 
 const rule = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;

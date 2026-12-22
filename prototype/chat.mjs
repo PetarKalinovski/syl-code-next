@@ -7,7 +7,7 @@ import { matchesChat, terms } from "../src/saved-search.mjs";
 import { searchSaved } from "./saved-search.mjs";
 import { clearFiles, fileTray, readFiles } from "./attachments.mjs";
 import { copyReply, fileNames, markdown, messageActions, toolDetails } from "./messages.mjs";
-import { workLog } from "./work-log.mjs";
+import { rememberWork, workLog } from "./work-log.mjs";
 import { picked } from "../src/attachments.mjs";
 import { deliverTask, isTaskParent } from "../src/task-data.mjs";
 import { editMission } from "./missions.mjs";
@@ -630,7 +630,7 @@ function feed() {
       if (role === "user") return `<div class="sent">${markdown(text, root)}${fileNames(extra?.files)}</div>`;
       return `<div class="response">
       <div class="byline"><i>Syl</i>${local ? "<small>" + escape(provider ?? "Assistant") + "</small>" : `<time>${current.age} ago</time>`}</div>
-      ${workLog(extra?.work, root)}${markdown(text, root)}${toolDetails(extra?.tools)}
+      ${workLog(current.history[i], root)}${markdown(text, root)}${toolDetails(extra?.tools)}
       ${taskReceipt(task)}
       ${reviewAction(current, i, running)}
       ${copyReply(i)}
@@ -1223,7 +1223,8 @@ function recordAnswer(chat, text, project, model, response) {
   if (response) {
     if (response.files) rememberResult(next.history.at(-1), { files: response.files });
     next.history.push({ role: "assistant", text: response.answer, provider: model });
-    rememberResult(next.history.at(-1), { tools: response.tools, work: response.work });
+    if (response.tools) rememberResult(next.history.at(-1), { tools: response.tools });
+    rememberWork(next.history.at(-1), response.work);
     if (response.review) rememberReview(next, response.review);
     next.agent = chat.agent;
     next.agentSession = response.session;

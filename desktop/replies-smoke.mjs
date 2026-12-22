@@ -112,7 +112,7 @@ async function exercise(width) {
     assert.deepEqual(await opened(), ["https://example.com/docs"]);
     await link.evaluate((node) => { node.dataset.url = "https://example.com/keyboard"; node.focus(); });
     await page.keyboard.press("Enter");
-    while ((await opened()).length < 2) await page.waitForTimeout(20);
+    for (const end = Date.now() + 8000; (await opened()).length < 2 && Date.now() < end;) await page.waitForTimeout(20);
     assert.deepEqual(await opened(), ["https://example.com/docs", "https://example.com/keyboard"]);
     console.log(width, "A click and the Enter key each opened one web page. Scripts right after a click, local files and a link with a password opened nothing.");
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { markdown, toolDetails } from "../prototype/messages.mjs";
-import { workLog } from "../prototype/work-log.mjs";
+import { rememberWork, workLog } from "../prototype/work-log.mjs";
 import { fileReference, projectText } from "../src/file-links.mjs";
 import { webLink } from "../src/web-links.mjs";
 
@@ -93,7 +93,10 @@ test("web links open only plain pages and never hide where they go", () => {
   for (const label of ["https://apple.com", "http://localhost:5173", "localhost", "192.0.2.1", "[::1]/a", "mybox:8080", "http://intranet",
     "http://3232235777", "apple\u3002com", "apple\uff0ecom", "apple\u2024com", "apple.\u200bcom", "\u202emoc.elppa", "date-fns.org.evil", "date-fns.org@evil", "d\u0430te-fns.org"])
     assert.match(compact("[" + label.replace(/^\[(.*?)\]/, "$1") + "](https://date-fns.org/a)"), /\(date-fns.org\)<\/span>/, label);
-  for (const label of ["the docs", "date-fns.org", "date-fns.org/a", "https://date-fns.org/b", "Step 2: read"])
+  // Any script, with or without combining marks, and dots or letters that only look right.
+  for (const label of ["example.भारत", "उदाहरण.परीक्षा", "пример.рф", "例え.jp", "مثال.إختبار", "example.co\u0301m", "apple\u00b7com", "apple\ua4f8com", "apple\u0660com", "p\u0430ypal"])
+    assert.match(compact("[" + label + "](https://example.org)"), /\(example.org\)<\/span>/, label);
+  for (const label of ["Read more...", "e.g. this one", "Version 2.1", "What\u2019s new", "\u201cQuoted\u201d", "Caf\u00e9 menu", "भाषा", "日本語", "date-fns.org", "date-fns.org/a", "https://date-fns.org/b", "Step 2: read"])
     assert.doesNotMatch(compact("[" + label + "](https://date-fns.org/a)"), /link-host/, label);
   assert.match(compact("https://\u0430pple.com/a"), /\(xn--pple-43d.com\)/);
   assert.match(compact('[x](https://a.b/"onclick=alert(1))'), /data-url="https:\/\/a.b\/%22onclick=alert\(1\)" title=/);
@@ -102,6 +105,13 @@ test("web links open only plain pages and never hide where they go", () => {
 
 test("a link in a reply opens exactly the address the agent wrote", () => {
   const cases = {
+    "_Open [guide](https://example.org/foo_.html)_": "https://example.org/foo_.html",
+    "Open [guide](https://example.org/foo_.html)": "https://example.org/foo_.html",
+    "**See [a](https://example.org/a**b) and <https://example.org/c**.>**": ["https://example.org/a**b", "https://example.org/c**."],
+    "*See `a*` and [b](https://example.org/*b*)*": "https://example.org/*b*",
+    "~~Not [this](https://example.org/~~a)~~": "https://example.org/~~a",
+    "***[Both](https://example.org/_a_)* ok**": "https://example.org/_a_",
+    "_https://example.org/a_b_": "https://example.org/a_b",
     "https://example.org/file_name_": "https://example.org/file_name_",
     "https://example.org/~": "https://example.org/~",
     "https://example.org/a* now": "https://example.org/a*",
@@ -143,23 +153,50 @@ test("a link in a reply opens exactly the address the agent wrote", () => {
   assert.equal(compact("<https://example.org/a>").replace(/<[^>]*>/g, ""), "https://example.org/a");
 });
 
+test("emphasis pairs up as CommonMark describes, around links, code and file paths", () => {
+  const cases = {
+    "*(*foo*)*": "<em>(<em>foo</em>)</em>", "**foo \"*bar*\" foo**": "<strong>foo &quot;<em>bar</em>&quot; foo</strong>",
+    "***foo** bar*": "<em><strong>foo</strong> bar</em>", "*foo **bar***": "<em>foo <strong>bar</strong></em>",
+    "*foo**bar*": "<em>foo**bar</em>", "**foo*": "*<em>foo</em>", "*foo _bar* baz_": "<em>foo _bar</em> baz_",
+    "foo_bar_baz and a * b * c": "foo_bar_baz and a * b * c", "** not **": "** not **", "**भाषा**में": "<strong>भाषा</strong>में",
+    "**over\ntwo lines**": "<strong>over\ntwo lines</strong>", "~~a **b** c~~ ~d~": "<s>a <strong>b</strong> c</s> ~d~",
+    "_a `b_` c_": "<em>a <code>b_</code> c</em>", "*a \\* b*": "<em>a * b</em>", "`*`*`": "<code>*</code>*`",
+  };
+  for (const [text, want] of Object.entries(cases)) assert.equal(compact(text), '<div class="markdown" dir="auto"><p>' + want + "</p></div>", text);
+  const files = { "_see src/foo_.js:3_": "src/foo_.js", "_src/a.js:3 is wrong_": "src/a.js", "pkg/__init__.py:3": "pkg/__init__.py",
+    "**__init__.py:3**": "__init__.py", "_config.yml:3 is wrong": "_config.yml" };
+  for (const [text, file] of Object.entries(files)) assert.match(compact(text), new RegExp('data-file="' + file + '" data-line="3"'), text);
+});
+
 test("an unfinished or hostile reply still renders quickly", () => {
   const inputs = ["- a" + "\n".repeat(200_000) + "  b", "[".repeat(200_000), "> ".repeat(100_000), "```\n".repeat(50_000),
     "# a" + " ".repeat(200_000) + "x", "- ".repeat(100_000), "**a".repeat(60_000),
     "| a | b |\n| - | - |\n" + "`|".repeat(100_000), ("**x https://a.b/" + "*_~".repeat(600) + " ").repeat(100),
     ("https://a.b/" + ")".repeat(2_000) + " ").repeat(100), "https://a.b/~ ".repeat(15_000), "https://a.b/_".repeat(15_000),
-    "```js\n" + "/*".repeat(9_000)];
+    "```js\n" + "/*".repeat(9_000), "*a ".repeat(80_000) + "b*".repeat(80_000), "_".repeat(250_000), "x" + "_".repeat(200_000) + "a:1",
+    "*a_b~~".repeat(40_000), "*a **b ".repeat(10_000) + "[x](https://a.b/_) ".repeat(9_000)];
   const start = performance.now();
   for (const text of inputs) assert.ok(markdown(text, root).endsWith("</div>"));
   assert.ok(performance.now() - start < 5_000);
+  // Tags never nest deeper than a browser will build.
+  let depth = 0, deepest = 0;
+  for (const [, end] of markdown("********a ".repeat(500) + " b********".repeat(500)).matchAll(/<(\/?)(?:em|strong)>/g))
+    deepest = Math.max(deepest, depth += end ? -1 : 1);
+  assert.ok(depth === 0 && deepest > 0 && deepest <= 128, String(deepest));
   assert.match(compact("| a | b |\n| -"), /<p>\| a \| b \|\n\| -<\/p>/);
   assert.match(compact("```js\nconst a"), /<code><span class="code-word">const<\/span> a<\/code>/);
 });
 
 test("a finished reply keeps the earlier messages, steps and time", () => {
-  assert.equal(workLog(undefined, root), "");
-  assert.equal(workLog({ notes: [], steps: 1, time: 9_999 }, root), "");
-  assert.equal(workLog({ notes: [], steps: 1, time: 14_000 }, root), '<div class="work-summary">Worked for 14s · 1 step</div>');
-  assert.match(workLog({ notes: ["<b>Looking</b>"], steps: 2, time: 134_000 }, root),
+  const log = (work) => {
+    const reply = {};
+    rememberWork(reply, work);
+    return workLog(reply, root);
+  };
+  assert.equal(workLog({}, root), "");
+  assert.equal(log(undefined), "");
+  assert.equal(log({ notes: [], steps: 1, time: 9_999 }), "");
+  assert.equal(log({ notes: [], steps: 1, time: 14_000 }), '<div class="work-summary">Worked for 14s · 1 step</div>');
+  assert.match(log({ notes: ["<b>Looking</b>"], steps: 2, time: 134_000 }),
     /^<details class="work-log"><summary>Worked for 2m 14s · 2 steps<\/summary>.*&lt;b&gt;Looking/s);
 });

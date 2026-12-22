@@ -177,14 +177,15 @@ function replay(provider, events) {
   const output = agentOutput({ provider, onProgress: (update) => work.progress(update) });
   output.write(Buffer.from(events.map((event) => JSON.stringify(event) + "\n").join("")));
   const { answer } = output.finish();
-  return { answer, notes: work.record(answer).notes, recovery: JSON.stringify(work.snapshot()) };
+  const { notes, steps } = work.record(answer);
+  return { answer, notes, steps, recovery: JSON.stringify(work.snapshot()) };
 }
 
 test("a long Codex turn keeps every earlier message and leaves the answer out of them", () => {
   const message = (phase, text) => ({ type: "item.completed", item: { type: "agent_message", phase, text } });
   const notes = Array.from({ length: 120 }, (_, i) => "Note " + i);
   const result = replay("Codex", [...notes.map((text) => message("commentary", text)), message("final_answer", "Done."), { type: "turn.completed" }]);
-  assert.deepEqual(result, { answer: "Done.", notes, recovery: '{"inFlight":"Fix the schedule"}' });
+  assert.deepEqual(result, { answer: "Done.", notes, steps: 0, recovery: '{"inFlight":"Fix the schedule"}' });
   // An earlier message can say the same as the answer.
   assert.deepEqual(replay("Codex", [message("commentary", "Done."), message("commentary", "Checking."), message("final_answer", "Done."),
     { type: "turn.completed" }]).notes, ["Done.", "Checking."]);
@@ -206,6 +207,27 @@ test("a Claude turn keeps its last message when the answer arrives without being
   assert.deepEqual(notes(say("Review status: Done."), tool, end("Done.")), ["Review status: Done."]);
   assert.deepEqual(notes(say("Done."), tool, say("Checking."), tool, end("Done.")), ["Done.", "Checking."]);
   assert.deepEqual(notes(say("One more check: Done."), block("text", { text: "" }), say("Done.").slice(1), end("Done.")), ["One more check: Done."]);
+  // So does the end of the message, even if the next one has no text of its own.
+  const [next] = say();
+  assert.deepEqual(notes(say("Done."), stream({ type: "message_stop" }), next, tool, end("Done.")), ["Done."]);
+  assert.deepEqual(notes(say("Done."), next, block("thinking", { thinking: "" }), end("Done.")), ["Done."]);
   // A cut-off answer is still the answer.
   assert.deepEqual(notes(say("Reading first."), say("All do"), end("All done.")), ["Reading first."]);
+});
+
+test("every tool call is one step, whichever tool it is and whenever it is reported", () => {
+  const item = (state, id, type, value) => ({ type: "item." + state, item: { id, type, ...value } });
+  const both = (id, type, value) => [item("started", id, type, value), item("updated", id, type, value), item("completed", id, type, value)];
+  const reply = [{ type: "item.completed", item: { id: "z", type: "agent_message", phase: "final_answer", text: "Done." } }, { type: "turn.completed" }];
+  const steps = (...events) => replay("Codex", [...events.flat(), ...reply]).steps;
+  assert.equal(steps(both("a", "command_execution"), both("b", "file_change"), both("c", "web_search")), 3);
+  assert.equal(steps(both("a", "mcp_tool_call", { server: "notes", tool: "find" }), both("b", "mcp_tool_call", { server: "syl", tool: "start_task" }),
+    both("c", "collab_tool_call", { tool: "spawn_agent" })), 3);
+  assert.equal(steps(item("completed", "a", "file_change", { status: "completed", changes: [] })), 1);
+  assert.equal(steps(both("a", "reasoning"), both("b", "todo_list"), both("c", "error")), 0);
+
+  const use = (type, name) => ({ type: "stream_event", event: { type: "content_block_start", content_block: { type, name } } });
+  const end = { type: "result", subtype: "success", is_error: false, result: "Done." };
+  assert.equal(replay("Claude Code", [use("tool_use", "Read"), use("tool_use", "mcp__notes__find"), use("server_tool_use", "web_search"),
+    use("text"), use("thinking"), end]).steps, 3);
 });
