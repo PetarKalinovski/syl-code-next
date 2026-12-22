@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { linkedProfile, profileKey } from "./agent-accounts.mjs";
 import { attachReviews } from "./change-review.mjs";
 import { modelSuggestions, runAgent } from "../src/agents.mjs";
+import { readOwner } from "../src/agent-status.mjs";
 import { localProviders, agentDefaults, chatContext, editLevels, validBrief, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
 
 function identifyTurn(project, provider, account, options, editable) {
@@ -27,6 +28,27 @@ export function legacySession(project, provider, account, options, editable, ses
     [true, false].some((old) => sessionScope(project, provider, account, options, old) === session.scope);
 }
 
+// A CLI session holds a whole conversation, so it stays with the account it
+// began with. A sign-in kept in a file is already part of the scope. For one
+// in the keychain, ask the CLI. Without an answer the session isn't reused.
+async function boundScope(scope, provider, account, owner) {
+  // Antigravity can't answer. The user turned its session on knowing that.
+  if (provider === "Antigravity" || !linkedProfile(provider, account).confirmLogin) return scope;
+  const who = await owner(provider, account?.path).catch(() => "");
+  return who ? createHash("sha256").update(JSON.stringify([scope, who])).digest("hex") : undefined;
+}
+
+// What the next message does with a saved session: `fits` continues it and
+// `replaced` starts a new one. With neither it belongs to something else.
+export async function checkSession(session, { project, provider, account, options, editable }, owner = readOwner) {
+  const scope = sessionScope(project, provider, account, options, editable);
+  const bound = await boundScope(scope, provider, account, owner);
+  // One saved before accounts were checked could be anyone's.
+  const unproven = !bound || (bound !== scope && session?.scope === scope);
+  const replaced = unproven || legacySession(project, provider, account, options, editable, session);
+  return { bound, replaced, fits: !replaced && validSession(session) && session.scope === bound };
+}
+
 function localChat(input) {
   return input?.machineId === "local" && typeof input.id === "string" && /^(chat|draft)-[1-9][0-9]*$/.test(input.id);
 }
@@ -39,7 +61,7 @@ function fileScope({ machineId, id, provider }, grant, account, session, env) {
 }
 
 export function attachAgents({
-  contents, trusted, verifyGrant, ipcMain, accounts, status, approve, previous, confirmUndo, hosting, taskTools,
+  contents, trusted, verifyGrant, ipcMain, accounts, status, approve, previous, confirmUndo, hosting, taskTools, owner = readOwner,
 }) {
   const reviews = attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo });
   const turns = new Map();
@@ -201,9 +223,10 @@ export function attachAgents({
         if (!allowed) return { error: "Request declined.", declined: true };
       }
       const saved = options.remember ? await previous(id) : undefined;
+      const { bound, replaced, fits } = options.remember
+        ? await checkSession(saved, { project: grant, provider, account, options, editable }, owner) : {};
       signal.throwIfAborted();
-      const prior = legacySession(grant, provider, account, options, editable, saved) ? undefined : saved;
-      if (prior && (!validSession(prior) || prior.scope !== scope)) {
+      if (saved && !replaced && !fits) {
         return { error: "The project or sign-in changed. Start a fresh session in agent settings." };
       }
       if (editable) {
@@ -250,12 +273,12 @@ export function attachAgents({
           onProgress({ action: "Working" });
         },
         model: options.model, effort: options.effort, persist: options.remember,
-        sessionId: prior?.id, tools: taskAccess, brief,
+        sessionId: fits ? saved.id : undefined, tools: taskAccess, brief,
       });
       signal.throwIfAborted();
       accounts.recordUsage?.(profile, usage);
       status?.update(profile, usage?.limits);
-      const session = { id: sessionId, scope };
+      const session = { id: sessionId, scope: bound };
       const review = await capture?.finish();
       signal.throwIfAborted();
       return { answer, scope, ...(tools.length && { tools }), session: validSession(session) ? session : undefined, review };

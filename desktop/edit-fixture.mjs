@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { signInAnswer } from "./sign-in-fixture.mjs";
 
 export async function installEditFixture(dir, editScript) {
   const bin = join(dir, "agent-fixture");
@@ -7,7 +8,7 @@ export async function installEditFixture(dir, editScript) {
   // The only executable names on PATH are these stand-ins. Only an Auto or
   // Full access launch with a fixture marker can receive the real write below.
   const script = `#!${process.execPath}
-const fs = require("node:fs");
+${signInAnswer}const fs = require("node:fs");
 const args = process.argv.slice(2);
 const claude = process.argv[1].endsWith("/claude");
 const text = fs.readFileSync(0, "utf8");

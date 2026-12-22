@@ -1,13 +1,14 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { signInAnswer } from "./sign-in-fixture.mjs";
 
 export async function offlineEnv(dir, { recordPrompts = false } = {}) {
   // Only test executables are on PATH, so a failed setup cannot reach a signed-in CLI.
   const bin = join(dir, "test-tools");
   await mkdir(bin, { recursive: true });
   const script = `#!${process.execPath}
-// Questions about the sign-in carry no prompt. These programs don't answer them.
-if (process.argv[2] === "app-server" || process.argv.includes("--setting-sources")) process.exit(1);
+${signInAnswer}// Other questions carry no prompt either. These programs don't answer them.
+if (process.argv.includes("--setting-sources")) process.exit(1);
 // The CLIs name their session in every turn.
 const session = "1657dc53-2040-489a-9d79-e66dcd6bc002";
 let input = "";

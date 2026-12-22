@@ -14,7 +14,7 @@ import { TurnQueue } from "../src/turn-queue.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 
-async function fixture(t, previous = () => { throw new Error("Unexpected resume"); }, taskTools) {
+async function fixture(t, previous = () => { throw new Error("Unexpected resume"); }, taskTools, owner = () => { throw new Error("Unexpected sign-in check"); }) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "syl-grants-")));
   const environment = process.env;
   process.env = { HOME: root, PATH: root, TMPDIR: root };
@@ -40,7 +40,7 @@ async function fixture(t, previous = () => { throw new Error("Unexpected resume"
   let checks = 0;
   let pause;
   attachAgents({
-    contents, accounts, taskTools,
+    contents, accounts, taskTools, owner,
     trusted: (event) => event === trusted,
     ipcMain: { handle: (name, method) => { handlers[name] = method; } },
     async verifyGrant(...args) {
@@ -75,6 +75,12 @@ async function fixture(t, previous = () => { throw new Error("Unexpected resume"
   const stop = (turnId, id = request.id, sender = trusted) => handlers["syl:stop"](sender, id, turnId);
   return { root, path, accounts, handlers, trusted, approvals, events, send, select, stop, contents, hold,
     reopen: () => access.perform("open", root, path), grant: () => access.verifyGrant(root, path) };
+}
+
+// A sign-in kept in a file. Its metadata is part of every scope, so the CLI isn't asked.
+async function signInCodex(root) {
+  await mkdir(join(root, ".codex"), { recursive: true });
+  await writeFile(join(root, ".codex/auth.json"), "synthetic");
 }
 
 async function installCodex(root, sessionId = randomUUID()) {
@@ -141,6 +147,7 @@ test("staged files require a trusted local chat or draft and its own selection s
 test("staged files cannot use or replace the normal saved session scope", async (t) => {
   let prior;
   const { select, send, root } = await fixture(t, () => prior);
+  await signInCodex(root);
   process.env.PATH = await installEditFixture(root);
   const target = { editable: false, options: { ...agentDefaults, remember: true } };
   const first = await send(target);
@@ -686,6 +693,7 @@ test("queued requests must keep the same provider, project, permissions and agen
 test("saved sessions require the same sign-in and verified project, including on upgrade", async (t) => {
   const id = randomUUID();
   const { root, path, send, grant } = await fixture(t, () => ({ scope, id }));
+  await signInCodex(root);
   const { device, inode } = await grant();
   const fields = [path, device, inode, "Codex", null, "", "", "", false];
   let scope = createHash("sha256").update(JSON.stringify(fields)).digest("hex");
@@ -707,6 +715,7 @@ for (const [label, legacy] of [["Ask to edit", true], ["the read-only default", 
     let saved;
     const { root, send, grant } = await fixture(t, () => saved);
     const id = randomUUID();
+    await signInCodex(root);
     const calls = await installCodex(root, id);
     const { sessionScope } = await import("../desktop/agent-ipc.mjs");
     const project = await grant();
@@ -722,6 +731,53 @@ for (const [label, legacy] of [["Ask to edit", true], ["the read-only default", 
     assert.doesNotMatch((await calls())[0], /resume/);
   });
 }
+
+test("a session never continues under a replaced sign-in that leaves no trace in the profile", async (t) => {
+  let saved, who = "first@example.invalid", asked = 0;
+  const { root, send } = await fixture(t, () => saved, undefined, async (provider, home) => {
+    assert.deepEqual([provider, home], ["Claude Code", undefined]);
+    asked++;
+    if (who instanceof Error) throw who;
+    return who;
+  });
+  const id = randomUUID();
+  await writeFile(join(root, "claude"), `#!/bin/sh
+while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line" >> "$PATH/inputs"; done
+printf '%s\\n' "$*" >> "$PATH/calls"
+printf '%s\\n' '{"type":"system","subtype":"init","session_id":"${id}"}' '{"type":"result","subtype":"success","is_error":false,"result":"Ready","session_id":"${id}"}'
+`, { mode: 0o700 });
+  const lines = async (name) => (await readFile(join(root, name), "utf8")).trim().split("\n");
+  const request = { provider: "Claude Code", options: { ...agentDefaults, remember: true }, history: [{ role: "user", text: "Earlier question" }] };
+  const first = await send(request);
+  assert.equal(first.answer, "Ready");
+  assert.notEqual(first.session.scope, first.scope);
+  assert.doesNotMatch(JSON.stringify(first), /example/);
+  saved = first.session;
+  assert.equal((await send(request)).answer, "Ready");
+  assert.match((await lines("calls"))[1], new RegExp("--resume " + id));
+  // Same folder, same settings file, another account in the keychain.
+  who = "second@example.invalid";
+  const replaced = await send(request);
+  assert.match(replaced.error, /sign-in changed.*fresh session/);
+  assert.equal((await lines("calls")).length, 2, "Nothing is sent");
+  // Nobody can say whose it is: carry on without it and don't save another.
+  for (const unknown of ["", new Error("PRIVATE")]) {
+    who = unknown;
+    const reply = await send(request);
+    assert.deepEqual([reply.answer, reply.session], ["Ready", undefined]);
+    assert.doesNotMatch((await lines("calls")).at(-1), /--resume/);
+    assert.match((await lines("inputs")).at(-1), /Earlier question/);
+  }
+  // A session saved before accounts were checked starts over once.
+  who = "first@example.invalid";
+  saved = { id, scope: first.scope };
+  const renewed = await send(request);
+  assert.deepEqual([renewed.answer, renewed.session], ["Ready", first.session]);
+  assert.doesNotMatch((await lines("calls")).at(-1), /--resume/);
+  asked = 0;
+  await send({ ...request, options: agentDefaults });
+  assert.equal(asked, 0, "Without a session nobody is asked");
+});
 
 test("local profiles stay provider-specific and unavailable paths never become default sign-ins", async (t) => {
   const { accounts, root, path, handlers, trusted } = await fixture(t);

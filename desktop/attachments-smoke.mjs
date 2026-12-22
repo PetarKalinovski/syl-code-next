@@ -7,6 +7,7 @@ import { attachAgents } from "./agent-ipc.mjs";
 import { headlessDesktop } from "./headless.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 import { attachmentFixture, example, photo } from "./attachment-fixture.mjs";
+import { signInAnswer } from "./sign-in-fixture.mjs";
 
 async function install(bin, provider) {
   const session = "1657dc53-2040-489a-9d79-e66dcd6bc002";
@@ -24,7 +25,7 @@ async function install(bin, provider) {
     { type: "result", subtype: "success", is_error: false, session_id: session, result: "Reviewed the **photo**." },
   ];
   await writeFile(join(bin, provider), `#!${process.execPath}
-    const fs = require("node:fs");
+${signInAnswer}    const fs = require("node:fs");
     const args = process.argv.slice(2);
     const image = args.indexOf("--image");
     const stdin = fs.readFileSync(0, "utf8");

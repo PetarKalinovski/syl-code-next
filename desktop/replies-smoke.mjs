@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchApp } from "./hidden-app.mjs";
+import { signInAnswer } from "./sign-in-fixture.mjs";
 
 const answer = [
   "## What I found", "", "See [the docs](https://example.com/docs) for the rule.", "",
@@ -14,7 +15,7 @@ const answer = [
 
 // Only this stand-in is on PATH, so nothing can reach a signed-in CLI.
 const script = `#!${process.execPath}
-const say = (event) => console.log(JSON.stringify({ type: "stream_event", parent_tool_use_id: null, event }));
+${signInAnswer}const say = (event) => console.log(JSON.stringify({ type: "stream_event", parent_tool_use_id: null, event }));
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const write = (id, text) => {
   say({ type: "message_start", message: { id } });

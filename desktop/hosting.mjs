@@ -3,11 +3,11 @@ import { isDeepStrictEqual } from "node:util";
 import { chatToHost, hostedChat } from "../src/hosted-chat.mjs";
 import { hostHttp } from "../src/host-http.mjs";
 import { linkedProfile } from "./agent-accounts.mjs";
-import { legacySession, sessionScope } from "./agent-ipc.mjs";
+import { checkSession, sessionScope } from "./agent-ipc.mjs";
 import { serveTailnet } from "./tailnet-serve.mjs";
 
 export function attachHosting({
-  contents, ipcMain, trusted, load, accounts, verifyGrant, copy, tunnel = serveTailnet, listen = hostHttp,
+  contents, ipcMain, trusted, load, accounts, verifyGrant, copy, tunnel = serveTailnet, listen = hostHttp, signedIn,
 }) {
   let owner;
   let review;
@@ -95,21 +95,22 @@ export function attachHosting({
     if (!owner && initial.turnSource) return { error: "Wait for the reply to finish before sharing this chat." };
     const host = owner ?? begin(initial);
     const { signal } = host.controller;
-    let legacy = false;
+    let replaced = false;
     try {
       const identity = await checkIdentity(host, initial);
-      if (initial.session && initial.session.scope !== identity.scope) {
-        // The next message replaces a session saved before Auto. A link bound
-        // to it now would end when that message saves the new session.
+      if (initial.session) {
         const { project, options, editable } = initial.route;
-        legacy = legacySession(project, identity.provider, identity.account,
-          { ...options, profile: initial.profile }, editable, initial.session);
-        throw new Error();
+        const session = await checkSession(initial.session, { project, provider: identity.provider, account: identity.account,
+          options: { ...options, profile: initial.profile }, editable }, signedIn);
+        // The next message can replace a session. A link bound to it now would
+        // end when that message saves the new one.
+        replaced = session.replaced;
+        if (!session.fits) throw new Error();
       }
       Object.assign(host, identity);
     } catch {
       host.chat.close();
-      return { error: legacy ? "Send one message in this chat first so it starts its new session, then share it."
+      return { error: replaced ? "Send one message in this chat first so it starts its new session, then share it."
         : "Check this chat’s folder and agent account before sharing." };
     }
     try {

@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { signInAnswer } from "./sign-in-fixture.mjs";
 
 // Stand-ins for both CLIs. Given Next's task tools, the agent talks to them over
 // HTTP like the real CLIs: "Split: a | b" starts a task per part and waits,
@@ -10,7 +11,7 @@ export async function installTaskAgents(dir) {
   const bin = join(dir, "agent-fixture");
   await mkdir(bin);
   const script = `#!${process.execPath}
-const fs = require("node:fs");
+${signInAnswer}const fs = require("node:fs");
 const args = process.argv.slice(2);
 const claude = process.argv[1].endsWith("/claude");
 const input = fs.readFileSync(0, "utf8");

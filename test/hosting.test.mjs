@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { attachHosting } from "../desktop/hosting.mjs";
@@ -32,6 +32,8 @@ function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
   const approvals = [];
   const clipboard = [];
   const grant = project ?? { path: "/workspace/notes", root: "/workspace", device: "1", inode: "23" };
+  // Who the CLI says is signed in.
+  const signedIn = { name: "me", ask: async () => signedIn.name };
   const chat = {
     id: "chat-1", machineId: "local", title: "Notes", project: grant.path, model: provider,
     agent: { ...agentDefaults, account: named ? "Work" : "" }, mode: "Auto",
@@ -52,7 +54,7 @@ function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
     if (name === "syl:task-state") contents.emit("tasks", structuredClone(message.tasks));
   };
   const hosting = attachHosting({
-    ...bridge, load: () => structuredClone(snapshot), copy: (link) => clipboard.push(link),
+    ...bridge, signedIn: signedIn.ask, load: () => structuredClone(snapshot), copy: (link) => clipboard.push(link),
     async listen(host, options) {
       events.push({ host, ...options });
       return "https://work.test-net.ts.net:8899";
@@ -60,7 +62,7 @@ function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
   });
   const approval = Promise.withResolvers();
   attachAgents({
-    ...bridge, hosting,
+    ...bridge, hosting, owner: signedIn.ask, previous: async () => snapshot.rows[0].chat.agentSession,
     approve(info, signal, text) {
       approvals.push(info);
       const wait = Promise.withResolvers();
@@ -90,7 +92,7 @@ function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
   }
   const run = (request) => handlers["syl:agent"](contents, request);
   return { bridge, handlers, contents, states, profile, hosting, invite, join, remote, clipboard, events, run, approvals, manage,
-    approval: approval.promise, snapshot };
+    approval: approval.promise, snapshot, signedIn };
 }
 
 test("hosting requires a trusted invitation and stops even during asynchronous startup", async (t) => {
@@ -236,6 +238,7 @@ test("a chat whose session predates Auto is shared only after a message replaces
   const grant = { path: "/workspace/notes", root: "/workspace", device: "1", inode: "23" };
   for (const saved of [true, false, "stale", "auto"]) {
     const { snapshot, invite, profile, events } = fixture(t);
+    writeFileSync(pathJoin(profile.path, "auth.json"), "fixture");
     const { chat } = snapshot.rows[0];
     const options = { ...chat.agent, profile: undefined };
     const scope = saved === "stale" ? "0".repeat(64) : sessionScope(grant, "Codex", profile, options, saved);
@@ -267,6 +270,34 @@ function isolatedLogin(t, provider) {
 }
 
 for (const provider of ["Codex", "Claude Code"]) {
+  test("a " + provider + " chat with a keychain sign-in can be shared with its session, and only for the same account", async (t) => {
+    isolatedLogin(t, provider);
+    const project = pathJoin(process.env.HOME, "Notes");
+    mkdirSync(project);
+    const { dev, ino } = statSync(project);
+    const grant = { path: project, root: project, device: String(dev), inode: String(ino) };
+    const bin = await installEditFixture(process.env.HOME);
+    writeFileSync(pathJoin(project, ".fixture"), bin);
+    process.env.PATH = bin;
+    const { snapshot, invite, run, hosting, signedIn } = fixture(t, { provider, named: false, project: grant });
+    const { chat } = snapshot.rows[0];
+    chat.agent.remember = true;
+    const reply = await run({ id: chat.id, machineId: "local", turnId: randomUUID(), provider, project: grant,
+      options: chat.agent, editable: "auto", history: [], text: "Check the folder" });
+    assert.equal(reply.error, undefined);
+    assert.notEqual(reply.session.scope, reply.scope);
+    chat.agentSession = reply.session;
+    assert.deepEqual(await invite(), {});
+    hosting.stop();
+    signedIn.name = "someone else";
+    assert.match((await invite()).error, /agent account/);
+    // The next message replaces these sessions, which would end the link.
+    signedIn.name = "";
+    assert.match((await invite()).error, /Send one message/);
+    signedIn.name = "me";
+    chat.agentSession = { ...reply.session, scope: reply.scope };
+    assert.match((await invite()).error, /Send one message/);
+  });
   for (const change of ["default directory", "default override", "default sign-in", "named sign-in", "named profile configuration"]) {
     test(provider + " revokes sharing after a changed " + change, async (t) => {
       const { path, key, file, config } = isolatedLogin(t, provider);
