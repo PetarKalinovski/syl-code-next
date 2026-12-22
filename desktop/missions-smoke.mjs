@@ -165,7 +165,24 @@ async function exercise(width) {
           await openPicker();
           await folders.locator(`[data-view=${view}]`).click();
           await unchanged(message);
+          // Also when it would have replaced a folder that was fine.
+          folder = dir;
+          await openPicker();
+          await folders.locator(`[data-view=${view}]`).click();
+          await folders.locator('[data-folder="Garden"]').waitFor();
+          folder = result;
+          await folders.getByRole("button", { name: "Change location" }).click();
+          await unchanged(message);
         }
+        // And when a folder inside it is gone.
+        folder = dir;
+        await mkdir(join(dir, "Gone"));
+        await openPicker();
+        await folders.locator(`[data-view=${view}]`).click();
+        await folders.locator('[data-folder="Gone"]').waitFor();
+        await rm(join(dir, "Gone"), { recursive: true });
+        await folders.locator('[data-folder="Gone"]').click();
+        await unchanged("This folder is no longer available. Choose a folder again.");
       }
       // So does one that's gone by the time it's opened. Its reason stays until something is entered.
       folder = join(dir, "Gone");
@@ -192,6 +209,21 @@ async function exercise(width) {
       await folders.locator("> [role=alert]").filter({ hasText: /\S/ }).waitFor();
       assert.equal(await folders.locator("[name=folder]").inputValue(), "Garden");
       await folders.getByRole("button", { name: "Cancel project selection" }).click();
+      await unchanged();
+      // A clone keeps its repository while the person chooses where it goes.
+      const repository = "https://github.com/studio/canvas.git";
+      await openPicker();
+      await folders.locator("[data-view=clone]").click();
+      await folders.locator("[data-manual]").click();
+      await folders.locator("[name=repository]").fill(repository);
+      for (const [result, message] of [[shortcut, "Choose a folder instead of a symbolic link."], [null, ""]]) {
+        folder = result;
+        await folders.locator(".parent").click();
+        await folders.locator(".parent:enabled").waitFor();
+        assert.equal(await folders.locator("> [role=alert]").innerText(), message);
+        assert.equal(await folders.locator("[name=repository]").inputValue(), repository);
+      }
+      await folders.locator("footer [data-cancel]").click();
       await unchanged();
       assert.deepEqual((await snapshot())?.projects ?? [], []);
       folder = project;

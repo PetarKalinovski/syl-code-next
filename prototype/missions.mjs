@@ -1,7 +1,7 @@
 import { agentDefaults, briefLimit, taskAgent, validBrief, validTaskAgent } from "../src/agent-options.mjs";
 import { optionalAgent, bindAgentFields } from "./agent-choice.mjs";
 import { validAlias } from "../src/sidebar.mjs";
-import { escape, icon } from "./icons.mjs";
+import { icon } from "./icons.mjs";
 
 const kickoff = "Start the mission.";
 
