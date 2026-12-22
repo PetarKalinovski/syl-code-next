@@ -127,7 +127,7 @@ async function exercise(width) {
       assert.deepEqual(first.queue, ["Work only follow-up"]);
       await settings();
       assert.match(await usage.innerText(), /1,234 input · 53 output tokens/);
-      assert.match(await usage.innerText(), /5h · 75% left/);
+      assert.match(await usage.innerText(), /5 hours · 75% left · resets/);
       assert.ok(await apply.isDisabled());
       await shot("work-usage");
       await account.selectOption("Personal");
@@ -301,8 +301,10 @@ async function exercise(width) {
       assert.equal(await draft.inputValue(), "");
       assert.equal((await calls()).length, 6);
 
-      // Changing either setting starts with a new prompt and no CLI session.
-      await send("Private model context");
+      // Another model or effort of the same account carries on in this chat,
+      // with the context it was set to send and a fresh CLI session.
+      const said = ["Plan the herb bed"];
+      await send(said[0]);
       await reply(1);
       for (const [field, value] of [["model", "other-model"], ["effort", "high"]]) {
         const previous = (await selected()).chat;
@@ -313,25 +315,26 @@ async function exercise(width) {
           await find("#agent-settings [name=custom]").fill(value);
         }
         else await control.selectOption(value);
-        assert.equal(await apply.innerText(), "Start new chat");
+        assert.equal(await apply.innerText(), "Save settings");
+        assert.equal(await find("#agent-settings .separate").innerText(), "");
         await apply.click();
-        assert.equal(await draft.inputValue(), "");
-        assert.equal(await find(".response").count(), 0);
-        const next = "New " + field + " only";
+        const next = "New " + field;
         await send(next);
-        await reply(1);
+        said.push(next);
+        await reply(said.length);
         const active = (await selected()).chat;
-        assert.notEqual(active.id, previous.id);
+        assert.equal(active.id, previous.id);
+        assert.deepEqual(active.history.slice(0, previous.history.length), previous.history);
         assert.equal(active.project, previous.project);
         assert.equal(active.machineId, previous.machineId);
         assert.equal(active.agent[field], value);
         const last = (await calls()).at(-1);
         assert.equal(last.account, work);
-        assert.deepEqual(JSON.parse(last.input.split("\n")[1]), [{ role: "user", text: next }]);
+        assert.deepEqual(JSON.parse(last.input.split("\n")[1]).filter(({ role }) => role === "user").map(({ text }) => text), said.slice(-2),
+          "This chat sends its last two messages");
         assert.ok(!last.args.includes("resume"));
-        assert.deepEqual((await snapshot()).rows.find((row) => row.chat.id === previous.id).chat, previous);
       }
-      console.log(width, "Model and effort switches each sent only the new prompt and kept the original conversation.");
+      console.log(width, "Model and effort switches stayed in one chat, on one account, with its chosen context and no resumed session.");
 
 
       const before = (await calls()).length;

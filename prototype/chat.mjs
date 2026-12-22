@@ -19,9 +19,11 @@ import { rememberReview, reviewAction, openReview } from "./review.mjs";
 import { showComputers, updateExportAvailability } from "./computers.mjs";
 import { reviewCopy } from "./handoff.mjs";
 import { dictation } from "./dictation.mjs";
-import { localProviders, accessFor, accessModes, agentDefaults, editAccess, hasAgentHistory, settingsFor, taskAgent } from "../src/agent-options.mjs";
+import { localProviders, effortName, accessFor, accessModes, agentDefaults, editAccess, hasAgentHistory, settingsFor, taskAgent } from "../src/agent-options.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
 import { modelLabel, modelNames, restoreModelName } from "./agent-choice.mjs";
+import { amountLeft, describeModel, effective, level, refreshStatus, resetTime, statuses, statusOf, tightest, windowName } from "./agent-status.mjs";
+import { meter, showUsage } from "./usage.mjs";
 import { modelPicker } from "./model-picker.mjs";
 import { createSession } from "../src/session.mjs";
 import {
@@ -520,10 +522,27 @@ function sidebar() {
     </div>${folded.has("projects") ? "" :
       [...projects, null].map((p, i) => group(p, i, all)).join("") + importedProjects(all)}${extra?.html ?? ""}`;
   }
-  $("#shelf").innerHTML = `<button data-action="closed" aria-pressed="${showClosed}">
+  $("#shelf").innerHTML = `${agents?.status ? '<button data-action="usage" aria-haspopup="dialog"></button>' : ""}
+    <button data-action="closed" aria-pressed="${showClosed}">
     ${icon(showClosed ? "chat" : "archive", 17)}${showClosed ? "Active chats" : "Closed"}
     <span>${showClosed ? all.length + (extra?.active ?? 0) : settled.length + (extra?.closed ?? 0)}</span></button>`;
+  usageRow();
   restoreFocus?.();
+}
+
+// The limit this chat's next message would run into first.
+function nextLimit() {
+  const provider = modelFor(current);
+  const { name } = effective(provider, current.agent, editAccess(current));
+  return tightest(statusOf(provider, current.agent?.account), name);
+}
+
+function usageRow() {
+  const row = $('#shelf [data-action="usage"]');
+  if (!row) return;
+  const limit = !remote?.active && current && nextLimit();
+  row.innerHTML = icon("gauge", 17) + "Usage" + (limit ? meter(limit) + `<span class="left">${amountLeft(limit)} left</span>` : "");
+  row.title = limit ? [modelFor(current), current.agent?.account, windowName(limit), resetTime(limit)].filter(Boolean).join(" · ") : "Limits for every account";
 }
 
 function header() {
@@ -626,13 +645,13 @@ function feed() {
     return;
   }
   $("#feed").innerHTML = `<article class="column">${missionCard(current, running)}${current.history
-    .map(({ role, text, provider, task }, i) => {
+    .map(({ role, text, provider, model, task }, i) => {
       const extra = results.get(current.history[i]);
       // Task answers refer to a separate checkout outside the parent project's grant.
       const root = agents && !task ? current.project : null;
       if (role === "user") return `<div class="sent">${markdown(text, root)}${fileNames(extra?.files)}</div>`;
       return `<div class="response">
-      <div class="byline"><i>Syl</i>${local ? "<small>" + escape(provider ?? "Assistant") + "</small>" : `<time>${current.age} ago</time>`}</div>
+      <div class="byline"><i>Syl</i>${local ? "<small>" + escape([provider ?? "Assistant", model].filter(Boolean).join(" · ")) + "</small>" : `<time>${current.age} ago</time>`}</div>
       ${workLog(current.history[i], root)}${markdown(text, root)}${toolDetails(extra?.tools)}
       ${taskReceipt(task)}
       ${reviewAction(current, i, running)}
@@ -697,28 +716,59 @@ function notice(error) {
 
 function agentTitle(running = false) {
   const provider = modelFor(current);
-  const model = modelLabel(current.agent, provider);
+  const uses = effective(provider, current.agent, editAccess(current));
+  const model = uses.name && uses.name !== uses.id ? uses.name : modelLabel(current.agent, provider) || uses.name;
   const parts = running ? [provider, model] :
-    [provider, current.agent?.account, model || (agents && "Default"), current.agent?.effort];
+    [provider, current.agent?.account, model || (agents && "Default"), effortName(uses.effort)];
   return parts.filter(Boolean).join(" · ");
+}
+
+// A phone has no room for the provider. The model usually says it anyway.
+function agentLabel(running) {
+  const provider = modelFor(current) + " · ";
+  const title = agentTitle(running);
+  const rest = title.startsWith(provider) && !title.endsWith("Default") ? title.slice(provider.length) : "";
+  return rest ? `<span class="provider">${escape(provider)}</span>${escape(rest)}` : escape(title);
+}
+
+function limitNotice() {
+  const limit = nextLimit();
+  if (!limit || level(limit) === "fine") return "";
+  return `<button data-action="usage" class="limit" data-level="${level(limit)}" aria-haspopup="dialog" title="${escape(resetTime(limit))}">${
+    escape(`${windowName(limit)}: ${amountLeft(limit)} left`)}</button>`;
 }
 
 // A catalog may arrive after a chat switch or while the composer has focus.
 modelNames.addEventListener("loaded", ({ detail }) => {
-  if (current.agent?.profile !== detail) return;
+  if (current.agent?.profile === detail) nameModel();
+});
+statuses.addEventListener("changed", ({ detail }) => {
+  if (detail.provider !== modelFor(current) || detail.account !== (current.agent?.account ?? "")) return;
+  usageRow();
+  nameModel();
+  const row = $("#compose .controls");
+  const shown = row?.querySelector(".limit");
+  if (row?.querySelector('[data-action="models"]') && document.activeElement !== shown) {
+    shown?.remove();
+    row.querySelector('[data-action="mode"]').insertAdjacentHTML("afterend", limitNotice());
+  }
+});
+
+function nameModel() {
   const button = $('#compose [data-action="models"], #compose [data-action="coordinator"]');
   if (!button) return;
   const running = button.dataset.action === "coordinator";
   const label = agentTitle(running);
-  button.querySelector(".clip").textContent = label;
+  button.querySelector(".clip").innerHTML = agentLabel(running);
   button.title = (running ? "Change coordinator · " : "Choose model · ") + label;
-});
+}
 
 function idleControls() {
-  const agentLabel = agentTitle();
+  const title = agentTitle();
   return `
-        <button data-action="models" aria-haspopup="dialog" title="Choose model · ${escape(agentLabel)}">${icon("model", 17)}<span class="clip">${escape(agentLabel)}</span>${icon("down", 14)}</button>
+        <button data-action="models" aria-haspopup="dialog" title="Choose model · ${escape(title)}">${icon("model", 17)}<span class="clip">${agentLabel()}</span>${icon("down", 14)}</button>
         ${local ? `<button data-action="mode">${icon("shield", 16)}${accessFor(current)}${icon("down", 14)}</button>` : `<button data-action="mode">${icon("shield", 16)}${escape(current.mode ?? "Ask first")}${icon("down", 14)}</button>`}
+        ${limitNotice()}
         ${agents ? button("dictate", "Dictate a draft", "mic", 18) : ""}
         <button data-action="send" class="send" title="${local ? "Send" : "Send demo message"}" aria-label="Send">${icon("arrow", 21)}</button>`;
 }
@@ -756,6 +806,7 @@ function composer() {
     });
   }
   notice();
+  usageRow();
   $(".outbox").innerHTML = queueMarkup(work, quietMode());
   const controls = $("#compose .controls");
   controls.classList.toggle("running", Boolean(turn));
@@ -911,6 +962,7 @@ function openChat(chat, persist = true, read = true) {
   $("#compose").replaceChildren();
   composer();
   restoreModelName(agents, modelFor(chat), chat.agent);
+  refreshStatus(agents, modelFor(chat), chat.agent?.account);
   goToLatest();
   if (chat.unsent && !compact.matches) $("#compose textarea").focus();
   if (persist) saveWorkspace();
@@ -1134,6 +1186,7 @@ function chooseModel(chat, anchor) {
   const previous = settingsFor(chat);
   const initial = taskAgent(modelFor(chat), previous);
   const work = workFor(chat);
+  // Another sign-in never receives this conversation.
   const separate = !chat.mission && hasContent(chat);
   const active = () => current === chat && !remote?.active && !work.active && !work.files;
   modelPicker({
@@ -1141,6 +1194,7 @@ function chooseModel(chat, anchor) {
     picked() {
       if (!$("dialog[open]") && !remote?.active) $("#compose textarea").focus();
     },
+    usage: () => showUsage(agents),
     settings(choice) {
       if (active()) configureAgent(chat, needsVerification(chat), choice);
     },
@@ -1152,12 +1206,12 @@ function chooseModel(chat, anchor) {
         configureAgent(chat, needsVerification(chat), choice);
         return;
       }
-      if (same && previous.model === choice.model) return;
+      if (same && previous.model === choice.model && previous.effort === choice.effort) return true;
       const options = { ...previous, ...fields, remember: same && previous.remember };
       if (chat.mission) {
         if (!applyCoordinator(chat, { provider, options, reset: true }))
           return "Restore saving before switching the coordinator.";
-      } else if (separate) {
+      } else if (separate && !same) {
         startAgentChat(chat, provider, options);
         return;
       } else {
@@ -1167,7 +1221,9 @@ function chooseModel(chat, anchor) {
         if (!same && editAccess(chat)) delete chat.mode;
         saveWorkspace();
       }
+      refreshStatus(agents, provider, choice.account);
       refreshTurn(chat);
+      return true;
     },
   });
 }
@@ -1251,7 +1307,7 @@ function recordAnswer(chat, text, project, model, response) {
   const next = result.chat;
   if (response) {
     if (response.files) rememberResult(next.history.at(-1), { files: response.files });
-    next.history.push({ role: "assistant", text: response.answer, provider: model });
+    next.history.push({ role: "assistant", text: response.answer, provider: model, ...(response.model && { model: response.model }) });
     if (response.tools) rememberResult(next.history.at(-1), { tools: response.tools });
     rememberWork(next.history.at(-1), response.work);
     if (response.review) rememberReview(next, response.review);
@@ -1342,6 +1398,8 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
     }
     let files;
     const target = localTarget(chat);
+    const uses = effective(model, chat.agent, target.editable);
+    turn.uses = describeModel({ ...uses, name: uses.name || modelLabel(chat.agent, model) });
     if (withFiles) {
       const prior = navigation;
       delete work.fileError;
@@ -1383,6 +1441,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   if (response.interrupted) delete chat.agentSession;
   if (response.answer) {
     response.work = work.record(response.answer);
+    response.model = turn.uses;
     const result = recordAnswer(chat, text, project, model, response);
     if (result.ok) {
       if (current === chat) current = result.chat;
@@ -1399,6 +1458,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   const result = work.finish(turn, response, draft);
   if (result.draft || work.items.length) recoveredWork.add(work);
   session.setDraft(chat, result.draft);
+  if (response.answer) refreshStatus(agents, model, chat.agent?.account, 60_000);
   if (turn.handoff) {
     // Finish records any reply that won the race, or restores the unsent text.
     // A stop acknowledgement alone is never enough to resend it.
@@ -1732,6 +1792,9 @@ $("#app").addEventListener("click", (event) => {
     case "search-saved":
       searchSaved({ query, projects, commit: continueHere });
       break;
+    case "usage":
+      showUsage(agents);
+      break;
     case "computers":
       showComputers(() => current, continueHere, remote?.fromSaved, remote?.manage, remote?.connections, projects);
       break;
@@ -1879,6 +1942,9 @@ document.addEventListener("keydown", (event) => {
     if (!event.repeat && !$(".send").disabled) send();
   }
 });
+
+// Other apps use the same limits, so look again when the user comes back.
+if (agents?.status) window.addEventListener("focus", () => refreshStatus(agents, modelFor(current), current.agent?.account));
 
 if (saved) openChat(restored.find(({ chat }) => chat.id === saved.selected).chat, true, false);
 else if (local) start();

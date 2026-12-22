@@ -23,9 +23,11 @@ function decimal(value) {
 
 function validMessage(message, parent) {
   return (
-    fields(message, ["role", "text", "provider", "task"]) &&
+    fields(message, ["role", "text", "provider", "model", "task"]) &&
     (message.task === undefined || validTaskMessage(message, parent)) &&
     (message.provider === undefined || localProviders.includes(message.provider)) &&
+    (message.model === undefined || (message.provider !== undefined && typeof message.model === "string" &&
+      message.model.length > 0 && message.model.length <= 128)) &&
     typeof message.text === "string" &&
     (message.role === "user" || message.role === "assistant")
   );

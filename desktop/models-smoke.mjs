@@ -292,7 +292,7 @@ async function exercise(width) {
       await picker.locator('[data-provider="Codex"]').click();
       await coder.click();
       await restart();
-      await button.filter({ hasText: /Codex · Test Coder/ }).waitFor();
+      await button.filter({ hasText: /Test Coder/ }).waitFor();
       const saved = await current();
       const cache = join(dir, ".codex/models_cache.json");
       const contents = await readFile(cache);
@@ -301,12 +301,12 @@ async function exercise(width) {
       await button.click();
       await picker.getByText(/Model list unavailable/).waitFor();
       await page.keyboard.press("Escape");
-      assert.match(await button.innerText(), /Codex · test-coder/);
+      assert.match(await button.innerText(), width > 680 ? /Codex · test-coder/ : /^test-coder$/);
       await writeFile(cache, contents);
       await button.click();
       await coder.waitFor();
       await page.keyboard.press("Escape");
-      await button.filter({ hasText: /Codex · Test Coder/ }).waitFor();
+      await button.filter({ hasText: /Test Coder/ }).waitFor();
       assert.match(await button.getAttribute("title"), /Codex · Test Coder/);
       assert.deepEqual((await current()).chat, saved.chat);
       assert.equal(await input.inputValue(), done.draft);

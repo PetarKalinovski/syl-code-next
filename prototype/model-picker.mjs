@@ -1,8 +1,14 @@
-import { localProviders } from "../src/agent-options.mjs";
+import { effortLevels, effortName, fitEffort, localProviders } from "../src/agent-options.mjs";
 import { accountField, bindAccount } from "./agent-choice.mjs";
+import { amountLeft, describeModel, effective, refreshStatus, resetTime, statuses, statusOf, tightest, level, windowName } from "./agent-status.mjs";
 import { escape, icon } from "./icons.mjs";
 
-export function modelPicker({ anchor, agents, initial, editable, mission, separate, apply, settings, picked }) {
+// The dialog is narrow, so the strip shortens one name.
+const shortEffort = (value) => value === "xhigh" ? "X-high" : effortName(value);
+
+// `apply` returns an error to show, or true once this chat uses the choice.
+// Anything else means the choice opened somewhere else.
+export function modelPicker({ anchor, agents, initial, editable, mission, separate, apply, settings, usage, picked }) {
   const dialog = document.createElement("dialog");
   dialog.id = "model-picker";
   dialog.setAttribute("aria-labelledby", "model-title");
@@ -15,43 +21,79 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
     <label class="model-search">${icon("search", 15)}<input type="search" aria-label="Find a model" placeholder="Find a model" autocomplete="off"><small></small></label>
     <div class="model-list" role="group" aria-label="Models"></div>
     <small role="status"></small>
+    <div class="efforts" role="group" aria-label="Reasoning effort"><span>Effort</span><div></div></div>
     <small class="consequence"></small>
-    <button data-action="agent-settings">${icon("model", 16)}Account, effort &amp; context${icon("right", 14)}</button>`;
+    <div class="more"><button class="limit" hidden></button>
+      <button data-action="agent-settings">More settings${icon("right", 14)}</button></div>`;
   document.body.append(dialog);
   const get = (s) => dialog.querySelector(s);
   const list = get(".model-list"), search = get("input"), status = get("[role=status]");
   const buttons = dialog.querySelectorAll("[data-provider]");
   const footer = get("[data-action=agent-settings]");
   const message = get(".consequence");
+  const strip = get(".efforts"), limit = get(".limit");
   let provider;
   let account;
   let state;
   let options;
+  // What the next choice will use. It starts as this chat's own effort.
+  let effort = "";
   const current = () => provider === initial.provider && account === initial.account &&
     (!initial.profile || state?.profile === initial.profile);
   function choice(model) {
-    return { provider, model, account, profile: state?.profile, effort: current() ? initial.effort : "" };
+    const entry = options?.find(({ id }) => id === model);
+    return { provider, model, account, profile: state?.profile, effort: model ? fitEffort(effort, entry) : "" };
+  }
+
+  function row({ id, name, note }) {
+    const active = current() && id === initial.model;
+    return `<button data-model="${escape(id)}" title="${escape(id || "Use the default from " + provider)}" aria-label="${escape(name)}"
+      ${note ? `aria-description="${escape(note)}"` : ""} aria-pressed="${active}" ${state?.profile ? "" : "disabled"}><span>${escape(name)}${
+      note ? `<small>${escape(note)}</small>` : ""}</span>${active ? icon("check", 16) : ""}</button>`;
+  }
+
+  // Levels of the model in use, or every level this provider's models have.
+  function renderEffort() {
+    const uses = effective(provider, current() ? { ...initial, effort } : { account, effort }, editable);
+    const model = options?.find(({ id }) => id === uses.id);
+    const levels = effortLevels.filter((value) => current() && model?.efforts ? model.efforts.includes(value)
+      : !options?.length || options.some(({ efforts }) => !efforts || efforts.includes(value)));
+    strip.hidden = !state?.profile || !levels.length;
+    const shown = effort || (current() ? uses.effort : "");
+    strip.lastElementChild.innerHTML = levels.map((value) => `<button data-effort="${value}" aria-label="${effortName(value)}"
+      aria-pressed="${value === shown}" ${!effort && value === shown ? 'title="Default for this model"' : ""}>${shortEffort(value)}</button>`).join("");
+  }
+
+  function renderLimit() {
+    const uses = effective(provider, current() ? initial : { account }, editable);
+    const least = tightest(statusOf(provider, account), uses.name);
+    limit.hidden = !least;
+    if (!least) return;
+    limit.dataset.level = level(least);
+    limit.innerHTML = icon("gauge", 15) + escape(`${windowName(least)} · ${amountLeft(least)} left`);
+    limit.title = [resetTime(least), "Show usage for every account"].filter(Boolean).join(". ");
   }
 
   function render() {
     const query = search.value.toLowerCase().trim().split(/\s+/);
-    const rows = [{ id: "", name: "Provider default" }, ...(options ?? [])];
+    const usual = describeModel(effective(provider, { account }, editable));
+    const rows = [{ id: "", name: "Default", note: usual && usual + (editable ? ", set in " + provider : "") }, ...(options ?? [])];
     if (current() && initial.model && !rows.some((item) => item.id === initial.model))
       rows.push({ id: initial.model, name: initial.model });
-    const matches = rows.filter(({ id, name }) => query.every((word) => (name + " " + id).toLowerCase().includes(word)));
-    get(".model-search small").textContent = options?.length ? options.length + (options.length === 1 ? " model" : " models") : "";
-    list.innerHTML = matches.map(({ id, name }) => {
-      const active = current() && id === initial.model;
-      return `<button data-model="${escape(id)}" title="${escape(id || "Use the provider’s default model")}"
-        aria-pressed="${active}" ${state?.profile ? "" : "disabled"}><span>${escape(name)}</span>${active ? icon("check", 16) : ""}</button>`;
-    }).join("");
+    const matches = rows.filter(({ id, name, note = "" }) => query.every((word) => [name, id, note].join(" ").toLowerCase().includes(word)));
+    const older = matches.filter((item) => item.older);
+    list.innerHTML = matches.filter((item) => !item.older).map(row).join("") +
+      (older.length ? `<h3>Older models</h3>${older.map(row).join("")}` : "");
     list.scrollTop = 0;
     list.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
     status.textContent = state?.error || (!state ? "Checking account…" : !options ? "Loading models…" :
-      !matches.length ? "No matching models." : !options.length ? "Model list unavailable. Use the default or set a custom ID in settings." : "");
+      !matches.length ? "No matching models." : !options.length ? "Model list unavailable. Use the default or enter a model ID in More settings." : "");
     message.textContent = mission ? "Changing models starts a fresh session in this mission. Queued messages will pause." :
-      separate ? "A change starts a new chat here. This chat, drafts and queue stay together." : "";
+      separate && provider && (provider !== initial.provider || account !== initial.account)
+        ? "Picking one starts a new chat, so this conversation isn’t sent to another account." : "";
     footer.disabled = !state;
+    renderEffort();
+    renderLimit();
   }
 
   const selectAccount = bindAccount(dialog, agents, (label, result) => {
@@ -59,11 +101,16 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
     state = result;
     get(".account").hidden = get("[name=account]").options.length === 1 && !state?.error;
     render();
-  }, (models) => { options = models; render(); });
+  }, (models) => {
+    options = models;
+    render();
+    if (models) refreshStatus(agents, provider, account);
+  });
 
   function select(name) {
     provider = name;
     search.value = "";
+    effort = provider === initial.provider ? initial.effort : "";
     for (const el of buttons) el.setAttribute("aria-pressed", String(el.dataset.provider === provider));
     selectAccount({ provider, account: provider === initial.provider ? initial.account : "" });
   }
@@ -88,12 +135,31 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
   list.onclick = (event) => {
     const row = event.target.closest("[data-model]");
     if (!row || row.disabled || !state?.profile) return;
-    const error = apply(choice(row.dataset.model));
-    if (error) status.textContent = error;
+    const result = apply(choice(row.dataset.model));
+    if (typeof result === "string") status.textContent = result;
     else {
       dialog.close();
       picked();
     }
+  };
+  // Effort for the model in use applies at once and leaves the list open, so a
+  // different model can follow. For another provider it waits for that model.
+  strip.onclick = (event) => {
+    const value = event.target.closest("[data-effort]")?.dataset.effort;
+    if (!value || !state?.profile) return;
+    effort = value;
+    if (current()) {
+      const result = apply({ ...choice(initial.model), effort });
+      if (typeof result === "string") return void (status.textContent = result);
+      if (!result) return dialog.close();
+      initial = { ...initial, effort };
+    }
+    renderEffort();
+    strip.querySelector('[data-effort="' + value + '"]')?.focus();
+  };
+  limit.onclick = () => {
+    dialog.close();
+    usage();
   };
   footer.onclick = () => {
     dialog.close();
@@ -101,12 +167,22 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
   };
   get("[data-dismiss]").onclick = () => dialog.close();
   dialog.onclick = (event) => { if (event.target === dialog) dialog.close(); };
-  dialog.onclose = () => dialog.remove();
+  const update = ({ detail }) => {
+    if (!state) return;
+    if (detail.status.profile === state.profile && detail.status.models?.length) options = detail.status.models;
+    render();
+  };
+  statuses.addEventListener("changed", update);
+  dialog.onclose = () => {
+    statuses.removeEventListener("changed", update);
+    dialog.remove();
+  };
   const { left, top } = anchor.getBoundingClientRect();
   dialog.style.setProperty("--anchor-x", left + "px");
   dialog.style.setProperty("--anchor-bottom", (window.innerHeight - top + 6) + "px");
   dialog.showModal();
   select(initial.provider);
+  for (const name of localProviders) if (name !== provider) refreshStatus(agents, name);
   if (matchMedia("(min-width: 681px)").matches) search.focus();
   else get('[aria-pressed="true"]')?.focus();
 }

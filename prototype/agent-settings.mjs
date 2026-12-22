@@ -1,23 +1,22 @@
 import { accessFor, hasAgentHistory, settingsFor, taskAgent, validOptions } from "../src/agent-options.mjs";
 import { escape, icon } from "./icons.mjs";
 import { agentFields, bindAgentFields } from "./agent-choice.mjs";
+import { amountLeft, currentLimits, resetTime, statusOf, windowName } from "./agent-status.mjs";
 
-function describeUsage(report) {
+function describeUsage(report, status) {
   const number = new Intl.NumberFormat();
-  const time = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" });
+  const time = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
   const tokens = report?.input !== undefined
     ? number.format(report.input) + " input · " + number.format(report.output) + " output tokens"
-    : "Token usage unknown";
-  const limits = (report?.limits ?? []).filter(({ reset }) => reset > Date.now());
-  const details = limits.map(({ minutes, remaining, reset }) => {
-    const window = minutes % 1440 === 0 ? minutes / 1440 + "d" :
-      minutes % 60 === 0 ? minutes / 60 + "h" : minutes + "m";
-    const amount = remaining > 0 && remaining < 1 ? "<1" : Math.floor(remaining);
-    return window + " · " + amount + "% left until " + time.format(reset);
-  });
+    : report && "Token usage unknown";
+  const limits = currentLimits(newest(report, status));
   return [report && "Last reply · " + time.format(report.time), tokens,
-    ...(!details.length ? ["Remaining limit unknown"] : details)].filter(Boolean).join("\n");
+    ...(!limits.length ? ["Remaining limit unknown"] : limits.map((limit) =>
+      [windowName(limit), amountLeft(limit) + " left", resetTime(limit)].filter(Boolean).join(" · ")))].filter(Boolean).join("\n");
 }
+
+// The last reply and the last look at the account both carry limits.
+const newest = (report, status) => status?.limits && !(report?.limits.length && report.time > status.time) ? status : report;
 
 export function editAgentSettings({ agents, provider, chat, hasContent, queued, verify, save, initial, pending, running }) {
   const mission = Boolean(chat.mission);
@@ -61,8 +60,9 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
   let forget = false;
   let choice;
   let refresh;
+  // A different sign-in never receives this conversation. A different model of
+  // the same one can carry on with it.
   const separate = () => hasContent && (choice.provider !== provider || choice.account !== options.account ||
-    choice.model !== options.model || choice.effort !== options.effort ||
     (options.profile ? options.profile !== choice.profile : !chat.unsent && hasAgentHistory(chat)));
 
   function update() {
@@ -98,8 +98,9 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
 
   function display(report) {
     clearTimeout(refresh);
-    usage.textContent = describeUsage(report);
-    const future = report?.limits.filter(({ reset }) => reset > Date.now()) ?? [];
+    const status = statusOf(choice.provider, choice.account);
+    usage.textContent = describeUsage(report, status);
+    const future = currentLimits(newest(report, status)).filter(({ reset }) => reset);
     if (future.length) {
       const delay = Math.min(...future.map(({ reset }) => reset)) - Date.now();
       refresh = setTimeout(() => display(report), Math.min(2_147_483_647, delay));
@@ -140,7 +141,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     choice = current;
     clearTimeout(refresh);
     alert.textContent = state?.error ?? "";
-    usage.hidden = Boolean(state) && !state.report;
+    usage.hidden = Boolean(state) && !state.report && !(state.profile && statusOf(current.provider, current.account)?.limits);
     if (!state) usage.textContent = "Checking this account…";
     else display(state.report);
     update();

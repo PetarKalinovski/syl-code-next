@@ -177,7 +177,7 @@ async function exercise(width) {
       assert.equal(fedora.histories.get("chat-1").thread.settledOverride, "settled");
       assert.equal(mac.histories.get("chat-1").thread.settledOverride, null);
       await find('[data-action="back"]').click();
-      await find("#shelf button").click();
+      await find("#shelf [data-action=closed]").click();
       await check("closed");
       await open(fedora);
       await find("#remote-chat .notice").filter({ hasText: "Closed" }).waitFor();

@@ -1,5 +1,5 @@
 import { finished, isTaskParent, stages, taskActivity } from "../src/task-data.mjs";
-import { editAccess, settingsFor, taskAgent, validTaskAgent } from "../src/agent-options.mjs";
+import { editAccess, effortName, settingsFor, taskAgent, validTaskAgent } from "../src/agent-options.mjs";
 import { optionalAgent, bindAgentFields, modelLabel } from "./agent-choice.mjs";
 import { escape, icon } from "./icons.mjs";
 import { quietMode } from "./sidebar.mjs";
@@ -10,7 +10,7 @@ export function taskReceipt(task) {
     <small>${escape(agentName(task))}</small><p>${escape(task.instruction)}</p>${location(task.folder)}</details>`;
 }
 
-const agentName = (task) => [task.provider, task.account, modelLabel(task), task.effort].filter(Boolean).join(" · ");
+const agentName = (task) => [task.provider, task.account, modelLabel(task), effortName(task.effort)].filter(Boolean).join(" · ");
 
 function location(folder) {
   return folder ? `<div class="task-location"><code>${escape(folder.branch)}</code>
