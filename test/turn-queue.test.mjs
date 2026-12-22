@@ -231,6 +231,14 @@ test("every tool call is one step, whichever tool it is and whenever it is repor
   assert.equal(steps(start, finish, finish, start, start, finish, finish), 4);
   assert.equal(steps(start, other, finish, finish), 3);
   assert.equal(steps(start, item("completed", "a", "file_change")), 1);
+  // Either report can lack the id, in either order and with other calls between.
+  const [named, , ended] = both("a", "file_change"), [second, , done] = both("b", "file_change");
+  assert.equal(steps(named, finish), 1);
+  assert.equal(steps(named, second, finish, finish), 2);
+  assert.equal(steps(named, second, finish, done), 2);
+  assert.equal(steps(named, start, finish, ended), 2);
+  assert.equal(steps(named, finish, ended), 1);
+  assert.equal(steps(named, ended, finish), 2);
   assert.equal(steps(both("a", "reasoning"), both("b", "todo_list"), both("c", "error")), 0);
 
   const use = (type, name) => ({ type: "stream_event", event: { type: "content_block_start", content_block: { type, name } } });
@@ -258,6 +266,20 @@ test("a Claude message that was never streamed is kept once, and only from the a
   assert.deepEqual(notes(whole("a", "Looking first."), whole("b", "Done.")), ["Looking first."]);
   assert.deepEqual(notes(live("a", "Looking first."), whole("b", "Checking."), live("c", "Done.")), ["Looking first.", "Checking."]);
   assert.deepEqual(notes(whole("a", "From a subagent.", { parent_tool_use_id: "t1" }), live("b", "Done.")), []);
+  // The whole message fills in whatever the stream missed, without repeating the rest.
+  const begin = stream({ type: "message_start", message: { id: "a" } });
+  const block = (text) => stream({ type: "content_block_start", content_block: { type: "text", text } });
+  const part = (text) => stream({ type: "content_block_delta", delta: { type: "text_delta", text } });
+  const read = whole("b"), all = whole("a", "Looking first.");
+  read.message.content = [{ type: "tool_use", id: "t1", name: "Read" }];
+  for (const events of [[begin], [begin, part("Looking")], [begin, block(""), part("Looking first.")], [begin, block("Looking")], [begin, block("")], []])
+    assert.deepEqual(notes(...events, all, read), ["Looking first."], JSON.stringify(events));
+  assert.deepEqual(notes(begin, block(""), part("One."), whole("a", "One."), block(""), part("Tw"), whole("a", "Two."), read), ["One.", "Two."]);
+  assert.deepEqual(notes(begin, all, all, read), ["Looking first."]);
+  assert.deepEqual(notes(part("Looking"), all, read), ["Looking first."]);
+  assert.deepEqual(notes(stream({ type: "message_start" }), part("Looking first."), all, read), ["Looking first."]);
+  assert.deepEqual(notes(begin, part("Something"), all, read), ["Something", "Looking first."]);
+  assert.deepEqual(notes(whole(undefined, "Unidentified."), read), []);
   const error = whole("a", "API Error");
   error.message.model = "<synthetic>";
   assert.deepEqual(notes(error, live("b", "Done.")), []);

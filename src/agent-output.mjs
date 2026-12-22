@@ -25,21 +25,25 @@ function codexAction(item) {
   if (item.type.endsWith("tool_call")) return "Using tools";
 }
 
-// A tool call can be reported when it starts, when it finishes or both, with or
-// without an id. Whatever arrives, it is one step.
+// A tool call can be reported when it starts, when it finishes or both, and
+// either report can lack the id. Whatever arrives, it is one step.
 export function stepOnce() {
   const ids = new Set(), open = new Map();
-  return (kind, id, finished) => {
-    const known = typeof id === "string" && id;
-    if (known && ids.has(id)) return false;
-    if (known) ids.add(id);
-    const waiting = open.get(kind) ?? 0;
-    if (finished && waiting) {
-      open.set(kind, waiting - 1);
-      return false;
+  return (kind, value, finished) => {
+    const id = typeof value === "string" && value ? value : undefined;
+    const waiting = open.get(kind) ?? [];
+    open.set(kind, waiting);
+    const known = id !== undefined && ids.has(id);
+    if (id !== undefined) ids.add(id);
+    if (!finished) {
+      if (!known) waiting.push(id);
+      return !known;
     }
-    if (!finished && !known) open.set(kind, waiting + 1);
-    return true;
+    // Its own start, else one without an id. A finish without an id can end any of them.
+    let start = waiting.indexOf(id);
+    if (start < 0 && !known) start = id === undefined ? waiting.length - 1 : waiting.indexOf(undefined);
+    if (start >= 0) waiting.splice(start, 1);
+    return !known && start < 0;
   };
 }
 
@@ -55,7 +59,11 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   let limit;
   let usage;
   let writing = false;
-  const streamed = new Set();
+  // The text of each Claude message so far, block by block, and the block still open.
+  const messages = new Map();
+  let blocks = [];
+  let block;
+  let unnamed = true;
   const step = stepOnce();
 
   function identify(value) {
@@ -80,6 +88,22 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   function endMessage(update) {
     if (writing || update) progress({ ...update, ...(writing && { reset: true }) });
     writing = false;
+    block = undefined;
+  }
+
+  // Text streamed without a message id belongs to the next one reported whole.
+  function openMessage(id, whole) {
+    blocks = messages.get(id) ?? (whole && unnamed ? blocks : []);
+    unnamed = typeof id !== "string";
+    if (!unnamed) messages.set(id, blocks);
+  }
+
+  function claudeText(delta, fresh) {
+    if (fresh) endMessage();
+    if (typeof delta !== "string") return;
+    if (!block) blocks.push(block = { text: "" });
+    block.text += delta;
+    text(delta);
   }
 
   function codex(event) {
@@ -113,16 +137,19 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
       endMessage({ action: Object.hasOwn(claudeActions, name) ? claudeActions[name] : "Using tools" });
   }
 
-  // The CLI also reports each message whole. That is the only report of one it
-  // couldn't stream, and a repeat of any other. It writes its own errors this way too.
+  // The CLI also reports each message whole. It repeats what was streamed, fills
+  // in what wasn't, or is the only report. Text without a message id can't be
+  // matched to one, and the CLI's own errors are not the agent's words.
   function claudeMessage({ id, model, content }) {
     if (!Array.isArray(content)) return;
-    const unseen = typeof id === "string" && !streamed.has(id) && model !== "<synthetic>";
-    for (const block of content) {
-      if (isToolUse(block)) claudeTool(block, true);
-      if (block?.type !== "text" || !unseen) continue;
-      endMessage();
-      text(block.text);
+    if (typeof id === "string") openMessage(id, true);
+    for (const part of content) {
+      if (isToolUse(part)) claudeTool(part, true);
+      if (part?.type !== "text" || typeof part.text !== "string" || typeof id !== "string" || model === "<synthetic>") continue;
+      const [sent] = blocks.filter((item) => part.text.startsWith(item.text)).sort((a, b) => b.text.length - a.text.length);
+      if (sent?.text === part.text) continue;
+      if (sent && sent === block) claudeText(part.text.slice(sent.text.length));
+      else claudeText(part.text, true);
     }
   }
 
@@ -158,19 +185,16 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     }
     if (event.type === "assistant" && event.message) claudeMessage(event.message);
     if (event.type !== "stream_event") return;
-    const { type, message, content_block: block, delta } = event.event;
+    const { type, message, content_block: part, delta } = event.event;
     if (type === "message_start") {
       endMessage();
-      streamed.add(message?.id);
+      openMessage(message?.id, false);
     }
-    if (type === "content_block_delta" && delta?.type === "text_delta") text(delta.text);
+    if (type === "content_block_delta" && delta?.type === "text_delta") claudeText(delta.text);
     if (type === "content_block_start") {
       // A new block or a tool call completes the text before it.
-      if (block?.type === "text") {
-        endMessage();
-        text(block.text);
-      }
-      if (isToolUse(block)) claudeTool(block, false);
+      if (part?.type === "text") claudeText(part.text ?? "", true);
+      if (isToolUse(part)) claudeTool(part, false);
     }
   }
 
