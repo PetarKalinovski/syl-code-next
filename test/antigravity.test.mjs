@@ -80,6 +80,16 @@ test("Antigravity counts a tool call once, even when only its updates arrive", (
   update("tool_call_update", undefined, { status: "completed" });
   update("tool_call", "c", { parentToolCallId: "a" });
   assert.deepEqual(actions, ["Using tools", "Using tools", "Using tools"]);
+  // A call without an id that has ended leaves the next one to count for itself.
+  for (const status of ["completed", "failed"]) {
+    actions.length = 0;
+    update("tool_call");
+    update("tool_call_update", undefined, { status: "in_progress" });
+    update("tool_call_update", undefined, { status });
+    update("tool_call_update", undefined, { status });
+    update("tool_call_update", "d" + status, { status: "completed" });
+    assert.deepEqual(actions, ["Using tools", "Using tools"], status);
+  }
 });
 
 test("Antigravity confirms model and effort, streams one session, attaches images and resumes only its own ID", async (t) => {

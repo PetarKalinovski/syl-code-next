@@ -79,8 +79,11 @@ export function antigravityTurn(options, cwd, input, stdin, whenReady) {
       answer += delta;
     } else if (event.sessionUpdate === "tool_call" || event.sessionUpdate === "tool_call_update") {
       const first = event.sessionUpdate === "tool_call";
-      // An update without an id can't be told from the call it belongs to.
-      if ((first || event.toolCallId) && step("tool", event.toolCallId, !first)) onProgress?.({ action: "Using tools" });
+      // An update without an id can't be told from the call it belongs to. It is
+      // never a call of its own, but its end completes one that has no id either.
+      if (first || event.toolCallId) {
+        if (step("tool", event.toolCallId, !first)) onProgress?.({ action: "Using tools" });
+      } else if (event.status === "completed" || event.status === "failed") step("tool", undefined, true);
       if (event.kind === "edit" && event.toolCallId) edits.set(event.toolCallId, event.locations ?? []);
       if (event.status === "completed" && edits.has(event.toolCallId)) {
         for (const location of event.locations ?? edits.get(event.toolCallId)) onFileEdit?.(location.path);
