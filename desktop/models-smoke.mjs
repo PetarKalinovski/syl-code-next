@@ -267,6 +267,9 @@ async function exercise(width) {
       await fits();
       await click("[data-action=coordinator]");
       await choose(prefs, "Antigravity", "orchard", "high");
+      // Off unless asked for, since Syl can't see who Antigravity is signed in as.
+      assert.ok(!await prefs.locator("[name=remember]").isChecked());
+      await prefs.locator("[name=remember]").check();
       await prefs.locator("[name=when]").selectOption("restart");
       await prefs.locator(".apply").click();
       await find(".response").filter({ hasText: "Ready 🌱 orchard" }).nth(1).waitFor();
@@ -472,7 +475,8 @@ async function exercise(width) {
       await picker.getByRole("button", { name: "Haiku", exact: true }).click();
       const changed = (await current()).chat;
       assert.equal(changed.agent.model, "haiku");
-      assert.equal(changed.agent.effort, "low");
+      // This CLI hasn't said that Haiku has a low effort, so none is sent.
+      assert.equal(changed.agent.effort, "");
       assert.equal(changed.agentSession, undefined);
       const freshCall = await askWork("Start the new plan.");
       assert.ok(!freshCall.args.includes("--resume"));

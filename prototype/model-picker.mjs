@@ -36,13 +36,17 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
   let account;
   let state;
   let options;
+  let settled = false;
   // What the next choice will use. It starts as this chat's own effort.
   let effort = "";
   const current = () => provider === initial.provider && account === initial.account &&
     (!initial.profile || state?.profile === initial.profile);
+  // An effort goes along only to a model known to have it or one below it.
   function choice(model) {
     const entry = options?.find(({ id }) => id === model);
-    return { provider, model, account, profile: state?.profile, effort: model ? fitEffort(effort, entry) : "" };
+    const keep = current() && model === initial.model;
+    return { provider, model, account, profile: state?.profile,
+      effort: !model ? "" : entry?.efforts ? fitEffort(effort, entry) : keep ? effort : "" };
   }
 
   function row({ id, name, note }) {
@@ -78,7 +82,8 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
   function render() {
     const query = search.value.toLowerCase().trim().split(/\s+/);
     const usual = describeModel(effective(provider, { account }, editable));
-    const rows = [{ id: "", name: "Default", note: usual && usual + (editable ? ", set in " + provider : "") }, ...(options ?? [])];
+    const rows = [{ id: "", name: "Default", note: usual ? usual + (editable ? ", set in " + provider : "")
+      : settled && options?.length ? provider + " doesn’t say which model this is" : "" }, ...(options ?? [])];
     if (current() && initial.model && !rows.some((item) => item.id === initial.model))
       rows.push({ id: initial.model, name: initial.model });
     const matches = rows.filter(({ id, name, note = "" }) => query.every((word) => [name, id, note].join(" ").toLowerCase().includes(word)));
@@ -90,7 +95,7 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
     status.textContent = state?.error || (!state ? "Checking account…" : !options ? "Loading models…" :
       !matches.length ? "No matching models." : !options.length ? "Model list unavailable. Use the default or enter a model ID in More settings." : "");
     message.textContent = mission ? "Changing models starts a fresh session in this mission. Queued messages will pause." :
-      separate && provider && (provider !== initial.provider || account !== initial.account)
+      separate && provider && (provider !== initial.provider || account !== initial.account || !initial.profile)
         ? "Picking one starts a new chat, so this conversation isn’t sent to another account." : "";
     footer.disabled = !state;
     renderEffort();
@@ -102,10 +107,10 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
     state = result;
     get(".account").hidden = get("[name=account]").options.length === 1 && !state?.error;
     render();
-  }, (models) => {
+  }, (models, done = false) => {
     options = models;
+    settled = done;
     render();
-    if (models) refreshStatus(agents, provider, account);
   });
 
   function select(name) {
@@ -168,11 +173,7 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
   };
   get("[data-dismiss]").onclick = () => dialog.close();
   dialog.onclick = (event) => { if (event.target === dialog) dialog.close(); };
-  const update = ({ detail }) => {
-    if (!state) return;
-    if (detail.status.profile === state.profile && detail.status.models?.length) options = detail.status.models;
-    render();
-  };
+  const update = () => { if (state) render(); };
   statuses.addEventListener("changed", update);
   dialog.onclose = () => {
     statuses.removeEventListener("changed", update);

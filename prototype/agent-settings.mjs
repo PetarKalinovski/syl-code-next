@@ -1,4 +1,4 @@
-import { accessFor, hasAgentHistory, settingsFor, taskAgent, validOptions } from "../src/agent-options.mjs";
+import { accessFor, carriesSession, editAccess, hasAgentHistory, keepsSession, settingsFor, taskAgent, validOptions } from "../src/agent-options.mjs";
 import { escape, icon } from "./icons.mjs";
 import { agentFields, bindAgentFields } from "./agent-choice.mjs";
 import { amountLeft, currentLimits, resetTime, statusOf, windowName } from "./agent-status.mjs";
@@ -26,9 +26,11 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
   const options = settingsFor(chat);
   const preset = pending?.options ?? options;
   const saved = taskAgent(pending?.provider ?? provider, preset);
-  // This chat's own choice, and the one for the chat another account would start.
-  const keep = { here: preset.remember, apart: true };
-  const place = () => !mission && separate() ? "apart" : "here";
+  // What the user set here, for this chat and for one another account would start.
+  const kept = new Map();
+  const place = () => (!mission && separate() ? "apart " : "here ") + choice.provider;
+  const usual = () => !mission && separate() ? keepsSession(chat.project, choice)
+    : carriesSession(chat.project, { ...preset, provider: saved.provider }, choice);
   dialog.innerHTML = `<form autocomplete="off">
     <div class="heading"><h2 id="agent-title">${mission ? "Mission coordinator" : escape(initial?.provider ?? provider)}</h2>
       <button type="button" class="square" data-dismiss aria-label="Close settings">${icon("close", 16)}</button>
@@ -86,9 +88,11 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
       : "Only this chat’s messages are included, up to 32,768 characters.";
     if (remember) {
       remember.disabled = limited || !choice.profile;
-      remember.checked = !remember.disabled && keep[place()];
+      remember.checked = !remember.disabled && (kept.get(place()) ?? usual());
       dialog.querySelector(".remember-hint").textContent = limited
         ? "Shorter context starts each message without a session."
+        : choice.provider === "Antigravity"
+        ? "Syl can’t see which account Antigravity uses. If you switch accounts there, choose Start fresh next time here."
         : "The agent still knows the files it read and the commands it ran. The CLI stores this on your computer.";
     }
     if (fresh) fresh.hidden = separate() || limited || !remember.checked;
@@ -119,7 +123,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
   });
   context.onchange = update;
   if (remember) remember.onchange = () => {
-    keep[place()] = remember.checked;
+    kept.set(place(), remember.checked);
     update();
   };
   if (when) when.onchange = update;
@@ -147,5 +151,5 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
     if (!state) usage.textContent = "Checking this account…";
     else display(state.report);
     update();
-  }, agents, initial ?? saved);
+  }, { agents, start: initial ?? saved, editable: editAccess(chat) });
 }

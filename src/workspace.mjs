@@ -1,6 +1,6 @@
 import { validTask, validTaskMessage } from "./task-data.mjs";
 import { validAlias } from "./sidebar.mjs";
-import { localProviders, validMission, validOptions, validSession, validSessionId } from "./agent-options.mjs";
+import { localProviders, replyLabelLimit, validMission, validOptions, validSession, validSessionId } from "./agent-options.mjs";
 import { computers, connectionName } from "./connection-options.mjs";
 import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
@@ -27,7 +27,7 @@ function validMessage(message, parent) {
     (message.task === undefined || validTaskMessage(message, parent)) &&
     (message.provider === undefined || localProviders.includes(message.provider)) &&
     (message.model === undefined || (message.provider !== undefined && typeof message.model === "string" &&
-      message.model.length > 0 && message.model.length <= 128)) &&
+      message.model.length > 0 && message.model.length <= replyLabelLimit)) &&
     typeof message.text === "string" &&
     (message.role === "user" || message.role === "assistant")
   );
@@ -103,7 +103,7 @@ function validSidebar(state) {
 
 function validWorkspace(value) {
   if (
-    !fields(value, ["version", "projects", "rows", "selected", "grants", "legacyProjects", "quiet", "folded"]) ||
+    !fields(value, ["version", "projects", "rows", "selected", "grants", "legacyProjects", "quiet", "folded", "choices"]) ||
     (value.quiet !== undefined && typeof value.quiet !== "boolean") ||
     value.version !== 1 ||
     !Array.isArray(value.projects) ||
@@ -119,6 +119,19 @@ function validWorkspace(value) {
     if (!directory(root) || !directory(path) || projects.has(path)) return false;
     if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) return false;
     projects.set(path, root);
+  }
+
+  // What was last used in each project, and without one.
+  if (value.choices !== undefined) {
+    const chosen = new Set();
+    if (!Array.isArray(value.choices)) return false;
+    for (const choice of value.choices) {
+      if (!fields(choice, ["project", "model", "agent"]) || chosen.has(choice.project) ||
+          (choice.project !== null && !projects.has(choice.project)) || !localProviders.includes(choice.model) ||
+          !fields(choice.agent, ["model", "effort", "account", "profile", "context"]) ||
+          !validOptions({ ...choice.agent, remember: false })) return false;
+      chosen.add(choice.project);
+    }
   }
 
   const granted = new Set();

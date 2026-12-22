@@ -3,6 +3,8 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { describeModel } from "../prototype/agent-status.mjs";
+import { agentDefaults, effortLevels } from "../src/agent-options.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 
 function fixture(t) {
@@ -294,4 +296,30 @@ test("a mission's draft is kept without text until it is sent or discarded", (t)
   assert.deepEqual(store.load(), value);
   delete value.rows[1].chat.mission;
   assert.throws(() => store.save(value), /invalid workspace/);
+});
+
+test("a reply from the longest model ID at any effort can be saved, and nothing longer", (t) => {
+  const { store } = fixture(t);
+  const data = workspace();
+  const id = "m".repeat(128);
+  data.rows[0].chat.agent = { ...agentDefaults, model: id, effort: "xhigh" };
+  for (const effort of effortLevels) {
+    data.rows[0].chat.history[1] = { role: "assistant", text: "Two", provider: "Codex", model: describeModel({ name: id, effort }) };
+    store.save(data);
+    assert.deepEqual(store.load(), data);
+  }
+  data.rows[0].chat.history[1].model = "m".repeat(161);
+  assert.throws(() => store.save(data), /invalid workspace/);
+});
+
+test("the choice last used in each project is saved once per known project", (t) => {
+  const { store } = fixture(t);
+  const agent = { model: "sonnet", effort: "low", account: "Work", profile: "a".repeat(64) };
+  const data = { ...workspace(), choices: [{ project: "/other", model: "Claude Code", agent }, { project: null, model: "Codex", agent: { model: "", effort: "", account: "" } }] };
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+  const [choice] = data.choices;
+  for (const choices of [[choice, choice], [{ ...choice, project: "/unknown" }], [{ ...choice, model: "Pi" }], [{ ...choice, agent: { ...agent, remember: true } }],
+    [{ ...choice, agent: { ...agent, effort: "endless" } }], [{ ...choice, extra: 1 }], {}])
+    assert.throws(() => store.save({ ...data, choices }), /invalid workspace/);
 });

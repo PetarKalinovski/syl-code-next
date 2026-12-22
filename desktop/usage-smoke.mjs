@@ -90,7 +90,7 @@ async function exercise(width) {
       await shows("Codex · Test Coder · Medium");
       await attach(project);
       await shows("Codex · Test Small · High");
-      assert.equal((await current()).agent, undefined, "Naming the default must not choose it");
+      assert.deepEqual([(await current()).agent.model, (await current()).agent.effort], ["", ""], "Naming the default must not choose it");
       await nav();
       assert.match(await find("#shelf [data-action=usage]").innerText(), /27% left/);
       await hide();

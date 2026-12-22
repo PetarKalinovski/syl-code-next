@@ -19,7 +19,7 @@ import { rememberReview, reviewAction, openReview } from "./review.mjs";
 import { showComputers, updateExportAvailability } from "./computers.mjs";
 import { reviewCopy } from "./handoff.mjs";
 import { dictation } from "./dictation.mjs";
-import { localProviders, effortName, accessFor, accessModes, agentDefaults, editAccess, hasAgentHistory, keepsSession, settingsFor, taskAgent } from "../src/agent-options.mjs";
+import { localProviders, effortName, accessFor, accessModes, agentDefaults, carriesSession, editAccess, hasAgentHistory, keepsSession, settingsFor, taskAgent } from "../src/agent-options.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
 import { modelLabel, modelNames, restoreModelName } from "./agent-choice.mjs";
 import { amountLeft, describeModel, effective, level, refreshStatus, resetTime, statuses, statusOf, tightest, windowName } from "./agent-status.mjs";
@@ -291,6 +291,11 @@ if (agents) {
   }).observe(messages);
 }
 
+// What was last sent with in each project, and what a new chat got from there
+// or elsewhere without the user picking it.
+const choices = new Map(saved?.choices?.map(({ project, ...choice }) => [project, choice]));
+const inherited = new WeakSet();
+
 let saveTimer;
 let saveFailed = false;
 let saveRevision = 0;
@@ -312,6 +317,8 @@ function saveWorkspace(incoming = null, switchKey) {
     ...(folded.size && { folded: [...folded] }),
     ...(legacyProjects.size && { legacyProjects: [...legacyProjects.values()] }),
     ...(quietMode() && { quiet: true }),
+    ...(choices.size && { choices: [...choices].filter(([path]) => path === null || projects.some((project) => project.path === path))
+      .map(([project, choice]) => ({ project, ...choice })) }),
     projects: projects.map(({ path, root }) => ({ path, root })),
     rows: [
       ...Array.from(unsent, (chat) => ({ chat, settled: false, draft: session.draft(chat) })),
@@ -975,18 +982,26 @@ function openChat(chat, persist = true, read = true) {
 // with what the open chat uses.
 function lastChoice(project) {
   if (!agents) return;
+  const last = choices.get(project);
+  if (last) return { model: last.model, agent: { ...agentDefaults, ...last.agent, remember: keepsSession(project, { ...last.agent, provider: last.model }) } };
   const usable = (chat) => chat?.machineId === "local" && chat.agent && !chat.mission && (project || modelFor(chat) !== "Antigravity");
   const { active, settled } = session.list();
   const chats = [current, ...active, ...settled].filter(usable);
   const chat = chats.find((item) => item.project === project) ?? chats[0];
   if (!chat) return;
-  const { profile, ...agent } = chat.agent;
-  // Without a name the first message binds the sign-in in use by then.
-  return { model: modelFor(chat), agent: { ...agent, ...(agent.account && profile && { profile }), remember: keepsSession(project, agent) } };
+  const provider = modelFor(chat), agent = reusable(chat.agent);
+  return { model: provider, agent: { ...agent, remember: keepsSession(project, { ...agent, provider }) } };
+}
+
+// Without a name the first message binds the sign-in in use by then.
+function reusable({ profile, remember, ...agent }) {
+  return { ...agent, ...(agent.account && profile && { profile }) };
 }
 
 function start(machineId = computer, project = null, model, agent, mode) {
-  if (!model) ({ model, agent } = lastChoice(project) ?? {});
+  const picked = Boolean(model);
+  if (!picked) ({ model, agent } = lastChoice(project) ?? {});
+  if (agents && keepsSession(project)) agent ??= { ...agentDefaults, remember: true };
   let id;
   do {
     id = "draft-" + ++serial;
@@ -996,17 +1011,19 @@ function start(machineId = computer, project = null, model, agent, mode) {
     machineId,
     project,
     title: "New chat",
-    ...(model && { model, agent }),
+    ...(model && { model }),
+    ...(agent && { agent }),
     ...(mode && { mode }),
     history: [],
     unsent: true,
   });
+  if (!picked) inherited.add(current);
 }
 
 function startMission({ title, project, choice, mode, brief, kickoff }) {
   folded.delete("missions");
   const { provider, ...options } = choice;
-  start(project.machineId, project.path, provider, { ...agentDefaults, ...options, remember: keepsSession(project.path) });
+  start(project.machineId, project.path, provider, { ...agentDefaults, ...options, remember: keepsSession(project.path, choice) });
   Object.assign(current, { title, mode, mission: { brief } });
   session.setDraft(current, kickoff);
   if (compact.matches) toggleNav(false);
@@ -1036,14 +1053,21 @@ function resetProjectAccess(chat, project, previous) {
   if (!agents) return;
   delete chat.mode;
   delete chat.agentSession;
-  if (chat.agent)
-    chat.agent = { ...chat.agent, remember: keepsSession(project, chat.agent) && (!previous || chat.agent.remember) };
+  const usual = keepsSession(project, { ...chat.agent, provider: modelFor(chat) });
+  if (chat.agent) chat.agent = { ...chat.agent, remember: usual && (!previous || chat.agent.remember) };
+  else if (chat.unsent && !previous && usual) chat.agent = { ...agentDefaults, remember: true };
 }
 
 function setDraftDestination(machineId, project) {
   if (current.machineId !== machineId || current.project !== project) {
     log.delete(current);
+    // A choice nobody made for this chat gives way to the one last used in the project.
+    const open = (inherited.has(current) || !current.agent) && !hasContent(current);
     resetProjectAccess(current, project, current.project);
+    if (open && choices.has(project)) {
+      Object.assign(current, lastChoice(project));
+      inherited.add(current);
+    }
   }
   const text = session.draft(current);
   session.setDraft(current, "");
@@ -1204,8 +1228,7 @@ function applyCoordinator(chat, { provider, options, reset }) {
 }
 
 function chooseModel(chat, anchor) {
-  const previous = settingsFor(chat);
-  const initial = taskAgent(modelFor(chat), previous);
+  const initial = taskAgent(modelFor(chat), settingsFor(chat));
   const work = workFor(chat);
   // Another sign-in never receives this conversation.
   const separate = !chat.mission && hasContent(chat);
@@ -1221,24 +1244,30 @@ function chooseModel(chat, anchor) {
     },
     apply(choice) {
       if (!active()) return "The chat changed. Open the model picker again.";
+      // The menu stays open after a new effort, so compare with what is set by now.
+      const previous = settingsFor(chat);
       const { provider, ...fields } = choice;
       const same = initial.provider === provider && initial.account === choice.account;
+      // A conversation from before sign-in checks can't show which account it belongs to.
+      const verified = same && (previous.profile || !separate);
       if (needsVerification(chat) || (same && previous.profile && previous.profile !== choice.profile)) {
         configureAgent(chat, needsVerification(chat), choice);
         return;
       }
-      if (same && previous.model === choice.model && previous.effort === choice.effort) return true;
+      if (verified && previous.model === choice.model && previous.effort === choice.effort) return true;
       const options = { ...previous, ...fields };
+      options.remember = carriesSession(chat.project, { ...previous, provider: initial.provider }, { ...options, provider });
       if (chat.mission) {
         if (!applyCoordinator(chat, { provider, options, reset: true }))
           return "Restore saving before switching the coordinator.";
-      } else if (separate && !same) {
-        startAgentChat(chat, provider, { ...options, remember: keepsSession(chat.project, options) });
+      } else if (separate && !verified) {
+        startAgentChat(chat, provider, { ...options, remember: keepsSession(chat.project, { ...options, provider }) });
         return;
       } else {
         chat.model = provider;
         chat.agent = options;
         delete chat.agentSession;
+        inherited.delete(chat);
         if (!same && editAccess(chat)) delete chat.mode;
         saveWorkspace();
       }
@@ -1282,6 +1311,7 @@ function configureAgent(chat, verify = needsVerification(chat), selected) {
       if (editAccess(chat) && (chosen !== provider || options.account !== settingsFor(chat).account)) delete chat.mode;
       if (chosen !== provider) chat.model = chosen;
       if (forget) delete chat.agentSession;
+      inherited.delete(chat);
       chat.agent = options;
       saveWorkspace();
       composer();
@@ -1406,6 +1436,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   const prepare = (task) => turn.fileStop ? Promise.race([task, turn.fileStop.promise]) : task;
   try {
     if (chat.project && !project) throw new Error("Choose this project again.");
+    if (!chat.mission && chat.machineId === "local") choices.set(chat.project, { model, agent: reusable(settingsFor(chat)) });
     if (!saveWorkspace()) throw new Error("Restore saving before sending.");
     const options = settingsFor(chat);
     if (!options.profile) {

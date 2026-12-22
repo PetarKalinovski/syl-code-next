@@ -130,7 +130,7 @@ else
           event.returnValue = {
             value: saved
               ? { projects: saved.projects, rows: saved.rows, selected: saved.selected,
-                  legacyProjects: saved.legacyProjects, folded: saved.folded, quiet }
+                  legacyProjects: saved.legacyProjects, folded: saved.folded, choices: saved.choices, quiet }
               : null,
             error: loadError,
           };

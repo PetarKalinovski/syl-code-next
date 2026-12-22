@@ -9,18 +9,22 @@ export const agentDefaults = Object.freeze({
   remember: false,
 });
 
-const projectDefaults = Object.freeze({ ...agentDefaults, remember: true });
-
 // A new project chat keeps the agent's session, so a follow-up still knows
 // the files it read and the commands it ran. A CLI session holds every
-// message, so it doesn't fit a chat that sends fewer.
-export function keepsSession(project, { context = "recent" } = {}) {
-  return Boolean(project) && context === "recent";
+// message, so it doesn't fit a chat that sends fewer. Antigravity can't say
+// who is signed in, so there it is only kept when the user asks for it.
+export function keepsSession(project, { provider, context = "recent" } = {}) {
+  return Boolean(project) && context === "recent" && provider !== "Antigravity";
 }
 
-export function settingsFor(chat) {
-  return chat.agent ?? (chat.unsent && keepsSession(chat.project) ? projectDefaults : agentDefaults);
+// A chat that moves to another provider starts with what is usual there,
+// unless the user had turned it off.
+export function carriesSession(project, from, to) {
+  if (from.provider === to.provider) return from.remember;
+  return keepsSession(project, to) && (from.remember || !keepsSession(project, from));
 }
+
+export const settingsFor = (chat) => chat.agent ?? agentDefaults;
 
 export function taskAgent(provider, { model, effort, account, profile }) {
   return { provider, model, effort, account, profile };
@@ -78,6 +82,8 @@ export function chatContext(history, context = "recent") {
 const effortNames = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
 export const effortLevels = Object.keys(effortNames);
 export const effortName = (level) => effortNames[level] ?? "";
+// A reply names its model, which can be a 128-character ID, and its effort.
+export const replyLabelLimit = 160;
 
 // A model can stop short of the effort chosen for another one. Use the
 // closest it has below that, and its own default if there is none.

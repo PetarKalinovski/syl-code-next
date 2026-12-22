@@ -13,7 +13,14 @@ const gitPath = execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).tr
 // the agent still knows the file it read in an earlier turn.
 const agent = `#!${process.execPath}
 const fs = require("node:fs"), { randomUUID } = require("node:crypto");
-const args = process.argv.slice(2), claude = process.argv[1].endsWith("/claude"), input = fs.readFileSync(0, "utf8");
+const args = process.argv.slice(2), claude = process.argv[1].endsWith("/claude");
+// The keychain can hold another sign-in without a trace in any file.
+if (args[0] === "auth") {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: fs.readFileSync(__dirname + "/who", "utf8"), orgId: "org" }));
+  process.exit(0);
+}
+if (args[0] === "app-server") process.exit(1);
+const input = fs.readFileSync(0, "utf8");
 const home = process.env[claude ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"] ?? process.env.HOME;
 const resume = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : args.includes("resume") ? args[args.indexOf("resume") + 1] : "";
 const kept = !args.includes("--ephemeral") && !args.includes("--no-session-persistence");
@@ -22,7 +29,8 @@ const id = resume || randomUUID(), file = home + "/sessions/" + id;
 const say = (value) => console.log(JSON.stringify(value));
 if (resume && !fs.existsSync(file)) {
   // As Claude Code 2.1.354 and Codex 0.177.1 do.
-  if (claude) say({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, session_id: resume });
+  if (claude) say({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, session_id: resume, startup_failure_reason: "resume_target_not_found" });
+  else console.error("Error: thread/resume: thread/resume failed: no rollout found for thread id " + resume + " (code -32600)");
   process.exit(1);
 }
 if (fs.existsSync(__dirname + "/offline")) {
@@ -48,6 +56,9 @@ async function exercise(width) {
   await symlink(gitPath, join(bin, "git"));
   for (const name of ["codex", "claude"]) await writeFile(join(bin, name), agent, { mode: 0o700 });
   await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ Codex: { Work: work } }));
+  await mkdir(join(dir, ".codex"));
+  for (const home of [work, join(dir, ".codex")]) await writeFile(join(home, "auth.json"), "synthetic fixture");
+  await writeFile(join(bin, "who"), "first@example.invalid");
   const env = process.env;
   process.env = { ...env, HOME: dir, PATH: bin, TMPDIR: dir };
   for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[key];
@@ -151,14 +162,28 @@ async function exercise(width) {
       await send("Read with Claude", 1, "I read");
       await send("Do you know them?", 2, "I remember");
       assert.ok((await last()).claude);
+      // The sign-in behind it is replaced. Its session holds the first account's conversation.
+      const held = (await current()).agentSession.id, before = (await calls()).length;
+      await writeFile(join(bin, "who"), "second@example.invalid");
+      await submit("Who is this?");
+      await find(".notice").filter({ hasText: "sign-in changed. Start a fresh session" }).waitFor();
+      assert.equal((await calls()).length, before, "Nothing may reach the other account");
+      assert.equal(await find("#compose textarea").inputValue(), "Who is this?");
+      await capture("memory-replaced");
+      await settings();
+      await click("#agent-settings .fresh");
+      await click("#agent-settings .apply");
+      await click(".send");
+      await find(".response").nth(2).filter({ hasText: "I read" }).waitFor();
+      assert.deepEqual([(await last()).resume, (await current()).agentSession.id === held], ["", false]);
       await rm(sessions, { recursive: true });
       await submit("Are they still there?");
       await notice.filter({ hasText: "Claude Code" }).waitFor();
       await click(".send");
-      await find(".response").nth(2).filter({ hasText: "I read" }).waitFor();
+      await find(".response").nth(3).filter({ hasText: "I read" }).waitFor();
 
       // Another account gets a new chat. It keeps its own session there.
-      const before = (await current()).agentSession.id;
+      const other = (await current()).agentSession.id;
       await settings();
       await find("#agent-settings [name=account]").waitFor();
       await page.keyboard.press("Escape");
@@ -170,9 +195,9 @@ async function exercise(width) {
       assert.deepEqual([(await last()).home, (await last()).resume, (await last()).kept, (await last()).texts],
         [work, "", true, ["Read at work"]]);
       await send("Known at work?", 2, "I remember");
-      assert.notEqual((await last()).resume, before);
+      assert.notEqual((await last()).resume, other);
       assert.equal((await readdir(join(work, "sessions"))).length, 1);
-      console.log(width, "New project chats keep the agent’s session through follow-ups and a restart. A deleted session is named and the next send carries the recent messages. Off stays off. No project keeps nothing.");
+      console.log(width, "New project chats keep the agent’s session through follow-ups and a restart. A replaced sign-in never gets one. A deleted session is named and the next send carries the recent messages. Off stays off. No project keeps nothing.");
     });
   } finally {
     process.env = env;

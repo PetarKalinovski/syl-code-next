@@ -414,7 +414,8 @@ async function exercise(width) {
       const fresh = await snapshot();
       const draft = fresh.rows.find((row) => row.chat.id === fresh.selected).chat;
       assert.deepEqual([draft.unsent, draft.title, draft.mission, draft.agent, draft.taskKey, draft.mode, draft.model,
-        draft.machineId, draft.project], [true, "New chat", undefined, undefined, undefined, undefined, undefined, "local", project]);
+        draft.machineId, draft.project], [true, "New chat", undefined, { model: "", effort: "", account: "", remember: true },
+        undefined, undefined, undefined, "local", project]);
       assert.equal(await page.getByText("Choose a nonempty file.").count(), 0);
       assert.equal(await page.getByText("couldn’t reply").count(), 0);
       assert.equal(await find("#compose textarea").inputValue(), "");

@@ -1,5 +1,5 @@
 import { agentDefaults, claudeModels, effortLevels, effortName, fitEffort, localProviders, taskAgent } from "../src/agent-options.mjs";
-import { statuses } from "./agent-status.mjs";
+import { effective, refreshStatus, statuses } from "./agent-status.mjs";
 import { escape, icon } from "./icons.mjs";
 
 // Keep the provider's label for display. Only the actual ID goes into saved settings.
@@ -73,28 +73,38 @@ export function agentFields(title, editable = true) {
 
 // The account list and catalog can finish out of order, including after a
 // different provider, account or dialog has taken over.
+// `models` gets the list, or nothing while it loads, and whether the CLI has
+// said all it will about it. A list can come first without effort levels.
 export function bindAccount(dialog, agents, changed, models) {
   const account = dialog.querySelector("[name=account]");
   let revision = 0;
   let provider;
+  let profile;
 
   async function inspect() {
     const id = ++revision;
     const selected = account.value;
+    profile = undefined;
     changed(selected);
     models();
     const result = await agents.accounts(provider, selected).catch(() => ({ error: "Couldn’t check the account." }));
     if (id !== revision || !dialog.open) return;
     changed(selected, result);
-    if (!result.profile) return models([]);
-    const options = await loadModels(agents, provider, selected, result.profile);
+    if (!result.profile) return models([], true);
+    let options = await loadModels(agents, provider, selected, result.profile);
     if (id !== revision || !dialog.open) return;
     models(options);
+    profile = result.profile;
+    const status = await refreshStatus(agents, provider, selected);
+    if (id !== revision || !dialog.open) return;
+    if (status?.profile === profile && status.models?.length) options = status.models;
+    models(options, true);
   }
 
   async function select(value) {
     const id = ++revision;
     provider = value.provider;
+    profile = undefined;
     account.disabled = true;
     account.replaceChildren(new Option("Current sign-in", ""));
     changed(value.account);
@@ -102,7 +112,7 @@ export function bindAccount(dialog, agents, changed, models) {
     const { accounts, error } = await agents.accounts(provider).catch(() => ({ error: "Couldn’t load accounts." }));
     if (id !== revision || !dialog.open) return;
     if (error) {
-      models([]);
+      models([], true);
       return changed(value.account, { error });
     }
     for (const name of accounts ?? []) account.add(new Option(name, name));
@@ -113,11 +123,16 @@ export function bindAccount(dialog, agents, changed, models) {
     inspect();
   }
 
+  const update = ({ detail: { status } }) => {
+    if (profile && status.profile === profile && status.models?.length) models(status.models, true);
+  };
+  statuses.addEventListener("changed", update);
+  dialog.addEventListener("close", () => statuses.removeEventListener("changed", update), { once: true });
   account.onchange = inspect;
   return select;
 }
 
-export function bindAgentFields(dialog, preset, changed, agents = window.sylAgents, start = preset) {
+export function bindAgentFields(dialog, preset, changed, { agents = window.sylAgents, start = preset, editable = true } = {}) {
   const get = (name) => dialog.querySelector('.agent-choice [name="' + name + '"]');
   const provider = get("provider"), model = get("model"), effort = get("effort"), custom = get("custom");
   const summary = dialog.querySelector(".agent-options summary span");
@@ -127,13 +142,19 @@ export function bindAgentFields(dialog, preset, changed, agents = window.sylAgen
   let selected;
   let fieldsProfile;
   let models;
+  let settled = false;
 
-  // Offer only the levels the chosen model has.
+  // Offer only the levels the model has. Until the CLI has listed them the
+  // current one stays. It says nothing about a custom model, so that has them all.
   function levels() {
-    const entry = models?.find(({ id }) => id === selected);
-    for (const option of effort.options) option.hidden = option.disabled =
-      Boolean(option.value && entry?.efforts && !entry.efforts.includes(option.value));
+    const id = selected || effective(provider.value, { account }, editable).id;
+    const entry = models?.find((item) => item.id === id);
+    for (const option of effort.options) option.hidden = option.disabled = Boolean(option.value) &&
+      (entry?.efforts ? !entry.efforts.includes(option.value) : !settled && option.value !== effort.value);
     effort.value = fitEffort(effort.value, entry);
+    const listed = models?.length;
+    status.textContent = !models ? "Loading models…" : [!listed && !state?.error && "No list available. Use the provider default or a custom ID.",
+      settled && state?.profile && !entry?.efforts && "Syl can’t check which effort levels this model has."].filter(Boolean).join(" ");
   }
 
   function fields(value) {
@@ -157,19 +178,19 @@ export function bindAgentFields(dialog, preset, changed, agents = window.sylAgen
     changed(value, state);
   }
 
-  function catalog(options) {
+  function catalog(options, done = false) {
     const typing = !custom.parentElement.hidden;
     models = options;
+    settled = done;
     model.replaceChildren(new Option("Default", ""));
     for (const { id, name } of options ?? []) model.add(new Option(name, id));
     if (selected && !typing && !options?.some((item) => item.id === selected))
       model.add(new Option(selected, selected));
     model.add(new Option("Custom ID…", "@"));
     model.value = typing ? "@" : selected;
+    const before = effort.value;
     levels();
-    status.textContent = !options ? "Loading models…" : !options.length && !state?.error
-      ? "No list available. Use the provider default or a custom ID." : "";
-    if (options?.length && summary) notify();
+    if ((options?.length && summary) || effort.value !== before) notify();
   }
 
   const selectAccount = bindAccount(dialog, agents, (label, result) => {
@@ -204,7 +225,7 @@ export function bindAgentFields(dialog, preset, changed, agents = window.sylAgen
     levels();
     notify();
   };
-  custom.oninput = () => { selected = custom.value.trim(); notify(); };
+  custom.oninput = () => { selected = custom.value.trim(); levels(); notify(); };
   effort.onchange = notify;
   select(start);
   return {
