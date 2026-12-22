@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { agentAccounts } from "./agent-accounts.mjs";
@@ -209,8 +209,53 @@ async function exercise(width) {
       const after = await sections();
       assert.match(after[0], /5 hours 98% left/);
       assert.match(after[1], /14% left/);
+
+      // Personal is the account the CLI itself uses, and the look through that label was the later one.
+      const again = async (change, note) => {
+        time += 61_000;
+        await change();
+        await usage.getByRole("button", { name: "Check again" }).click();
+        await usage.locator("[role=status]").filter({ hasText: "Checking" }).waitFor();
+        await usage.locator("[role=status]").filter({ hasText: "Checked" }).waitFor();
+        const shown = await sections();
+        assert.equal(shown.length, 4, shown.join("\n"));
+        assert.match(shown[1], note);
+      };
+      await again(() => {
+        next.claude = sampleStatus().claude;
+        next.claude.get_usage.rate_limits.five_hour.utilization = 33;
+        next.claude.homes.personal.get_usage.rate_limits.five_hour.utilization = 97;
+        return report(next);
+      }, /^Claude Code Personal Max 5 hours 3% left (?!.*last known)/);
+      // Without its CLI the account stays, with what is known and why that is old.
+      await again(() => rename(join(bin, "claude"), join(bin, "claude-away")),
+        /^Claude Code Personal Max 5 hours 3% left .*Claude Code isn’t installed\. These are the last known numbers\.$/);
+      await capture("usage-missing");
       await page.keyboard.press("Escape");
       await usage.waitFor({ state: "detached" });
+      // The sidebar says the same for a chat that uses the other label.
+      await page.keyboard.press("ControlOrMeta+Shift+o");
+      await button.click();
+      await click('#model-picker [data-provider="Claude Code"]');
+      await row("Opus 5.6").click();
+      assert.equal((await current()).agent.account, "");
+      await nav();
+      await find("#shelf [data-action=usage]").filter({ hasText: "3% left" }).waitFor();
+      await rename(join(bin, "claude-away"), join(bin, "claude"));
+      await nav();
+      await click('[data-action^="add-"][title*="Garden"]');
+      await shows("Codex · Test Coder · High");
+
+      // A CLI that was never there has no section.
+      await rename(join(bin, "agy"), join(bin, "agy-away"));
+      launch();
+      await restart();
+      await nav();
+      await click("#shelf [data-action=usage]");
+      await usage.locator("[role=status]").filter({ hasText: "Checked" }).waitFor();
+      assert.deepEqual((await sections()).map((text) => text.split(" ")[0]), ["Codex", "Claude", "Claude"]);
+      await page.keyboard.press("Escape");
+      await rename(join(bin, "agy-away"), join(bin, "agy"));
 
       // Without an answer the app still works and claims nothing.
       for (const name of ["codex", "claude", "agy"]) next[name] = { broken: true };

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { agentAccounts } from "../desktop/agent-accounts.mjs";
 import { agentStatus } from "../desktop/agent-status.mjs";
 import { installStatusClis, sampleStatus } from "../desktop/status-fixture.mjs";
-import { amountLeft, currentLimits, effective, refreshStatus, resetTime, tightest, windowName } from "../prototype/agent-status.mjs";
+import { amountLeft, currentLimits, effective, refreshStatus, resetTime, statusOf, tightest, windowName } from "../prototype/agent-status.mjs";
 import { effortLevels, fitEffort, validOptions, agentDefaults } from "../src/agent-options.mjs";
 import { NotInstalled, readOwner, readStatus } from "../src/agent-status.mjs";
 
@@ -209,6 +209,65 @@ test("a reply's limits count at once, whichever answer arrives first", async (t)
   late.resolve();
   await other;
   assert.deepEqual(await left(), [[300, 40], [10080, 66]]);
+});
+
+test("every label of an account shows the newest limits any of them learned", async (t) => {
+  const { dir } = await fixture(t);
+  await writeFile(join(dir, "agent-accounts.json"), JSON.stringify({ Codex: { Personal: join(dir, "personal"), Work: join(dir, "work") } }));
+  let time = 1_000_000, late;
+  const answers = {
+    "": { who: "me", plan: "pro", limits: [{ minutes: 300, remaining: 67 }, { minutes: 10080, remaining: 80 }] },
+    personal: { who: "me", plan: "pro", limits: [{ minutes: 300, remaining: 3 }, { minutes: 10080, remaining: 79 }] },
+    work: { who: "someone else", plan: "team", limits: [{ minutes: 300, remaining: 99 }] },
+  };
+  const status = agentStatus(agentAccounts(dir), { now: () => time, async read(provider, home) {
+    const answer = answers[home?.split("/").at(-1) ?? ""];
+    late?.asked.resolve();
+    await late?.promise;
+    if (answer instanceof Error) throw answer;
+    return { models: [], ...answer };
+  } });
+  const look = (account, age) => refreshStatus({ status: status.check }, "Codex", account, age);
+  const left = (account) => statusOf("Codex", account).limits?.map(({ minutes, remaining }) => [minutes, remaining]);
+  const same = (limits, error) => {
+    for (const account of ["", "Personal"]) assert.deepEqual([left(account), statusOf("Codex", account).error], [limits, error], account);
+    assert.deepEqual(left("Work"), [[300, 99]], "Another account keeps its own");
+  };
+  await look("Work");
+  await look("");
+  time += 60_000;
+  await look("Personal");
+  same([[300, 3], [10080, 79]]);
+  // A reply through the other label reports one window. The rest stays as last read.
+  time += 1_000;
+  status.update((await status.check("Codex", "")).profile, [{ minutes: 300, remaining: 2 }]);
+  await look("");
+  same([[300, 2], [10080, 79]]);
+  // It also knows better than a look through this label that started before it.
+  time += 60_000;
+  late = { ...Promise.withResolvers(), asked: Promise.withResolvers() };
+  answers.personal = { ...answers.personal, limits: [{ minutes: 300, remaining: 40 }, { minutes: 10080, remaining: 78 }] };
+  const reading = look("Personal", 0);
+  await late.asked.promise;
+  time += 1_000;
+  status.update(statusOf("Codex", "").profile, [{ minutes: 300, remaining: 1 }]);
+  await look("");
+  late.resolve();
+  await reading;
+  same([[300, 1], [10080, 78]]);
+  // One label's CLI doesn't answer, but the other's just did.
+  time += 60_000;
+  late = undefined;
+  answers[""] = new Error("PRIVATE");
+  answers.personal = { ...answers.personal, limits: [{ minutes: 10080, remaining: 77 }] };
+  await look("Personal", 0);
+  await look("", 0);
+  same([[10080, 77]]);
+  // Once neither answers, the last numbers stay with the reason.
+  time += 60_000;
+  answers.personal = new NotInstalled("Codex isn’t installed.");
+  await look("Personal", 0);
+  same([[10080, 77]], "Codex isn’t installed.");
 });
 
 test("a refused usage question keeps the last numbers of the same account only", async (t) => {

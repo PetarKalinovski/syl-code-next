@@ -42,7 +42,8 @@ export function showUsage(agents) {
     const rows = [];
     for (const { provider, account } of signIns) {
       const status = statusOf(provider, account);
-      if (status?.missing) continue;
+      // A CLI that isn't here has nothing to show, unless it was here before.
+      if (status?.missing && !status.limits?.length) continue;
       const same = status?.who && rows.find((row) => row.status?.who === status.who && row.provider === provider);
       if (same) same.accounts.push(account);
       else rows.push({ provider, accounts: [account], status });

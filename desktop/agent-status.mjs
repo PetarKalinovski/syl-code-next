@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { NotInstalled, readStatus } from "../src/agent-status.mjs";
+import { mergeLimits } from "../src/agent-usage.mjs";
 import { profileKey } from "./agent-accounts.mjs";
 
 const minute = 60_000;
@@ -7,12 +8,9 @@ const minute = 60_000;
 const secret = randomBytes(32);
 const sameAs = (who) => who ? createHmac("sha256", secret).update(who).digest("hex") : undefined;
 
-// Newer numbers replace the same window and add one that was missing.
-function merge(limits = [], newer = []) {
-  const same = (a) => (b) => a.minutes === b.minutes && a.scope === b.scope;
-  return [...limits.map((limit) => newer.find(same(limit)) ?? limit), ...newer.filter((limit) => !limits.some(same(limit)))]
-    .sort((a, b) => Boolean(a.scope) - Boolean(b.scope) || (a.scope ? 0 : a.minutes - b.minutes));
-}
+// When a number was true. A read counts from its start, because a reply that
+// ends during it knows better.
+const dated = (limits, time) => limits?.map((limit) => ({ ...limit, time }));
 
 // Remember what each sign-in reported. Reads start a CLI, so a provider gets
 // one at a time and callers share the one that is running.
@@ -37,6 +35,7 @@ export function agentStatus(accounts, { read = readStatus, now = Date.now, patie
     const before = entry.who;
     const turn = (running.get(provider) ?? Promise.resolve()).then(async () => {
       delete entry.reported;
+      const began = now();
       try {
         const { who, refused, ...status } = await read(provider, account?.path);
         const current = await accounts.resolve(provider, label, account);
@@ -44,14 +43,14 @@ export function agentStatus(accounts, { read = readStatus, now = Date.now, patie
         const owner = sameAs(who);
         const { limits, plan, resets, time } = entry;
         for (const key of ["error", "missing", "limits", "plan", "resets"]) delete entry[key];
-        Object.assign(entry, status, { who: owner, time: now() });
+        Object.assign(entry, status, { who: owner, time: began, ...(status.limits && { limits: dated(status.limits, began) }) });
         // The CLI answered, but not about usage. Its last numbers still stand for the same account.
         if (refused) {
           entry.error = provider + " didn’t share its limits.";
           if (limits && before === owner) Object.assign(entry, { limits, time, ...(plan && { plan }), ...(resets && { resets }) });
         }
         // A reply that ended while the CLI was answering knows better.
-        if (entry.reported && (!before || before === owner)) entry.limits = merge(entry.limits, entry.reported);
+        if (entry.reported && (!before || before === owner)) entry.limits = mergeLimits(entry.limits, entry.reported);
       } catch (error) {
         entry.error = error instanceof NotInstalled ? error.message : provider + " didn’t answer.";
         entry.missing = error instanceof NotInstalled;
@@ -81,9 +80,10 @@ export function agentStatus(accounts, { read = readStatus, now = Date.now, patie
     update(profile, limits) {
       if (!limits?.length) return;
       const entry = known.get(profile) ?? remember(profile, { profile });
-      entry.limits = merge(entry.limits, limits);
+      const newer = dated(limits, now());
+      entry.limits = mergeLimits(entry.limits, newer);
       entry.time ??= now();
-      entry.reported = merge(entry.reported, limits);
+      entry.reported = mergeLimits(entry.reported, newer);
     },
   };
 }

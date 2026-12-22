@@ -756,7 +756,8 @@ modelNames.addEventListener("loaded", ({ detail }) => {
   if (current.agent?.profile === detail) nameModel();
 });
 statuses.addEventListener("changed", ({ detail }) => {
-  if (detail.provider !== modelFor(current) || detail.account !== (current.agent?.account ?? "")) return;
+  // Another label can lead to the same account.
+  if (detail.provider !== modelFor(current)) return;
   usageRow();
   nameModel();
   const row = $("#compose .controls");

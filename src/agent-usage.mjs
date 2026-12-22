@@ -31,3 +31,10 @@ export function readUsage(provider, event, limit) {
     : limit ? [limit] : [];
   if (tokens || limits.length) return { ...tokens, limits };
 }
+
+// Newer numbers replace the same window and add one that was missing.
+export function mergeLimits(limits = [], newer = []) {
+  const same = (a) => (b) => a.minutes === b.minutes && a.scope === b.scope;
+  return [...limits.map((limit) => newer.find(same(limit)) ?? limit), ...newer.filter((limit) => !limits.some(same(limit)))]
+    .sort((a, b) => Boolean(a.scope) - Boolean(b.scope) || (a.scope ? 0 : a.minutes - b.minutes));
+}

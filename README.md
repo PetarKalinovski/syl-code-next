@@ -114,9 +114,9 @@ While the agent works, its earlier messages stay above the text it’s writing, 
 
 #### Usage
 
-**Usage** at the bottom of the sidebar shows how much is left of the limit your next message would reach first. Click it to see every account: the five-hour and weekly limits, limits for a single model, when each resets and any free resets. The model menu shows the same for the account you’re choosing. When less than 20% is left, a note also appears beside the model. Labels that lead to the same account share one section.
+**Usage** at the bottom of the sidebar shows how much is left of the limit your next message would reach first. Click it to see every account: the five-hour and weekly limits, limits for a single model, when each resets and any free resets. The model menu shows the same for the account you’re choosing. When less than 20% is left, a note also appears beside the model. Labels that lead to the same account share one section and show its newest numbers.
 
-The numbers come from the CLIs. Syl looks again after a reply, when you return to the window and when you choose **Check again**. If a CLI doesn’t answer or won’t share its limits, the last known numbers stay with a note. They clear when the app quits. Syl never estimates a limit from token counts.
+The numbers come from the CLIs. Syl looks again after a reply, when you return to the window and when you choose **Check again**. If a CLI doesn’t answer, won’t share its limits or is no longer installed, the last known numbers stay with a note. They clear when the app quits. Syl never estimates a limit from token counts.
 
 #### Optional accounts
 
