@@ -641,7 +641,7 @@ function feed() {
         ${local ? "" : `<button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>`}
         <button data-action="projects" title="${escape(current.project ?? "Choose project")}">${icon("folder")}<span class="clip">${escape(folderLabel(current.project) ?? (local ? "Choose project" : "No project"))}</span>${icon("down", 14)}</button>
       </div>
-    <small>${local ? "Choose a model below or send with the default." : "Demo · Messages stay in this tab"}</small></div>`;
+    <small>${!local ? "Demo · Messages stay in this tab" : current.project ? "" : "Agents can read here. Choose a project to let them edit."}</small></div>`;
     return;
   }
   $("#feed").innerHTML = `<article class="column">${missionCard(current, running)}${current.history
@@ -870,6 +870,12 @@ function runCommand(value) {
   terminal();
 }
 
+const accessNotes = {
+  Auto: "The agent checks each action before it runs",
+  "Full access": "Edits and commands run without checks",
+  "Read only": "The agent can read files and can’t change them",
+};
+
 function menu(kind) {
   const host = machine(current);
   const dialog = $("#options");
@@ -884,6 +890,8 @@ function menu(kind) {
       ["Demo permissions", ["Ask first", "Allow edits", "Read only"], current.mode ?? "Ask first"],
   };
   const [title, items, selected] = choices[kind];
+  const note = !current.project ? "Choose a project to enable editing." : current.mission ? "A mission needs Auto or Full access to run tasks." :
+    modelFor(current) === "Antigravity" ? "Antigravity needs Auto or Full access." : "";
   dialog.setAttribute("aria-label", title);
   dialog.innerHTML = `<div class="heading">${title}${button("cancel", "Close menu", "close", 16)}</div>
     ${items
@@ -893,17 +901,13 @@ function menu(kind) {
           current.mission || modelFor(current) === "Antigravity");
         return `<button class="option" data-action="select" data-kind="${kind}" data-index="${i}" data-value="${item}"
           ${local && blocked ? "disabled" : ""}>
-        ${m ? icon(m.icon) : ""}${item}
+        ${m ? icon(m.icon) : ""}${local && kind === "mode" ? `<span>${item}<small>${accessNotes[item]}</small></span>` : item}
         ${m ? `<small>${m.online ? "Online" : "Offline"}</small>` : ""}
         ${item === selected && (current.unsent || !m) ? icon("check", 16) : ""}
       </button>`;
       })
       .join("")}
-    ${local && kind === "mode" ? `<p class="mode-note">${current.project
-        ? "Auto: the agent’s own check approves each action. Full access: nothing is checked. Read only: the agent can only read files." +
-          (current.mission ? " A mission needs Auto or Full access to run tasks." :
-            modelFor(current) === "Antigravity" ? " Antigravity needs Auto or Full access." : "")
-        : "Choose a project to enable editing."}</p>` : ""}
+    ${local && kind === "mode" && note ? `<p class="mode-note">${note}</p>` : ""}
     ${
       kind === "machines"
         ? `<button class="connection" data-action="connection">

@@ -56,6 +56,8 @@
 .limit[data-level=low] { color: #e9c28c !important }
 .limit[data-level=out] { color: #f0a19a !important }
 #compose .controls .limit { font-size: 12.5px; padding: 0 8px; white-space: nowrap }
+#options .option:has(span small) { height: auto; min-height: 52px; padding-block: 7px }
+#options .option span small { display: block; margin: 1px 0 0; font-weight: 400 }
 @media (max-width: 680px) {
   #model-picker .efforts button { min-height: 36px }
   #model-picker .efforts { display: block; padding-left: 0 }
