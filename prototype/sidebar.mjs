@@ -33,7 +33,12 @@ export function quietMode() {
 }
 
 export function isVisibleChat() {
-  return document.hasFocus() && !document.hidden && !document.querySelector(".drawer, dialog[open]");
+  return isInFront() && !document.querySelector(".drawer, dialog[open]");
+}
+
+// A menu over the chat can hide a message, but not that the work stopped.
+export function isInFront() {
+  return document.hasFocus() && !document.hidden;
 }
 
 const ids = new WeakMap();

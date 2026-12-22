@@ -6,7 +6,7 @@ import test from "node:test";
 import { chatToHost } from "../src/hosted-chat.mjs";
 import { remoteCatalog } from "../src/remote-catalog.mjs";
 import {
-  hasUnread, hideHere, includesChat, markRead, markUnread, observeRemote, observeTranscript, pinnedFirst, readVisible, topState,
+  cameBack, hasUnread, hideHere, includesChat, markRead, markUnread, observeRemote, observeTranscript, pinnedFirst, readVisible, topState,
 } from "../src/sidebar.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 
@@ -27,16 +27,58 @@ test("the top of the sidebar keeps a chat until it was opened and left", () => {
   assert.equal(topState(state, { open: true }), null);
 });
 
-test("a chat elsewhere that stopped out of sight stays at the top until it was seen", () => {
-  const state = {}, stopped = { stopped: true };
-  assert.equal(topState(state, stopped), null, "It never worked while Syl was connected");
-  topState(state, { activities: ["running"] });
-  assert.equal(topState(state, stopped), "attention");
-  assert.equal(topState(state, stopped), "attention");
-  assert.equal(topState(state, { ...stopped, open: true }), "open");
-  assert.equal(topState(state, stopped), null);
-  topState(state, { activities: ["running"], open: true });
-  assert.equal(topState(state, stopped), null, "The user saw it stop");
+test("a chat elsewhere that stops out of sight needs a look until it was seen", () => {
+  const top = (state, chat, open = false) => topState(state, { activities: [chat.activity], open });
+  const idle = { messageId: "a", messageRevision: "Hello", snapshotSequence: 10 }, running = { ...idle, activity: "running" };
+  const stopped = (between = () => {}, visible = false) => {
+    const state = {};
+    observeRemote(state, idle, false);
+    assert.equal(top(state, idle), null, "It never worked while Syl was connected");
+    observeRemote(state, running, false);
+    assert.equal(top(state, running), "working");
+    between(state);
+    observeRemote(state, idle, visible);
+    return state;
+  };
+  const state = stopped();
+  assert.equal(top(state, idle), "attention");
+  // Selecting it isn't seeing it. Its transcript can fail to load.
+  assert.equal(top(state, idle, true), "attention");
+  assert.equal(top(state, idle), "attention");
+  observeTranscript(state, [{ id: "a", text: "Hello", sequence: 10 }], { visible: true, inView: () => true, opening: true, unreadVersion: state.unreadVersion });
+  assert.equal(top(state, idle, true), "open");
+  assert.equal(top(state, idle), null);
+  assert.equal(top(stopped(undefined, true), idle), null, "The user saw it stop");
+  // Mark read is enough, before and after it stops. A mark on an idle chat goes with it too.
+  assert.equal(top(stopped(markRead), idle), null);
+  const read = stopped();
+  markRead(read);
+  assert.equal(top(read, idle), null);
+  markUnread(read);
+  assert.equal(top(read, idle), "attention");
+  markRead(read);
+  assert.equal(top(read, idle), null);
+  // A closed chat stays out of the way.
+  const closed = {};
+  for (const chat of [idle, running, idle]) observeRemote(closed, { ...chat, closed: true }, false);
+  assert.equal(hasUnread(closed), false);
+});
+
+test("coming back clears only a mark made because nobody was looking", () => {
+  const state = {};
+  markUnread(state, true);
+  assert.equal(cameBack(state), true);
+  assert.equal(hasUnread(state), false);
+  assert.equal(cameBack(state), false);
+  // The user's own mark stays, also when a reply arrives after it or before it.
+  markUnread(state);
+  markUnread(state, true);
+  assert.equal(cameBack(state), false);
+  markRead(state);
+  markUnread(state, true);
+  markUnread(state);
+  assert.equal(cameBack(state), false);
+  assert.equal(hasUnread(state), true);
 });
 
 test("sidebar choices survive restart without changing the original chat, history or shared title", (t) => {

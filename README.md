@@ -62,7 +62,7 @@ Use **Undo import** before dismissing the confirmation. Next also saves a privat
 
 ### Keep track of background work
 
-**Now** at the top of the sidebar holds every chat and mission that is working, waits for you or has something you haven’t seen, with its project. Purple means it’s working and orange means it needs a look. After you open one it stays there until you go to another chat, then returns to its project. The list also covers connected computers, and folding a project doesn’t hide it.
+**Now** at the top of the sidebar holds every chat and mission that is working, waits for you or has something you haven’t seen, with its project. Purple means it’s working and orange means it needs a look. After you open one it stays there until you go to another chat, then returns to its project. If a reply finishes in the open chat while you’re in another app, coming back is enough. A chat you mark unread yourself stays until you open it or mark it read. The list also covers connected computers, and folding a project doesn’t hide it. After a restart, chats you hadn’t seen are still there, on other computers once you connect. For those Syl saves only the IDs.
 
 A new chat, here or on a connected computer, repeats up to four of these below the project button. The painted view behind it follows the time of day.
 

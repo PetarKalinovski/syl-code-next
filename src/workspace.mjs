@@ -106,9 +106,24 @@ function validSidebar(state) {
     (state.unread === undefined || state.unread === true);
 }
 
+// Chats on other computers that need a look, as [computer, environment, chat].
+function validElsewhere(keys) {
+  const known = new Set(computers.map(([id]) => id));
+  return Array.isArray(keys) && new Set(keys).size === keys.length && keys.every((key) => {
+    try {
+      const ids = JSON.parse(key);
+      return typeof key === "string" && Array.isArray(ids) && ids.length === 3 && known.has(ids[0]) &&
+        ids.every((id) => typeof id === "string" && id && id.length <= 512) && JSON.stringify(ids) === key;
+    } catch {
+      return false;
+    }
+  });
+}
+
 function validWorkspace(value) {
   if (
-    !fields(value, ["version", "projects", "rows", "selected", "grants", "legacyProjects", "quiet", "folded", "choices"]) ||
+    !fields(value, ["version", "projects", "rows", "selected", "grants", "legacyProjects", "quiet", "folded", "choices", "elsewhere"]) ||
+    (value.elsewhere !== undefined && !validElsewhere(value.elsewhere)) ||
     (value.quiet !== undefined && typeof value.quiet !== "boolean") ||
     value.version !== 1 ||
     !Array.isArray(value.projects) ||

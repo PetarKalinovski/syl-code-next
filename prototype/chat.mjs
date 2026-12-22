@@ -1,4 +1,4 @@
-import { hasUnread, includesChat, pinnedFirst, topState } from "../src/sidebar.mjs";
+import { cameBack, hasUnread, includesChat, markUnread, pinnedFirst, topState } from "../src/sidebar.mjs";
 import {
   displayName, editChat, entryId, filters, isVisibleChat, keepSidebarFocus,
   markers, menuButton, quietMode, resetMenus, sectionToggle, topLine,
@@ -89,21 +89,12 @@ function stateOf(chat) {
   return preferences.get(chat);
 }
 
-// Marks set because nobody was looking. Coming back to the chat clears those, but never one the user set.
-const arrivals = new WeakSet();
 const outOfSight = (chat) => current !== chat || remote?.active || !isVisibleChat() || !followLatest;
-function arrived(chat) {
-  if (!outOfSight(chat)) return;
-  stateOf(chat).unread = true;
-  arrivals.add(stateOf(chat));
-}
+const arrived = (chat) => { if (outOfSight(chat)) markUnread(stateOf(chat), true); };
 
-function cameBack() {
-  const state = stateOf(current);
-  if (!arrivals.has(state) || outOfSight(current)) return;
-  arrivals.delete(state);
-  if (!state.unread) return;
-  delete state.unread;
+function lookAgain() {
+  if (remote?.active) return remote.lookAgain();
+  if (outOfSight(current) || !cameBack(stateOf(current))) return;
   sidebar();
   saveWorkspace();
 }
@@ -236,12 +227,19 @@ let loadDrawer;
 let query = "";
 let rows = [];
 let remote;
+let elsewhere = saved?.elsewhere ?? [];
 let navigation = 0;
 
 export function registerRemote(mount) {
   remote = mount({
     app: $("#app"), api: window.sylRemote, localName: local.machine, sidebar,
     folded, toggleFold, home,
+    // Chats on other computers that weren't seen before the last restart.
+    unseen: new Set(saved?.elsewhere),
+    keepUnseen(keys) {
+      elsewhere = keys;
+      saveWorkspace();
+    },
     newChatShortcut: shortcuts.newChat,
     notice() {
       if (workByChat.get(current)?.active?.fromLink) notice();
@@ -317,9 +315,9 @@ function goToLatest() {
 if (agents) {
   messages.addEventListener("scroll", () => {
     followLatest = messages.scrollTop + messages.clientHeight >= messages.scrollHeight - 60;
-    if (followLatest) cameBack();
+    if (followLatest) lookAgain();
   });
-  window.addEventListener("focus", cameBack);
+  window.addEventListener("focus", lookAgain);
   new ResizeObserver(() => {
     if (followLatest && workByChat.get(current)?.active) goToLatest();
   }).observe(messages);
@@ -351,6 +349,7 @@ function saveWorkspace(incoming = null, switchKey) {
     ...(folded.size && { folded: [...folded] }),
     ...(legacyProjects.size && { legacyProjects: [...legacyProjects.values()] }),
     ...(quietMode() && { quiet: true }),
+    ...(elsewhere.length && { elsewhere }),
     ...(choices.size && { choices: [...choices].filter(([path]) => path === null || projects.some((project) => project.path === path))
       .map(([project, choice]) => ({ project, ...choice })) }),
     projects: projects.map(({ path, root }) => ({ path, root })),
@@ -521,6 +520,7 @@ function importedProjects(active) {
     </section>`;
   }).join("");
 }
+
 const inProject = (project) => (chat) => !chat.mission &&
   (project ? chat.project === project.path && chat.machineId === project.machineId : chat.project === null && !importedGroup(chat));
 
@@ -533,7 +533,6 @@ function projectGroups(chats) {
   return listed.join("") + importedProjects(chats) + (more.length ? `<button class="more-projects" data-action="more-projects" aria-expanded="${moreProjects}">
     ${more.length} ${listed.length ? "more " : ""}${more.length === 1 ? "project" : "projects"}${icon(moreProjects ? "down" : "right", 13)}</button>${moreProjects ? more.join("") : ""}` : "");
 }
-
 
 function group(project, index, active) {
   const title = project?.name ?? "No project";
@@ -1863,7 +1862,6 @@ $("#app").addEventListener("click", (event) => {
       break;
     case "chat-options":
       editChat(target.dataset.entryId, (localChat) => {
-        if (localChat) arrivals.delete(stateOf(current));
         sidebar();
         if (localChat) {
           header();
@@ -1880,12 +1878,12 @@ $("#app").addEventListener("click", (event) => {
     case "show":
       toggleNav(true);
       break;
+    case "open":
+      openChat(rows[index]);
+      break;
     case "more-projects":
       moreProjects = !moreProjects;
       sidebar();
-      break;
-    case "open":
-      openChat(rows[index]);
       break;
     case "resume": {
       if ($("nav .results")) {

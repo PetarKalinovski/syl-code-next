@@ -1,5 +1,7 @@
-import { hideHere, includesChat, observeRemote, observeTranscript, pinnedFirst, readVisible, topState } from "../src/sidebar.mjs";
-import { displayName, entryId, isVisibleChat, markers, menuButton, topLine } from "../prototype/sidebar.mjs";
+import {
+  cameBack, hasUnread, hideHere, includesChat, markUnread, observeRemote, observeTranscript, pinnedFirst, readVisible, topState,
+} from "../src/sidebar.mjs";
+import { displayName, entryId, isInFront, isVisibleChat, markers, menuButton, topLine } from "../prototype/sidebar.mjs";
 import { forgetRemoved, matchesChat, rememberLiveText, terms } from "../src/saved-search.mjs";
 import { machineSource } from "../src/phone-labels.mjs";
 import { clearFiles, readFiles, uploadProgress } from "../prototype/attachments.mjs";
@@ -21,7 +23,7 @@ const button = (host, name, label, image) => `<button class="square" data-machin
 
 export function mountRemotes({
   app, api, sidebar, notice, enter, back, localName, newChatShortcut, showChats, shareable, names, copyHere, annotate,
-  folded, toggleFold, home,
+  folded, toggleFold, home, unseen, keepUnseen,
 }) {
   const computers = hosts.map(([machineId, label, image]) =>
     ({ machineId, label, image, nickname: names[machineId] ?? "" }));
@@ -37,12 +39,31 @@ export function mountRemotes({
     return chats.get(chatId);
   }
 
+  // Remember which chats still need a look, so a restart doesn't lose them. Only their IDs are kept.
+  const restored = new Set(unseen);
+  function rememberUnseen() {
+    const keys = [...unseen].filter((id) => !computers.some((host) => host.live && host.machineId === JSON.parse(id)[0]));
+    for (const host of computers) {
+      if (!host.live) continue;
+      for (const chat of host.catalog.chats) {
+        const state = stateOf(host, chat.id);
+        if ((!chat.closed || state.surfaced) && (chat.activity || hasUnread(state))) keys.push(key(ref(host, chat.id)));
+      }
+    }
+    if (keys.length === unseen.size && keys.every((id) => unseen.has(id))) return;
+    unseen = new Set(keys);
+    keepUnseen(keys);
+  }
+
   function receiveCatalog(host, catalog) {
     host.catalog = catalog;
     function observe(chat) {
-      const visible = selected?.host === host && selected.ref.connectionId === host.connectionId &&
-        selected.ref.chatId === chat.id && !selected.error && selected.view && isVisibleChat();
-      observeRemote(stateOf(host, chat.id), chat, visible);
+      const loaded = selected?.host === host && selected.ref.connectionId === host.connectionId &&
+        selected.ref.chatId === chat.id && !selected.error && Boolean(selected.view);
+      const inFront = loaded && isInFront(), visible = loaded && isVisibleChat();
+      const state = stateOf(host, chat.id);
+      observeRemote(state, chat, visible, inFront);
+      if (restored.delete(key(ref(host, chat.id))) && !chat.activity && !chat.closed && !inFront) markUnread(state, true);
     }
     // The list is sorted by recency. Apply the snapshot before any newer
     // events in the same delivery advance this computer's shared sequence.
@@ -65,6 +86,13 @@ export function mountRemotes({
   function viewportChanged() {
     if (selected?.view && selected.state.pendingRows?.size && isVisibleChat() && readVisible(selected.state, panel.inView))
       sidebar();
+  }
+
+  function lookAgain() {
+    if (links.active) return links.lookAgain();
+    if (!selected?.view || selected.error || !isVisibleChat()) return;
+    const back = cameBack(selected.state);
+    if (readVisible(selected.state, panel.inView) || back) sidebar();
   }
 
   function connections() {
@@ -474,8 +502,7 @@ export function mountRemotes({
         const title = displayName(state, chat.title, chat.id === null);
         const current = selected?.host === host && selected.ref.connectionId === host.connectionId &&
           selected.ref.chatId === chat.id;
-        // Its computer doesn't say why a chat stopped, only that it did.
-        const place = !settled && topState(state, { activities: [chat.activity], stopped: true, open: current });
+        const place = !settled && topState(state, { activities: [chat.activity], open: current });
         const listing = (place) => {
           const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;
           const toggle = settled ? "Reopen" : "Close";
@@ -547,6 +574,7 @@ export function mountRemotes({
       <button data-remote="computers" aria-expanded="${choosing}" title="${live.length} of ${computers.length} connected">
         ${icon("desktop", 17)}Computers<span class="lights" role="img" aria-label="${live.length} of ${computers.length} connected">
         ${computers.map((host) => `<b class="${host.live ? "live" : host.error ? "failed" : ""}"></b>`).join("")}</span></button>`;
+    rememberUnseen();
     return { html, top, active, closed: hidden, coverage, computers: shelf };
   }
 
@@ -556,6 +584,7 @@ export function mountRemotes({
       if (selected) panel.render(selected);
       links.refreshTitle();
     },
+    lookAgain,
     get active() { return Boolean(selected) || links.active; },
   };
 }

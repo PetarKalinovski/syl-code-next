@@ -21,22 +21,15 @@ export function includesChat(filter, state, activity) {
 }
 
 // The top of the sidebar holds work in progress and what the user hasn't seen
-// yet. A chat that got there stays until the user has opened it and left again,
-// so reading an answer doesn't move it.
-const top = new WeakMap();
-export function topState(state, { activities = [], stopped = false, open = false }) {
+// yet. The open chat keeps its place there, so reading an answer doesn't move it.
+const top = new WeakSet();
+export function topState(state, { activities = [], open = false }) {
   const current = activities.filter(Boolean);
   const waits = hasUnread(state) || current.some((activity) => activity !== "running");
-  if (waits || current.length) top.set(state, { seen: open });
-  else if (!top.has(state)) return null;
-  else if (open) top.set(state, { seen: true });
-  else if (!stopped || top.get(state).seen) {
-    top.delete(state);
-    return null;
-  }
-  if (waits) return "attention";
-  if (current.length) return "working";
-  return open ? "open" : "attention";
+  if (waits || current.length) top.add(state);
+  else if (!open) top.delete(state);
+  if (!top.has(state)) return null;
+  return waits ? "attention" : current.length ? "working" : "open";
 }
 
 export function hasUnread(state) {
@@ -47,6 +40,7 @@ export function markRead(state) {
   delete state.unread;
   delete state.unseenMessages;
   delete state.pendingRows;
+  if (state.run) state.run.read = true;
   if (state.latestSequence !== undefined) state.readThrough = state.latestSequence;
 }
 
@@ -55,7 +49,17 @@ export function hideHere(state) {
   state.hiddenThrough = state.latestSequence;
 }
 
-export function markUnread(state) {
+// Marks set because nobody was looking. Coming back to the chat clears those, but never one the user chose.
+const automatic = new WeakSet();
+export function cameBack(state) {
+  if (!automatic.delete(state) || !state.unread) return false;
+  delete state.unread;
+  return true;
+}
+
+export function markUnread(state, unseen = false) {
+  if (!unseen) automatic.delete(state);
+  else if (!state.unread) automatic.add(state);
   state.unread = true;
   // A successful remote read can clear only marks made before it started.
   if (state.known) state.unreadVersion = (state.unreadVersion ?? 0) + 1;
@@ -202,14 +206,17 @@ export function observeTranscript(state, messages, { visible, inView, through, o
       (state.pendingRows ??= new Map()).set(id, index);
   }
   state.loaded = true;
-  if (visible) readVisible(state, inView);
+  if (visible) {
+    readVisible(state, inView);
+    if (state.run) state.run.messages = state.messages?.size;
+  }
   if (opening && visible && state.unreadVersion === unreadVersion) delete state.unread;
   return wasSurfaced !== state.surfaced || wasUnread !== hasUnread(state);
 }
 
 // Shell updates include routing changes and title edits. Only a new message
 // or request for approval should bring a closed conversation back.
-export function observeRemote(state, chat, visible) {
+export function observeRemote(state, chat, visible, inFront = visible) {
   if (!chat.closed) delete state.surfaced;
   const approvalId = chat.activity === "approval" ? chat.pending?.id : undefined;
   const approval = approvalId && approvalId !== state.approvalId;
@@ -236,8 +243,16 @@ export function observeRemote(state, chat, visible) {
   chat.earlierMessages?.forEach(announce);
   announce(chat);
   if (state.known && approval) {
-    if (!visible) markUnread(state);
+    if (!visible) markUnread(state, true);
     if (chat.closed && state.closed) state.surfaced = true;
+  }
+  // A new message has its own mark. Without one, only the end of the work shows that it stopped.
+  if (chat.activity) {
+    if (inFront || !state.run) state.run = { ...state.run, messages: state.messages?.size };
+  } else if (state.run) {
+    const { messages, read } = state.run;
+    delete state.run;
+    if (!inFront && !read && !chat.closed && messages === state.messages?.size) markUnread(state, true);
   }
   state.known = true;
   state.closed = chat.closed;

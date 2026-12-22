@@ -366,3 +366,15 @@ test("the choice last used in each project is saved once per known project", (t)
     [{ ...choice, agent: { ...agent, effort: "endless" } }], [{ ...choice, extra: 1 }], {}])
     assert.throws(() => store.save({ ...data, choices }), /invalid workspace/);
 });
+
+test("unseen chats on other computers are saved by ID", (t) => {
+  const { store } = fixture(t);
+  const key = (...ids) => JSON.stringify(ids);
+  const data = { ...workspace(), elsewhere: [key("fedora-1", "lab", "chat-1"), key("pi", "lab", "chat-1")] };
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+  const [first] = data.elsewhere;
+  for (const elsewhere of [[first, first], [key("unknown", "lab", "chat-1")], [key("pi", "lab")], [key("pi", "", "chat-1")], [key("pi", "lab", 1)],
+    [["pi", "lab", "chat-1"]], [first + " "], ["pi"], [key("pi", "lab", "x".repeat(513))], {}])
+    assert.throws(() => store.save({ ...data, elsewhere }), /invalid workspace/);
+});

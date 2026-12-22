@@ -1,5 +1,5 @@
-import { includesChat, pinnedFirst, topState } from "../src/sidebar.mjs";
-import { displayName, entryId, isVisibleChat, markers, menuButton, quietMode, topLine } from "../prototype/sidebar.mjs";
+import { cameBack, includesChat, markUnread, pinnedFirst, topState } from "../src/sidebar.mjs";
+import { displayName, entryId, isInFront, isVisibleChat, markers, menuButton, quietMode, topLine } from "../prototype/sidebar.mjs";
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { accessFor } from "../src/agent-options.mjs";
@@ -141,6 +141,12 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
     sidebar();
   });
 
+  function lookAgain() {
+    if (!current || !isVisibleChat()) return;
+    const { scrollTop, clientHeight, scrollHeight } = current.panel.querySelector(".link-scroll");
+    if (scrollTop + clientHeight >= scrollHeight - 60 && cameBack(current.state)) sidebar();
+  }
+
   function hide() {
     current?.panel.remove();
     current = null;
@@ -172,7 +178,9 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
         onView(view, messagesChanged, following) {
           if (messagesChanged || (view.receipt?.status === "approval" && target.view.receipt?.status !== "approval")) {
             target.closed = false;
-            if (current !== target || !isVisibleChat() || (messagesChanged && !following)) target.state.unread = true;
+            if (current !== target || !isVisibleChat() || (messagesChanged && !following)) markUnread(target.state, true);
+          } else if (target.view.busy && !view.busy && !target.closed && (current !== target || !isInFront())) {
+            markUnread(target.state, true);
           }
           target.view = view;
           if (current === target) refreshTitle();
@@ -189,6 +197,7 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
           else sidebar();
         },
       });
+      target.panel.querySelector(".link-scroll").addEventListener("scroll", lookAgain);
     }
     refreshTitle();
     const scroll = target.panel.querySelector(".link-scroll");
@@ -372,7 +381,7 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
           aria-label="${entry.closed ? "Reopen" : "Close"} ${escape(title)} here" title="Only on this computer">
           ${icon(action, 17)}</button>${menuButton(state, title)}
       </div>`;
-      const place = !entry.closed && topState(state, { activities: [activity], stopped: true, open: current?.id === id });
+      const place = !entry.closed && topState(state, { activities: [activity], open: current?.id === id });
       if (place) top += row(place);
       if ((place && !results) || !includesChat(category, state, activity)) continue;
       if (filter ? matchesChat(terms(filter), [label, view.title, title, state.alias, view.project], view.messages)
@@ -381,7 +390,7 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
     return { html, top };
   }
   return {
-    list, button, hide, manage, select, refreshTitle,
+    list, button, hide, manage, select, refreshTitle, lookAgain,
     setClosed(id, closed) {
       const target = connections.get(id);
       if (!target) return;

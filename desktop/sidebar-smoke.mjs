@@ -1249,6 +1249,34 @@ async function exercise(width) {
       assert.equal(await scroll.evaluate((node) => node.scrollTop), 70);
       await nav();
       assert.equal(await linked.locator(".unread").count(), 1, "Offscreen linked reply");
+      // Coming back to the window isn't enough while the reply is below the fold.
+      await hide();
+      const focus = (value) => page.evaluate((value) => {
+        document.hasFocus = () => value;
+        if (value) window.dispatchEvent(new Event("focus"));
+      }, value);
+      await focus(true);
+      assert.equal(await linked.locator(".unread").count(), 1);
+      await scroll.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+      await linked.locator(".unread").waitFor({ state: "detached" });
+      // It works, then stops without a reply behind another app.
+      const history = [...view.messages, { role: "assistant", text: "Updated on Lab" }, { role: "assistant", text: "Reply below the fold" }];
+      let lastRead = deliverUpdate;
+      const deliver = async (update) => {
+        while (readLink === lastRead) await page.waitForTimeout(20);
+        lastRead = readLink;
+        lastRead({ view: { ...view, messages: history, ...update } });
+      };
+      await deliver({ revision: 4, busy: true });
+      await find('.linked-row[data-top=working]').waitFor({ state: "attached" });
+      await focus(false);
+      await deliver({ revision: 5, busy: false });
+      await find('.linked-row[data-top=attention]').waitFor({ state: "attached" });
+      assert.equal(await linked.locator(".unread").count(), 1);
+      await focus(true);
+      await find('.linked-row[data-top=open]').waitFor({ state: "attached" });
+      assert.equal(await linked.locator(".unread").count(), 0);
+      await nav();
       await click("[data-remote=linked]");
       await nav();
       await click("[data-action=quiet]");

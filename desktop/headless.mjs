@@ -125,11 +125,11 @@ export async function headlessDesktop({
     const restart = async () => {
       const saved = await snapshot();
       store.save({ ...saved, version: 1, grants: access.remember(saved.projects) });
-      const { grants, rows, selected, projects, legacyProjects, quiet, folded, choices } = store.load();
+      const { grants, rows, selected, projects, legacyProjects, quiet, folded, choices, elsewhere } = store.load();
       access = projectAccess(grants);
       contents.emit("did-start-navigation", { isMainFrame: true });
       await page.evaluate((data) => sessionStorage.setItem("syl:workspace", JSON.stringify(data)),
-        { rows, selected, projects, legacyProjects, quiet, folded, choices });
+        { rows, selected, projects, legacyProjects, quiet, folded, choices, elsewhere });
       await page.reload();
       await page.locator("#compose textarea").waitFor();
     };
