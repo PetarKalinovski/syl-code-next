@@ -358,14 +358,10 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
       const { id, label, view, badge, state, online } = entry;
       const activity = !online ? null : view.receipt?.status === "approval" ? "approval" :
         view.busy ? "running" : null;
-      if (!includesChat(category, state, activity)) continue;
       const title = displayName(state, view.title);
-      if (filter ? !matchesChat(terms(filter), [label, view.title, title, state.alias, view.project], view.messages)
-        : closed !== entry.closed) continue;
       const action = entry.closed ? "reopen" : "close";
       const hint = activity === "approval" ? "Approval" : badge;
-      const place = !results && topState(state, { activities: [activity], open: current?.id === id });
-      const row = `<div class="row remote-row linked-row" data-key="${entryId(state)}" ${place ? `data-top="${place}"` : ""}>
+      const row = (place) => `<div class="row remote-row linked-row" data-key="${entryId(state)}" ${place ? `data-top="${place}"` : ""}>
         <button data-remote="linked" data-entry="${escape(id)}" aria-current="${current?.id === id}">
           <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>
           <small class="clip">${escape(label)} · ${escape(view.project)}${entry.closed ? " · Closed" : ""}</small></span>
@@ -375,8 +371,11 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
           aria-label="${entry.closed ? "Reopen" : "Close"} ${escape(title)} here" title="Only on this computer">
           ${icon(action, 17)}</button>${menuButton(state, title)}
       </div>`;
-      if (place) top += row;
-      else html += row;
+      const place = !entry.closed && topState(state, { activities: [activity], stopped: true, open: current?.id === id });
+      if (place) top += row(place);
+      if ((place && !results) || !includesChat(category, state, activity)) continue;
+      if (filter ? matchesChat(terms(filter), [label, view.title, title, state.alias, view.project], view.messages)
+        : closed === entry.closed) html += row();
     }
     return { html, top };
   }

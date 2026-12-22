@@ -466,12 +466,44 @@ export function mountRemotes({
           active++;
           total++;
         }
-        if (!includesChat(category, state, chat.activity)) continue;
         const draft = drafts.get(key(ref(host, chat.id)));
         const project = projectName(catalog, chat.projectId);
         const title = displayName(state, chat.title, chat.id === null);
         const current = selected?.host === host && selected.ref.connectionId === host.connectionId &&
           selected.ref.chatId === chat.id;
+        // Its computer doesn't say why a chat stopped, only that it did.
+        const place = !settled && topState(state, { activities: [chat.activity], stopped: true, open: current });
+        const listing = (place) => {
+          const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;
+          const toggle = settled ? "Reopen" : "Close";
+          const destination = state.surfaced ? "here" : "on " + label;
+          const status = statuses[chat.activity];
+          const activity = chat.activity === "approval" ? "Approval on " + label :
+            chat.activity === "waiting" ? "Waiting for input" : status;
+          const subtitle = [results && label, project, filter && settled && "Closed"]
+            .filter(Boolean).join(" · ");
+          const statusLine = activity ? `<em class="turn-status" data-state="${status}">${escape(activity)}</em>` : "";
+          return `<div class="row remote-row" data-key="${entryId(state)}" ${place ? `data-top="${place}"` : ""}>
+            <button data-remote="open" ${attrs} aria-current="${current}" title="${escape(title)} · ${label}">
+              <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>
+                ${place ? topLine(statusLine, [label, project].filter(Boolean).join(" · ")) : `<small class="clip">${escape(subtitle)}</small>`}
+                ${state.surfaced ? '<small class="clip">Closed on host</small>' : ""}
+                ${place ? "" : statusLine}</span>
+              ${draft?.text || draft?.files ? `<em>${draft.pending ? "Sending" : "Draft"}</em>` : ""}
+            </button>
+            ${chat.id === null ? "" : `<button class="row-action" data-remote="${toggle.toLowerCase()}" ${attrs}
+              ${host.closing ? "disabled" : ""} title="${state.surfaced ? "Hide here" : toggle + " chat"}" aria-label="${toggle} ${escape(title)} ${destination}">
+              ${icon(toggle.toLowerCase(), 17)}</button>${menuButton(state, title)}`}
+          </div>`;
+        };
+        if (place) {
+          top += listing(place);
+          if (!results) {
+            total--;
+            continue;
+          }
+        }
+        if (!includesChat(category, state, chat.activity)) continue;
         if (filter) {
           const matches = () => matchesChat(words, [machineId, label, host.nickname, host.fullLabel, chat.title, title, state.alias, project, draft?.text],
             host.recentText.get(chat.id));
@@ -482,32 +514,8 @@ export function mountRemotes({
           }
           if (!matched) continue;
         } else if (settled !== closed) continue;
-        const place = !results && topState(state, { activities: [chat.activity], open: current });
-        if (place) total--;
-        else if (!results && (collapsed || (!host.expanded && rows.length >= 6))) continue;
-        const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;
-        const toggle = settled ? "Reopen" : "Close";
-        const destination = state.surfaced ? "here" : "on " + label;
-        const status = statuses[chat.activity];
-        const activity = chat.activity === "approval" ? "Approval on " + label :
-          chat.activity === "waiting" ? "Waiting for input" : status;
-        const subtitle = [results && label, project, filter && settled && "Closed"]
-          .filter(Boolean).join(" · ");
-        const statusLine = activity ? `<em class="turn-status" data-state="${status}">${escape(activity)}</em>` : "";
-        const row = `<div class="row remote-row" data-key="${entryId(state)}" ${place ? `data-top="${place}"` : ""}>
-          <button data-remote="open" ${attrs} aria-current="${current}" title="${escape(title)} · ${label}">
-            <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>
-              ${place ? topLine(statusLine, [label, project].filter(Boolean).join(" · ")) : `<small class="clip">${escape(subtitle)}</small>`}
-              ${state.surfaced ? '<small class="clip">Closed on host</small>' : ""}
-              ${place ? "" : statusLine}</span>
-            ${draft?.text || draft?.files ? `<em>${draft.pending ? "Sending" : "Draft"}</em>` : ""}
-          </button>
-          ${chat.id === null ? "" : `<button class="row-action" data-remote="${toggle.toLowerCase()}" ${attrs}
-            ${host.closing ? "disabled" : ""} title="${state.surfaced ? "Hide here" : toggle + " chat"}" aria-label="${toggle} ${escape(title)} ${destination}">
-            ${icon(toggle.toLowerCase(), 17)}</button>${menuButton(state, title)}`}
-        </div>`;
-        if (place) top += row;
-        else rows.push(row);
+        if (!results && (collapsed || (!host.expanded && rows.length >= 6))) continue;
+        rows.push(listing());
       }
       if (results) {
         html += rows.join("") + problem;

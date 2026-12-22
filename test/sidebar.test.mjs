@@ -27,9 +27,9 @@ test("the top of the sidebar keeps a chat until it was opened and left", () => {
   assert.equal(topState(state, { open: true }), null);
 });
 
-test("a reply that stopped out of sight stays at the top until it was seen", () => {
+test("a chat elsewhere that stopped out of sight stays at the top until it was seen", () => {
   const state = {}, stopped = { stopped: true };
-  assert.equal(topState(state, stopped), null, "A stop from before the restart");
+  assert.equal(topState(state, stopped), null, "It never worked while Syl was connected");
   topState(state, { activities: ["running"] });
   assert.equal(topState(state, stopped), "attention");
   assert.equal(topState(state, stopped), "attention");

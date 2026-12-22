@@ -12,13 +12,13 @@ import { attachRemotes } from "./remote-ipc.mjs";
 // Holds each reply until the test removes the file named after its first word.
 const agent = `#!${process.execPath}
 const fs = require("node:fs"), path = require("node:path");
-const word = fs.readFileSync(0, "utf8").match(/Water the roses|Fail on purpose|Prune the hedge/g)?.at(-1).split(" ")[0];
+const word = fs.readFileSync(0, "utf8").match(/Water the roses|Fail on purpose|Prune the hedge|Fence the pond|Dig a well/g)?.at(-1).split(" ")[0];
 const emit = (value) => console.log(JSON.stringify(value));
 emit({ type: "thread.started", thread_id: "1657dc53-2040-489a-9d79-e66dcd6bc002" });
 const timer = setInterval(() => {
   if (fs.existsSync(path.join(process.env.HOME, "hold-" + word))) return;
   clearInterval(timer);
-  if (word === "Fail") { emit({ type: "turn.failed", error: { message: "The test agent failed." } }); process.exit(1); }
+  if (word === "Fail" || word === "Fence") { emit({ type: "turn.failed", error: { message: "The test agent failed." } }); process.exit(1); }
   emit({ type: "item.completed", item: { id: "a", type: "agent_message", text: "Done with " + word } });
   emit({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } });
 }, 20);
@@ -140,12 +140,47 @@ for (const width of [1170, 390]) {
       await fresh();
       await nav();
       await is("Prune the hedge", "working");
-      await click("[data-action=quiet]");
+      const quiet = async () => {
+        await nav();
+        await click("[data-action=quiet]");
+        await hide();
+        assert.match((await homeRows())[0][0], /^(Chat|Draft) \d+$/);
+        assert.doesNotMatch(await find("#app").innerText(), /hedge/);
+        await nav();
+        await click("[data-action=quiet]");
+      };
+      await quiet();
+      // A filter replaces the list in the sidebar. The new chat still has its own.
+      await find("#chat-filter").selectOption("approval");
+      await quiet();
+      assert.equal(await find("nav .now").count(), 0);
       await hide();
-      assert.match((await homeRows())[0][0], /^(Chat|Draft) \d+$/);
-      assert.doesNotMatch(await find("#app").innerText(), /hedge/);
+      await find(".home-chats button").filter({ hasText: "Prune the hedge" }).click();
+      await find(".byline.working").waitFor();
+      assert.equal(await find("#chat-filter").inputValue(), "");
+
+      // It finishes behind another app. Coming back is enough to have seen it, but not to undo a mark of one's own.
+      const focus = (value) => page.evaluate((value) => {
+        document.hasFocus = () => value;
+        if (value) window.dispatchEvent(new Event("focus"));
+      }, value);
+      await focus(false);
+      await release("Prune");
+      await is("Prune the hedge", "attention");
+      await focus(true);
+      await is("Prune the hedge", "open");
       await nav();
-      await click("[data-action=quiet]");
+      await top("Prune the hedge").hover();
+      await top("Prune the hedge").locator("[data-action=chat-options]").click();
+      await click("[data-flag=unread]");
+      await is("Prune the hedge", "attention");
+      await hide();
+      await focus(true);
+      await is("Prune the hedge", "attention");
+      await open(top("Prune the hedge"));
+      await fresh();
+      await nav();
+      assert.equal(await top("Prune the hedge").count(), 0);
 
       // Computers open from one row. A live chat joins the same list.
       assert.equal(await find("nav [data-machine]").count(), 0);
@@ -175,19 +210,50 @@ for (const width of [1170, 390]) {
       await nav();
       assert.equal(await top("Map the shoreline").count(), 0);
       assert.ok(await shoreline.isVisible());
+      // Its computer says that a chat stopped, not why. Without a new message that needs a look too.
+      source.thread.activityRunStatus = "running";
+      remote.fedora.emit(source.thread);
+      await is("Map the shoreline", "working");
+      delete source.thread.activityRunStatus;
+      remote.fedora.emit(source.thread);
+      await is("Map the shoreline", "attention");
+      await open(top("Map the shoreline"));
+      await find("#remote-feed").getByText("The tide is out.").waitFor();
+      await nav();
+      await click("nav [data-remote=home]");
+      await nav();
+      assert.equal(await top("Map the shoreline").count(), 0);
 
       // A lost connection stays in the list with its reason.
       for (const socket of remote.fedora.sockets) socket.drop();
       await find("nav .connection-error").waitFor();
       await find(`nav [data-remote=connect][data-machine="${remote.fedora.id}"]`).waitFor();
-      await release("Prune");
-      await is("Prune the hedge", "attention");
+
+      // One fails out of sight and one still works when Syl closes. Both wait at the top afterwards.
+      await hold("Fence");
+      await hold("Dig");
+      await fresh();
+      await send("Fence the pond");
+      await fresh();
+      await send("Dig a well");
+      await fresh();
+      await release("Fence");
+      await is("Fence the pond", "attention");
+      await is("Dig a well", "working");
       await restart();
       await nav();
-      await is("Prune the hedge", "attention");
+      await is("Fence the pond", "attention");
+      await is("Dig a well", "attention");
+      assert.match(await top("Dig a well").innerText(), /Stopped/);
       assert.equal(await below("Fail on purpose").count(), 1);
+      await open(top("Dig a well"));
+      await nav();
+      await open(top("Fence the pond"));
+      await nav();
+      await below("Dig a well").waitFor();
+      await release("Dig");
       assert.deepEqual(remote.commands, []);
-      console.log(width, "Working, finished and failed chats moved to the top once, stayed while open and went back after. A new chat listed them over the painted view. Quiet mode hid their names, and a connected computer’s reply joined them.");
+      console.log(width, "Working, finished and failed chats moved to the top once, stayed while open and went back after. A new chat listed them over the painted view. Quiet mode hid their names, also behind a filter. A connected computer’s chats joined them. Coming back to the window counted as seen, and a restart kept what wasn’t.");
     });
   } finally {
     process.env = env;

@@ -89,9 +89,28 @@ function stateOf(chat) {
   return preferences.get(chat);
 }
 
+// Marks set because nobody was looking. Coming back to the chat clears those, but never one the user set.
+const arrivals = new WeakSet();
+const outOfSight = (chat) => current !== chat || remote?.active || !isVisibleChat() || !followLatest;
+function arrived(chat) {
+  if (!outOfSight(chat)) return;
+  stateOf(chat).unread = true;
+  arrivals.add(stateOf(chat));
+}
+
+function cameBack() {
+  const state = stateOf(current);
+  if (!arrivals.has(state) || outOfSight(current)) return;
+  arrivals.delete(state);
+  if (!state.unread) return;
+  delete state.unread;
+  sidebar();
+  saveWorkspace();
+}
+
 function incoming(chat) {
   if (!chat.unsent) session.reopen(chat);
-  if (current !== chat || remote?.active || !isVisibleChat() || !followLatest) stateOf(chat).unread = true;
+  arrived(chat);
 }
 
 const activeChats = new Map();
@@ -202,6 +221,8 @@ for (const row of restored) {
   // Unsent words alone don't tie a draft to settings nobody chose for it.
   if (row.inFlight || row.queue?.length || (row.draft && !chat.inherited)) recoveredWork.add(work);
   session.setDraft(chat, work.restore(row));
+  // It was interrupted when Syl closed, so nobody saw it stop.
+  if (row.inFlight && chat.id !== saved.selected) stateOf(chat).unread = true;
   trackDraft(chat);
 }
 let current;
@@ -296,7 +317,9 @@ function goToLatest() {
 if (agents) {
   messages.addEventListener("scroll", () => {
     followLatest = messages.scrollTop + messages.clientHeight >= messages.scrollHeight - 60;
+    if (followLatest) cameBack();
   });
+  window.addEventListener("focus", cameBack);
   new ResizeObserver(() => {
     if (followLatest && workByChat.get(current)?.active) goToLatest();
   }).observe(messages);
@@ -534,6 +557,13 @@ function sidebar() {
   const all = pinnedFirst([...drafts, ...active], stateOf);
   const filter = query.trim().toLowerCase();
   const extra = remote?.list(filter, showClosed, category);
+  // A search doesn't stop the work, and the new chat page still lists it.
+  const top = new Map();
+  for (const chat of all) {
+    const state = topState(stateOf(chat), { activities: activitiesOf(chat), open: !remote?.active && same(current, chat) });
+    if (state) top.set(chat, state);
+  }
+  const nowMarkup = () => [...top].map(([chat, state]) => row(chat, false, Boolean(chat.mission), state)).join("") + (extra?.top ?? "");
   if (filter || showClosed || category) {
     const words = terms(filter);
     const source = filter ? [...all, ...settled] : showClosed ? settled : all;
@@ -551,17 +581,12 @@ function sidebar() {
       ${extra?.coverage ? `<small class="live-coverage" role="status">${escape(extra.coverage)}</small>` : ""}
       ${filter && window.sylRemote?.savedList ? `<button class="search-saved" data-action="search-saved" aria-haspopup="dialog">${icon("search", 16)}Search saved chats on Pi</button>` : ""}
       ${(items.map((chat) => row(chat, closed.has(chat))).join("") + (extra?.html ?? "")) || "<p>No chats found</p>"}</div>`;
+    nowRows.innerHTML = nowMarkup();
   } else {
-    const top = new Map();
-    for (const chat of all) {
-      const label = workByChat.get(chat)?.label;
-      const state = topState(stateOf(chat), { activities: activitiesOf(chat), stopped: Boolean(label && label !== "Finished"),
-        open: !remote?.active && same(current, chat) });
-      if (state) top.set(chat, state);
-    }
+    const now = nowMarkup();
+    nowRows.innerHTML = now;
     const rest = all.filter((chat) => !top.has(chat));
     const missions = rest.filter((chat) => chat.mission);
-    const now = [...top].map(([chat, state]) => row(chat, false, Boolean(chat.mission), state)).join("") + (extra?.top ?? "");
     $("nav").innerHTML = (now && `<div class="projects-line"><span>Now</span></div><section class="now">${now}</section>`) +
       (tasks ? `<div class="projects-line">${missions.length ? sectionToggle("missions", "Missions", folded) : "<span>Missions</span>"}
       <button data-action="new-mission" aria-label="New mission" title="New mission" aria-haspopup="dialog">${icon("plus", 16)}</button>
@@ -582,11 +607,12 @@ function sidebar() {
   restoreFocus?.();
 }
 
-// The new chat page repeats what is at the top of the sidebar, which can be hidden.
+// The new chat page repeats what is at the top of the sidebar, also while search results or a filter replace that.
+const nowRows = document.createElement("template");
 function homeChats() {
   const list = $("#feed .home-chats");
-  if (!list || $("nav .results")) return;
-  const items = document.querySelectorAll("nav .now .row:not([data-top=open])");
+  if (!list) return;
+  const items = nowRows.content.querySelectorAll(".row:not([data-top=open])");
   const focus = document.activeElement?.closest(".home-chats button")?.dataset.key;
   list.innerHTML = Array.from(items).slice(0, 4).map((item) => {
     const { key, top } = item.dataset;
@@ -607,9 +633,10 @@ function showBackdrop() {
     paint(backdrop, part);
     backdrop.dataset.period = part;
   }
-  holder.append(backdrop);
+  if (backdrop.parentNode !== holder) holder.append(backdrop);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) showBackdrop(); });
+setInterval(showBackdrop, 60_000);
 
 // The limit this chat's next message would run into first.
 function nextLimit() {
@@ -1658,6 +1685,8 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   }
   // A draft that just became a chat can now take its task results.
   if (response.answer) tasks?.deliverReady();
+  // Whoever declines a request or stops a reply has seen it end.
+  if (!response.answer && !result.advance && !response.declined && !(response.stopped && current === chat)) arrived(chat);
   if (linkTicket) {
     const saved = saveWorkspace();
     const status = !saved ? "unknown" : response.answer ? "sent" : response.stopped ? "stopped" :
@@ -1823,6 +1852,7 @@ $("#app").addEventListener("click", (event) => {
       break;
     case "chat-options":
       editChat(target.dataset.entryId, (localChat) => {
+        if (localChat) arrivals.delete(stateOf(current));
         sidebar();
         if (localChat) {
           header();
