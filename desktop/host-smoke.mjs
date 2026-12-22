@@ -631,7 +631,13 @@ try {
         await act("#review-linked");
         await select(owner, "#linked-approval .check-login").filter({ hasText: "sign-in" }).waitFor();
         const pending = permissions.at(-1).signal;
+        const focus = (value) => owner.evaluate((value) => {
+          document.hasFocus = () => value;
+          if (value) window.dispatchEvent(new Event("focus"));
+        }, value);
+        const top = (state) => select(owner, `nav .now .row[data-top=${state}]`);
         if (exit === "withdraw") {
+          await focus(false);
           await click(page, "[data-disconnect]");
           await click(page, "[data-leave]");
         } else if (exit === "stop sharing") {
@@ -645,6 +651,11 @@ try {
         await select(owner, "#linked-approval").waitFor({ state: "detached" });
         assert.equal(pending.aborted, true, exit);
         assert.equal((await calls()).length, before, exit);
+        // Nobody here saw a sender withdraw behind another app.
+        if (exit === "withdraw") await top("attention").filter({ hasText: "Stopped" }).waitFor({ state: "attached" });
+        await focus(true);
+        await top("open").waitFor({ state: "attached" });
+        assert.equal(await top("attention").count(), 0, exit);
       });
       await select(owner, "#app:not(.sharing)").waitFor();
     }

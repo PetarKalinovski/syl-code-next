@@ -1,5 +1,5 @@
 import {
-  cameBack, hasUnread, hideHere, includesChat, markUnread, observeRemote, observeTranscript, pinnedFirst, readVisible, topState,
+  cameBack, hideHere, includesChat, observeRemote, observeTranscript, pinnedFirst, readVisible, rememberRemote, restoreRemote, topState,
 } from "../src/sidebar.mjs";
 import { displayName, entryId, isInFront, isVisibleChat, markers, menuButton, topLine } from "../prototype/sidebar.mjs";
 import { forgetRemoved, matchesChat, rememberLiveText, terms } from "../src/saved-search.mjs";
@@ -39,20 +39,23 @@ export function mountRemotes({
     return chats.get(chatId);
   }
 
-  // Remember which chats still need a look, so a restart doesn't lose them. Only their IDs are kept.
-  const restored = new Set(unseen);
+  // Remember which chats work or still need a look, so a restart doesn't lose them. Only IDs are kept.
+  const restored = new Map(Object.entries(unseen));
   function rememberUnseen() {
-    const keys = [...unseen].filter((id) => !computers.some((host) => host.live && host.machineId === JSON.parse(id)[0]));
-    for (const host of computers) {
-      if (!host.live) continue;
+    const live = computers.filter((host) => host.live);
+    const chats = Object.fromEntries(Object.entries(unseen)
+      .filter(([id]) => !live.some((host) => host.machineId === JSON.parse(id)[0])));
+    for (const host of live) {
       for (const chat of host.catalog.chats) {
-        const state = stateOf(host, chat.id);
-        if ((!chat.closed || state.surfaced) && (chat.activity || hasUnread(state))) keys.push(key(ref(host, chat.id)));
+        const marks = rememberRemote(stateOf(host, chat.id), chat);
+        if (marks) chats[key(ref(host, chat.id))] = marks;
       }
     }
-    if (keys.length === unseen.size && keys.every((id) => unseen.has(id))) return;
-    unseen = new Set(keys);
-    keepUnseen(keys);
+    // The order follows the latest activity and isn't worth saving again.
+    const ids = Object.keys(chats);
+    if (ids.length === Object.keys(unseen).length && ids.every((id) => JSON.stringify(chats[id]) === JSON.stringify(unseen[id]))) return;
+    unseen = chats;
+    keepUnseen(chats);
   }
 
   function receiveCatalog(host, catalog) {
@@ -63,7 +66,9 @@ export function mountRemotes({
       const inFront = loaded && isInFront(), visible = loaded && isVisibleChat();
       const state = stateOf(host, chat.id);
       observeRemote(state, chat, visible, inFront);
-      if (restored.delete(key(ref(host, chat.id))) && !chat.activity && !chat.closed && !inFront) markUnread(state, true);
+      const id = key(ref(host, chat.id));
+      if (restored.has(id)) restoreRemote(state, chat, restored.get(id));
+      restored.delete(id);
     }
     // The list is sorted by recency. Apply the snapshot before any newer
     // events in the same delivery advance this computer's shared sequence.
@@ -91,7 +96,8 @@ export function mountRemotes({
   function lookAgain() {
     if (links.active) return links.lookAgain();
     if (!selected?.view || selected.error || !isVisibleChat()) return;
-    const back = cameBack(selected.state);
+    const back = cameBack(selected.state, selected);
+    selected.opening = false;
     if (readVisible(selected.state, panel.inView) || back) sidebar();
   }
 
@@ -132,10 +138,12 @@ export function mountRemotes({
     const first = !target.view;
     target.view = view;
     panel.render(target);
+    const visible = isVisibleChat();
     const visibilityChanged = observeTranscript(target.state, view.messages, {
-      visible: isVisibleChat(), inView: panel.inView, through: view.through,
-      opening: first && !target.restore, unreadVersion: target.unreadVersion,
+      visible, inView: panel.inView, through: view.through, opening: target.opening, unreadVersion: target.unreadVersion,
     });
+    // It can load behind another app. Then it is opened once the user is back.
+    if (visible) target.opening = false;
     const index = target.host.recentText;
     if (index && target.ref.connectionId === target.host.connectionId) {
       rememberLiveText(index, target.ref.chatId, view.messages);
@@ -162,7 +170,8 @@ export function mountRemotes({
     if (original && !draft.text && !draft.files && !draft.attempt && !draft.pending)
       draft.destination = replyRoute(catalog, chatId);
     const state = stateOf(host, chatId);
-    const target = { host, ref: address, catalog, original, draft, state, restore, unreadVersion: state.unreadVersion };
+    // A reconnect shows the chat again, but the user didn't ask for that. Their own mark stays.
+    const target = { host, ref: address, catalog, original, draft, state, opening: true, unreadVersion: restore ? null : state.unreadVersion };
     selected = target;
     if (catalog.chats.indexOf(original) >= 6) host.expanded = true;
     enter();

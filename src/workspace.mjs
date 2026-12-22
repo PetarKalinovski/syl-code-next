@@ -106,14 +106,17 @@ function validSidebar(state) {
     (state.unread === undefined || state.unread === true);
 }
 
-// Chats on other computers that need a look, as [computer, environment, chat].
-function validElsewhere(keys) {
+// Chats on other computers that work or need a look, by [computer, environment, chat].
+function validElsewhere(chats) {
   const known = new Set(computers.map(([id]) => id));
-  return Array.isArray(keys) && new Set(keys).size === keys.length && keys.every((key) => {
+  const validId = (id) => typeof id === "string" && id.length > 0 && id.length <= 512;
+  return fields(chats, Object.keys(chats ?? {})) && Object.entries(chats).every(([key, marks]) => {
     try {
       const ids = JSON.parse(key);
-      return typeof key === "string" && Array.isArray(ids) && ids.length === 3 && known.has(ids[0]) &&
-        ids.every((id) => typeof id === "string" && id && id.length <= 512) && JSON.stringify(ids) === key;
+      return Array.isArray(ids) && ids.length === 3 && known.has(ids[0]) && ids.every(validId) && JSON.stringify(ids) === key &&
+        fields(marks, ["unread", "surfaced", "read"]) &&
+        [marks.unread, marks.surfaced].every((mark) => mark === undefined || mark === true) &&
+        (marks.read === undefined || marks.read === null || validId(marks.read));
     } catch {
       return false;
     }

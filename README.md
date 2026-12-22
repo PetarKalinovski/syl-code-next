@@ -62,7 +62,7 @@ Use **Undo import** before dismissing the confirmation. Next also saves a privat
 
 ### Keep track of background work
 
-**Now** at the top of the sidebar holds every chat and mission that is working, waits for you or has something you haven’t seen, with its project. Purple means it’s working and orange means it needs a look. After you open one it stays there until you go to another chat, then returns to its project. If a reply finishes in the open chat while you’re in another app, coming back is enough. A chat you mark unread yourself stays until you open it or mark it read. The list also covers connected computers, and folding a project doesn’t hide it. After a restart, chats you hadn’t seen are still there, on other computers once you connect. For those Syl saves only the IDs.
+**Now** at the top of the sidebar holds every chat and mission that is working, waits for you or has something you haven’t seen, with its project. Purple means it’s working and orange means it needs a look. After you open one it stays there until you go to another chat, then returns to its project. If a reply finishes in the open chat while you’re in another app, coming back is enough. A chat you mark unread yourself stays until you open it or mark it read. The list also covers connected computers, and folding a project doesn’t hide it. After a restart, chats you hadn’t seen are still there, and so are those that stopped in the meantime unless you had marked them read. Chats on other computers appear once you connect. For those Syl saves only IDs.
 
 A new chat, here or on a connected computer, repeats up to four of these below the project button. The painted view behind it follows the time of day.
 
@@ -74,7 +74,7 @@ Use **…** beside a saved chat to rename it, pin it within its group or mark it
 
 Use the filter button beside **Search chats** to show only pinned, unread or running chats. **Waiting** includes chats that need input or approval. Choose **Approval** to see only permission requests. Combine a filter with search. **Esc** closes the current dialog first, then clears the search and filter before hiding the compact sidebar.
 
-Names are private labels. Copies and linked devices keep the original title. Local labels, pins and unread marks survive a restart. Choices for connected chats last for this desktop session. Closing a joined link hides its row here and keeps the connection and draft. Use **Disconnect** to leave it.
+Names are private labels. Copies and linked devices keep the original title. Local labels, pins and unread marks survive a restart. Labels and pins for connected chats last for this desktop session. Closing a joined link hides its row here and keeps the connection and draft. Use **Disconnect** to leave it.
 
 A new answer or approval request can return a closed chat to the list without switching away from your work. If a connected computer still reports **Closed on host**, choose **Reopen chat** there before replying. Syl waits for that choice before changing the host.
 
@@ -355,7 +355,7 @@ Run `node desktop/memory-smoke.mjs` to check that a new project chat or mission 
 
 Run `node desktop/sidebar-folds-smoke.mjs` to collapse and expand sections, individual missions, imported and local projects, and connected computers across search and reload, with a working mission kept in view.
 
-Run `node desktop/home-smoke.mjs` to check that working, finished and failed chats move to the top of the sidebar and appear on a new chat, with Quiet mode and a connected computer.
+Run `node desktop/home-smoke.mjs` to check that working, finished and failed chats move to the top of the sidebar and appear on a new chat, with Quiet mode and a connected computer. It also restarts with unread, working and closed chats on that computer. `SYL_WIDTHS=390` runs one width.
 
 Run `node desktop/sidebar-smoke.mjs` to check sidebar filters, quiet mode, linked approval, focus, Close and Reopen with temporary profiles and simulated computers at desktop and narrow widths.
 

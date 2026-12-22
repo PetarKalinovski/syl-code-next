@@ -1296,4 +1296,4 @@ async function exercise(width) {
     await rm(profile, { recursive: true, force: true });
   }
 }
-for (const width of [1170, 390]) await exercise(width);
+for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number)) await exercise(width);

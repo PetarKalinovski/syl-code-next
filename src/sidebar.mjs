@@ -49,19 +49,22 @@ export function hideHere(state) {
   state.hiddenThrough = state.latestSequence;
 }
 
-// Marks set because nobody was looking. Coming back to the chat clears those, but never one the user chose.
+// Marks set because nobody was looking. Seeing the chat clears those. Opening it also
+// clears a mark the user made before, but never one made since.
 const automatic = new WeakSet();
-export function cameBack(state) {
-  if (!automatic.delete(state) || !state.unread) return false;
+export function cameBack(state, { opening, unreadVersion } = {}) {
+  const seen = automatic.delete(state) || (opening && state.unreadVersion === unreadVersion);
+  if (!seen || !state.unread) return false;
   delete state.unread;
   return true;
 }
 
 export function markUnread(state, unseen = false) {
-  if (!unseen) automatic.delete(state);
-  else if (!state.unread) automatic.add(state);
+  if (unseen && !state.unread) automatic.add(state);
   state.unread = true;
-  // A successful remote read can clear only marks made before it started.
+  if (unseen) return;
+  automatic.delete(state);
+  // A successful remote read can clear only marks the user made before it started.
   if (state.known) state.unreadVersion = (state.unreadVersion ?? 0) + 1;
 }
 
@@ -121,7 +124,10 @@ function newMessage(state, id, sequence, closed) {
   const entry = state.messages.get(id);
   // A late confirmation cannot move text past the snapshot that contained it.
   const at = sequence > entry.snapshotSequence ? entry.snapshotSequence : sequence;
-  if (afterChoice(at, state.readThrough) && !entry.seen) (state.unseenMessages ??= new Set()).add(id);
+  if (afterChoice(at, state.readThrough) && !entry.seen) {
+    (state.unseenMessages ??= new Set()).add(id);
+    if (state.run) delete state.run.read;
+  }
   if (closed && state.closed && afterChoice(at, state.hiddenThrough)) state.surfaced = true;
 }
 
@@ -208,9 +214,9 @@ export function observeTranscript(state, messages, { visible, inView, through, o
   state.loaded = true;
   if (visible) {
     readVisible(state, inView);
-    if (state.run) state.run.messages = state.messages?.size;
+    // A later message says nothing about a request that also came unseen.
+    if (opening) cameBack(state, { opening, unreadVersion });
   }
-  if (opening && visible && state.unreadVersion === unreadVersion) delete state.unread;
   return wasSurfaced !== state.surfaced || wasUnread !== hasUnread(state);
 }
 
@@ -244,17 +250,40 @@ export function observeRemote(state, chat, visible, inFront = visible) {
   announce(chat);
   if (state.known && approval) {
     if (!visible) markUnread(state, true);
+    if (state.run) delete state.run.read;
     if (chat.closed && state.closed) state.surfaced = true;
   }
   // A new message has its own mark. Without one, only the end of the work shows that it stopped.
-  if (chat.activity) {
-    if (inFront || !state.run) state.run = { ...state.run, messages: state.messages?.size };
-  } else if (state.run) {
-    const { messages, read } = state.run;
+  if (chat.activity) state.run ??= {};
+  else if (state.run) {
+    const { read } = state.run;
     delete state.run;
-    if (!inFront && !read && !chat.closed && messages === state.messages?.size) markUnread(state, true);
+    if (!inFront && !read && isListed(state, chat) && !hasUnread(state)) markUnread(state, true);
   }
   state.known = true;
   state.closed = chat.closed;
   state.approvalId = approvalId;
+}
+
+const isListed = (state, chat) => !chat.closed || Boolean(state.surfaced);
+
+// What a restart must not lose about a chat elsewhere: that it works or needs a look, that a new
+// message brought it back after it was closed, and the last message of a run that was marked read.
+export function rememberRemote(state, chat) {
+  const unread = hasUnread(state);
+  if (!isListed(state, chat) || !(chat.activity || unread)) return;
+  return {
+    ...(unread && { unread }), ...(chat.closed && { surfaced: true }),
+    ...(state.run?.read && { read: chat.messageId ?? null }),
+  };
+}
+
+// Call this once, after the first list from its computer was observed.
+export function restoreRemote(state, chat, { unread, surfaced, read }) {
+  if (chat.closed && surfaced) state.surfaced = true;
+  if (!isListed(state, chat)) return;
+  const acknowledged = read !== undefined && read === (chat.messageId ?? null);
+  if (acknowledged && state.run) state.run.read = true;
+  const working = chat.activity && read === undefined;
+  if (unread || !(acknowledged || working)) markUnread(state);
 }

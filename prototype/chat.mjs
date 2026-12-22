@@ -227,17 +227,17 @@ let loadDrawer;
 let query = "";
 let rows = [];
 let remote;
-let elsewhere = saved?.elsewhere ?? [];
+let elsewhere = saved?.elsewhere ?? {};
 let navigation = 0;
 
 export function registerRemote(mount) {
   remote = mount({
     app: $("#app"), api: window.sylRemote, localName: local.machine, sidebar,
     folded, toggleFold, home,
-    // Chats on other computers that weren't seen before the last restart.
-    unseen: new Set(saved?.elsewhere),
-    keepUnseen(keys) {
-      elsewhere = keys;
+    // Chats on other computers that worked or weren't seen before the last restart.
+    unseen: elsewhere,
+    keepUnseen(chats) {
+      elsewhere = chats;
       saveWorkspace();
     },
     newChatShortcut: shortcuts.newChat,
@@ -349,7 +349,7 @@ function saveWorkspace(incoming = null, switchKey) {
     ...(folded.size && { folded: [...folded] }),
     ...(legacyProjects.size && { legacyProjects: [...legacyProjects.values()] }),
     ...(quietMode() && { quiet: true }),
-    ...(elsewhere.length && { elsewhere }),
+    ...(Object.keys(elsewhere).length && { elsewhere }),
     ...(choices.size && { choices: [...choices].filter(([path]) => path === null || projects.some((project) => project.path === path))
       .map(([project, choice]) => ({ project, ...choice })) }),
     projects: projects.map(({ path, root }) => ({ path, root })),
@@ -1695,8 +1695,8 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   }
   // A draft that just became a chat can now take its task results.
   if (response.answer) tasks?.deliverReady();
-  // Whoever declines a request or stops a reply has seen it end.
-  if (!response.answer && !result.advance && !response.declined && !(response.stopped && current === chat)) arrived(chat);
+  // Whoever declines a request or stops a reply here has seen it end. A linked sender can also withdraw one.
+  if (!response.answer && !result.advance && !response.declined && !(response.stopped && turn.stopping)) arrived(chat);
   if (linkTicket) {
     const saved = saveWorkspace();
     const status = !saved ? "unknown" : response.answer ? "sent" : response.stopped ? "stopped" :

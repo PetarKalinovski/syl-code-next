@@ -12,7 +12,7 @@ import { attachRemotes } from "./remote-ipc.mjs";
 // Holds each reply until the test removes the file named after its first word.
 const agent = `#!${process.execPath}
 const fs = require("node:fs"), path = require("node:path");
-const word = fs.readFileSync(0, "utf8").match(/Water the roses|Fail on purpose|Prune the hedge|Rake the leaves|Fence the pond|Dig a well|Count the bees|Paint the gate|Sweep the path/g)?.at(-1).split(" ")[0];
+const word = fs.readFileSync(0, "utf8").match(/Water the roses|Fail on purpose|Prune the hedge|Rake the leaves|Fence the pond|Dig a well|Count the bees|Paint the gate|Sweep the path|Mow the lawn/g)?.at(-1).split(" ")[0];
 const emit = (value) => console.log(JSON.stringify(value));
 emit({ type: "thread.started", thread_id: "1657dc53-2040-489a-9d79-e66dcd6bc002" });
 const timer = setInterval(() => {
@@ -24,7 +24,7 @@ const timer = setInterval(() => {
 }, 20);
 `;
 
-for (const width of [1170, 390]) {
+for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number)) {
   const home = await realpath(await mkdtemp(join(tmpdir(), "syl-home-")));
   const bin = join(home, "bin"), profile = join(home, "profile"), garden = join(home, "Garden");
   for (const path of [bin, profile, garden, join(home, ".codex")]) await mkdir(path);
@@ -69,8 +69,15 @@ for (const width of [1170, 390]) {
       await find(".backdrop canvas").waitFor();
       assert.deepEqual(await homeRows(), []);
       const host = await find("header .host").boundingBox();
-      assert.ok(await page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y).closest("header")),
-        { x: host.x + host.width / 2, y: host.y + host.height / 2 }));
+      assert.ok(await page.evaluate(({ x, y }) => {
+        // The view ignores clicks. Only without that does the topmost element also say what is drawn on top.
+        const view = [...document.querySelectorAll(".backdrop, .backdrop canvas")];
+        for (const node of view) node.style.pointerEvents = "auto";
+        const drawn = document.elementFromPoint(x, y).closest("header");
+        const behind = document.elementsFromPoint(x, y).some((node) => view.includes(node));
+        for (const node of view) node.style.pointerEvents = "";
+        return Boolean(drawn && behind);
+      }, { x: host.x + host.width / 2, y: host.y + host.height / 2 }));
       assert.ok(await find(".backdrop canvas").evaluate((canvas) => {
         const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, 200);
         return new Set(data).size > 20;
@@ -205,6 +212,17 @@ for (const width of [1170, 390]) {
       await focus(true);
       await is("Water the roses", "attention");
       await open(top("Water the roses"));
+
+      // Whoever stops a reply knows that it ended.
+      await hold("Mow");
+      await fresh();
+      await send("Mow the lawn");
+      await click('#compose [data-action="stop"]');
+      await fresh();
+      await nav();
+      await below("Mow the lawn").getByText("Stopped").waitFor();
+      assert.equal(await top("Mow the lawn").count(), 0);
+      await release("Mow");
 
       // The view follows the clock while the page stays open.
       await fresh();
@@ -366,7 +384,7 @@ for (const width of [1170, 390]) {
       // Another computer behind the same name starts without them.
       say("The wind turned.");
       await is("Map the shoreline", "attention");
-      assert.deepEqual((await snapshot()).elsewhere, [JSON.stringify([remote.fedora.id, remote.fedora.environment.environmentId, "chat-1"])]);
+      assert.deepEqual((await snapshot()).elsewhere, { [JSON.stringify([remote.fedora.id, remote.fedora.environment.environmentId, "chat-1"])]: { unread: true } });
       await restart();
       remote.fedora.environment.environmentId = "replacement";
       await nav();
@@ -377,8 +395,148 @@ for (const width of [1170, 390]) {
       assert.deepEqual(remote.commands, []);
       console.log(width, "Working, finished and failed chats moved to the top once, stayed while open and went back after. A new chat listed them over the painted view. Quiet mode hid their names, also behind a filter. A connected computer’s chats joined them. Coming back to the window counted as seen, a restart kept what wasn’t, and a computer chosen during a search stayed in view. A new chat elsewhere had the same page.");
     });
+    await elsewhere(width);
   } finally {
     process.env = env;
     await rm(home, { recursive: true, force: true });
+  }
+}
+
+// Opening, stopping and restarting in every order that leaves something unseen on another computer.
+async function elsewhere(width) {
+  const profile = await realpath(await mkdtemp(join(tmpdir(), "syl-elsewhere-")));
+  const remote = remoteFixture(), { fedora } = remote;
+  const [shoreline, walk] = ["chat-1", "other"].map((id) => fedora.histories.get(id));
+  const works = ({ thread }, running) => {
+    if (running) thread.activityRunStatus = "running";
+    else delete thread.activityRunStatus;
+    fedora.emit(thread);
+  };
+  const say = ({ thread, messages }, text) => {
+    fedora.append(thread.id, "assistant", text);
+    thread.latestVisibleMessage = messages.at(-1);
+    fedora.emit(thread);
+  };
+  const id = ({ thread }) => JSON.stringify([fedora.id, fedora.environment.environmentId, thread.id]);
+  try {
+    await headlessDesktop({ profile, width, choose: () => null, setup(bridge) {
+      attachRemotes({ ...bridge, ...remote });
+      attachAgents({ ...bridge, accounts: agentAccounts(profile) });
+    } }, async ({ page, restart, snapshot }) => {
+      const find = (selector) => page.locator(selector);
+      const nav = async () => { if (!await find("aside").isVisible()) await find("main:visible [data-action=show]").click(); };
+      const row = ({ thread }, place = "nav") => find(`${place} .remote-row`).filter({ hasText: thread.title });
+      const is = (chat, state) => find(`nav .now .row[data-top=${state}]`).filter({ hasText: chat.thread.title }).waitFor({ state: "attached" });
+      const quietNow = async (chat) => { await nav(); await row(chat, "nav .tree").waitFor(); assert.equal(await row(chat, "nav .now").count(), 0); };
+      const connect = async () => {
+        await nav();
+        await openComputers(page);
+        await find(`#shelf [data-remote=connect][data-machine="${fedora.id}"]`).click();
+      };
+      const connected = async () => { await connect(); await row(shoreline).waitFor(); };
+      const open = async (chat) => { await nav(); await row(chat).locator("[data-remote=open]").click(); };
+      const away = async () => { await nav(); await find("nav [data-remote=home]").click(); };
+      const mark = async (chat) => {
+        await nav();
+        await row(chat).hover();
+        await row(chat).locator("[data-action=chat-options]").click();
+        await find("[data-flag=unread]").click();
+      };
+      const focus = (value) => page.evaluate((value) => {
+        document.hasFocus = () => value;
+        if (value) window.dispatchEvent(new Event("focus"));
+      }, value);
+      const text = () => find("#remote-feed").getByText("Take the coastal path.").waitFor();
+      say(shoreline, "Take the coastal path.");
+      await connected();
+
+      // It stops while it opens. Once it has loaded the user has seen that, unless they marked it since.
+      const opening = async (during) => {
+        works(shoreline, true);
+        await is(shoreline, "working");
+        const read = Promise.withResolvers();
+        fedora.delayRead = () => read.promise;
+        await open(shoreline);
+        await during();
+        works(shoreline, false);
+        await is(shoreline, "attention");
+        delete fedora.delayRead;
+        read.resolve();
+        await text();
+      };
+      await opening(async () => {});
+      await is(shoreline, "open");
+      await away();
+      await quietNow(shoreline);
+      await opening(() => focus(false));
+      await is(shoreline, "attention");
+      await focus(true);
+      await is(shoreline, "open");
+      await away();
+      await quietNow(shoreline);
+      await opening(() => mark(shoreline));
+      await away();
+      await is(shoreline, "attention");
+      await mark(shoreline);
+      await quietNow(shoreline);
+
+      // One is unread and still works. A reply brought back another that is closed on its computer.
+      works(shoreline, true);
+      say(shoreline, "The tide is out.");
+      await is(shoreline, "attention");
+      walk.thread.settledOverride = "settled";
+      fedora.emit(walk.thread);
+      await row(walk).waitFor({ state: "detached" });
+      say(walk, "Bring a coat.");
+      await is(walk, "attention");
+      assert.deepEqual((await snapshot()).elsewhere, { [id(shoreline)]: { unread: true }, [id(walk)]: { unread: true, surfaced: true } });
+      await restart();
+      await connected();
+      await is(shoreline, "attention");
+      await is(walk, "attention");
+      assert.match(await row(walk, "nav .now").innerText(), /Closed on host/);
+      await find("#chat-filter").selectOption("unread");
+      assert.equal(await find("nav .results .remote-row").count(), 2);
+      await find("#chat-filter").selectOption("");
+
+      // Hide here and Mark read last as well. The end of a run that was marked read stays read.
+      await row(walk).hover();
+      await row(walk).locator("[data-remote=close]").click();
+      await row(walk).waitFor({ state: "detached" });
+      await mark(shoreline);
+      await is(shoreline, "working");
+      assert.deepEqual((await snapshot()).elsewhere, { [id(shoreline)]: { read: shoreline.messages.at(-1).id } });
+      await restart();
+      await connected();
+      await is(shoreline, "working");
+      assert.equal(await row(walk).count(), 0);
+      await restart();
+      works(shoreline, false);
+      await connected();
+      await quietNow(shoreline);
+      // Nobody has seen this one end.
+      works(shoreline, true);
+      await is(shoreline, "working");
+      await restart();
+      works(shoreline, false);
+      await connected();
+      await is(shoreline, "attention");
+      assert.deepEqual(remote.commands, [], "Nothing changed on its computer");
+
+      // Names stay hidden while a search and Quiet mode are on, also when something changes.
+      await find("#search").fill("nothing like this");
+      await find("[data-action=quiet]").click();
+      works(walk, true);
+      say(walk, "And a map.");
+      await page.waitForFunction(() => document.querySelectorAll("#feed .home-chats button").length === 2);
+      assert.doesNotMatch(await find("#app").innerText(), /shoreline|next walk/);
+      for (const name of await find("#feed .home-chats button .clip:first-child").allInnerTexts()) assert.match(name, /^Chat \d+$/);
+      await find("[data-action=quiet]").click();
+      await find("#search").fill("");
+
+      console.log(width, "On another computer, a stop while a chat opened counted as seen and a mark made meanwhile stayed. A restart kept unread, working and read runs apart, brought back a closed chat with a new reply and kept Hide here.");
+    });
+  } finally {
+    await rm(profile, { recursive: true, force: true });
   }
 }

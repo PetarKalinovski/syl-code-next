@@ -367,14 +367,20 @@ test("the choice last used in each project is saved once per known project", (t)
     assert.throws(() => store.save({ ...data, choices }), /invalid workspace/);
 });
 
-test("unseen chats on other computers are saved by ID", (t) => {
+test("chats on other computers that work or need a look are saved by ID", (t) => {
   const { store } = fixture(t);
   const key = (...ids) => JSON.stringify(ids);
-  const data = { ...workspace(), elsewhere: [key("fedora-1", "lab", "chat-1"), key("pi", "lab", "chat-1")] };
+  const first = key("fedora-1", "lab", "chat-1");
+  const data = { ...workspace(), elsewhere: {
+    [first]: { unread: true, surfaced: true }, [key("pi", "lab", "chat-1")]: {},
+    [key("pi", "lab", "chat-2")]: { read: "message-1" }, [key("pi", "lab", "chat-3")]: { read: null },
+  } };
   store.save(data);
   assert.deepEqual(store.load(), data);
-  const [first] = data.elsewhere;
-  for (const elsewhere of [[first, first], [key("unknown", "lab", "chat-1")], [key("pi", "lab")], [key("pi", "", "chat-1")], [key("pi", "lab", 1)],
-    [["pi", "lab", "chat-1"]], [first + " "], ["pi"], [key("pi", "lab", "x".repeat(513))], {}])
+  for (const id of [key("unknown", "lab", "chat-1"), key("pi", "lab"), key("pi", "", "chat-1"), key("pi", "lab", 1), first + " ", "pi", key("pi", "lab", "x".repeat(513))])
+    assert.throws(() => store.save({ ...data, elsewhere: { [id]: {} } }), /invalid workspace/, id);
+  for (const marks of [null, [], true, { unread: false }, { surfaced: 1 }, { read: "" }, { read: true }, { title: "Private" }])
+    assert.throws(() => store.save({ ...data, elsewhere: { [first]: marks } }), /invalid workspace/);
+  for (const elsewhere of [[], [first], null, "pi"])
     assert.throws(() => store.save({ ...data, elsewhere }), /invalid workspace/);
 });

@@ -6,7 +6,8 @@ import test from "node:test";
 import { chatToHost } from "../src/hosted-chat.mjs";
 import { remoteCatalog } from "../src/remote-catalog.mjs";
 import {
-  cameBack, hasUnread, hideHere, includesChat, markRead, markUnread, observeRemote, observeTranscript, pinnedFirst, readVisible, topState,
+  cameBack, hasUnread, hideHere, includesChat, markRead, markUnread, observeRemote, observeTranscript, pinnedFirst, readVisible,
+  rememberRemote, restoreRemote, topState,
 } from "../src/sidebar.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 
@@ -62,6 +63,97 @@ test("a chat elsewhere that stops out of sight needs a look until it was seen", 
   const closed = {};
   for (const chat of [idle, running, idle]) observeRemote(closed, { ...chat, closed: true }, false);
   assert.equal(hasUnread(closed), false);
+});
+
+test("a stop while a chat elsewhere is opening was seen once it loads", () => {
+  const view = [{ id: "a", text: "Hello", sequence: 10 }];
+  const idle = { messageId: "a", messageRevision: "Hello", snapshotSequence: 10 };
+  for (const [name, change, unread] of [
+    ["nothing", () => {}, false],
+    ["marked before", null, false],
+    ["marked since", (state) => markUnread(state), true],
+    ["marked since, then read", (state) => { markUnread(state); markRead(state); }, false],
+  ]) {
+    const state = {};
+    observeRemote(state, idle, false);
+    observeRemote(state, { ...idle, activity: "running" }, false);
+    if (!change) markUnread(state);
+    const { unreadVersion } = state;
+    change?.(state);
+    observeRemote(state, idle, false);
+    assert.equal(hasUnread(state), name !== "marked since, then read", name);
+    // It can load behind another app. Then coming back opens it.
+    const hidden = structuredClone({ opening: true, unreadVersion });
+    observeTranscript(state, view, { ...hidden, visible: false });
+    assert.equal(hasUnread(state), name !== "marked since, then read", name);
+    observeTranscript(state, view, { ...hidden, visible: true });
+    assert.equal(hasUnread(state), unread, name);
+  }
+});
+
+test("a restart keeps what a chat elsewhere was doing apart from what the user has seen", () => {
+  const message = (id, activity, closed = false) => ({ messageId: id, messageRevision: id, snapshotSequence: 10, closed, ...(activity && { activity }) });
+  const restart = (state, before, after) => {
+    const saved = rememberRemote(state, before);
+    const next = {};
+    observeRemote(next, after, false);
+    if (saved) restoreRemote(next, after, JSON.parse(JSON.stringify(saved)));
+    return next;
+  };
+  const start = (activity, closed) => {
+    const state = {};
+    observeRemote(state, message("a", activity, closed), false);
+    return state;
+  };
+  const running = message("a", "running"), idle = message("a");
+  assert.equal(rememberRemote(start(), idle), undefined, "A quiet chat isn't saved");
+
+  // It works. A stop needs a look, whether Syl was open for it or not.
+  let state = restart(start("running"), running, running);
+  assert.equal(hasUnread(state), false);
+  observeRemote(state, idle, false);
+  assert.ok(hasUnread(state));
+  assert.ok(hasUnread(restart(start("running"), running, idle)));
+
+  // It works and needs a look already.
+  const unread = start("running");
+  markUnread(unread);
+  assert.ok(includesChat("unread", restart(unread, running, running), "running"));
+  assert.ok(hasUnread(restart(unread, running, idle)));
+
+  // It was marked read. The end of that run is covered, a new message isn't.
+  const read = start("running");
+  markRead(read);
+  assert.equal(hasUnread(restart(read, running, idle)), false);
+  state = restart(read, running, running);
+  observeRemote(state, idle, false);
+  assert.equal(hasUnread(state), false);
+  assert.ok(hasUnread(restart(read, running, message("b"))));
+  assert.ok(hasUnread(restart(read, running, message("b", "running"))));
+  observeRemote(read, { ...message("b", "running"), snapshotSequence: 11 }, false);
+  assert.ok(hasUnread(read));
+  assert.deepEqual(rememberRemote(read, message("b", "running")), { unread: true });
+
+  // A request ends that too, so the stop after it needs a look again.
+  const asked = start("running");
+  markRead(asked);
+  observeRemote(asked, { ...message("a", "approval"), pending: { id: "ask" } }, false);
+  assert.ok(cameBack(asked));
+  observeRemote(asked, idle, false);
+  assert.ok(hasUnread(asked));
+
+  // Closed on its computer, brought back by a new message.
+  const closed = start(null, true);
+  assert.equal(rememberRemote(closed, message("a", null, true)), undefined);
+  const reply = { ...message("b", null, true), snapshotSequence: 11 };
+  observeRemote(closed, reply, false);
+  state = restart(closed, reply, reply);
+  assert.ok(hasUnread(state) && state.surfaced);
+  hideHere(state);
+  assert.equal(rememberRemote(state, reply), undefined, "Hide here lasts");
+  // One that was closed there while Syl was closed stays closed.
+  state = restart(unread, running, message("a", null, true));
+  assert.ok(!hasUnread(state) && !state.surfaced);
 });
 
 test("coming back clears only a mark made because nobody was looking", () => {
