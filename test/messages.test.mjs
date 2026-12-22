@@ -271,6 +271,15 @@ test("a link that can't open stays text, with nothing in it to open", () => {
     }
   for (const plain of ["<ftp://files.example/a>", "<see:(https://label.example)>", "<a@b.example>", "std::vector<std::string>"])
     assert.equal(text(markdown(plain, root)), "<p>" + plain + "</p>");
+  // Definitions that follow one another each count, whichever of them can open.
+  const good = "https://real.example/", bad = ["file:///tmp/a", "ftp://files.example/b"];
+  for (const [one, two, three] of [[bad[0], good, bad[1]], [bad[0], bad[1], good], [good, bad[0], bad[1]], [bad[0], bad[1], bad[0]]]) {
+    const html = markdown(`[https://label.example][two]\n\n[one]: ${one}\n[two]: ${two} "Title"\n[three]: ${three}\nThen text.`, root);
+    assert.deepEqual([...html.matchAll(/data-url="([^"]*)"/g)].map(([, url]) => url), two === good ? [good] : []);
+    const rest = [["one", one], ["two", two, ' "Title"'], ["three", three]].filter(([, url]) => url !== good).map(([name, url, title = ""]) => `[${name}]: ${url}${title}`);
+    assert.equal(text(html).replace(/^.*?<\/p>/, "").replace(/<\/p><p>/g, "\n"), "<p>" + [...rest, "Then text."].join("\n") + "</p>");
+  }
+  assert.match(markdown("- [a]: ftp://b.example\n  [c]: https://d.example\n- [c]", root), /<ul><li>\[a\]: ftp:\/\/b.example<\/li><li><button[^>]*data-url="https:\/\/d.example\/"/);
   // What stands beside it still opens, and a definition that can open still works.
   assert.match(compact("[a](ftp://b.example) https://c.example"), /<p>\[a\]\(ftp:\/\/b.example\) <button[^>]*data-url="https:\/\/c.example\/"/);
   assert.match(compact("[a][r]\n\n[r]: https://b.example"), /^<div[^>]*><p><button[^>]*data-url="https:\/\/b.example\/"[^>]*>a<\/button><bdi[^>]*>\(b.example\)<\/bdi><\/p><\/div>$/);

@@ -215,7 +215,8 @@ const plainText = (tokens) => tokens.map(({ type, content, children }) =>
   type === "image" ? plainText(children) : type.endsWith("break") ? " " : content).join("");
 
 // The library takes any destination. One that can't open keeps what the agent wrote
-// around the label. Its definition, if it has one apart, stays readable as well.
+// around the label. Its definition, if it has one apart, stays readable as well,
+// in a paragraph that ends where another definition starts.
 for (const [name, rule] of Object.entries({ link, image, autolink })) reader.inline.ruler.at(name, (state, silent) => {
   const { pos, src } = state, first = state.tokens.length + (state.pending ? 1 : 0);
   if (!rule(state, silent)) return false;
@@ -228,15 +229,22 @@ for (const [name, rule] of Object.entries({ link, image, autolink })) reader.inl
 });
 reader.block.ruler.at("reference", (state, start, end, silent) => {
   const { env, tokens, line } = state, count = tokens.length, known = env.references ?? {};
+  if (silent) return reference(state, start, end, true);
   env.references = {};
-  const found = reference(state, start, end, silent), [[label, link] = []] = Object.entries(env.references);
+  const found = reference(state, start, end, false), [[label, link] = []] = Object.entries(env.references);
   env.references = known;
-  if (!link) return found;
+  if (!found) return false;
   known[label] ??= link;
   if (opens(link.href)) return true;
+  const next = state.line;
   tokens.length = count;
   state.line = line;
-  return false;
+  if (next >= end || !reference(state, next, end, true)) return false;
+  state.line = next;
+  state.push("paragraph_open", "p", 1).map = [start, next];
+  Object.assign(state.push("inline", "", 0), { content: state.getLines(start, next, state.blkIndent, false).trim(), map: [start, next], children: [] });
+  state.push("paragraph_close", "p", -1);
+  return true;
 });
 
 // A link shows its label as plain text, so it never holds another button. Nothing
