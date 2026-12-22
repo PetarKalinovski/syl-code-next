@@ -40,7 +40,8 @@ function started(text) {
         names.add(alias);
         // Another file can use one that is exported.
         if (shared) found.push(alias);
-        return "";
+        // Whatever else it starts before that is still read.
+        return match[0].slice(0, match[0].lastIndexOf(name)).replace(new RegExp(`\\b${alias}\\b`), "");
       });
   const call = /\w+\(\s*((?:"[^"]*"|'[^']*'|`[^`]*`|\([^()]*\)|[^,()"'`])+)/y;
   for (const { 0: word, index } of code.matchAll(/\/\*[^]*?\*\/|(?<!:)\/\/.*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|(?<![\w$.])\w+(?!\s*:)/g)) {
@@ -54,10 +55,12 @@ function started(text) {
 test("checks never open a window on the computer that runs them", async () => {
   // Any way to start the app names Electron or its launcher, or starts a program that isn't
   // known here, and any visible browser has to ask for one.
+  const folders = ["desktop", "phone", "prototype", "packaging", "scripts", "test"];
   const { scripts } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-  const launchers = (list) => Object.keys(list).filter((name) => !/^node (?:--test|[\w/-]+\.mjs)(?: [\w-]+)*$/.test(list[name]));
-  assert.deepEqual(launchers(scripts), ["desktop"], "A script only runs Node, and only one starts the app.");
-  assert.deepEqual(launchers({ a: "pnpm desktop", b: "node a.mjs && open b", c: "syl-code-next", d: "node desktop/smoke.mjs" }), ["a", "b", "c"]);
+  const launchers = (list) => Object.keys(list).filter((name) => !new RegExp(`^node (?:--test|(?:${folders.join("|")})/[\\w/-]+\\.mjs)(?: [\\w-]+)*$`).test(list[name]));
+  assert.deepEqual(launchers(scripts), ["desktop"], "A script only runs Node on a file read below, and only one starts the app.");
+  assert.deepEqual(launchers({ a: "pnpm desktop", b: "node a.mjs && open b", c: "syl-code-next", d: "node desktop/smoke.mjs --all", e: "node --test",
+    f: "node smoke.mjs", g: "node ./smoke.mjs", h: "node src/smoke.mjs", i: "node desktop/../smoke.mjs", j: "node --test smoke.mjs", k: "node -e 1" }), ["a", "b", "c", "f", "g", "h", "i", "j", "k"]);
   const signs = [/(?<!@|versions\.|devDependencies\.)\belectron\b/, /_electron(?![A-Za-z0-9])/, /Electron\.app|Syl Code Next\.(?:command|app)/,
     /\bheadless["']?\s*(?:[,}=]|:(?!\s*true\b))/, /devtools["']?:\s*true/, /\bexecutablePath\b/, /\bsubprocess\b|\bos\.(?:system|popen|exec|spawn|posix_spawn)|\bfrom (?:os|pty) import\b|\bimport (?:pty|webbrowser)$/m];
   // A shell script starts whatever it names, so only the app's own launcher is one.
@@ -78,7 +81,9 @@ test("checks never open a window on the computer that runs them", async () => {
     ...['await once(spawn("syl-code-next"), "exit");', 'await once(spawn("pnpm", ["desktop"]), "exit");', 'await Promise.all([once(spawn("git"), "exit"), once(spawn("syl-code-next"), "exit")]);',
       'await once(\n  spawn("syl-code-next"),\n  "exit");', 'log(await text(spawn("syl-code-next").stdout));', 'spawn("git", [String(execSync("syl-code-next"))]);', 'const run = promisify(execFile);\nawait Promise.all([run("syl-code-next")]);',
       'spawn ("syl-code-next");', 'spawn?.("syl-code-next");', 'spawn.call(null, "syl-code-next");', 'const start = spawn.bind(null, "syl-code-next");\nstart();', 'const tools = { spawn };\ntools.spawn("syl-code-next");',
-      '["syl-code-next"].forEach(spawn);', '[spawn][0]("syl-code-next");', "export { spawn };", "export const run = (program, args) => spawn(program, args);", "export function run(file) {\n  return spawn(file);\n}"].map((text) => load + text),
+      '["syl-code-next"].forEach(spawn);', '[spawn][0]("syl-code-next");', "export { spawn };", "export const run = (program, args) => spawn(program, args);", "export function run(file) {\n  return spawn(file);\n}",
+      'function run(name) { spawn("syl-code-next"); return spawn(name); }\nrun("git");', 'function run(name) {\n  spawn(name);\n  return spawn("syl-code-next");\n}\nrun("git");',
+      'const run = (name, child = spawn("syl-code-next")) => spawn(name);\nrun("git");'].map((text) => load + text),
     'import { ChildProcess } from "node:child_process";\nnew ChildProcess().spawn({ file: "syl-code-next" });',
     'require("node:child_process").spawn("syl-code-next");', 'process.getBuiltinModule("child_process").spawn("syl-code-next");'])
     assert.ok(opens(text), text);
@@ -90,12 +95,13 @@ test("checks never open a window on the computer that runs them", async () => {
     assert.ok(!opens(text), text);
 
   const found = [];
-  for (const folder of ["desktop", "phone", "prototype", "packaging", "scripts", "test"])
-    for (const name of await readdir(join(root, folder), { recursive: true })) {
-      const file = folder + "/" + name;
-      if (file === "test/hidden-app.test.mjs" || /\.(?:css|html|json|md|png|svg)$|(?:^|\/)(?:\.DS_Store|__pycache__(?:\/.*)?)$/.test(name)) continue;
-      if ((await stat(join(root, file))).isFile() && opens(await readFile(join(root, file), "utf8"), file)) found.push(file);
-    }
+  const list = async (folder) => (await readdir(join(root, folder), { recursive: true })).map((name) => folder + "/" + name);
+  // Node's test runner also takes tests from src, and any script can stand in the root.
+  const others = [...(await list("src")).filter((file) => /\/test[-./]|[-._]test\./.test(file)), ...(await readdir(root)).filter((file) => /\.(?:[cm]?[jt]s|sh|py|command)$/.test(file))];
+  for (const file of [...(await Promise.all(folders.map(list))).flat(), ...others]) {
+    if (file === "test/hidden-app.test.mjs" || /\.(?:css|html|json|md|png|svg)$|\/(?:\.DS_Store|__pycache__(?:\/.*)?)$/.test(file)) continue;
+    if ((await stat(join(root, file))).isFile() && opens(await readFile(join(root, file), "utf8"), file)) found.push(file);
+  }
   // The app itself, the launcher for checks, and the installer build, which never starts the app.
   assert.deepEqual(found.sort(), ["desktop/Syl Code Next.command", "desktop/fedora.mjs", "desktop/hidden-app.cjs", "desktop/hidden-app.mjs", "desktop/main.mjs",
     "desktop/preload.cjs", "packaging/build.mjs", "packaging/stage.mjs"], "Start the app with launchApp from desktop/hidden-app.mjs, and add other programs above.");
