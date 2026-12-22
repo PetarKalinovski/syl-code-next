@@ -3,7 +3,7 @@ import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, write
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { agentAccounts } from "../desktop/agent-accounts.mjs";
+import { agentAccounts, ownerKey } from "../desktop/agent-accounts.mjs";
 import { agentStatus } from "../desktop/agent-status.mjs";
 import { installStatusClis, sampleStatus } from "../desktop/status-fixture.mjs";
 import { amountLeft, currentLimits, effective, refreshStatus, resetTime, statusOf, tightest, windowName } from "../prototype/agent-status.mjs";
@@ -67,9 +67,9 @@ test("Claude Code reports each account without starting the user's hooks", async
   assert.deepEqual(work.limits.map(({ minutes, remaining }) => [minutes, remaining]), [[10080, 95]]);
   assert.equal(work.plan, "team");
   const asked = await questions();
-  assert.deepEqual([...new Set(asked.map(({ question }) => question))].sort(), ["get_settings", "get_usage", "initialize"]);
+  assert.deepEqual([...new Set(asked.map(({ question }) => question))].sort(), ["auth", "get_settings", "get_usage", "initialize"]);
   assert.deepEqual([...new Set(asked.map(({ home }) => home))], [undefined, join(dir, "work")]);
-  const sources = asked.map(({ args }) => args[args.indexOf("--setting-sources") + 1]);
+  const sources = asked.filter(({ question }) => question !== "auth").map(({ args }) => args[args.indexOf("--setting-sources") + 1]);
   assert.deepEqual([...new Set(sources)].sort(), ["", "user"]);
   await assert.rejects(access(join(dir, "bin/hook-ran")), { code: "ENOENT" });
 });
@@ -146,7 +146,7 @@ test("answers are shared, kept for a while and dropped when the sign-in changes"
     return answer(home);
   } });
   const [first, again, work] = await Promise.all([status.check("Claude Code", ""), status.check("Claude Code", ""), status.check("Claude Code", "Work")]);
-  assert.equal(first, again);
+  assert.deepEqual(first, again);
   assert.deepEqual(reads, [["Claude Code", undefined], ["Claude Code", "work"]]);
   assert.equal(most, 1, "One CLI of a kind runs at a time");
   assert.equal(first.who, work.who);
@@ -268,6 +268,83 @@ test("every label of an account shows the newest limits any of them learned", as
   answers.personal = new NotInstalled("Codex isn’t installed.");
   await look("Personal", 0);
   same([[10080, 77]], "Codex isn’t installed.");
+});
+
+test("a sign-in replaced without a trace takes its numbers along", async (t) => {
+  const { dir } = await fixture(t);
+  await writeFile(join(dir, "agent-accounts.json"), JSON.stringify({ "Claude Code": { Personal: join(dir, "personal") } }));
+  let time = 1_000_000, reads = 0, late;
+  const answers = { "": "first", personal: "first" }, amounts = { first: 67, second: 50 };
+  const status = agentStatus(agentAccounts(dir), { now: () => time, async read(provider, home) {
+    reads++;
+    const who = answers[home?.split("/").at(-1) ?? ""];
+    await late?.promise;
+    return { models: [], who, limits: [{ minutes: 300, remaining: amounts[who] }] };
+  } });
+  const check = (account = "", age) => status.check("Claude Code", account, age);
+  const left = async (account) => (await check(account)).limits.map(({ remaining }) => remaining);
+  const owner = (who) => ownerKey("Claude Code", who);
+  const { profile } = await check(), personal = await check("Personal");
+  assert.equal(personal.who, (await check()).who);
+  // The account that is known reports a newer number.
+  time += 1_000;
+  status.update(profile, [{ minutes: 300, remaining: 60 }], owner("first"));
+  assert.deepEqual((await check("Personal")).same.map(({ limits }) => limits[0].remaining), [60]);
+  assert.equal(reads, 2);
+  // Then another one is signed in. Its reply says nothing about the first, even
+  // without numbers. What the first reported last stays with its other label.
+  for (const limits of [[{ minutes: 300, remaining: 3 }], undefined]) {
+    answers[""] = "second";
+    status.update(profile, limits, owner("second"));
+    assert.deepEqual(await left("Personal"), [60]);
+    assert.deepEqual(await left(), [50], "The next look finds the new account");
+    assert.notEqual((await check()).who, (await check("Personal")).who);
+    answers[""] = "first";
+    time += 5 * 60_000;
+    assert.deepEqual([await left(), await left("Personal")], [[67], [67]]);
+    status.update(profile, [{ minutes: 300, remaining: 60 }], owner("first"));
+  }
+  // The reply can also end while the CLI is still being asked.
+  time += 1_000;
+  late = Promise.withResolvers();
+  const asked = reads, reading = check("", 0);
+  await new Promise(setImmediate);
+  answers[""] = "second";
+  status.update(profile, [{ minutes: 300, remaining: 3 }], owner("second"));
+  late.resolve();
+  assert.deepEqual((await reading).limits.map(({ remaining }) => remaining), [50]);
+  assert.equal(reads, asked + 2);
+  assert.deepEqual(await left("Personal"), [67], "The first answer was still about the first account");
+});
+
+test("right after a reload every label still has the newest numbers of its account", async (t) => {
+  const { dir } = await fixture(t);
+  await writeFile(join(dir, "agent-accounts.json"), JSON.stringify({ Codex: { Personal: join(dir, "personal") } }));
+  let time = 1_000_000;
+  const amounts = { "": 67, personal: 3 }, names = { "": "me", personal: "me" };
+  const status = agentStatus(agentAccounts(dir), { now: () => time, async read(provider, home) {
+    const label = home?.split("/").at(-1) ?? "";
+    return { models: [], who: names[label], limits: [{ minutes: 300, remaining: amounts[label] }] };
+  } });
+  await status.check("Codex", "");
+  time += 1_000;
+  await status.check("Codex", "Personal");
+  // A page that just loaded asks for the account in use, and for no other.
+  const page = await import("../prototype/agent-status.mjs?reloaded");
+  await page.refreshStatus({ status: status.check }, "Codex", "");
+  assert.deepEqual(page.statusOf("Codex", "").limits.map(({ remaining }) => remaining), [3]);
+  // What it got can't go stale beside a later answer.
+  time += 60_000;
+  amounts[""] = 90;
+  await page.refreshStatus({ status: status.check }, "Codex", "", 0);
+  assert.deepEqual(page.statusOf("Codex", "Personal").limits.map(({ remaining }) => remaining), [90]);
+  // Nor can what a label reported before its sign-in changed.
+  await mkdir(join(dir, ".codex"));
+  names[""] = "someone else";
+  amounts[""] = 20;
+  for (const account of ["", "Personal"]) await page.refreshStatus({ status: status.check }, "Codex", account);
+  assert.deepEqual(["", "Personal"].map((account) => page.statusOf("Codex", account).limits[0].remaining), [20, 90]);
+  assert.notEqual(page.statusOf("Codex", "").who, page.statusOf("Codex", "Personal").who);
 });
 
 test("a refused usage question keeps the last numbers of the same account only", async (t) => {

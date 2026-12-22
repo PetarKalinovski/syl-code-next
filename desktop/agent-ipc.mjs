@@ -2,7 +2,7 @@ import { previewFile } from "../src/change-files.mjs";
 import { fileReference } from "../src/file-links.mjs";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { linkedProfile, profileKey } from "./agent-accounts.mjs";
+import { linkedProfile, ownerKey, profileKey } from "./agent-accounts.mjs";
 import { attachReviews } from "./change-review.mjs";
 import { modelSuggestions, runAgent } from "../src/agents.mjs";
 import { NotInstalled, readOwner } from "../src/agent-status.mjs";
@@ -39,7 +39,7 @@ export async function signedIn(provider, account, owner = readOwner) {
     if (error instanceof NotInstalled) throw error;
     return "";
   });
-  return who && digest(provider, who);
+  return who && ownerKey(provider, who);
 }
 
 // What the next message does with a saved session: `fits` continues it and
@@ -111,9 +111,7 @@ export function attachAgents({
     if (!status || !trusted(event) || !localProviders.includes(provider) || !validOptions({ ...agentDefaults, account: label }))
       return {};
     try {
-      const { profile, who, models, standard, limits, plan, resets, time, error, missing } =
-        await status.check(provider, label, Number.isFinite(age) ? Math.max(10_000, age) : undefined);
-      return { profile, who, models, standard, limits, plan, resets, time, error, missing };
+      return await status.check(provider, label, Number.isFinite(age) ? Math.max(10_000, age) : undefined);
     } catch (error) {
       return { error: error.message };
     }
@@ -305,7 +303,7 @@ export function attachAgents({
       });
       signal.throwIfAborted();
       accounts.recordUsage?.(profile, usage);
-      status?.update(profile, usage?.limits);
+      status?.update(profile, usage?.limits, who);
       const session = { id: sessionId, scope: bound };
       const review = await capture?.finish();
       signal.throwIfAborted();

@@ -15,7 +15,7 @@ import { projectAccess } from "../desktop/projects.mjs";
 import { accountField } from "../prototype/agent-choice.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 
-async function fixture(t, previous = () => { throw new Error("Unexpected resume"); }, taskTools, owner = async () => "") {
+async function fixture(t, previous = () => { throw new Error("Unexpected resume"); }, taskTools, owner = async () => "", status) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "syl-grants-")));
   const environment = process.env;
   process.env = { HOME: root, PATH: root, TMPDIR: root };
@@ -41,7 +41,7 @@ async function fixture(t, previous = () => { throw new Error("Unexpected resume"
   let checks = 0;
   let pause;
   attachAgents({
-    contents, accounts, taskTools, owner,
+    contents, accounts, taskTools, owner, status,
     trusted: (event) => event === trusted,
     ipcMain: { handle: (name, method) => { handlers[name] = method; } },
     async verifyGrant(...args) {
@@ -887,6 +887,24 @@ test("an account signed in while files are copied gets nothing, and a refused me
   assert.equal((await send({ project: null, editable: false })).answer, "Ready");
   assert.match(temporary.join(), /^syl-chat-/);
   assert.deepEqual((await readdir(root)).filter((name) => name.startsWith("syl-")), []);
+});
+
+test("a reply's limits come with the account that wrote it", async (t) => {
+  const updates = [];
+  let who = "first@example.invalid";
+  const { root, send } = await fixture(t, undefined, undefined, async () => who, { update: (...args) => updates.push(args) });
+  await installClaude(root, randomUUID());
+  const first = await send({ provider: "Claude Code" });
+  who = "second@example.invalid";
+  const second = await send({ provider: "Claude Code" });
+  assert.deepEqual(updates.map(([, , owner]) => owner), [first.owner, second.owner]);
+  assert.notEqual(first.owner, second.owner);
+  // A sign-in kept in a file has a profile of its own.
+  await signInCodex(root);
+  await installCodex(root);
+  await send({});
+  assert.equal(updates[2][2], undefined);
+  assert.notEqual(updates[2][0], updates[1][0]);
 });
 
 test("an effort nobody could check is left out, and the chat's scope and session stay", async (t) => {

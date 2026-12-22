@@ -155,7 +155,7 @@ async function claude(cli) {
     "--verbose", "--no-session-persistence", "--strict-mcp-config", "--tools", "", "--setting-sources", ...sources], protocol, questions);
   // Read only leaves out the user's settings. Auto and Full access use them, so
   // let the CLI work out what they come to. The user's hooks never start.
-  const [[start, plain, usage], own] = await Promise.all([
+  const [[start, plain, usage], own, owner] = await Promise.all([
     talk([""], async (call) => {
       const start = await call("initialize");
       return [start, ...await Promise.all([call("get_settings").catch(() => null),
@@ -165,6 +165,8 @@ async function claude(cli) {
       await call("initialize");
       return call("get_settings");
     }).catch(() => null),
+    // A message asks the same, so its reply can be matched to this account.
+    owners["Claude Code"](cli).catch(() => ""),
   ]);
   const items = Array.isArray(start.models) ? start.models : [];
   const models = [];
@@ -195,7 +197,8 @@ async function claude(cli) {
   return {
     models,
     standard: { read: standard(plain), edit: standard(own) },
-    who: [start.account?.email, start.account?.organization].filter(Boolean).join("\n"),
+    // A key has an owner too, but no account that another label could share.
+    who: start.account?.email ? owner : "", owner,
     ...(!usage && { refused: true }),
     ...(report && { limits }), ...(text(usage?.subscription_type) && { plan: text(usage.subscription_type) }),
   };

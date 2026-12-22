@@ -1,5 +1,5 @@
 import { effortName, fitEffort } from "../src/agent-options.mjs";
-import { mergeLimits } from "../src/agent-usage.mjs";
+import { newestLimits } from "../src/agent-usage.mjs";
 
 // What each sign-in last reported about its models and limits. The composer,
 // the model picker and the usage window all read from here.
@@ -8,22 +8,8 @@ const running = new Map();
 const key = (provider, account) => provider + "\n" + (account || "");
 export const statuses = new EventTarget();
 
-// Several labels can lead to one account. Its limits are the newest that any of
-// them learned, so every place shows the same ones.
-export function statusOf(provider, account) {
-  const own = known.get(key(provider, account));
-  if (!own?.who) return own;
-  const same = [...known].filter(([id, { who }]) => who === own.who && id.startsWith(key(provider))).map(([, status]) => status);
-  // A CLI that failed without any numbers says nothing about them.
-  const answers = same.filter(({ limits, error }) => limits || !error);
-  if (!answers.length) return own;
-  const last = answers.reduce((a, b) => b.time > a.time ? b : a);
-  const { plan, resets, time, error, missing } = last;
-  // A reply can have reported a window since.
-  const since = same.flatMap(({ limits = [] }) => limits.filter((limit) => limit.time > time)).sort((a, b) => a.time - b.time);
-  const limits = since.reduce((all, limit) => mergeLimits(all, [limit]), last.limits);
-  return { ...own, limits, plan, resets, time, error, missing };
-}
+// Another label of the same account can have the newest limits.
+export const statusOf = (provider, account) => newestLimits(known.get(key(provider, account)), known.values());
 
 // `age` is how old, in milliseconds, an answer may be. The app keeps one for
 // five minutes unless a caller asks for less.
@@ -31,9 +17,10 @@ export function refreshStatus(agents, provider, account = "", age) {
   if (!agents?.status) return Promise.resolve();
   const id = key(provider, account);
   if (running.has(id)) return running.get(id);
-  const request = agents.status(provider, account, age).catch(() => ({})).then((status) => {
+  const request = agents.status(provider, account, age).catch(() => ({})).then(({ same = [], ...status }) => {
     running.delete(id);
     if (!status.profile && !status.error) return;
+    for (const other of same) known.set(key(provider, other.label), other);
     known.set(id, status);
     statuses.dispatchEvent(new CustomEvent("changed", { detail: { provider, account, status } }));
     return status;

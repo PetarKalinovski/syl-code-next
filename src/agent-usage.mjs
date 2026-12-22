@@ -32,6 +32,22 @@ export function readUsage(provider, event, limit) {
   if (tokens || limits.length) return { ...tokens, limits };
 }
 
+// Several labels can lead to one account. Its limits are the newest that any of
+// them learned, so every place shows the same ones.
+export function newestLimits(own, known) {
+  if (!own?.who) return own;
+  const same = [...known].filter(({ who }) => who === own.who);
+  // A CLI that failed without any numbers says nothing about them.
+  const answers = same.filter(({ limits, error }) => limits || !error);
+  if (!answers.length) return own;
+  const last = answers.reduce((a, b) => b.time > a.time ? b : a);
+  const { plan, resets, time, error, missing } = last;
+  // A reply can have reported a window since.
+  const since = same.flatMap(({ limits = [] }) => limits.filter((limit) => limit.time > time)).sort((a, b) => a.time - b.time);
+  const limits = since.reduce((all, limit) => mergeLimits(all, [limit]), last.limits);
+  return { ...own, limits, plan, resets, time, error, missing };
+}
+
 // Newer numbers replace the same window and add one that was missing.
 export function mergeLimits(limits = [], newer = []) {
   const same = (a) => (b) => a.minutes === b.minutes && a.scope === b.scope;

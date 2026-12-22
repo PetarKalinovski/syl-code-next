@@ -237,10 +237,21 @@ async function exercise(width) {
       await page.keyboard.press("ControlOrMeta+Shift+o");
       await button.click();
       await click('#model-picker [data-provider="Claude Code"]');
+      await picker.locator(".limit").filter({ hasText: "3% left" }).waitFor();
       await row("Opus 5.6").click();
       assert.equal((await current()).agent.account, "");
       await nav();
       await find("#shelf [data-action=usage]").filter({ hasText: "3% left" }).waitFor();
+      // After a reload only this label is asked about, and it still says so.
+      await restart();
+      await nav();
+      await find("#shelf [data-action=usage]").filter({ hasText: "% left" }).waitFor();
+      assert.match(await find("#shelf [data-action=usage]").innerText(), /\b3% left/);
+      await hide();
+      await button.click();
+      await picker.locator(".limit").filter({ hasText: "% left" }).waitFor();
+      assert.match(await picker.locator(".limit").innerText(), /\b3% left/);
+      await page.keyboard.press("Escape");
       await rename(join(bin, "claude-away"), join(bin, "claude"));
       await nav();
       await click('[data-action^="add-"][title*="Garden"]');

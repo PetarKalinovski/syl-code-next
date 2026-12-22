@@ -57,6 +57,9 @@ export function profileKey(provider, label, account, env) {
   return createHash("sha256").update(metadata).digest("hex");
 }
 
+// Who a CLI says is signed in, without the name itself. Saved chats hold it.
+export const ownerKey = (provider, who) => createHash("sha256").update(JSON.stringify([provider, who])).digest("hex");
+
 export function agentAccounts(directory) {
   const reports = new Map();
 
