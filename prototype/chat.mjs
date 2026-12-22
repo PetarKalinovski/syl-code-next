@@ -1009,12 +1009,9 @@ function lastChoice(project) {
   if (!agents) return;
   const last = choices.get(project);
   if (last) return { model: last.model, agent: renewed(last.agent) };
-  const usable = (chat) => chat?.machineId === "local" && chat.agent && !chat.mission && (project || modelFor(chat) !== "Antigravity");
-  const { active, settled } = session.list();
-  const chats = [current, ...active, ...settled].filter(usable);
-  const chat = chats.find((item) => item.project === project) ?? chats[0];
-  if (!chat) return;
-  return { model: modelFor(chat), agent: renewed(reusable(chat.agent)) };
+  // Antigravity can't work without a project.
+  if (current?.machineId !== "local" || !current.agent || (!project && modelFor(current) === "Antigravity")) return;
+  return { model: modelFor(current), agent: renewed(reusable(current.agent)) };
 }
 
 const renewed = (agent) => ({ ...newChatDefaults, ...agent, remember: (agent.context ?? "recent") === "recent" });

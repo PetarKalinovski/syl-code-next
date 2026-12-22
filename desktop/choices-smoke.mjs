@@ -358,6 +358,26 @@ async function exercise(width) {
       old.rows.pop();
       delete old.choices;
 
+      // With nothing recorded for a project, a new chat starts like the open one, also like a mission. No other chat counts.
+      const talk = (id, title, more) => ({ chat: { ...place, id, title, history: [{ role: "user", text: "Hello" }], ...more }, settled: false, draft: "" });
+      const planning = structuredClone(old);
+      planning.rows = [
+        talk("chat-1", "Unrelated", { model: "Codex", agent: { model: "test-coder", effort: "low", account: "", remember: true, profile: "a".repeat(64) } }),
+        talk("chat-2", "Plan the beds", { model: "Claude Code", mission: { brief: "Plan the beds." },
+          agent: { model: "sonnet", effort: "low", account: "Work", remember: true, profile: "b".repeat(64) } }),
+        talk("chat-3", "Older talk", { model: "Codex" }),
+      ];
+      planning.selected = "chat-2";
+      await page.evaluate((value) => sessionStorage.setItem("syl:workspace", JSON.stringify(value)), planning);
+      await restart();
+      await newChat("Garden");
+      await shows("Claude Code · Work · Sonnet 5.6 · Low");
+      assert.deepEqual([(await current()).project, (await current()).agent.remember, (await current()).mission], [garden, true, undefined]);
+      await open("Older talk");
+      await newChat("Garden");
+      await shows("Codex · Test Small · High");
+      console.log(width, "Without a recorded choice a new chat took the open mission's agent, and never that of another chat.");
+
       // A message sent right after a start waits until the CLI has said which
       // levels the model behind Default has. A draft follows its project then too.
       const quick = structuredClone(old);
