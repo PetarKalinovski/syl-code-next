@@ -533,8 +533,7 @@ function sidebar() {
 // The limit this chat's next message would run into first.
 function nextLimit() {
   const provider = modelFor(current);
-  const { name } = effective(provider, current.agent, editAccess(current));
-  return tightest(statusOf(provider, current.agent?.account), name);
+  return tightest(statusOf(provider, current.agent?.account), effective(provider, current.agent, editAccess(current)));
 }
 
 function usageRow() {

@@ -32,7 +32,9 @@ export function effective(provider, { model, effort, account } = {}, editable) {
   const standard = status?.standard?.[editable ? "edit" : "read"];
   const id = model || standard?.model || "";
   const entry = status?.models?.find((item) => item.id === id);
-  return { id, name: entry?.name ?? id, effort: effort || (standard?.effort && fitEffort(standard.effort, entry)) || entry?.effort || "" };
+  // Codex has one configured effort for every model, Claude Code one for each.
+  const set = standard?.effort && (!standard.only || id === standard.model) ? fitEffort(standard.effort, entry) : "";
+  return { id, name: entry?.name ?? id, effort: effort || set || entry?.effort || "" };
 }
 
 export const describeModel = ({ name, effort }) => [name, effortName(effort)].filter(Boolean).join(" · ");
@@ -62,11 +64,22 @@ export function resetTime({ reset }, now = Date.now()) {
 export const currentLimits = (status, now = Date.now()) =>
   (status?.limits ?? []).filter(({ reset }) => !reset || reset > now);
 
-// The limit that runs out first. One for other models doesn't hold this one back.
-export function tightest(status, model = "", now) {
-  const name = model.toLowerCase();
+const words = (text) => " " + (text.toLowerCase().match(/[a-z]+|\d+(?:\.\d+)*/g) ?? []).join(" ") + " ";
+
+// A limit can be for one model, named in full, or for families such as
+// "Opus" or "Claude and GPT", whose name is part of the model's.
+function covers(scope, { id, name }, models = []) {
+  return scope.split(/ and |,/i).map(words).some((part) => {
+    const is = (model) => [model.id, model.name].some((text) => words(text) === part);
+    return models.some(is) ? is({ id, name }) : part.trim() && [id, name].some((text) => words(text).includes(part));
+  });
+}
+
+// The limit that runs out first. One for other models doesn't hold this one
+// back, and while the model is unknown only those for every model count.
+export function tightest(status, model, now) {
   return currentLimits(status, now)
-    .filter(({ scope }) => !scope || !name || scope.toLowerCase().split(/ and |\W+/).some((word) => word && name.includes(word)))
+    .filter(({ scope }) => !scope || (model?.id && covers(scope, model, status.models)))
     .reduce((least, limit) => !least || limit.remaining < least.remaining ? limit : least, undefined);
 }
 

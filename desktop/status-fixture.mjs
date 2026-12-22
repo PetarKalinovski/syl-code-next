@@ -8,7 +8,7 @@ export async function installStatusClis(bin, agents = {}) {
   const script = (name) => `#!${process.execPath}
 const fs = require("node:fs");
 const name = ${JSON.stringify(name)}, args = process.argv.slice(2), other = ${JSON.stringify(agents[name] ?? "")};
-const asks = name === "agy" ? ["models", "usage"].includes(args[0]) : name === "codex" ? args[0] === "app-server" : args.includes("--setting-sources");
+const asks = name === "agy" ? ["models", "usage"].includes(args[0]) : name === "codex" ? args[0] === "app-server" : args.includes("--setting-sources") || args[0] === "auth";
 const note = (question) => fs.appendFileSync(__dirname + "/questions", JSON.stringify({ name, question,
   home: process.env[name === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"], args }) + "\\n");
 if (!asks) {
@@ -21,8 +21,20 @@ if (!asks) {
   const report = home && all.homes?.[home.split("/").at(-1)] || all;
   if (report.silent) setInterval(() => {}, 1000);
   else if (report.broken) { console.log("not json"); process.exit(1); }
+  else if (args[0] === "auth") { note("auth"); console.log(JSON.stringify(report.auth ?? { loggedIn: false })); }
   else if (name === "agy") { note(args[0]); process.stdout.write(args[0] === "models" ? report.models : JSON.stringify(report.usage)); }
-  else require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  else {
+    // Claude Code follows the user's settings and starts their hooks when told to load them.
+    const user = name === "claude" && args[args.indexOf("--setting-sources") + 1] === "user";
+    let own = {};
+    try { if (user) own = JSON.parse(fs.readFileSync((home ?? process.env.HOME + "/.claude") + "/settings.json", "utf8")); } catch {}
+    if (own.hooks && !JSON.parse(args[args.indexOf("--settings") + 1] ?? "{}").disableAllHooks) fs.writeFileSync(__dirname + "/hook-ran", "");
+    if (own.model || own.modelSettings) {
+      const models = report.initialize.models, base = report.get_settings.applied;
+      const model = models.find(({ value }) => value === own.model?.replace("[1m]", ""))?.resolvedModel ?? own.model ?? base.model;
+      report.get_settings = { applied: { model, effort: own.modelSettings?.[model]?.effortLevel ?? base.effort } };
+    }
+    require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
     const message = JSON.parse(line);
     const question = name === "codex" ? message.method : message.request.subtype;
     note(question);
@@ -34,6 +46,7 @@ if (!asks) {
       ? { subtype: "error", request_id: message.request_id, error: "PRIVATE" }
       : { subtype: "success", request_id: message.request_id, response: value } }));
   });
+  }
 }
 `;
   for (const name of ["codex", "claude", "agy"]) {
@@ -49,6 +62,7 @@ const levels = (...names) => names.map((reasoningEffort) => ({ reasoningEffort, 
 export function sampleStatus(now = Date.now()) {
   const seconds = (ms) => Math.floor((now + ms) / 1000), iso = (ms) => new Date(now + ms).toISOString();
   const claude = (who, plan, day5, week, scoped) => ({
+    auth: { loggedIn: true, authMethod: "claude.ai", email: who, orgId: "org" },
     initialize: { account: { email: who }, models: [
       { value: "default", resolvedModel: "big-5-6", displayName: "Default (recommended)" },
       { value: "opus", resolvedModel: "big-5-6", displayName: "Opus 5.6", description: "For complex work", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
@@ -73,7 +87,8 @@ export function sampleStatus(now = Date.now()) {
         { model: "private-hidden", displayName: "Hidden", hidden: true },
       ] },
       "config/read": { config: { model: "test-small", model_reasoning_effort: "high" } },
-      "account/rateLimits/read": { accountId: "one", rateLimits: { planType: "pro" }, rateLimitsByLimitId: {
+      "account/read": { account: { type: "chatgpt", email: "codex@example.invalid", planType: "pro" }, userId: "one", requiresOpenaiAuth: true },
+      "account/rateLimits/read": { rateLimits: { planType: "pro" }, rateLimitsByLimitId: {
         codex: { limitId: "codex", primary: { usedPercent: 41, windowDurationMins: 300, resetsAt: seconds(day / 12) }, secondary: { usedPercent: 73, windowDurationMins: 10080, resetsAt: seconds(3 * day) } } },
         rateLimitResetCredits: { availableCount: 1, credits: [{ status: "available", expiresAt: seconds(4 * day) }] } },
     },

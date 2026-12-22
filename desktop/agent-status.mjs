@@ -27,13 +27,21 @@ export function agentStatus(accounts, { read = readStatus, now = Date.now, patie
     // A CLI that just failed gets a minute before the next try.
     if (entry.pending || now() - (entry.tried ?? -Infinity) < (entry.error ? Math.min(age, minute) : age))
       return entry.pending ?? entry;
+    const before = entry.who;
     const turn = (running.get(provider) ?? Promise.resolve()).then(async () => {
       try {
-        const { who, ...status } = await read(provider, account?.path);
+        const { who, refused, ...status } = await read(provider, account?.path);
         const current = await accounts.resolve(provider, label, account);
         if (profileKey(provider, label, current) !== profile) throw new Error("The sign-in changed.");
+        const owner = sameAs(who);
+        const { limits, plan, resets, time } = entry;
         for (const key of ["error", "missing", "limits", "plan", "resets"]) delete entry[key];
-        Object.assign(entry, status, { who: sameAs(who), time: now() });
+        Object.assign(entry, status, { who: owner, time: now() });
+        // The CLI answered, but not about usage. Its last numbers still stand for the same account.
+        if (refused) {
+          entry.error = provider + " didn’t share its limits.";
+          if (limits && before === owner) Object.assign(entry, { limits, time, ...(plan && { plan }), ...(resets && { resets }) });
+        }
       } catch (error) {
         entry.error = error instanceof NotInstalled ? error.message : provider + " didn’t answer.";
         entry.missing = error instanceof NotInstalled;

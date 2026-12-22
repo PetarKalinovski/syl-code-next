@@ -53,20 +53,21 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
   }
 
   // Levels of the model in use, or every level this provider's models have.
+  // They can't be used before the CLI has listed them.
   function renderEffort() {
     const uses = effective(provider, current() ? { ...initial, effort } : { account, effort }, editable);
-    const model = options?.find(({ id }) => id === uses.id);
-    const levels = effortLevels.filter((value) => current() && model?.efforts ? model.efforts.includes(value)
-      : !options?.length || options.some(({ efforts }) => !efforts || efforts.includes(value)));
-    strip.hidden = !state?.profile || !levels.length;
+    const known = current() ? options?.find(({ id }) => id === uses.id)?.efforts : options?.flatMap(({ efforts }) => efforts ?? []);
+    const loading = !known?.length && !settled;
+    const levels = effortLevels.filter((value) => loading ? value !== "ultra" : known?.includes(value));
+    strip.hidden = !levels.length;
     const shown = effort || (current() ? uses.effort : "");
-    strip.lastElementChild.innerHTML = levels.map((value) => `<button data-effort="${value}" aria-label="${effortName(value)}"
+    strip.lastElementChild.innerHTML = levels.map((value) => `<button data-effort="${value}" aria-label="${effortName(value)}" ${loading ? "disabled" : ""}
       aria-pressed="${value === shown}" ${!effort && value === shown ? 'title="Default for this model"' : ""}>${shortEffort(value)}</button>`).join("");
   }
 
   function renderLimit() {
     const uses = effective(provider, current() ? initial : { account }, editable);
-    const least = tightest(statusOf(provider, account), uses.name);
+    const least = tightest(statusOf(provider, account), uses);
     limit.hidden = !least;
     if (!least) return;
     limit.dataset.level = level(least);

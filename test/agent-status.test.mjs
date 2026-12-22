@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { agentAccounts } from "../desktop/agent-accounts.mjs";
 import { agentStatus } from "../desktop/agent-status.mjs";
 import { installStatusClis, sampleStatus } from "../desktop/status-fixture.mjs";
-import { amountLeft, currentLimits, resetTime, tightest, windowName } from "../prototype/agent-status.mjs";
+import { amountLeft, currentLimits, effective, refreshStatus, resetTime, tightest, windowName } from "../prototype/agent-status.mjs";
 import { effortLevels, fitEffort, validOptions, agentDefaults } from "../src/agent-options.mjs";
-import { NotInstalled, readStatus } from "../src/agent-status.mjs";
+import { NotInstalled, readOwner, readStatus } from "../src/agent-status.mjs";
 
 async function fixture(t, change = (status) => status) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "syl-cli-status-")));
@@ -43,20 +43,24 @@ test("Codex reports its models, defaults and limits without a prompt", async (t)
   assert.equal(status.resets.count, 1);
   assert.ok(status.resets.expires > Date.now());
   assert.deepEqual((await questions()).map(({ question }) => question).sort(),
-    ["account/rateLimits/read", "config/read", "initialize", "initialized", "model/list"]);
+    ["account/rateLimits/read", "account/read", "config/read", "initialize", "initialized", "model/list"]);
   assert.deepEqual(await readdir(join(dir, "tmp")), [], "The private folder is removed");
 });
 
 test("Claude Code reports each account without starting the user's hooks", async (t) => {
   const { dir, questions } = await fixture(t);
   // Settings kept in a dotfiles folder are linked into place.
-  await writeFile(join(dir, "dotfiles.json"), JSON.stringify({ model: "sonnet[1m]" }));
+  await writeFile(join(dir, "dotfiles.json"), JSON.stringify({ model: "sonnet[1m]", modelSettings: { "mid-5-6": { effortLevel: "high" } },
+    hooks: { SessionStart: [{ hooks: [{ type: "command", command: "true" }] }] } }));
   await symlink(join(dir, "dotfiles.json"), join(dir, ".claude/settings.json"));
   const status = await readStatus("Claude Code");
   assert.deepEqual(status.models.map(({ id, name, efforts, older }) => [id, name, efforts.length, older]),
     [["opus", "Opus 5.6", 5, undefined], ["sonnet", "Sonnet 5.6", 3, undefined], ["old-opus", "Opus 5.5", 0, true]]);
-  assert.deepEqual(status.standard, { read: { model: "opus" }, edit: { model: "sonnet" } });
-  assert.equal(status.models[0].effort, "medium");
+  // Each access level has its own default, and an effort belongs to one model.
+  assert.deepEqual(status.standard, { read: { model: "opus", effort: "medium", only: true }, edit: { model: "sonnet", effort: "high", only: true } });
+  await refreshStatus({ status: async () => ({ ...status, profile: "a" }) }, "Claude Code");
+  const shown = (editable, model) => { const { name, effort } = effective("Claude Code", { model }, editable); return [name, effort]; };
+  assert.deepEqual([shown(true), shown(false), shown(true, "opus")], [["Sonnet 5.6", "high"], ["Opus 5.6", "medium"], ["Opus 5.6", ""]]);
   assert.deepEqual(status.limits.map(({ scope, minutes, remaining }) => [scope, minutes, remaining]),
     [[undefined, 300, 14], [undefined, 10080, 74], ["Opus", 10080, 94]]);
   const work = await readStatus("Claude Code", join(dir, "work"));
@@ -65,7 +69,25 @@ test("Claude Code reports each account without starting the user's hooks", async
   const asked = await questions();
   assert.deepEqual([...new Set(asked.map(({ question }) => question))].sort(), ["get_settings", "get_usage", "initialize"]);
   assert.deepEqual([...new Set(asked.map(({ home }) => home))], [undefined, join(dir, "work")]);
-  for (const { args } of asked) assert.equal(args[args.indexOf("--setting-sources") + 1], "");
+  const sources = asked.map(({ args }) => args[args.indexOf("--setting-sources") + 1]);
+  assert.deepEqual([...new Set(sources)].sort(), ["", "user"]);
+  await assert.rejects(access(join(dir, "bin/hook-ran")), { code: "ENOENT" });
+});
+
+test("a sign-in is named by the CLI, and stays unknown when it can't be", async (t) => {
+  const { dir, report } = await fixture(t);
+  const work = await readOwner("Claude Code", join(dir, "work"));
+  assert.match(work, /work@example/);
+  assert.notEqual(await readOwner("Claude Code"), work);
+  assert.match(await readOwner("Codex"), /codex@example/);
+  assert.equal(await readOwner("Antigravity"), "");
+  const { codex, claude, agy } = sampleStatus();
+  codex["account/read"] = { account: { type: "apiKey" }, requiresOpenaiAuth: true };
+  await report({ codex, claude: { ...claude, homes: {}, auth: { loggedIn: true, authMethod: "api_key", apiKeySource: "/login managed key" } }, agy });
+  assert.equal(await readOwner("Codex"), "");
+  assert.equal(await readOwner("Claude Code"), "");
+  await report({ codex, claude: { ...claude, homes: {}, auth: { loggedIn: false, email: "me@example.invalid" } }, agy });
+  assert.equal(await readOwner("Claude Code"), "");
 });
 
 test("Antigravity groups thought levels under one model and keeps shared limits apart", async (t) => {
@@ -85,8 +107,12 @@ test("a refused, broken or missing CLI keeps the rest and never repeats its erro
   const partial = await readStatus("Codex");
   assert.equal(partial.models.length, 3);
   assert.equal(partial.limits, undefined, "Unknown limits must not look like empty or full ones");
+  assert.equal(partial.refused, true);
   assert.deepEqual(partial.standard.edit, { model: "test-coder" });
-  assert.equal((await readStatus("Antigravity")).limits, undefined);
+  assert.equal((await readStatus("Antigravity")).refused, true);
+  // An API key has no limits, which is an answer.
+  await report({ codex: { ...codex, "account/read": { account: { type: "apiKey" } } }, claude: { broken: true }, agy });
+  assert.equal((await readStatus("Codex")).refused, undefined);
   await assert.rejects(readStatus("Claude Code"), (error) => !/PRIVATE|json/.test(error.message));
   const odd = structuredClone(claude);
   odd.get_usage.rate_limits = { five_hour: { utilization: "12", resets_at: "soon" }, seven_day: { utilization: 130, resets_at: "soon" } };
@@ -142,6 +168,40 @@ test("answers are shared, kept for a while and dropped when the sign-in changes"
   assert.equal(reads.length, 5);
 });
 
+test("a refused usage question keeps the last numbers of the same account only", async (t) => {
+  const { dir, report } = await fixture(t);
+  let time = 1_000_000;
+  const status = agentStatus(agentAccounts(dir), { now: () => time });
+  const names = [["Codex", "codex", "account/rateLimits/read"], ["Claude Code", "claude", "get_usage"]];
+  for (const [provider, name, question] of names) {
+    const all = sampleStatus();
+    await report(all);
+    const first = structuredClone(await status.check(provider, ""));
+    assert.ok(first.limits.length && first.plan);
+    const { [question]: usage, ...rest } = all[name];
+    time += 6 * 60_000;
+    await report({ ...all, [name]: rest });
+    const refused = structuredClone(await status.check(provider, ""));
+    assert.deepEqual([refused.limits, refused.plan, refused.time], [first.limits, first.plan, first.time]);
+    assert.equal(refused.error, provider + " didn’t share its limits.");
+    assert.equal(refused.models.length, first.models.length, "The rest of the answer counts");
+    // Answering without a number is different from not answering.
+    time += 6 * 60_000;
+    await report({ ...all, [name]: { ...rest, [question]: {} } });
+    const blank = await status.check(provider, "");
+    assert.deepEqual([blank.limits?.length ?? 0, blank.error], [0, undefined]);
+    // Another account's numbers must not stay under this sign-in.
+    time += 6 * 60_000;
+    await report(all);
+    await status.check(provider, "");
+    time += 6 * 60_000;
+    const other = JSON.parse(JSON.stringify(rest).replaceAll("@example", "-other@example"));
+    await report({ ...all, [name]: other });
+    const switched = await status.check(provider, "");
+    assert.deepEqual([switched.limits, switched.plan], [undefined, undefined]);
+  }
+});
+
 test("a CLI that hangs doesn't hold up the model list", async (t) => {
   const { dir } = await fixture(t);
   const slow = Promise.withResolvers();
@@ -159,12 +219,23 @@ test("the limit shown is the one the chosen model reaches first", () => {
   const limits = [{ minutes: 300, remaining: 60, reset: now + 2 * hour }, { minutes: 10080, remaining: 40, reset: now + 48 * hour },
     { scope: "Fable", minutes: 10080, remaining: 3.7, reset: now + 48 * hour }, { scope: "Claude and GPT", minutes: 300, remaining: 9 },
     { minutes: 300, remaining: 1, reset: now - 1 }];
-  const least = (name) => tightest({ limits }, name, now)?.remaining;
+  const least = (name) => tightest({ limits }, { id: name && "id", name }, now)?.remaining;
   assert.equal(least("Opus 5.6"), 40);
   assert.equal(least("Fable 5.2"), 3.7);
   assert.equal(least("Claude Opus 5.5"), 9);
-  assert.equal(least(""), 3.7);
-  assert.equal(tightest(undefined, "Opus"), undefined);
+  assert.equal(least(""), 40, "Nothing is said about an unknown default but what holds for every model");
+  assert.equal(tightest(undefined, { id: "opus", name: "Opus" }), undefined);
+  // A limit for one model is not about another whose name shares words with it.
+  const models = ["GPT-5.3-Codex", "GPT-5.3-Codex-Spark", "GPT-5.3"].map((name) => ({ id: name.toLowerCase(), name }));
+  const shared = (scope, model, list = models) => tightest({ models: list, limits: [{ minutes: 10080, remaining: 67 }, { scope, minutes: 300, remaining: 2 }] },
+    { id: model.toLowerCase(), name: model }, now).remaining;
+  assert.equal(shared("GPT-5.3-Codex-Spark", "GPT-5.3-Codex"), 67);
+  assert.equal(shared("GPT-5.3-Codex-Spark", "GPT-5.3-Codex", []), 67);
+  assert.equal(shared("GPT-5.3-Codex-Spark", "GPT-5.3-Codex-Spark"), 2);
+  assert.equal(shared("GPT-5.3-Codex", "GPT-5.3-Codex-Spark"), 67);
+  assert.equal(shared("GPT-5.3", "GPT-5.3-Codex"), 67);
+  assert.equal(shared("GPT", "GPT-5.3-Codex"), 2);
+  assert.equal(shared("Opus 5", "Opus 5.6"), 67);
   assert.equal(currentLimits({ limits }, now).length, 4, "A window that has reset says nothing");
   assert.equal(windowName(limits[2]), "Week · Fable");
   assert.equal(windowName(limits[0]), "5 hours");

@@ -1,7 +1,6 @@
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, open, rm } from "node:fs/promises";
-import { constants } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { environment, executable } from "./agents.mjs";
@@ -11,7 +10,6 @@ import { agentDefaults, effortLevels, validOptions } from "./agent-options.mjs";
 // uses by default and how much of each limit is left. No message is sent. The
 // CLI makes any request itself, so its credentials are never read here.
 
-const patience = 15_000;
 const largest = 8 * 1024 * 1024;
 const week = 7 * 24 * 60;
 
@@ -37,21 +35,8 @@ function addLimit(limits, { scope, minutes, left, reset }) {
     ...(Number.isSafeInteger(reset) && reset > 0 && { reset }) });
 }
 
-async function json(path) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK).catch(() => null);
-  if (!file) return;
-  try {
-    const info = await file.stat();
-    return info.isFile() && info.size <= largest ? JSON.parse(await file.readFile("utf8")) : undefined;
-  } catch {
-    return;
-  } finally {
-    await file.close();
-  }
-}
-
 // A CLI that answers numbered questions with a line of JSON each.
-async function converse({ path, env, cwd }, args, { ask, answer }, talk) {
+async function converse({ path, env, cwd, patience }, args, { ask, answer }, talk) {
   const group = process.platform !== "win32";
   const child = spawn(path, args, { cwd, env: { ...env, PWD: cwd }, detached: group, stdio: ["pipe", "pipe", "ignore"] });
   const waiting = new Map();
@@ -108,17 +93,25 @@ async function converse({ path, env, cwd }, args, { ask, answer }, talk) {
   }
 }
 
+const codexProtocol = {
+  ask: (id, method, params) => ({ id, method, params }),
+  answer: ({ id, result }) => ({ id, value: result }),
+};
+async function openCodex(call, send) {
+  await call("initialize", { clientInfo: { name: "desktop", version: "1" } });
+  send({ method: "initialized" });
+}
+const codexAccount = (call) => call("account/read", { refreshToken: false });
+const codexOwner = (reply) => reply?.account?.email ? JSON.stringify([reply.account.email, reply.userId]) : "";
+
 async function codex(cli) {
-  const protocol = {
-    ask: (id, method, params) => ({ id, method, params }),
-    answer: ({ id, result }) => ({ id, value: result }),
-  };
-  const [list, config, usage] = await converse(cli, ["app-server"], protocol, async (call, send) => {
-    await call("initialize", { clientInfo: { name: "desktop", version: "1" } });
-    send({ method: "initialized" });
+  const [list, config, account, usage] = await converse(cli, ["app-server"], codexProtocol, async (call, send) => {
+    await openCodex(call, send);
     return Promise.all([call("model/list", { limit: 128 }), call("config/read", { includeLayers: false }).catch(() => null),
-      call("account/rateLimits/read", null).catch(() => null)]);
+      codexAccount(call).catch(() => null), call("account/rateLimits/read", null).catch(() => null)]);
   });
+  // An API key or another provider has no limits to report.
+  const unlimited = account && (account.account ? account.account.type === "apiKey" : !account.requiresOpenaiAuth);
   const models = [];
   for (const item of Array.isArray(list.data) ? list.data : []) {
     if (item?.hidden !== false) continue;
@@ -142,42 +135,51 @@ async function codex(cli) {
     models,
     // Read only leaves out the user's configuration.
     standard: { read: { model: usual }, edit: { model: text(model) ?? usual, ...(effortLevels.includes(effort) && { effort }) } },
-    who: usage?.accountId ?? "",
+    who: codexOwner(account),
+    ...(!usage && !unlimited && { refused: true }),
     ...(usage && { limits, ...(text(usage.rateLimits?.planType) && { plan: text(usage.rateLimits.planType) }) }),
     ...(spare?.availableCount > 0 && Number.isSafeInteger(spare.availableCount) &&
       { resets: { count: spare.availableCount, ...(expires.length && { expires: Math.min(...expires) }) } }),
   };
 }
 
-async function claude(cli, home) {
+async function claude(cli) {
   const protocol = {
     ask: (request_id, subtype, options) => ({ type: "control_request", request_id, request: { subtype, ...options } }),
     answer: ({ type, response }) => type === "control_response" &&
       { id: response.request_id, value: response.subtype === "success" && response.response },
   };
-  // Without setting sources the user's hooks and plugins don't start.
-  const args = ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-    "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "", "--tools", ""];
-  const [[start, current, usage], settings] = await Promise.all([
-    converse(cli, args, protocol, async (call) => {
+  const talk = (sources, questions) => converse(cli, ["--print", "--input-format", "stream-json", "--output-format", "stream-json",
+    "--verbose", "--no-session-persistence", "--strict-mcp-config", "--tools", "", "--setting-sources", ...sources], protocol, questions);
+  // Read only leaves out the user's settings. Auto and Full access use them, so
+  // let the CLI work out what they come to. The user's hooks never start.
+  const [[start, plain, usage], own] = await Promise.all([
+    talk([""], async (call) => {
       const start = await call("initialize");
       return [start, ...await Promise.all([call("get_settings").catch(() => null),
         call("get_usage", { skip_behaviors: true }).catch(() => null)])];
     }),
-    json(join(home, "settings.json")),
+    talk(["user", "--settings", '{"disableAllHooks":true}'], async (call) => {
+      await call("initialize");
+      return call("get_settings");
+    }).catch(() => null),
   ]);
   const items = Array.isArray(start.models) ? start.models : [];
   const models = [];
-  const usual = items.find((item) => item?.value === "default")?.resolvedModel;
   // "opus[1m]" is Opus with a longer context.
   const known = (name) => {
     const id = name?.replace(/\[1m\]$/i, "");
     return items.find((item) => item?.value !== "default" && (item?.value === id || item?.resolvedModel === id))?.value;
   };
+  // The effort is this model's. Another one can have a setting or default of its own.
+  const standard = (settings) => {
+    const { model, effort } = settings?.applied ?? {};
+    return { model: known(text(model)) ?? text(model) ?? "", ...(effortLevels.includes(effort) && { effort, only: true }) };
+  };
   for (const item of items) {
     if (!item || item.value === "default") continue;
     addModel(models, { id: item.value, name: item.displayName, note: item.description, levels: item.supportedEffortLevels,
-      effort: item.resolvedModel === usual && !settings?.effortLevel ? current?.applied?.effort : undefined, older: item.overflow === true });
+      older: item.overflow === true });
   }
   const limits = [];
   const report = usage?.rate_limits_available ? usage.rate_limits : undefined;
@@ -188,19 +190,23 @@ async function claude(cli, home) {
     if (scope && entry.group === "weekly")
       addLimit(limits, { scope, minutes: week, left: unused(entry.percent), reset: Date.parse(entry.resets_at) });
   }
-  const standard = known(usual) ?? "";
-  const chosen = text(settings?.model);
   return {
     models,
-    standard: { read: { model: standard }, edit: { model: chosen && chosen !== "default" ? known(chosen) ?? chosen : standard } },
+    standard: { read: standard(plain), edit: standard(own) },
     who: [start.account?.email, start.account?.organization].filter(Boolean).join("\n"),
+    ...(!usage && { refused: true }),
     ...(report && { limits }), ...(text(usage?.subscription_type) && { plan: text(usage.subscription_type) }),
   };
 }
 
-async function antigravity({ path, env, cwd }) {
-  const run = async (...args) => (await promisify(execFile)(path, args, { env, cwd, timeout: patience, maxBuffer: 1024 * 1024 })).stdout;
-  const [list, usage] = await Promise.all([run("models"), run("usage", "--json").then(JSON.parse).catch(() => null)]);
+const print = async ({ path, env, cwd, patience }, ...args) => {
+  const run = promisify(execFile)(path, args, { env, cwd, timeout: patience, maxBuffer: 1024 * 1024 });
+  run.child.stdin.end();
+  return (await run).stdout;
+};
+
+async function antigravity(cli) {
+  const [list, usage] = await Promise.all([print(cli, "models"), print(cli, "usage", "--json").then(JSON.parse).catch(() => null)]);
   // `agy models` lists a model once for each thought level.
   const levels = new Map();
   for (const line of list.split(/\r?\n/)) {
@@ -219,22 +225,42 @@ async function antigravity({ path, env, cwd }) {
     for (const bucket of Array.isArray(group?.buckets) ? group.buckets : [])
       addLimit(limits, { scope: group.name?.replace(/ models$/i, ""), minutes: { "5h": 300, weekly: week }[bucket?.window],
         left: typeof bucket?.remaining_fraction === "number" ? bucket.remaining_fraction * 100 : NaN, reset: Date.parse(bucket?.reset_time) });
-  return { models, standard: { read: { model: "" }, edit: { model: "" } }, ...(groups && { limits }) };
+  // It doesn't say which model it uses by default or who is signed in.
+  return { models, standard: { read: { model: "" }, edit: { model: "" } }, ...(groups ? { limits } : { refused: true }) };
 }
+
+const owners = {
+  Codex: (cli) => converse(cli, ["app-server"], codexProtocol, async (call, send) => {
+    await openCodex(call, send);
+    return codexOwner(await codexAccount(call));
+  }),
+  async "Claude Code"(cli) {
+    const { loggedIn, email, orgId, apiKeySource } = JSON.parse(await print(cli, "auth", "status"));
+    if (loggedIn !== true) return "";
+    // A key from the environment or a settings file is already part of the profile.
+    return typeof email === "string" && email ? JSON.stringify([email, orgId]) : apiKeySource === "ANTHROPIC_API_KEY" ? apiKeySource : "";
+  },
+};
 
 const commands = { Codex: ["codex", codex], "Claude Code": ["claude", claude], Antigravity: ["agy", antigravity] };
 
-export async function readStatus(provider, accountHome) {
-  const [command, read] = commands[provider];
+async function withCli(provider, accountHome, patience, use) {
+  const [command] = commands[provider];
   const env = environment(provider, accountHome);
   const directories = (env.PATH ?? "").split(delimiter).filter(isAbsolute);
   const path = executable(command, directories);
   if (!path) throw new NotInstalled(`${provider} isn’t installed.`);
-  const home = accountHome ?? (env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"));
   const cwd = await mkdtemp(join(tmpdir(), "syl-status-"));
   try {
-    return await read({ path, env: { ...env, PATH: directories.join(delimiter) }, cwd }, home);
+    return await use({ path, env: { ...env, PATH: directories.join(delimiter) }, cwd, patience });
   } finally {
     await rm(cwd, { recursive: true, force: true }).catch(() => {});
   }
 }
+
+export const readStatus = (provider, accountHome) => withCli(provider, accountHome, 15_000, commands[provider][1]);
+
+// Who a CLI is signed in as right now, in its own words. Empty when it can't
+// say. A message waits for this, so not for long.
+export const readOwner = async (provider, accountHome) =>
+  owners[provider] ? withCli(provider, accountHome, 5_000, owners[provider]) : "";
