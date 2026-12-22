@@ -81,6 +81,15 @@ test("tables, nested steps and checklists keep the structure the agent wrote", (
   assert.equal(heading("| x `a|b` |"), "<th>x `a</th><th>b`</th>", "As on GitHub, a heading with too few cells splits at every pipe.");
   assert.match(compact("```\n| `a|b` | c |\n| - | - |\n```"), /\| `a\|b` \| c \|\n\| - \| - \|/);
   assert.doesNotMatch(compact("a | b\nplain words"), /<table>/);
+  // Code keeps every character, also when it looks like a table or starts beside one.
+  const code = (text) => [...compact(text).matchAll(/<code>([^]*?)<\/code><\/pre>/g)].map((match) => match[1]);
+  for (const start of ["", "> ", "- ", "1. "]) {
+    const next = start.replace(/[^> ]/g, " ");
+    assert.deepEqual(code([start + "```md", next + "| `a\\|b` | `c|d` |", next + "| - | - |", next + "```"].join("\n")), ["| `a\\|b` | `c|d` |\n| - | - |"], start);
+    assert.deepEqual(code([start + "~~~ a|`b|c`", next + "--|--", next + "~~~"].join("\n")), ["--|--"], start);
+  }
+  assert.deepEqual(code("    | `a\\|b` | c |\n    | - | - |"), ["| `a\\|b` | c |\n| - | - |"]);
+  assert.match(compact("- a | b\n  --|--"), /<ul><li>.*<table><thead><tr><th>a<\/th><th>b<\/th>/);
   assert.equal(compact("1. Open\n   - find\n   - remove\n\n2. Run\n\n   Twice\n3. Done"),
     '<div class="markdown" dir="auto"><ol><li><p>Open</p><ul><li>find</li><li>remove</li></ul></li>' +
     "<li><p>Run</p><p>Twice</p></li><li><p>Done</p></li></ol></div>");
@@ -106,6 +115,11 @@ test("an address opens the same page however the agent writes it", () => {
     "https://example.org/a`b", "https://example.org/{a}/(b)/[c]", "http://[::1]:3000/a", "https://example.org/\u201ca\u201d"])
     for (const text of ["See " + address + " now", "[here](" + address + ")", "<" + address + ">"])
       assert.deepEqual(opened(text), [webLink(address).href.replaceAll("&", "&amp;")], text);
+  // Whatever came before it and has ended doesn't change where it goes.
+  for (const before of ["`[`", "`[[` and `]`", "``a`[``", "\\[", "[a [b] c]", "[x](https://other.example/[)", "<https://other.example/[>", "https://other.example/[", "![`[`](https://other.example/a)"])
+    for (const address of ["https://example.org/a]b?q=1", "https://example.org/a`b", "https://example.org/a[b", "https://example.org/a"])
+      assert.equal(opened(before + " at " + address + " now").at(-1), address.replace("`", "%60"), before + " " + address);
+  assert.deepEqual(opened("[see `]` https://example.org/a]b"), ["https://example.org/a"]);
 });
 
 test("web links open only plain pages and never hide where they go", () => {

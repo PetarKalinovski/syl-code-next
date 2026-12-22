@@ -27,6 +27,8 @@ function linkButton(raw, label) {
 // the process that opens it. Images and other addresses never load.
 const reader = new MarkdownIt({ html: false, linkify: false, typographer: false });
 const [ordinaryText] = reader.inline.ruler.getRules("");
+const [table] = reader.block.ruler.getRules("");
+const otherBlocks = reader.block.ruler.getRules("paragraph").filter((rule) => rule !== table);
 let project;
 reader.normalizeLink = reader.normalizeLinkText = (address) => address;
 reader.validateLink = (address) => Boolean(webLink(address) || fileReference(address, project));
@@ -55,33 +57,43 @@ function codeSpans(text) {
 const plainAddress = new RegExp(String.raw`(?<![A-Za-z0-9.\/:@-]_{0,8})(?:(?<web>[Hh][Tt][Tt][Pp][Ss]?:\/\/)|` +
   String.raw`(?<file>(?:\.?\/[\w@+-]|\.[\w@+-]|[A-Za-z0-9@+-])[\w./@+-]{0,511}?(?::[1-9]\d{0,7}(?::[1-9]\d{0,7})?|#L[1-9]\d{0,7}))(?!_{0,8}[A-Za-z0-9\/:-]))`, "g");
 
-// Where one could start. A link can turn out to hold the first of two that touch,
-// so how far each runs is only read once the reader gets there.
+// Where one could start, and where the last run of each number of backticks is.
+// How far an address runs is only read once the reader gets there, since what
+// comes before it can turn out to be a link or code.
 function findAddresses(src) {
-  const found = new Map(), codes = new Set(codeSpans(src).map(([from]) => from));
-  let labels = 0, seen = 0;
-  for (const { index, groups: { web, file } } of src.matchAll(plainAddress)) {
-    for (const [mark] of src.slice(seen, index).matchAll(/\\[^]|[[\]]/g))
-      labels = Math.max(0, labels + (mark === "[" ? 1 : mark === "]" ? -1 : 0));
-    seen = index;
-    found.set(index, { web: Boolean(web), raw: file, labels, codes });
-  }
-  return found;
+  const found = new Map(), runs = new Map();
+  for (const { index, groups: { web, file } } of src.matchAll(plainAddress)) found.set(index, { web: Boolean(web), raw: file });
+  for (const { 0: { length }, index } of src.matchAll(/`+/g)) runs.set(length, index);
+  return { found, runs };
 }
 
+// Brackets the reader left as text. Those in code, links and addresses don't count.
+reader.inline.ruler.push("bracket", (state, silent) => {
+  const char = state.src[state.pos];
+  if (!silent && char === "[") state.open = (state.open ?? 0) + 1;
+  if (!silent && char === "]" && state.open) state.open--;
+  return false;
+});
+
 // A web address runs until a space or "<", as on GitHub. It also stops at inline
-// code, at the quote that opened right before it and at the end of a link's label.
-function webAddress(src, start, { labels, codes }) {
-  let end = start, open = 0;
-  for (; end < src.length; end++) {
+// code, at the quote that opened right before it and where a bracket around it
+// closes. The reader only looks ahead silently inside what may be a link's label.
+function webAddress({ src, pos, posMax, open }, runs, silent) {
+  let end = pos, own = 0;
+  for (; end < posMax; end++) {
     const char = src[end], next = src[end + 1];
-    if (/[\s<]/.test(char) || codes.has(end) || (char === '"' && src[start - 1] === '"')) break;
-    if (char === "[") open++;
-    if (char === "]" && open) open--;
-    else if (char === "]" && labels) break;
+    if (/[\s<]/.test(char) || (char === '"' && src[pos - 1] === '"')) break;
+    if (char === "`") {
+      const { length } = /^`+/.exec(src.slice(end, posMax))[0];
+      if (runs.get(length) >= end + length) break;
+      end += length - 1;
+    }
+    if (char === "[") own++;
+    if (char === "]" && own) own--;
+    else if (char === "]" && (silent || open)) break;
     if (char === "\\" && next && !/[\s<]/.test(next)) end++;
   }
-  return src.slice(start, end);
+  return src.slice(pos, Math.min(end, posMax));
 }
 
 // It leaves out the punctuation and marks that end the sentence around it. A
@@ -119,22 +131,21 @@ function addressEnd(raw, prior) {
 const addresses = (state) => state.addresses ??= findAddresses(state.src);
 
 reader.inline.ruler.before("text", "address", (state, silent) => {
-  const found = addresses(state).get(state.pos);
+  const { found, runs } = addresses(state), here = found.get(state.pos);
   // Nothing inside an address that can't open becomes a link either.
-  if (!found || state.pos < state.refused) return false;
-  const { web, raw } = found;
-  found.raw ??= webAddress(state.src, state.pos, found);
-  if (state.pos + found.raw.length > state.posMax) return false;
-  const end = web ? addressEnd(found.raw, state.src[state.pos - 1]) : raw.length;
-  const address = web ? reader.utils.unescapeAll(found.raw.slice(0, end)) : raw;
+  if (!here || state.pos < state.refused) return false;
+  const { web } = here, raw = web ? webAddress(state, runs, silent) : here.raw;
+  if (state.pos + raw.length > state.posMax) return false;
+  const end = web ? addressEnd(raw, state.src[state.pos - 1]) : raw.length;
+  const address = web ? reader.utils.unescapeAll(raw.slice(0, end)) : raw;
   if (!(web ? webLink(address) : fileReference(raw, project))) {
-    if (web) state.refused = state.pos + found.raw.length;
+    if (web) state.refused = state.pos + raw.length;
     return false;
   }
   if (!silent) {
     const token = state.push(web ? "web_address" : "file_path", "", 0);
     token.content = address;
-    token.meta = { after: web && found.raw.slice(end).split("&", 1)[0] };
+    token.meta = { after: web && raw.slice(end).split("&", 1)[0] };
   }
   state.pos += end;
   return true;
@@ -145,7 +156,7 @@ reader.inline.ruler.at("text", (state, silent) => {
   const start = state.pos;
   if (!ordinaryText(state, true)) return false;
   const end = state.pos;
-  for (state.pos = start + 1; state.pos < end && !addresses(state).has(state.pos);) state.pos++;
+  for (state.pos = start + 1; state.pos < end && !addresses(state).found.has(state.pos);) state.pos++;
   if (!silent) state.pending += state.src.slice(start, state.pos);
   return true;
 });
@@ -211,10 +222,11 @@ function joinLinks(tokens) {
 // A pipe inside inline code belongs to the code, in a table's heading too. The
 // library splits a row before it looks for code, so those pipes are hidden from
 // it. It never leaves a null character in the text, so one can stand for a pipe.
-function hidePipes(line) {
+function hidePipes(line, pipes = /\\?\|/g) {
+  if (!line.includes("`") || !line.includes("|")) return line;
   let result = "", at = 0;
   for (const [from, to] of codeSpans(line)) {
-    result += line.slice(at, from) + line.slice(from, to).replace(/\\?\|/g, "\0");
+    result += line.slice(at, from) + line.slice(from, to).replace(pipes, "\0");
     at = to;
   }
   return result + line.slice(at);
@@ -231,27 +243,31 @@ function cells(line) {
   return result.map((cell) => cell.trim());
 }
 
-reader.core.ruler.before("block", "headings", (state) => {
-  state.env.source = state.src;
-  if (!state.src.includes("`") || !state.src.includes("|")) return;
-  const lines = state.src.split("\n");
-  state.src = lines.map((line, i) => {
-    const rule = lines[i + 1];
-    if (!rule || !line.includes("`") || !line.includes("|") || !/^[\s>|:-]+$/.test(rule)) return line;
-    const columns = rule.replace(/^[\s>]*\|?/, "").trimEnd().replace(/\|$/, "").split("|").length;
-    const heading = line.replace(/^(?:[\s>]|[-+*][ \t]|\d{1,9}[.)][ \t])+/, "");
-    const hidden = hidePipes(line);
-    return hidden.includes("|") && cells(heading).length === columns ? hidden : line;
-  }).join("\n");
-});
+// The library sees the hidden pipes only while it reads a table, so other code
+// stays as written. It already takes an escaped pipe as text. If the heading has
+// another number of cells that way, it is read as on GitHub, where a line that
+// starts a list, a code block or a title is never a table's heading.
+reader.block.ruler.at("table", (state, start, end, silent) => {
+  const { src, tokens } = state, first = tokens.length;
+  const read = (text, silent) => {
+    state.src = text;
+    const found = table(state, start, end, silent);
+    state.src = src;
+    return found;
+  };
+  state.hidden ??= src.split("\n").map((line) => hidePipes(line, /(?<!\\)\|/g)).join("\n");
+  const text = [state.hidden, src].find((text) => read(text, true));
+  if (text === undefined || otherBlocks.some((rule) => rule(state, start, end, true))) return false;
+  if (silent) return true;
+  read(text, false);
+  for (let i = first; i < tokens.length; i++) tokens[i].content = showPipes(tokens[i].content);
+  return true;
+}, { alt: ["paragraph", "reference"] });
 
 // Extra cells join the last column, so a row never loses text.
 reader.core.ruler.after("block", "rows", (state) => {
   let lines, row;
-  state.src = state.env.source;
   state.tokens.forEach((token, i) => {
-    token.content = showPipes(token.content);
-    token.info = showPipes(token.info);
     if (token.type === "tr_open") row = { line: token.map[0], cells: [] };
     if (token.type === "inline" && state.tokens[i - 1].type === "td_open") row.cells.push(token);
     if (token.type !== "tr_close" || !row.cells.length) return;
