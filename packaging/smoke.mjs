@@ -10,7 +10,7 @@ import { digest, fedoraInstaller, macInstaller } from "../src/releases.mjs";
 
 const run = (program, args, options = {}) => execFileSync(program, args, { encoding: "utf8", ...options }).trim();
 
-async function dependencies(resources) {
+export async function dependencies(resources) {
   const base = join(resources, "node_modules");
   const files = [];
   for (const entry of await readdir(base, { recursive: true, withFileTypes: true })) {
@@ -26,7 +26,12 @@ async function dependencies(resources) {
     "@xterm/addon-fit/LICENSE", "@xterm/addon-fit/lib/addon-fit.mjs",
     "@xterm/xterm/LICENSE", "@xterm/xterm/lib/xterm.mjs", "@xterm/xterm/css/xterm.css",
     "diff/LICENSE", "diff/package.json",
+    "markdown-it/LICENSE", "markdown-it/dist/browser/markdown-it.esm.min.mjs",
+    "markdown-it/licenses/entities/LICENSE", "markdown-it/licenses/linkify-it/LICENSE", "markdown-it/licenses/mdurl/LICENSE",
+    "markdown-it/licenses/punycode.js/LICENSE-MIT.txt", "markdown-it/licenses/uc.micro/LICENSE.txt",
   ].sort());
+  const { markdown } = await import(pathToFileURL(join(resources, "prototype/messages.mjs")));
+  assert.match(markdown("A **bold** word"), /<strong>bold<\/strong>/);
   const { lineChanges } = await import(pathToFileURL(join(resources, "src/change-diff.mjs")));
   assert.deepEqual(lineChanges("old\n", "new\n").rows.map((row) => row.kind), ["remove", "add"]);
 }
