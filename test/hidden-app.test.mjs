@@ -6,35 +6,77 @@ import { appArguments } from "../desktop/hidden-app.mjs";
 
 const root = join(import.meta.dirname, "..");
 
+// Programs that never open a window. A check that needs another one adds it here.
+const programs = new Set(["process.execPath", ...["git", "/usr/bin/git", "/usr/bin/python3", "/usr/bin/tar", "/usr/bin/which",
+  "codesign", "file", "iconutil", "pkgbuild", "pkgutil", "plutil", "tar"].map((name) => JSON.stringify(name))]);
+// Tailscale's and GitHub's command lines, ffmpeg and stand-ins the tests write themselves.
+const known = {
+  "desktop/media-smoke.mjs": ['"ffmpeg"'], "desktop/tailnet-serve.mjs": ["command"],
+  "packaging/release.mjs": ['"gh"'], "test/git-clone.test.mjs": ["path"], "test/installers.test.mjs": ["bin"], "test/task-folder.test.mjs": ['"/bin/sh"'],
+};
+
+// Every program a file starts, as written, also through a function that passes it on.
+const starters = ["exec", "execFile", "execFileSync", "execSync", "fork", "spawn", "spawnSync"];
+function started(text) {
+  const names = new Set();
+  let code = text.replace(/import\s*\{([^}]*)\}\s*from\s*["'](?:node:)?child_process["']/g, (_, list) => {
+    for (const item of list.split(",")) if (!/^\s*(?:ChildProcess\s*)?$/.test(item)) names.add(item.trim().split(/\s+as\s+/).at(-1));
+    return "";
+  }).replace(/require\(\s*["'](?:node:)?child_process["']\s*\)\s*\.\s*(?=\w+\()/g, () => {
+    for (const name of starters) names.add(name);
+    return "\n";
+  });
+  // Any other way to reach it can't be followed.
+  const found = code.includes("child_process") ? ["child_process"] : [];
+  // What passes its first argument on to a starter is one too.
+  for (const name of names)
+    for (const passes of [`(\\w+)\\s*=\\s*(?:promisify\\(\\s*)?${name}\\b(?!\\s*\\()`, `(\\w+)\\s*=\\s*\\((\\w+)[^)]*\\)\\s*=>\\s*${name}\\(\\s*\\2\\b`,
+      `function\\s+(\\w+)\\((\\w+)[^{]*\\{[^}]*?\\b${name}\\(\\s*\\2\\b`])
+      code = code.replace(new RegExp(passes, "g"), (_, alias) => { names.add(alias); return ""; });
+  for (const [, name, first] of code.matchAll(/(?<![\w$.])(\w+)\(\s*((?:"[^"]*"|'[^']*'|`[^`]*`|\([^()]*\)|[^,()"'`])+)/g))
+    if (names.has(name)) found.push(first.trim());
+  return found;
+}
+
 test("checks never open a window on the computer that runs them", async () => {
-  // Any way to start the app names Electron, its launcher or a script that does, and
-  // any visible browser has to ask for one.
+  // Any way to start the app names Electron or its launcher, or starts a program that isn't
+  // known here, and any visible browser has to ask for one.
   const { scripts } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-  const launchers = Object.keys(scripts).filter((name) => /\belectron\b/.test(scripts[name]));
-  assert.deepEqual(launchers, ["desktop"]);
+  const launchers = (list) => Object.keys(list).filter((name) => !/^node (?:--test|[\w/-]+\.mjs)(?: [\w-]+)*$/.test(list[name]));
+  assert.deepEqual(launchers(scripts), ["desktop"], "A script only runs Node, and only one starts the app.");
+  assert.deepEqual(launchers({ a: "pnpm desktop", b: "node a.mjs && open b", c: "syl-code-next", d: "node desktop/smoke.mjs" }), ["a", "b", "c"]);
   const signs = [/(?<!@|versions\.|devDependencies\.)\belectron\b/, /_electron(?![A-Za-z0-9])/, /Electron\.app|Syl Code Next\.(?:command|app)/,
-    /\bheadless["']?\s*(?:[,}=]|:(?!\s*true\b))/, /devtools["']?:\s*true/, /\b(?:exec|spawn)\w*\(\s*["'`](?:\/usr\/bin\/)?open\b/, new RegExp(`\\b(?:npm|pnpm|yarn|bun|npx)\\b[^;\\n]*(?<![\\w:/-])(?:${launchers.join("|")})(?![\\w:/-])`)];
-  const opens = (text) => signs.some((sign) => sign.test(text));
+    /\bheadless["']?\s*(?:[,}=]|:(?!\s*true\b))/, /devtools["']?:\s*true/, /\bsubprocess\b|\bos\.(?:system|popen|exec|spawn|posix_spawn)/];
+  const opens = (text, file) => signs.some((sign) => sign.test(text)) ||
+    started(text).some((program) => !programs.has(program) && !known[file]?.includes(program));
+  const load = 'import { exec, execFile, execSync, spawn } from "node:child_process";\n';
   for (const text of ['import electron from "electron";\nspawn(electron, ["desktop/main.mjs"]);', 'import { _electron } from "playwright";',
     'import playwright from "playwright";\nplaywright._electron.launch({ args: ["desktop/main.mjs"] });', 'playwright["_electron"].launch({});',
-    'playwright?._electron', 'spawn("npx", ["electron", "."]);', 'execSync("npx electron .");', 'execFile("node_modules/.bin/electron");',
-    'createRequire(url)("electron")', 'spawn(join(dist, "Electron.app/Contents/MacOS/Electron"));', 'spawn("pnpm", ["desktop"]);',
-    'execSync("pnpm desktop");', 'spawn("npm", ["run", "desktop"]);', 'execFile("desktop/Syl Code Next.command");', 'execSync("open -a \'Syl Code Next.app\'")',
-    'spawn("open", ["dist/syl.html"]);', "chromium.launch({ headless })", "const headless = false;", "chromium.launch({ devtools: true })",
-    "chromium.launch({ headless: false })", "chromium.launch({ headless: !shown })"])
+    'playwright?._electron', 'createRequire(url)("electron")', "chromium.launch({ headless })", "const headless = false;", "chromium.launch({ devtools: true })",
+    "chromium.launch({ headless: false })", "chromium.launch({ headless: !shown })", 'import subprocess\nsubprocess.run(["open", "a"])', 'os.system("open a")',
+    ...['spawn("npx", ["electron", "."]);', 'execSync("npx electron .");', 'execFile("node_modules/.bin/electron");', 'spawn(join(dist, "Electron.app/Contents/MacOS/Electron"));',
+      'spawn("pnpm", ["desktop"]);', 'spawn("pnpm", [\n  "desktop",\n]);', 'spawn(\n  "pnpm",\n  ["desktop"],\n);', 'execSync("pnpm desktop");', 'execSync("pnpm smoke:desktop")', 'spawn("npm", ["run", "desktop"]);',
+      'spawn("syl-code-next");', 'spawn(join(home, ".local/bin/syl-code-next"));', "spawn(launcher, []);", 'execFile("desktop/Syl Code Next.command");',
+      'execSync("open -a \'Syl Code Next.app\'")', 'spawn("open", ["dist/syl.html"]);', 'spawn("/usr/bin/open", []);', 'spawn("/bin/sh", ["-c", "syl-code-next"]);', 'execSync("git status; syl-code-next")',
+      "const run = promisify(execFile);\nawait run(\n  'syl-code-next');", 'const run = (program, args) => spawn(program, args);\nrun("syl-code-next", []);',
+      'function run(file, args = []) {\n  return spawn(file, args);\n}\nrun("syl-code-next");', 'const start = spawn;\nstart("syl-code-next");'].map((text) => load + text),
+    'import { spawn as start } from "node:child_process";\nstart("syl-code-next");', 'import * as child from "node:child_process";', 'const { spawn } = await import("node:child_process");',
+    'require("node:child_process").spawn("syl-code-next");', 'process.getBuiltinModule("child_process").spawn("syl-code-next");'])
     assert.ok(opens(text), text);
-  for (const text of ["chromium.launch({ headless: true })", "chromium.launch()", "if (process.versions.electron) return;", 'execSync("pnpm smoke:desktop")',
-    'execFile("node", ["desktop/build.mjs"])'])
+  for (const text of ["chromium.launch({ headless: true })", "chromium.launch()", "if (process.versions.electron) return;", 'tasks.spawn("Check the project")', "/a/.exec(text)",
+    ...['execFile("git", ["status"])', 'spawn(process.execPath, ["desktop/build.mjs"])', 'const run = promisify(execFile);\nrun("git", []);',
+      'const run = (program, args) => spawn(program, args);\nrun("git", []);'].map((text) => load + text), 'require("node:child_process").spawn(process.execPath, []);'])
     assert.ok(!opens(text), text);
 
   const found = [];
   for (const folder of ["desktop", "phone", "prototype", "packaging", "scripts", "test"])
-    for (const name of await readdir(join(root, folder), { recursive: true }))
-      if (/\.(?:[cm]?js|sh|py)$/.test(name) && name !== "hidden-app.test.mjs" && opens(await readFile(join(root, folder, name), "utf8")))
-        found.push(folder + "/" + name);
+    for (const name of await readdir(join(root, folder), { recursive: true })) {
+      const file = folder + "/" + name;
+      if (/\.(?:[cm]?[jt]s|sh|py|command)$/.test(name) && file !== "test/hidden-app.test.mjs" && opens(await readFile(join(root, file), "utf8"), file)) found.push(file);
+    }
   // The app itself, the launcher for checks, and the installer build, which never starts the app.
-  assert.deepEqual(found.sort(), ["desktop/fedora.mjs", "desktop/hidden-app.cjs", "desktop/hidden-app.mjs", "desktop/main.mjs",
-    "desktop/preload.cjs", "packaging/build.mjs", "packaging/stage.mjs"], "Start the app with launchApp from desktop/hidden-app.mjs.");
+  assert.deepEqual(found.sort(), ["desktop/Syl Code Next.command", "desktop/fedora.mjs", "desktop/hidden-app.cjs", "desktop/hidden-app.mjs", "desktop/main.mjs",
+    "desktop/preload.cjs", "packaging/build.mjs", "packaging/stage.mjs"], "Start the app with launchApp from desktop/hidden-app.mjs, and add other programs above.");
 });
 
 test("the launcher for checks hides the app before it starts", async () => {
