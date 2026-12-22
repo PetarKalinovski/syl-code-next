@@ -102,25 +102,29 @@ try {
     await fs.writeFile(at("claude/settings.json"), JSON.stringify({ ...settings, hooks }));
     const { standard, models } = await quietly("Claude Code", "claude");
     assert.ok(models.length > 1);
-    for (const [mode, editable] of [["edit", "auto"], ["read", false]]) {
-      const { model, effort } = standard[mode];
+    for (const [access, editable] of [["Auto", "auto"], ["Full access", "full"], ["Read only", false]]) {
+      const { model, effort } = standard[editable ? "edit" : "read"];
       assert.ok(model && effort);
+      rmSync(ran, { force: true });
       const usual = await run("Claude Code", "claude", { editable });
       if (editable) await control("Claude Code");
       assert.deepEqual(await run("Claude Code", "claude", { editable, model, effort }), usual, "The default shown isn’t the one used");
-      console.log(`Claude Code, ${JSON.stringify(settings)}, ${mode}: shows ${model} ${effort}, sent ${usual.join(" ")}`);
+      console.log(`Claude Code, ${JSON.stringify(settings)}, ${access}: shows ${model} ${effort}, sent ${usual.join(" ")}`);
     }
   }
   const { standard, models } = await quietly("Codex", "codex");
-  const usual = await run("Codex", "codex", { editable: "auto" });
-  await control("Codex");
-  assert.deepEqual([standard.edit.model, standard.edit.effort], usual);
-  console.log(`Codex, edit: shows ${standard.edit.model} ${standard.edit.effort}, sent ${usual.join(" ")}`);
+  for (const [access, editable] of [["Auto", "auto"], ["Full access", "full"]]) {
+    rmSync(ran, { force: true });
+    const usual = await run("Codex", "codex", { editable });
+    await control("Codex");
+    assert.deepEqual([standard.edit.model, standard.edit.effort], usual, "The default shown isn’t the one used");
+    console.log(`Codex, ${access}: shows ${standard.edit.model} ${standard.edit.effort}, sent ${usual.join(" ")}`);
+  }
   await wrapCodex(`model_provider="local"`, `model_providers.local={name="local",base_url="${base}/v1",wire_api="responses"}`);
   const plain = [standard.read.model, models.find(({ id }) => id === standard.read.model)?.effort];
   assert.ok(plain[0] && plain[0] !== standard.edit.model);
   assert.deepEqual(await run("Codex", "codex", { editable: false }), plain, "The Read only default shown isn’t the one used");
-  console.log(`Codex, read: shows ${plain.join(" ")}, sent the same`);
+  console.log(`Codex, Read only: shows ${plain.join(" ")}, sent the same`);
   await wrapCodex();
   console.log("Neither CLI started a hook or sent the model server anything while its status was read. A normal run of each did start it.");
 
