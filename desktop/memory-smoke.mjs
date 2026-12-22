@@ -266,3 +266,10 @@ async function exercise(width) {
 }
 
 for (const width of (process.env.SYL_WIDTHS ?? "1170,375").split(",").map(Number)) await exercise(width);
+// The stand-ins above act like the installed CLIs. Compare them where both are installed.
+try {
+  await import("./real-cli-check.mjs");
+} catch (error) {
+  if (!error.missing) throw error;
+  console.log("Skipped the installed CLIs. " + error.message);
+}

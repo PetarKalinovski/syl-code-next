@@ -241,3 +241,5 @@ async function exercise(width) {
 
 const widths = process.env.SYL_WIDTHS?.split(",").map(Number) ?? [1170, 375];
 for (const width of widths) await exercise(width);
+// What a new chat starts with and which efforts it can have.
+await import("./choices-smoke.mjs");

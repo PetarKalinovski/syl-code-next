@@ -13,7 +13,7 @@ const real = Object.fromEntries(["claude", "codex"].map((name) => {
   try {
     return [name, realpathSync(execFileSync("/usr/bin/which", [name], { encoding: "utf8" }).trim())];
   } catch {
-    throw new Error("Install " + name + " to run this check.");
+    throw Object.assign(new Error("Install " + name + " to run this check."), { missing: name });
   }
 }));
 
@@ -30,9 +30,13 @@ const { runAgent } = await import("../src/agents.mjs");
 const root = realpathSync(await fs.mkdtemp(join(tmpdir(), "syl-real-")));
 const at = (...path) => join(root, ...path);
 const sent = [];
+// Every request that sends something, also one without tools such as a side
+// question for a title. Codex fetches its list of models with a plain GET.
+const requests = [];
 const server = createServer((request, response) => {
   let body = "";
   request.on("data", (chunk) => { body += chunk; }).on("end", () => {
+    if (request.method !== "GET") requests.push(request.method + " " + request.url);
     let data;
     try { data = JSON.parse(body); } catch { data = {}; }
     const stream = (...events) => {
@@ -40,7 +44,6 @@ const server = createServer((request, response) => {
       response.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
     };
     if (request.url.includes("/v1/messages") && !request.url.includes("count_tokens")) {
-      // Side questions, such as one for a title, come without tools.
       if (data.tools?.length) sent.push([data.model, data.output_config?.effort ?? ""]);
       return stream({ type: "message_start", message: { id: "m", type: "message", role: "assistant", model: data.model, content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } },
         { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
@@ -61,9 +64,10 @@ try {
   for (const name of ["bin", "home", "claude", "codex", "project"]) await fs.mkdir(at(name));
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = "http://127.0.0.1:" + server.address().port;
-  const wrap = (name, lines) => fs.writeFile(at("bin", name), `#!/bin/sh\nexport HOME="${at("home")}" ${lines}\nexec "${real[name]}" "$@"\n`, { mode: 0o755 });
-  await wrap("claude", `ANTHROPIC_BASE_URL="${base}" ANTHROPIC_API_KEY=stand-in CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1`);
-  await wrap("codex", "SYL_CHECK=1");
+  await fs.writeFile(at("bin/claude"), `#!/bin/sh\nexport HOME="${at("home")}" ANTHROPIC_BASE_URL="${base}" ANTHROPIC_API_KEY=stand-in CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1\nexec "${real.claude}" "$@"\n`, { mode: 0o755 });
+  // Read only leaves out the user's configuration, so there the local server has to come with the command.
+  const wrapCodex = (...args) => fs.writeFile(at("bin/codex"), `#!/bin/sh\nexport HOME="${at("home")}"\nexec "${real.codex}" ${args.map((arg) => `-c '${arg}'`).join(" ")} "$@"\n`, { mode: 0o755 });
+  await wrapCodex();
   process.env.PATH = at("bin") + ":/usr/bin:/bin:/usr/sbin:/sbin";
 
   const ran = at("hook-ran");
@@ -81,10 +85,10 @@ try {
   // The hook of a normal run shows that this one would have been noticed.
   const quietly = async (provider, home) => {
     rmSync(ran, { force: true });
-    const from = sent.length;
+    const from = requests.length;
     const status = await readStatus(provider, at(home));
     assert.equal(existsSync(ran), false, provider + " started a hook while reading its status");
-    assert.equal(sent.length, from, provider + " sent a message while reading its status");
+    assert.deepEqual(requests.slice(from), [], provider + " sent the model server something while reading its status");
     return status;
   };
   const control = async (provider) => {
@@ -107,12 +111,18 @@ try {
       console.log(`Claude Code, ${JSON.stringify(settings)}, ${mode}: shows ${model} ${effort}, sent ${usual.join(" ")}`);
     }
   }
-  const { standard } = await quietly("Codex", "codex");
+  const { standard, models } = await quietly("Codex", "codex");
   const usual = await run("Codex", "codex", { editable: "auto" });
   await control("Codex");
   assert.deepEqual([standard.edit.model, standard.edit.effort], usual);
   console.log(`Codex, edit: shows ${standard.edit.model} ${standard.edit.effort}, sent ${usual.join(" ")}`);
-  console.log("Neither CLI started a hook or sent a message while its status was read. A normal run of each did start it.");
+  await wrapCodex(`model_provider="local"`, `model_providers.local={name="local",base_url="${base}/v1",wire_api="responses"}`);
+  const plain = [standard.read.model, models.find(({ id }) => id === standard.read.model)?.effort];
+  assert.ok(plain[0] && plain[0] !== standard.edit.model);
+  assert.deepEqual(await run("Codex", "codex", { editable: false }), plain, "The Read only default shown isn’t the one used");
+  console.log(`Codex, read: shows ${plain.join(" ")}, sent the same`);
+  await wrapCodex();
+  console.log("Neither CLI started a hook or sent the model server anything while its status was read. A normal run of each did start it.");
 
   assert.equal(await readOwner("Claude Code", at("claude")), "ANTHROPIC_API_KEY");
   assert.equal(await readOwner("Codex", at("codex")), "", "Nobody is signed in here");
