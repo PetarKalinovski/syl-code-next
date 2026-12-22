@@ -572,7 +572,8 @@ body:has(.handoff[open]) #computers, body:has(.handoff[open]) #computers::backdr
 #agent-settings footer button { min-width: 0 }
 #mission-brief .apply:disabled { opacity: .55 }
 #mission-brief .model-settings:has([name="project"]) label { margin-top: 0 }
-#mission-brief .model-settings:has([name="project"]) { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) }
+#mission-brief .add-folder { min-height: 36px; margin-top: 8px; padding: 0 12px; gap: 7px; font-size: 13px; color: var(--lilac); background: var(--hover) }
+#mission-brief .model-settings:has([name="project"]) { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start }
 #agent-settings input, #agent-settings select, #agent-settings label { min-width: 0 }
 #agent-settings .account-usage { padding: 9px 12px; border-radius: 10px; color: #d8d3e5; background: #ffffff08; white-space: pre-line; font-variant-numeric: tabular-nums }
 #agent-settings .separate:not(:empty) { color: #efd4b2; margin-top: 10px }

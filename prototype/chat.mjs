@@ -1019,6 +1019,39 @@ async function importChats() {
   });
 }
 
+// Keeps a folder chosen in the picker, and returns its project.
+function keepProject(project, added, pending) {
+  if (!added) return project;
+  folders.push(...pending);
+  projects.unshift({ ...project, tone: projects.length });
+  return projects[0];
+}
+
+// A fresh grant can point to a different directory at the same path.
+function recheckTerminal() {
+  if (!local || !terminalOpen) return;
+  drawer.hide();
+  terminal();
+}
+
+// A mission runs on this computer, so its folder comes from here.
+function chooseMissionFolder(selected, done) {
+  pickProject({
+    machines: session.machines(), projects, folders, local,
+    machineId: "local", selected: selected?.path ?? null, locked: true, required: true,
+    accept(machineId, project, added, pending) {
+      const kept = keepProject(project, added, pending);
+      if (projectOf(current) === kept) {
+        filesPanel?.close(false);
+        recheckTerminal();
+      }
+      sidebar();
+      saveWorkspace();
+      done(kept);
+    },
+  });
+}
+
 function chooseProject(action) {
   const locked = action === "attach";
   const fresh = !locked && (remote?.active || !current.unsent);
@@ -1054,21 +1087,14 @@ function chooseProject(action) {
         folded.delete("projects");
         folded.delete(projectKey(project));
       }
-      if (added) {
-        folders.push(...pending);
-        projects.unshift({ ...project, tone: projects.length });
-      }
+      keepProject(project, added, pending);
       const path = project?.path ?? null;
       if (fresh) start(machineId, path);
       else if (mission && path === null) return notice("A mission needs a project.");
       else if (!locked || (mission && current.unsent)) setDraftDestination(machineId, path);
       else {
         if (current.project === path) {
-          // A fresh grant can point to a different directory at the same path.
-          if (local && terminalOpen) {
-            drawer.hide();
-            terminal();
-          }
+          recheckTerminal();
           return saveWorkspace();
         }
         const result = session.changeProject(current, project);
@@ -1661,7 +1687,7 @@ $("#app").addEventListener("click", (event) => {
     case "new-mission":
       editMission({
         projects: projects.filter((project) => project.machineId === "local"), providers: models,
-        save: startMission,
+        pickFolder: chooseMissionFolder, save: startMission,
       });
       break;
     case "mission": {

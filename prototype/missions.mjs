@@ -6,8 +6,10 @@ import { escape, icon } from "./icons.mjs";
 const kickoff = "Start the mission.";
 
 // Starts a mission when projects are given, otherwise edits the brief.
-export function editMission({ projects, providers, brief = "", save }) {
+// pickFolder(project, done) lets the person choose a folder and hands its project to done.
+export function editMission({ projects, providers, brief = "", pickFolder, save }) {
   const creating = Boolean(projects);
+  const trigger = document.activeElement;
   const dialog = document.createElement("dialog");
   dialog.id = "mission-brief";
   dialog.setAttribute("aria-labelledby", "mission-title");
@@ -16,8 +18,8 @@ export function editMission({ projects, providers, brief = "", save }) {
       <button type="button" class="square" data-dismiss aria-label="Close">${icon("close", 16)}</button>
     </div>
     ${creating ? `<label>Name<input name="name" maxlength="72" placeholder="What this mission is for"></label>
-      <div class="model-settings"><label>Project<select name="project">${projects.map((project, index) =>
-        `<option value="${index}">${escape(project.name)} · ${escape(project.path)}</option>`).join("")}</select></label>
+      <div class="model-settings"><div><label>Project<select name="project"></select></label>
+        <button type="button" class="add-folder" aria-haspopup="dialog">${icon("folderPlus", 16)}<span></span></button></div>
         <label>Access<select name="mode"><option>Auto</option><option>Full access</option></select></label>
       </div>` : ""}
     <label>Brief<textarea name="brief" rows="${creating ? 5 : 9}"
@@ -27,17 +29,38 @@ export function editMission({ projects, providers, brief = "", save }) {
       "The coordinator gets the new brief with your next message."}</p>
     <p role="alert"></p>
     <footer><button type="button" data-dismiss>Cancel</button>
-      <button class="apply" ${creating && !projects.length ? "disabled" : ""}>${creating ? "Start mission" : "Save brief"}</button></footer>
+      <button class="apply">${creating ? "Start mission" : "Save brief"}</button></footer>
   </form>`;
   document.body.append(dialog);
   const form = dialog.querySelector("form");
   // Markup would drop a leading newline.
   form.elements.brief.value = brief;
   const alert = dialog.querySelector("[role=alert]");
-  const blocked = creating && !projects.length;
-  let choice;
-  if (blocked) alert.textContent = "Add a project on this computer first.";
-  form.oninput = () => { if (!blocked) alert.textContent = ""; };
+  let choice, signIn;
+  // Start waits for a folder and a sign-in, and what is missing stays named.
+  function refresh() {
+    const { project } = form.elements;
+    if (creating) dialog.querySelector(".apply").disabled = project.disabled || !choice?.profile;
+    alert.textContent = signIn || (project?.disabled ? "Choose a folder on this computer first." : "");
+  }
+  function listProjects(selected) {
+    const { project } = form.elements;
+    project.replaceChildren(...projects.map(({ name, path }, index) => new Option(`${name} · ${path}`, index)));
+    project.disabled = !projects.length;
+    if (project.disabled) project.add(new Option("No projects yet"));
+    else project.value = projects.indexOf(selected);
+    dialog.querySelector(".add-folder span").textContent = project.disabled ? "Choose a folder" : "Add a folder";
+  }
+  if (creating) {
+    listProjects(projects[0]);
+    dialog.querySelector(".add-folder").onclick = () => pickFolder(projects[form.elements.project.value], (project) => {
+      if (!projects.includes(project)) projects.unshift(project);
+      listProjects(project);
+      refresh();
+      form.elements.project.focus();
+    });
+  }
+  form.oninput = refresh;
   for (const button of dialog.querySelectorAll("[data-dismiss]")) button.onclick = () => dialog.close();
   form.onsubmit = (event) => {
     event.preventDefault();
@@ -52,15 +75,20 @@ export function editMission({ projects, providers, brief = "", save }) {
         title, project: projects[Number(project.value)], choice, mode: mode.value, brief: text, kickoff,
       } : { brief: text });
       if (error) alert.textContent = error;
-      else dialog.close();
+      else dialog.close("saved");
     }
   };
-  dialog.onclose = () => dialog.remove();
+  dialog.onclose = () => {
+    dialog.remove();
+    // Adding a folder redraws the sidebar and the button that opened this.
+    if (creating && dialog.returnValue !== "saved" && !trigger.isConnected)
+      document.querySelector('[data-action="new-mission"]')?.focus();
+  };
   dialog.showModal();
-  if (creating && !blocked) bindAgentFields(dialog, taskAgent(providers[0], agentDefaults), (selected, state) => {
+  if (creating) bindAgentFields(dialog, taskAgent(providers[0], agentDefaults), (selected, state) => {
     choice = selected;
-    dialog.querySelector(".apply").disabled = !choice.profile;
-    alert.textContent = state?.error ?? "";
+    signIn = state?.error;
+    refresh();
   });
   (form.elements.name ?? form.elements.brief).focus();
 }
