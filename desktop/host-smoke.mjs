@@ -511,7 +511,8 @@ try {
       await status(page, /Sharing ended|Connection lost/);
       await rm(hold);
       assert.equal(original().chat.project, null);
-      assert.equal(original().chat.agent.remember, false);
+      // The session went with the project. The setting waits for the next one.
+      assert.equal(original().chat.agent.remember, true);
       assert.equal(original().chat.agentSession, undefined);
       assert.equal(original().chat.history.length, 6);
       assert.equal(original().draft, draft);
