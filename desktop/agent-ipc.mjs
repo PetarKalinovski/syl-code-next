@@ -163,7 +163,7 @@ export function attachAgents({
     if (!trusted(event) || !localChat(request)) {
       return { error: "Choose a chat on this computer." };
     }
-    const { id, turnId, expectedScope, provider, project, history, text, files, taskKey, brief, leaveEffort, owner: expectedOwner,
+    const { id, turnId, expectedScope, expectedEffort, provider, project, history, text, files, taskKey, brief, leaveEffort, owner: expectedOwner,
       options = agentDefaults, editable = false } = request;
     if (!validSessionId(turnId)) return { error: "Start a new turn and try again." };
     if (!localProviders.includes(provider) || !validOptions(options) ||
@@ -202,7 +202,10 @@ export function attachAgents({
       const account = await accounts.resolve(provider, options.account);
       const { scope: current, profile } = identifyTurn(grant, provider, account, options, editable);
       hosting?.checkScope(id, current, link);
-      if (!files && expectedScope !== undefined && expectedScope !== current) {
+      // Syl can have corrected the effort since. Everything else must still be the same.
+      const intended = expectedEffort === undefined ? current :
+        sessionScope(grant, provider, account, { ...options, effort: expectedEffort }, editable);
+      if (!files && expectedScope !== undefined && expectedScope !== intended) {
         throw new Error("The project, sign-in or agent settings changed. Check them before sending.");
       }
       scope = current;

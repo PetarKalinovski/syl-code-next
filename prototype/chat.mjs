@@ -995,13 +995,16 @@ async function knowDefault(provider, agent) {
   clearTimeout(timer);
 }
 
-// Another model can stand behind Default, or have other effort levels.
+// Another model can stand behind Default, or have other effort levels. Nobody
+// knows whose chat an unverified one is, so there the user has to choose.
 function fitAgent(chat) {
-  if (!agents || !chat.agent) return;
+  if (!agents || !chat.agent) return true;
   const effort = usableEffort(modelFor(chat), chat.agent, editAccess(chat));
-  if (effort === chat.agent.effort) return;
+  if (effort === chat.agent.effort) return true;
+  if (chat.unverified) return false;
   chat.agent = { ...chat.agent, effort };
   delete chat.agentSession;
+  return true;
 }
 
 // A new chat starts with what was last used in the same project, or else
@@ -1473,10 +1476,13 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
     if (!saveWorkspace()) throw new Error("Restore saving before sending.");
     await prepare(knowDefault(model, settingsFor(chat)));
     if (turn.stopping || work.active !== turn) throw new Error("Stopped before sending.");
-    const before = chat.agent;
-    fitAgent(chat);
-    // The user didn't change these settings, so what was queued under the old ones still goes out.
-    if (chat.agent !== before) expectedScope = undefined;
+    const { effort } = settingsFor(chat);
+    if (!fitAgent(chat)) {
+      throw new Error("Nothing was sent. This model has no " + effortName(effort) +
+        " effort, and Syl doesn’t know which account this chat belongs to. Choose another effort.");
+    }
+    // The user didn't change this setting, so what was queued under the old one still goes out.
+    const expectedEffort = settingsFor(chat).effort === effort ? undefined : effort;
     // It stays set for the next message.
     const unchecked = uncheckedEffort(model, chat.agent);
     if (!saveWorkspace()) throw new Error("Restore saving before sending.");
@@ -1519,7 +1525,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
     if (!chat.mission && chat.machineId === "local") turn.choice = { model, agent: reusable(chat.agent) };
     requested = true;
     response = await agents.run({
-      ...target, ...(unchecked && { leaveEffort: true }), owner: chat.owner, turnId: turn.turnId, expectedScope, linkTicket, files, taskKey: chat.taskKey, brief: chat.mission?.brief,
+      ...target, ...(unchecked && { leaveEffort: true }), owner: chat.owner, turnId: turn.turnId, expectedScope, expectedEffort, linkTicket, files, taskKey: chat.taskKey, brief: chat.mission?.brief,
       history: chat.legacy ? chat.history.slice(chat.legacy.importedMessages) : chat.history, text,
     });
     if (withFiles && response.answer) response.files = work.files.map(picked);

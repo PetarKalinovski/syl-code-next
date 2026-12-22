@@ -698,6 +698,16 @@ test("queued requests must keep the same provider, project, permissions and agen
   }
   assert.equal(approvals.length, 0);
   assert.equal((await calls()).length, 1);
+  // Syl can correct an effort in between. Everything else still has to be the same.
+  const corrected = { editable: false, expectedScope: scope, expectedEffort: "", options: { ...agentDefaults, effort: "high" } };
+  for (const change of [
+    { project: null }, { editable: "auto" }, { expectedEffort: "low" }, { expectedEffort: undefined },
+    { options: { ...agentDefaults, effort: "high", model: "other" } },
+  ]) assert.match((await send({ ...corrected, ...change })).error, /changed/, JSON.stringify(change));
+  assert.equal((await calls()).length, 1);
+  const next = await send(corrected);
+  assert.equal(next.answer, "Ready");
+  assert.notEqual(next.scope, scope);
 });
 
 test("saved sessions require the same sign-in and verified project, including on upgrade", async (t) => {

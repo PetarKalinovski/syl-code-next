@@ -408,6 +408,33 @@ async function exercise(width) {
       await find(".response").nth(1).waitFor();
       assert.ok((await calls()).at(-1).args.includes('model_reasoning_effort="high"'));
       assert.deepEqual([(await current()).agent.effort, (await current()).history[3].model], ["high", "Test Small · High"]);
+      // While nobody knows whose chat it is, such a change would send it to whoever is signed in by then.
+      const nobody = sampleStatus();
+      nobody.claude.auth = { loggedIn: false };
+      await report(nobody);
+      quick.rows[0].chat.model = "Claude Code";
+      const held = await quickly();
+      await find("#compose textarea").fill("Private question");
+      await click(".send");
+      await find(".byline.working").waitFor();
+      await find("#compose textarea").fill("Private follow-up");
+      await page.keyboard.press("Enter");
+      await find(".response").first().waitFor();
+      await report(sampleStatus());
+      late.resolve();
+      await find(".notice").filter({ hasText: "no Ultra effort" }).filter({ hasText: "Nothing was sent" }).waitFor();
+      await capture("choices-unverified");
+      assert.equal((await calls()).length, held + 1, "The other account must not get the chat");
+      const whose = await current();
+      assert.deepEqual([whose.unverified, whose.agent.effort, await find("#compose textarea").inputValue()], [true, "ultra", "Private follow-up"]);
+      // Another access setting doesn't change it either, and an effort someone picks gets a new chat.
+      await access("Read only");
+      assert.equal((await current()).agent.effort, "ultra");
+      await button.click();
+      await effort("Max").click();
+      await picker.waitFor({ state: "detached" });
+      assert.deepEqual([(await current()).history, (await current()).agent.effort], [[], "max"]);
+      quick.rows[0].chat.model = "Codex";
       const sends = await quickly();
       await find("#compose textarea").fill("Straight away");
       await click(".send");
