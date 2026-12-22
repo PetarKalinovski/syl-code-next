@@ -111,9 +111,11 @@ export function antigravityTurn(options, cwd, input, stdin, whenReady) {
     }
     if (!method || message.id !== id) throw new Error();
     const result = message.result;
-    requireState(!message.error && result, method === "session/resume"
-      ? "Antigravity couldn’t resume this session. Start fresh in agent settings."
-      : "Antigravity couldn’t complete this request. Check agy login, model and project access.");
+    // Without its session nothing was sent. The next message starts a new one.
+    if (method === "session/resume" && (message.error || !result))
+      throw Object.assign(new AntigravityError("Antigravity couldn’t open this chat’s session. Send again to continue from its recent messages."),
+        { unopened: true });
+    requireState(!message.error && result, "Antigravity couldn’t complete this request. Check agy login, model and project access.");
     if (method === "initialize") {
       requireState(result.protocolVersion === 1 && (!tools || result.agentCapabilities?.mcpCapabilities?.http) &&
         (!Array.isArray(input) || result.agentCapabilities?.promptCapabilities?.image),
@@ -132,7 +134,7 @@ export function antigravityTurn(options, cwd, input, stdin, whenReady) {
     }
     if (method !== "session/set_config_option") {
       requireState(validSessionId(result.sessionId) && (!sessionId || result.sessionId === sessionId),
-        "Antigravity returned a different session. Start fresh in agent settings.");
+        "Antigravity returned a different session. Send again to continue from this chat’s recent messages.");
       session = result.sessionId;
     }
     configure(result.configOptions);

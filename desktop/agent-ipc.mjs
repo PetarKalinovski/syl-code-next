@@ -264,7 +264,7 @@ export function attachAgents({
       const stopped = runSignal.aborted && error === runSignal.reason;
       const message = stopped || turn.abandoned ? "Stopped." : (fileError ?? error).message;
       return {
-        error: message + (editable && started ? " Check the project for edits before retrying." : ""),
+        error: message + (editable && started && !error.unopened ? " Check the project for edits before retrying." : ""),
         interrupted: started,
         ...(turn.abandoned ? { abandoned: true } : stopped && { stopped: true, scope }),
       };

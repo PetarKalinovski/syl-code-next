@@ -159,6 +159,9 @@ function stillGranted(path, grant) {
   }
 }
 
+const lostSession = (provider) =>
+  `${provider} no longer has this chat’s session. Send again to continue from its recent messages.`;
+
 function execute(options, cwd, input, env) {
   const { provider, signal } = options;
   const [command, ...args] = commandLine(options);
@@ -296,6 +299,9 @@ function execute(options, cwd, input, env) {
       // A signal request can succeed after a normal exit. Keep reading the
       // original result until the child's status confirms termination.
       if (cancelSent && code === null && exitSignal === "SIGKILL") return reject(signal.reason);
+      // CLIs delete old sessions. One that quits before opening the saved one ran nothing.
+      if (!failure && code !== 0 && options.sessionId && output.opened?.() === false)
+        return reject(Object.assign(new Error(lostSession(provider)), { unopened: true }));
       if (failure || code !== 0) return reject(failure ?? failed);
       try {
         const reply = output.finish();

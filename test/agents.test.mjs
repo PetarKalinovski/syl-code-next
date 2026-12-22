@@ -341,6 +341,26 @@ test("saved turns reject missing, invalid or conflicting identities and withhold
   await assert.rejects(send({ persist: true }), /no complete answer/);
 });
 
+test("a session the CLI no longer has is named, and other failures aren't mistaken for it", async (t) => {
+  const { install, send } = fixture(t);
+  const lost = /no longer has this chat’s session\. Send again to continue from its recent messages\./;
+  const quit = "process.stdin.resume().on('end', () => { console.error('PRIVATE'); process.exit(1); });";
+  for (const [provider, binary, opened] of [["Codex", "codex", thread], ["Claude Code", "claude", init]]) {
+    install(binary, quit);
+    await assert.rejects(send({ provider, persist: true, sessionId }), (error) => lost.test(error.message) && error.unopened === true);
+    if (provider === "Claude Code") {
+      // It repeats the requested ID in its only event, without announcing the session.
+      const missing = { type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, session_id: sessionId };
+      install(binary, `process.stdout.write(${JSON.stringify(JSON.stringify(missing) + "\n")});` + quit);
+      await assert.rejects(send({ provider, persist: true, sessionId }), (error) => lost.test(error.message) && error.unopened === true);
+    }
+    // A first message has no session to lose.
+    await assert.rejects(send({ provider, persist: true }), (error) => /Check your CLI sign-in/.test(error.message) && !error.unopened);
+    install(binary, `process.stdout.write(${JSON.stringify(JSON.stringify(opened) + "\n")});` + quit);
+    await assert.rejects(send({ provider, persist: true, sessionId }), (error) => /Check your CLI sign-in/.test(error.message) && !error.unopened);
+  }
+});
+
 test("Codex progress replaces commentary and never forwards raw commands or reasoning", async (t) => {
   const { install, send } = fixture(t);
   install("codex", emit(

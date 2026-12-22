@@ -54,6 +54,7 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let pending = "";
   let id;
+  let opened = false;
   let answer;
   let complete = false;
   let limit;
@@ -75,7 +76,10 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
 
   function codex(event) {
     const { type, item } = event;
-    if (event.thread_id !== undefined) identify(event.thread_id);
+    if (event.thread_id !== undefined) {
+      identify(event.thread_id);
+      opened = true;
+    }
     if (type === "turn.failed") throw new Error("Failed turn.");
     if (type === "turn.completed") complete = true;
     if (type === "item.started" || type === "item.completed") {
@@ -101,7 +105,11 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   function claude(event) {
     // A subagent's events name its parent tool. Only its file edits count here.
     const nested = event.parent_tool_use_id != null;
-    if (!nested && event.session_id !== undefined) identify(event.session_id);
+    if (!nested && event.session_id !== undefined) {
+      identify(event.session_id);
+      // Without a session the only event is a result, which repeats the ID it was asked for.
+      opened ||= event.type !== "result";
+    }
     // Match a completed tool result to its original path. Stream previews can
     // be partial, fail or be cancelled before any write.
     if ((onTool || onFileEdit) && Array.isArray(event.message?.content)) {
@@ -144,6 +152,8 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   }
 
   return {
+    // The CLI has started or found its session.
+    opened: () => opened,
     // The CLI has reported the end of its turn.
     done: () => complete,
     write(chunk) {
