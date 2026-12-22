@@ -1,300 +1,305 @@
 // Claude's CLI reports a message twice: streamed in pieces, and whole. Either
-// report can miss a part, come late or come first. Each block is matched by its
-// message and its position there, so the page gets every text once, complete and
-// in order, and every tool call is one step.
+// report can miss a part, come late or come first. Both are kept as they came, and
+// what to show is worked out from the two again whenever one grows. So it doesn't
+// depend on which came first: every text once, complete and in order, and every
+// tool call one step.
 //
 // `progress` receives { delta } for the text being written and { reset } once it
-// is complete, when it becomes a note. { note, back } corrects an earlier note,
-// counting back from the latest one, and with `insert` adds one after that point.
-export const isToolUse = (part) => typeof part?.type === "string" && part.type.endsWith("tool_use");
+// is complete, when it becomes a note. { from, count, notes, text } corrects what
+// was shown: it replaces `count` notes from there on, and the text being written.
+const isToolUse = (part) => typeof part?.type === "string" && part.type.endsWith("tool_use");
 const kindOf = (part) => isToolUse(part) ? "tool" : part?.type === "text" ? "text" : "other";
 const idOf = (part) => typeof part.id === "string" && part.id ? part.id : undefined;
-const nameOf = (part) => part.name ?? part.type;
-const saidIn = (part) => JSON.stringify([part.thinking, part.signature, part.data]);
 
-// Could this block, as far as it is known, be that part of a whole message?
-function matches(block, part, again) {
-  if (block.kind !== kindOf(part)) return false;
-  if (block.kind === "text") return block.whole ? block.text === part.text : part.text.startsWith(block.text);
-  if (block.name !== nameOf(part)) return false;
-  if (block.kind === "other") return !block.whole || block.said === saidIn(part);
-  return block.id && idOf(part) ? block.id === idOf(part) : !block.whole || Boolean(again);
+// Does `whole` hold these characters in this order? Then the stream missed some.
+function holds(whole, text) {
+  let at = 0;
+  for (const char of text) if (!(at = whole.indexOf(char, at) + 1)) return false;
+  return true;
 }
 
-// Could this block be the one whose stream starts like this?
-function starts(block, part, text) {
-  if (block.kind !== kindOf(part)) return false;
-  if (block.kind === "text") return block.text.startsWith(text) || (!block.whole && text.startsWith(block.text));
-  return block.name === nameOf(part) && !(block.id && idOf(part) && block.id !== idOf(part));
+// How well a streamed block fits the one reported in place `at`, or 0 if it can't
+// be the same. Numbers only decide between blocks that fit equally well, since
+// both reports can leave out thinking.
+function fit(live, told, at) {
+  if (live.kind !== told.kind) return 0;
+  const off = live.place === undefined ? 0 : Math.min(Math.abs(live.place - told.place), Math.abs(live.rank - at), 99);
+  if (live.kind === "tool") return live.id && told.id ? (live.id === told.id ? 1e6 : 0) : live.name === told.name ? 1000 - off : 0;
+  if (!live.text) return 1;
+  if (told.text.startsWith(live.text)) return 1000 - off;
+  return live.place !== undefined && !off && holds(told.text, live.text) ? 900 : 0;
+}
+
+// Pairs up as many blocks of the two reports as possible without changing the
+// order of either. Of equally good ways it takes the earliest.
+function pair(live, told) {
+  const pairs = new Map();
+  const same = (a, b) => a.kind === b.kind && (a.kind === "tool" ? a.id !== undefined && a.id === b.id : a.text !== "" && a.text === b.text);
+  let first = 0;
+  while (first < live.length && first < told.length && same(live[first], told[first])) pairs.set(live[first], first++);
+  const rows = live.length - first, columns = told.length - first;
+  if (rows * columns > 250_000) {
+    // No real message is this long. Take the first that fits.
+    let at = first;
+    for (const block of live.slice(first)) {
+      const found = told.findIndex((item, i) => i >= at && fit(block, item, i));
+      if (found < 0) continue;
+      pairs.set(block, found);
+      at = found + 1;
+    }
+    return pairs;
+  }
+  const width = columns + 1, best = new Float64Array((rows + 1) * width), fits = new Float64Array(best.length);
+  for (let i = rows - 1; i >= 0; i--)
+    for (let j = columns - 1; j >= 0; j--) {
+      const cell = i * width + j, score = fits[cell] = fit(live[first + i], told[first + j], first + j);
+      best[cell] = Math.max(best[cell + 1], best[cell + width], score && score + best[cell + width + 1]);
+    }
+  for (let i = 0, j = 0; i < rows && j < columns;) {
+    const cell = i * width + j;
+    if (fits[cell] && best[cell] === fits[cell] + best[cell + width + 1]) pairs.set(live[first + i++], first + j++);
+    else if (best[cell] === best[cell + width]) i++;
+    else j++;
+  }
+  return pairs;
+}
+
+// Both reports as one list. What only one of them holds goes where it fits: the
+// numbers tell how many blocks the stream missed, or else what arrived first.
+function merge({ live, told }) {
+  const pairs = pair(live, told), entries = [];
+  const later = live.map((block) => pairs.get(block));
+  for (let i = later.length - 1; i >= 0; i--) later[i] ??= later[i + 1] ?? told.length;
+  let next = 0, rank = -1;
+  live.forEach((block, i) => {
+    const paired = pairs.has(block);
+    let room = paired ? Infinity : block.rank - rank - 1;
+    while (next < later[i] && (paired || block.place !== undefined ? room-- > 0 : told[next].arrived < block.arrived)) entries.push(told[next++]);
+    entries.push(paired ? { ...told[next], id: told[next].id ?? block.id, live: block } : block);
+    block.told = paired ? told[next++] : undefined;
+    rank = block.rank ?? rank;
+  });
+  return [...entries, ...told.slice(next)];
 }
 
 export function claudeMessages({ progress, action }) {
-  const named = new Map(), calls = new Set();
-  const turn = [];
-  let stream, open;
+  const turn = [], named = new Map(), unnamed = [];
+  let stream, clock = 0;
+  // What the page shows now, and the message whose text is being written.
+  let notes = [], text = "", steps = 0, writer;
 
-  // `slots` holds the blocks this stream numbered, `seen` every block it started.
   function begin(id) {
-    const message = { id, blocks: [], slots: new Map(), seen: new Set() };
+    const message = { id, live: [], told: [], entries: [], end: 0, reported: 0 };
+    restart(message);
     turn.push(message);
     if (id !== undefined) named.set(id, message);
     return message;
   }
 
-  // The text being written is complete, whatever follows.
-  function end(update) {
-    if (open || update) progress({ ...update, ...(open && { reset: true }) });
-    if (open?.text.trim()) open.noted = true;
-    open = undefined;
+  function restart(message) {
+    Object.assign(message, { started: new Set(), others: new Set(), current: undefined, next: 0 });
+    for (const block of message.live) block.read = 0;
   }
 
-  const isLast = (block) => turn.at(-1).blocks.at(-1) === block;
+  // A stream whose own start is missing can repeat the message just reported whole.
+  function repeats(message, before) {
+    return message.id === undefined && before?.told.length > 0 && !before.live.length && pair(message.live, before.told).size === message.live.length;
+  }
 
-  function notesAfter(block) {
+  function countSteps() {
+    const ids = new Set(), open = [];
     let count = 0;
-    for (let m = turn.length - 1; m >= 0; m--)
-      for (let b = turn[m].blocks.length - 1; b >= 0; b--) {
-        if (turn[m].blocks[b] === block) return count;
-        if (turn[m].blocks[b].noted) count++;
+    for (const { hidden, entries } of turn) {
+      if (hidden) continue;
+      for (const entry of entries) {
+        if (entry.kind !== "tool") continue;
+        if (entry.id) ids.add(entry.id);
+        else count++;
+        if (entry.read !== undefined) open.push(entry);
       }
-  }
-
-  function write(block, text) {
-    if (!text) return;
-    block.text += text;
-    if (block === open) progress({ delta: text });
-    else if (block.noted) progress({ note: block.text, back: notesAfter(block) + 1 });
-    else if (isLast(block)) {
-      end();
-      open = block;
-      progress({ reset: true, delta: block.text });
-    } else if (block.text.trim()) {
-      progress({ note: block.text, back: notesAfter(block), insert: true });
-      block.noted = true;
     }
+    for (const { id, name } of unnamed) {
+      if (id && ids.has(id)) continue;
+      const at = open.findLastIndex((entry) => entry.name === name && !(entry.id && id));
+      if (at >= 0) open.splice(at, 1);
+      else if (id) ids.add(id);
+      else count++;
+    }
+    return count + ids.size;
   }
 
-  // A call is one step, whichever report comes first and whether or not it has an id.
-  function step(part, block = {}) {
-    const id = idOf(part), known = block.counted || calls.has(id);
-    if (id) calls.add(id);
-    block.id ??= id;
-    block.counted = true;
-    if (!known) return { action: action(part.name) };
+  // Works out what to show from this message on, and sends what changed.
+  function show(message, names = []) {
+    let index = turn.lastIndexOf(message);
+    for (let i = index; i < turn.length; i++) turn[i].hidden = repeats(turn[i], turn[i - 1]);
+    const last = turn.findLastIndex(({ hidden }) => !hidden);
+    index = Math.min(index, last, writer ? turn.lastIndexOf(writer) : index);
+    const from = index ? turn[index - 1].end : 0, shown = [];
+    for (let i = index; i < turn.length; i++) {
+      if (!turn[i].hidden) for (const { kind, text } of turn[i].entries) if (kind === "text" && text.trim()) shown.push(text);
+      turn[i].end = from + shown.length;
+    }
+    // The latest text is still being written until something follows it.
+    const latest = turn[last].entries.at(-1), open = latest?.kind === "text" && turn[last].closed !== latest;
+    const written = open ? latest.text : "";
+    if (written.trim()) {
+      shown.pop();
+      for (let i = last; i < turn.length; i++) turn[i].end--;
+    }
+    writer = open ? turn[last] : undefined;
+
+    const before = notes.slice(from);
+    let same = 0;
+    while (same < before.length && same < shown.length && before[same] === shown[same]) same++;
+    const added = shown.length - same, removed = before.length - same;
+    let update;
+    if (!added && !removed && written.startsWith(text)) {
+      if (written !== text) update = { ...(!text && { reset: true }), delta: written.slice(text.length) };
+    } else if (!removed && (text.trim() ? added === 1 && shown[same] === text : !added)) update = { reset: true, ...(written && { delta: written }) };
+    else {
+      let after = 0;
+      while (after < added && after < removed && before[before.length - 1 - after] === shown[shown.length - 1 - after]) after++;
+      update = { from: from + same, count: removed - after, notes: shown.slice(same, shown.length - after), text: written };
+    }
+    notes.length = from + same;
+    for (const note of shown.slice(same)) notes.push(note);
+    text = written;
+
+    const total = countSteps(), calls = total - steps;
+    steps = total;
+    if (calls > 0 && calls <= names.length) {
+      const actions = names.slice(-calls).map((name) => ({ action: action(name) }));
+      for (const call of actions.slice(0, -1)) progress(call);
+      update = { ...actions.at(-1), ...update };
+    } else if (calls) update = { ...update, steps: total };
+    if (update) progress(update);
   }
 
-  // Blocks are kept in order. An index is the stream's own number, or a guess
-  // that moves up when the stream shows another block in front.
-  function insert({ blocks }, at, part, index) {
-    const block = { kind: kindOf(part), id: idOf(part), name: nameOf(part), index, text: "" };
-    blocks.splice(at, 0, block);
+  function refresh(message, names) {
+    message.entries = merge(message);
+    show(message, names);
+  }
+
+  function add(message, part, slot) {
+    const { live, others } = message;
+    const rank = slot === undefined ? undefined : slot - [...others].filter((other) => other < slot).length;
+    const block = { kind: kindOf(part), id: idOf(part), name: part.name, text: "", place: slot, rank, arrived: clock++ };
+    const at = slot === undefined ? -1 : live.findIndex((other) => other.place > slot);
+    live.splice(at < 0 ? live.length : at, 0, block);
     return block;
   }
 
-  function renumber({ blocks, seen }, block, before = -1) {
-    const at = blocks.indexOf(block);
-    for (let i = at + 1; i < blocks.length && !seen.has(blocks[i]); i++)
-      blocks[i].index = Math.max(blocks[i].index, blocks[i - 1].index + 1);
-    for (let i = at - 1; i >= 0 && blocks[i].index >= blocks[i + 1].index; i--)
-      blocks[i].index = (before + blocks[i + 1].index) / 2;
-  }
-
-  // The blocks before and after this position that the stream already showed.
-  function between({ blocks, slots, last }, slot) {
-    if (slot === undefined) return { from: last ? blocks.indexOf(last) + 1 : 0, to: blocks.length };
-    let before = -1, after = Infinity;
-    for (const other of slots.keys()) {
-      if (other < slot && other > before) before = other;
-      if (other > slot && other < after) after = other;
-    }
-    return { before, from: blocks.indexOf(slots.get(before)) + 1, to: slots.has(after) ? blocks.indexOf(slots.get(after)) : blocks.length };
-  }
-
-  // The block already reported whole that this stream belongs to. With a number,
-  // it is best the one exactly there. If the whole message left something out, it
-  // comes earlier. Thinking can't be told apart, so too much of it may be known,
-  // and it doesn't count for what can follow.
-  function reported(message, part, slot, text) {
-    const { blocks, seen } = message, { from, to, before } = between(message, slot);
-    const fits = (block) => !seen.has(block) && starts(block, part, text);
-    const same = idOf(part) && blocks.find((block) => fits(block) && block.id === idOf(part));
-    if (same) return same;
-    if (slot === undefined) return blocks.slice(from, to).find(fits) ?? (text ? blocks.find((block) => block.text && fits(block)) : undefined);
-    const exact = from + slot - before - 1;
-    if (exact < to && fits(blocks[exact])) return blocks[exact];
-    let found, skipped = exact - from;
-    for (let i = from; i < (kindOf(part) === "other" ? Math.min(to, exact) : to) && skipped >= 0; i++) {
-      if (fits(blocks[i])) found = blocks[i];
-      if (blocks[i].kind !== "other") skipped--;
-    }
-    return found;
-  }
-
-  // `slot` is the position the stream gives. Without one, blocks follow each other.
-  function start(message, part, slot, text = "") {
-    const { blocks, seen, slots, last } = message, { from, to, before } = between(message, slot);
-    let block = reported(message, part, slot, text);
-    // Only a block at exactly this number is certain. Others may turn out to say something else.
-    const sure = slot !== undefined && blocks[from + slot - before - 1] === block;
-    const indexes = sure ? [] : blocks.map((item) => [item, item.index]);
-    if (!block) {
-      // Without a number, a new text or call comes after everything known so far.
-      const at = slot !== undefined ? Math.min(to, from + slot - before - 1) : kindOf(part) === "other" ? from : to;
-      block = insert(message, at, part, slot ?? (blocks[at - 1]?.index ?? -1) + 1);
-      block.fresh = true;
-    } else if (slot !== undefined) block.index = slot;
-    seen.add(block);
-    if (slot !== undefined) slots.set(slot, block);
-    renumber(message, block, before);
-    Object.assign(message, { last: block, previous: last, read: 0, sure, indexes });
+  // The block that starts here. A message that started over may know it already.
+  function open(message, part, slot) {
+    const known = slot === undefined ? message.live[message.next] : message.live.find(({ place }) => place === slot);
+    const block = known?.kind === kindOf(part) ? known : add(message, part, slot);
+    block.read = 0;
+    message.next = message.live.indexOf(block) + 1;
+    message.current = block;
     return block;
   }
 
-  // This text turned out to belong to another block.
-  function restart(message, block, slot, text) {
-    message.seen.delete(block);
-    message.slots.delete(slot);
-    message.last = message.previous;
-    for (const [item, index] of message.indexes) item.index = index;
-    if (block.fresh && !block.text && !block.whole) message.blocks.splice(message.blocks.indexOf(block), 1);
-    return start(message, { type: "text" }, slot, text);
+  // Text for this block. When a message starts over, it repeats what is known.
+  function write(message, block, more) {
+    const known = block.text.length > block.read ? block.text.slice(block.read) : "";
+    block.read += more.length;
+    if (known.startsWith(more)) return;
+    if (known && !more.startsWith(known)) block.text = block.text.slice(0, block.read - more.length);
+    else more = more.slice(known.length);
+    const at = block.text.length;
+    block.text += more;
+    // The whole message already told this.
+    if (at && !known && block.told?.text.startsWith(more, at)) return;
+    if (at && !known && !block.told && message === writer && message.entries.at(-1) === block) {
+      text += more;
+      progress({ delta: more });
+    } else refresh(message);
   }
 
-  // `begun` says that the stream announced this block, so all its text is one.
-  function streamed(message, text, slot) {
-    if (!text) return;
-    const part = { type: "text" };
-    let block = slot === undefined ? message.last : message.slots.get(slot);
-    if (block?.kind !== "text") {
-      block = start(message, part, slot, text);
-      message.begun = false;
-    } else if (!block.text && reported(message, part, slot, text)) block = restart(message, block, slot, text);
-    const rest = () => block.text.length > message.read ? block.text.slice(message.read) : "";
-    const follows = () => rest().startsWith(text) || (!block.whole && text.startsWith(rest()));
-    if (!follows()) {
-      if (!message.read || (message.begun && !message.sure)) {
-        text = block.text.slice(0, message.read) + text;
-        block = restart(message, block, slot, text);
-      } else if (slot === undefined) block = start(message, part, slot, text);
-      else return;
+  // Adds what a whole report tells. Reports come in order, one block or several at
+  // a time, and can say again what is known.
+  function tell(message, content) {
+    const { told } = message, parts = content.filter((part) => kindOf(part) !== "other");
+    const same = (item, part) => item.kind === kindOf(part) && (item.kind === "text" ? item.text === part.text :
+      item.id && idOf(part) ? item.id === idOf(part) : item.name === part.name);
+    const again = content.length > 1 && parts.length > 0 && told.length > 0 && same(told[0], parts[0]);
+    let at = again ? 0 : told.length;
+    for (const [i, part] of content.entries()) {
+      const kind = kindOf(part), place = again ? i : message.reported++;
+      if (kind === "other") continue;
+      const known = told.findIndex((item, i) => i >= at && same(item, part));
+      if (known >= 0) {
+        told[known].id ??= idOf(part);
+        at = known + 1;
+        continue;
+      }
+      if (idOf(part) && told.some(({ id }) => id === idOf(part))) continue;
+      // The same text again is new only if the stream has another one like it.
+      if (kind === "text" && told.some((item) => same(item, part)) &&
+        !merge(message).some((entry) => entry.kind === "text" && message.live.includes(entry) && entry.text && part.text.startsWith(entry.text))) continue;
+      told.splice(at++, 0, { kind, id: idOf(part), name: part.name, text: kind === "text" ? part.text : "", place, arrived: clock++ });
     }
-    // What the whole message already told is only repeated here.
-    write(block, text.slice(rest().length));
-    message.read += text.length;
-  }
-
-  // The first position after this one that nothing is known about.
-  function free({ blocks }, after) {
-    let index = Math.floor(after) + 1;
-    for (const block of blocks) if (block.index === index) index++;
-    return index;
-  }
-
-  // Where a reported part belongs that was never streamed. If the stream skipped a
-  // position, it goes before the next text still waiting for its own report.
-  // Thinking is never shown, so it only has to keep its place in the order.
-  function place(message, part, after, waiting) {
-    const { blocks } = message, index = free(message, after);
-    const middle = (next) => ((blocks[next - 1]?.index ?? -1) + blocks[next].index) / 2;
-    const next = blocks.findIndex((block) => block.index > after);
-    if (kindOf(part) === "other") return next < 0 || index < blocks[next].index ? index : middle(next);
-    return !waiting || index < waiting.index ? index : middle(blocks.indexOf(waiting));
-  }
-
-  function add(message, part, index) {
-    const at = message.blocks.findIndex((block) => block.index > index);
-    return insert(message, at < 0 ? message.blocks.length : at, part, index);
-  }
-
-  // The latest call that is still waiting for a report like this one.
-  function unreported(part, among) {
-    const id = idOf(part);
-    const blocks = turn.filter(among).flatMap((message) => message.blocks).filter(({ kind }) => kind === "tool");
-    return blocks.find((block) => id && block.id === id) ?? (calls.has(id) ? undefined : blocks.findLast((block) => !block.whole && matches(block, part)));
   }
 
   return {
     stream({ type, index, message, content_block: part, delta }) {
       const slot = Number.isSafeInteger(index) && index >= 0 ? index : undefined;
       if (type === "message_start") {
-        end();
         const id = typeof message?.id === "string" ? message.id : undefined;
         stream = named.get(id) ?? begin(id);
-        stream.last = undefined;
-        stream.slots.clear();
-        stream.seen.clear();
+        restart(stream);
+        show(stream);
       }
       if (type === "content_block_start" && typeof part?.type === "string") {
         // A position that starts again belongs to a message whose own start is missing.
-        if (!stream || stream.slots.has(slot)) stream = begin();
-        const text = part.type === "text" && typeof part.text === "string" ? part.text : "";
-        const block = start(stream, part, slot, text);
-        stream.begun = true;
-        if (block !== open) end(isToolUse(part) ? step(part, block) : undefined);
-        streamed(stream, text, slot);
+        if (!stream || stream.started.has(slot)) stream = begin();
+        if (slot !== undefined) stream.started.add(slot);
+        if (kindOf(part) === "other") {
+          if (slot !== undefined) stream.others.add(slot);
+          stream.current = undefined;
+          return;
+        }
+        const block = open(stream, part, slot);
+        block.id ??= idOf(part);
+        block.begun = true;
+        refresh(stream, isToolUse(part) ? [part.name] : []);
+        if (kindOf(part) === "text" && typeof part.text === "string") write(stream, block, part.text);
       }
-      if (type === "content_block_delta" && delta?.type === "text_delta" && typeof delta.text === "string")
-        streamed(stream ??= begin(), delta.text, slot);
+      if (type === "content_block_delta" && delta?.type === "text_delta" && typeof delta.text === "string") {
+        stream ??= begin();
+        let block = slot === undefined ? stream.current : stream.live.findLast(({ place }) => place === slot);
+        // Older recordings don't announce a text. One that can't go on like this is the next.
+        const over = slot === undefined && block?.told && !block.begun && !block.told.text.startsWith(delta.text, block.text.length);
+        if (block?.kind !== "text" || over) block = open(stream, { type: "text" }, slot);
+        write(stream, block, delta.text);
+      }
     },
 
     // Text without a message id can't be matched to its stream, and the CLI's own
     // errors are not the agent's words. Their tool calls still count.
     whole({ id, model, content }) {
       if (!Array.isArray(content)) return;
-      content = content.filter((part) => typeof part?.type === "string");
+      content = content.filter((part) => typeof part?.type === "string" &&
+        (part.type !== "text" || (typeof part.text === "string" && model !== "<synthetic>" && typeof id === "string")));
+      if (!content.length) return;
+      const calls = content.filter(isToolUse), names = calls.map(({ name }) => name);
       if (typeof id !== "string") {
-        for (const part of content.filter(isToolUse)) {
-          const block = unreported(part, () => true);
-          if (block) block.whole = true;
-          end(step(part, block));
-        }
+        for (const part of calls) unnamed.push({ id: idOf(part), name: part.name });
+        const last = turn.at(-1) ?? begin();
+        if (countSteps() > steps) last.closed = last.entries.at(-1);
+        show(last, names);
         return;
       }
       let message = named.get(id);
       // Text streamed without a message id belongs to the next one reported whole.
-      if (!message && stream && stream.id === undefined && stream.blocks.length) {
+      if (!message && stream?.live.length && stream.id === undefined && !stream.hidden) {
         message = stream;
         message.id = id;
         named.set(id, message);
       }
       message ??= begin(id);
-      const { blocks } = message, used = new Set();
-      // Reports come in order, one block or several at a time, or start over.
-      const again = content.length > 1 && blocks[0]?.whole && matches(blocks[0], content[0], true);
-      let cursor = again ? undefined : message.cursor;
-      for (const part of content) {
-        const kind = kindOf(part);
-        if (kind === "text" && (typeof part.text !== "string" || model === "<synthetic>")) continue;
-        const after = cursor?.index ?? -1;
-        let waiting = blocks.find((item) => item.index > after && item.kind === "text" && !item.whole);
-        if (waiting && free(message, -1) > waiting.index) waiting = undefined;
-        const fits = (item) => !used.has(item) && matches(item, part, again);
-        let block = (kind === "tool" && idOf(part) && blocks.find((item) => item.id === idOf(part))) ||
-          (blocks.find((item) => item.index > after && fits(item)) ??
-          blocks.find((item) => item.whole && fits(item)) ?? blocks.find(fits));
-        // After a skipped position, only the next text can be this one. An empty one fits anything, so the gap comes first.
-        // Calls without an id look alike, so one can't be from after that text. Thinking can't pass anything unreported.
-        if (waiting && block && !block.whole && (kind === "text" ? block !== waiting || (!block.text && free(message, after) < block.index) :
-          block.index > waiting.index && !(block.id && block.id === idOf(part)))) block = undefined;
-        if (kind === "other" && block && !block.whole &&
-          blocks.some((item) => item.index > after && item.index < block.index && item.kind !== "other" && !item.whole)) block = undefined;
-        // A call streamed without its message can only be told by its name or id.
-        const loose = !block && kind === "tool" ? unreported(part, (item) => item.id === undefined) : undefined;
-        if (loose) loose.whole = true;
-        block ??= add(message, part, place(message, part, after, waiting));
-        block.counted ||= loose?.counted;
-        used.add(block);
-        if (!cursor || block.index > cursor.index) cursor = block;
-        if (!message.cursor || cursor.index > message.cursor.index) message.cursor = cursor;
-        const known = block.whole;
-        block.whole = true;
-        if (kind === "other") block.said ??= saidIn(part);
-        if (kind === "text" && !known) write(block, part.text.slice(block.text.length));
-        if (kind !== "tool") continue;
-        const update = step(part, block);
-        if (isLast(block)) end(update);
-        else if (update) progress(update);
-      }
+      tell(message, content);
+      refresh(message, names);
     },
   };
 }

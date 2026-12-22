@@ -146,7 +146,7 @@ agents?.onProgress(({ id, turnId, ...update }) => {
     const from = Math.min(notes.dataset.count, turn.revised ?? Infinity);
     const added = turn.notes.slice(from);
     delete turn.revised;
-    if (added.length) {
+    if (added.length || notes.dataset.count > turn.notes.length) {
       while (notes.children.length > from) notes.lastElementChild.remove();
       notes.dataset.count = turn.notes.length;
       notes.insertAdjacentHTML("beforeend", added.map((note) => markdown(note, root)).join(""));

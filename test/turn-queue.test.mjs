@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { rememberWork, workLog } from "../prototype/work-log.mjs";
 import { agentOutput } from "../src/agent-output.mjs";
 import { duration, TurnQueue } from "../src/turn-queue.mjs";
 
@@ -352,4 +353,146 @@ test("both reports of a Claude message make one note each, in order, whenever th
   const lost = [begin(), stream({ type: "content_block_start", index: 1, content_block: { type: "text", text: "Second" } }),
     stream({ type: "content_block_start", index: 2, content_block: read })];
   assert.deepEqual(replay("Claude Code", [...lost, whole("First."), whole("Second one."), whole(read), end]).notes, ["First.", "Second one."]);
+});
+
+test("a whole Claude message settles which texts its stream has begun or missed", () => {
+  const stream = (event) => ({ type: "stream_event", event });
+  const begin = (id = "a") => stream({ type: "message_start", message: { id } });
+  const block = (index, part) => stream({ type: "content_block_start", index, content_block: typeof part === "string" ? { type: "text", text: part } : part });
+  const part = (index, text) => stream({ type: "content_block_delta", index, delta: { type: "text_delta", text } });
+  const whole = (id, ...content) => ({ type: "assistant", message: { id, content: content.map((item) => typeof item === "string" ? { type: "text", text: item } : item) } });
+  const end = { type: "result", subtype: "success", is_error: false, result: "Done." };
+  const read = { type: "tool_use", id: "t1", name: "Read" }, bare = { type: "tool_use", name: "Read" };
+  const check = (events, notes, steps) => {
+    const result = replay("Claude Code", [...events, end]);
+    assert.deepEqual([result.notes, result.steps], [notes, steps], JSON.stringify(events));
+  };
+  // The stream missed the first text. The second begins like both of them.
+  const texts = ["Checking files.", "Checking tests."];
+  check([begin(), block(1, ""), part(1, "Checking"), whole("a", ...texts, "Next.", read), part(1, " tests."), block(2, "Next."), block(3, read)],
+    [...texts, "Next."], 1);
+  for (const call of [read, bare])
+    check([begin(), block(1, ""), part(1, "Checking"), whole("a", ...texts, read), part(1, " tests."), block(2, call)], texts, 1);
+  check([begin(), block(1, ""), part(1, "Checking"), ...[...texts, read].map((item) => whole("a", item)), part(1, " tests."), block(2, bare)], texts, 1);
+
+  // The answer stays out of the notes, whichever report of it comes first.
+  const said = whole("b", "Done."), live = [begin("b"), block(0, ""), part(0, "Do"), part(0, "ne.")], stop = stream({ type: "message_stop" });
+  const earlier = [begin(), block(0, "Looking first."), block(1, read), whole("a", "Looking first.", read)];
+  for (let at = 0; at <= live.length; at++)
+    for (const last of [[], [stop]]) {
+      const answer = [...live.slice(0, at), said, ...live.slice(at), ...last];
+      check(answer, [], 0);
+      check([...earlier, ...answer], ["Looking first."], 1);
+      const reply = {}, work = new TurnQueue();
+      const { startedAt } = work.begin("Fix the schedule");
+      const output = agentOutput({ provider: "Claude Code", onProgress: (update) => work.progress(update) });
+      output.write(Buffer.from([...earlier, ...answer, end].map((event) => JSON.stringify(event) + "\n").join("")));
+      rememberWork(reply, work.record(output.finish().answer, startedAt + 11_000));
+      assert.match(workLog(reply), /Worked for 11s · 1 step<\/summary>.*Looking first\./);
+      assert.doesNotMatch(workLog(reply), /Done/);
+    }
+  // A message that started over goes on where it was, until another one follows.
+  check([...live, ...live], [], 0);
+  check([said, ...live, begin("c")], ["Done."], 0);
+});
+
+test("unusual Claude events never lose, repeat or reorder what the agent wrote", () => {
+  const stream = (event) => ({ type: "stream_event", event });
+  const begin = (id = "a") => stream({ type: "message_start", ...(id && { message: { id } }) });
+  const block = (index, part) => stream({ type: "content_block_start", ...(index !== null && { index }), content_block: typeof part === "string" ? { type: "text", text: part } : part });
+  const part = (text, index) => stream({ type: "content_block_delta", ...(index !== undefined && { index }), delta: { type: "text_delta", text } });
+  const whole = (id, ...content) => ({ type: "assistant", message: { ...(id && { id }), content: content.map((item) => typeof item === "string" ? { type: "text", text: item } : item) } });
+  const read = { type: "tool_use", id: "t1", name: "Read" }, thinking = { type: "thinking", thinking: "" };
+  const check = (events, notes, steps = 1, result = "Done.") => {
+    const got = replay("Claude Code", [...events, { type: "result", subtype: "success", is_error: false, result }]);
+    assert.deepEqual([got.notes, got.steps], [notes, steps], JSON.stringify(events).slice(0, 2000));
+  };
+  // Without numbers, the whole message still tells where a missed text belongs.
+  check([begin(), block(null, "Second one."), block(null, read), whole("a", "First.", "Second one.", read)], ["First.", "Second one."]);
+  check([begin(), block(null, "One."), block(null, thinking), part("Two."), block(null, read)], ["One.", "Two."]);
+  // Numbered blocks keep their order, whenever they come, and any other number is ignored.
+  check([begin(), block(1, "Second."), block(0, "First."), block(2, read)], ["First.", "Second."]);
+  check([begin(), block(-1, "First."), block(-1, "Second."), block("2", read)], ["First.", "Second."]);
+  // A stream without its message's id can repeat what was just reported whole.
+  check([whole("a", "Looking first."), begin(null), block(0, "Looking first."), block(1, read), whole("a", read)], ["Looking first."]);
+  check([whole("a", "Looking first.", read), begin(null), block(0, "Looking first."), block(1, read), begin("b"), block(0, "Done.")], ["Looking first."]);
+  check([whole("a", "Looking first."), begin(null), block(0, "Looking again."), block(1, read)], ["Looking first.", "Looking again."]);
+  // A call reported without its message completes the text before it, once.
+  check([begin(), block(0, "Done."), whole(null, read)], ["Done."]);
+  check([begin(), block(0, "Done."), whole(null, read), whole(null, read)], ["Done."]);
+  check([begin(), block(0, read), whole("a", read), whole(null, read), whole("a", read)], []);
+  check([begin(), block(0, read), whole(null, read), block(1, "Done.")], []);
+  // A message that starts over can say something else.
+  check([begin(), block(0, "Checking"), begin(), block(0, ""), part("Check", 0), part("ed.", 0), block(1, read)], ["Checked."]);
+  check([begin(), block(0, "Looking"), begin(), block(0, ""), part("Look", 0), part("ing first.", 0), block(1, read)], ["Looking first."]);
+  for (const index of [undefined, 0]) {
+    check([begin(), part("Look", index), begin(), part("Look", index), part("ing first.", index), block(1, read)], ["Looking first."]);
+    check([whole("a", "Looking first."), begin(), part("Something", index), begin(), part("Looking", index), begin("b"), block(0, read)], ["Looking first."]);
+  }
+  // Blank texts and content that isn't a list of blocks say nothing.
+  check([begin(), block(0, "\n\n"), block(1, "Looking first."), block(2, " "), block(3, read), whole("a", "\n\n", "Looking first.", " ", read)], ["Looking first."]);
+  for (const content of [undefined, "Text", {}, [], [null, 1, {}, { type: 1 }, { type: "text" }, { type: "text", text: 1 }]])
+    check([begin(), block(0, "Looking first."), { type: "assistant", message: { id: "a", content } }, stream({ type: "content_block_start", index: 1 }),
+      stream({ type: "content_block_delta", index: 0, delta: { type: "text_delta" } }), block(1, read)], ["Looking first."]);
+  // A very long message, with its first text missed.
+  const many = Array.from({ length: 600 }, (_, i) => "Note " + i + ".");
+  check([begin(), ...many.slice(1).map((text, i) => block(i + 1, text)), block(600, read), whole("a", ...many, read)], many);
+  check([begin(), ...many.slice(1).map((text) => block(null, text)), block(null, read), whole("a", ...many, read)], many);
+});
+
+test("either report of a Claude turn can be late, first, cut or missing a part without changing the notes and steps", () => {
+  // The same turns every run. Many texts begin alike, so only a careful match gets them right.
+  let seed = 7;
+  const random = (count) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let value = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
+    return ((value ^ (value >>> 14)) >>> 0) % count;
+  };
+  const stream = (event) => ({ type: "stream_event", event });
+  const texts = ["Checking", "Checking files.", "Checking tests.", "Checking the build again.", "Next.", "Done.", "Done. All good."];
+  for (let turn = 0; turn < 3000; turn++) {
+    const events = [], notes = [], late = [], messages = 1 + random(3), numbered = random(4) > 0;
+    let steps = 0, answer;
+    for (let m = 0; m < messages; m++) {
+      const last = m === messages - 1, content = [], live = [], unused = [...texts], ids = random(4), blocks = 1 + random(last ? 2 : 5);
+      for (let i = 0; i < blocks; i++) {
+        const at = numbered && { index: i }, start = (part) => stream({ type: "content_block_start", ...at, content_block: part });
+        const kind = last ? (i === blocks - 1 ? 0 : 5) : random(6), pieces = [];
+        if (kind < 3) {
+          const [text] = unused.splice(random(unused.length), 1);
+          if (last) answer = text;
+          else notes.push(text);
+          content.push({ type: "text", text });
+          const parts = text.match(/.{1,6}/g);
+          // The stream can lose its end or, where numbers still tell which text it is, a piece inside.
+          if (random(4) === 0) parts.splice(numbered && !last && random(2) ? 1 : Math.max(1, parts.length - 1), 1);
+          pieces.push(start({ type: "text", text: "" }), ...parts.map((text) => stream({ type: "content_block_delta", ...at, delta: { type: "text_delta", text } })));
+        } else if (kind < 5) {
+          const call = { type: "tool_use", id: "t" + steps++, name: ["Read", "Bash"][random(2)] }, unnamed = { type: call.type, name: call.name };
+          content.push(ids === 1 ? unnamed : call);
+          pieces.push(start(ids === 0 ? unnamed : call));
+        } else {
+          content.push({ type: "thinking", thinking: "" });
+          pieces.push(start({ type: "thinking", thinking: "" }));
+        }
+        if (!numbered || last || ids < 2 || random(4)) live.push(...pieces);
+      }
+      const whole = (...content) => ({ type: "assistant", message: { id: "m" + m, content } });
+      const reports = random(2) ? [whole(...content)] : content.map((part) => whole(part));
+      // The same lone call twice, without an id, can't be told from two calls.
+      if (random(4) === 0 && (ids !== 1 || content.length > 1)) reports.push(whole(...content));
+      live.unshift(stream({ type: "message_start", message: { id: "m" + m } }));
+      if (random(2)) live.push(stream({ type: "message_stop" }));
+      const when = random(live.length + 3);
+      if (when > live.length) {
+        events.push(...live);
+        late.push(...reports);
+      } else events.push(...live.slice(0, when), ...reports, ...live.slice(when));
+      if (random(2)) events.push(...late.splice(0));
+    }
+    events.push(...late, { type: "result", subtype: "success", is_error: false, result: answer });
+    const result = replay("Claude Code", events);
+    assert.deepEqual([result.notes, result.steps], [notes, steps], JSON.stringify(events));
+  }
 });
