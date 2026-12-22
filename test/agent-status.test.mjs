@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { agentAccounts, ownerKey } from "../desktop/agent-accounts.mjs";
+import { agentAccounts } from "../desktop/agent-accounts.mjs";
 import { agentStatus } from "../desktop/agent-status.mjs";
 import { installStatusClis, sampleStatus } from "../desktop/status-fixture.mjs";
-import { amountLeft, currentLimits, effective, refreshStatus, resetTime, statusOf, tightest, uncheckedEffort, windowName } from "../prototype/agent-status.mjs";
+import { amountLeft, currentLimits, effective, refreshStatus, resetTime, statusOf, tightest, windowName } from "../prototype/agent-status.mjs";
 import { effortLevels, fitEffort, validOptions, agentDefaults } from "../src/agent-options.mjs";
 import { NotInstalled, readOwner, readStatus } from "../src/agent-status.mjs";
 
@@ -283,7 +284,8 @@ test("a sign-in replaced without a trace takes its numbers along", async (t) => 
   } });
   const check = (account = "", age) => status.check("Claude Code", account, age);
   const left = async (account) => (await check(account)).limits.map(({ remaining }) => remaining);
-  const owner = (who) => ownerKey("Claude Code", who);
+  // Saved chats hold this, so its form can't change.
+  const owner = (who) => createHash("sha256").update(JSON.stringify(["Claude Code", who])).digest("hex");
   const { profile } = await check(), personal = await check("Personal");
   assert.equal(personal.who, (await check()).who);
   // The account that is known reports a newer number.
@@ -348,6 +350,7 @@ test("right after a reload every label still has the newest numbers of its accou
 });
 
 test("an effort for Default stays unchecked while the CLI lists no model", async () => {
+  const { uncheckedEffort } = await import("../prototype/agent-status.mjs");
   const agent = { model: "", effort: "ultra", account: "Empty" };
   const report = (models) => refreshStatus({ status: async () => ({ profile: "a", models }) }, "Codex", "Empty");
   assert.equal(uncheckedEffort("Codex", agent), true);
