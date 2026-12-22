@@ -1,6 +1,7 @@
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { licenseComment } from "../packaging/licenses.mjs";
 import { stableVersion } from "../src/versions.mjs";
 
 const { version } = JSON.parse(await readFile("package.json", "utf8"));
@@ -9,6 +10,7 @@ if (!stableVersion(version)) throw new Error("Expected a stable workspace versio
 const css =
   (await readFile("phone/styles.css", "utf8")) + (await readFile("prototype/handoff.css", "utf8")) +
   (await readFile("prototype/messages.css", "utf8"));
+const licenses = await licenseComment(".");
 const hash = (text) => "'sha256-" + createHash("sha256").update(text).digest("base64") + "'";
 await mkdir("dist", { recursive: true });
 if (!(await lstat("dist")).isDirectory()) throw new Error("Expected a local dist directory.");
@@ -49,7 +51,8 @@ try {
 <title>Syl · Saved chats${demo ? " · Preview" : ""}</title>
 <style>${css}</style>
 </head>
-<body><main></main><script>${js}</script></body></html>`;
+<body><main></main><script>${js}</script></body></html>
+${licenses}`;
     const file = demo ? "phone-demo.html" : "phone.html";
     await writeFile(stage + "/" + file, page);
     await rename(stage + "/" + file, "dist/" + file);

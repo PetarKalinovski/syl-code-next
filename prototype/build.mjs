@@ -1,6 +1,7 @@
 import { build } from "esbuild";
 import { lstatSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { licenseComment } from "../packaging/licenses.mjs";
 import { githubRepositories } from "./repositories.mjs";
 
 const github = process.argv.includes("--github");
@@ -22,6 +23,7 @@ const { outputFiles } = await build({
 });
 const css = (await readFile("prototype/styles.css", "utf8")) +
   (await readFile("prototype/messages.css", "utf8"));
+const licenses = await licenseComment(".");
 const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -32,7 +34,8 @@ const html = `<!doctype html>
   <style>${css}</style>
 </head>
 <body><div id="app"></div><script>${outputFiles[0].text}</script></body>
-</html>`;
+</html>
+${licenses}`;
 
 // A fresh file keeps the private mode even when replacing a previously shared file.
 const staging = await mkdtemp("dist/.syl-");
