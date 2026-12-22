@@ -344,20 +344,31 @@ test("saved turns reject missing, invalid or conflicting identities and withhold
 test("a session the CLI no longer has is named, and other failures aren't mistaken for it", async (t) => {
   const { install, send } = fixture(t);
   const lost = /no longer has this chat’s session\. Send again to continue from its recent messages\./;
-  const quit = "process.stdin.resume().on('end', () => { console.error('PRIVATE'); process.exit(1); });";
+  const quit = (code = 1, error = "PRIVATE") => `process.stdin.resume().on('end', () => { console.error(${JSON.stringify(error)}); process.exit(${code}); });`;
+  const missing = { type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, session_id: sessionId };
+  const say = (event) => `process.stdout.write(${JSON.stringify(JSON.stringify(event) + "\n")});`;
+  const named = (error) => lost.test(error.message) && error.unopened === true;
+  const ordinary = (error) => /Check your CLI sign-in/.test(error.message) && !error.unopened && !/PRIVATE/.test(error.message);
+  const other = "f" + sessionId.slice(1);
+  // What Codex 0.177.1, Claude Code 2.1.354 and an earlier Claude Code print.
+  const rollout = (id) => `Error: thread/resume: thread/resume failed: no rollout found for thread id ${id} (code -32600)`;
+  for (const [provider, binary, script] of [
+    ["Codex", "codex", quit(1, rollout(sessionId))],
+    ["Claude Code", "claude", say({ ...missing, startup_failure_reason: "resume_target_not_found" }) + quit()],
+    ["Claude Code", "claude", say({ ...missing, errors: ["No conversation found with session ID: " + sessionId] }) + quit()],
+  ]) {
+    install(binary, script);
+    await assert.rejects(send({ provider, persist: true, sessionId }), named);
+  }
+  install("codex", quit(1, rollout(other)));
+  await assert.rejects(send({ persist: true, sessionId }), ordinary);
   for (const [provider, binary, opened] of [["Codex", "codex", thread], ["Claude Code", "claude", init]]) {
-    install(binary, quit);
-    await assert.rejects(send({ provider, persist: true, sessionId }), (error) => lost.test(error.message) && error.unopened === true);
-    if (provider === "Claude Code") {
-      // It repeats the requested ID in its only event, without announcing the session.
-      const missing = { type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, session_id: sessionId };
-      install(binary, `process.stdout.write(${JSON.stringify(JSON.stringify(missing) + "\n")});` + quit);
-      await assert.rejects(send({ provider, persist: true, sessionId }), (error) => lost.test(error.message) && error.unopened === true);
+    // Quitting early without saying why is not a missing session.
+    for (const script of [quit(1), quit(2, "Error: Model provider not found"), say(opened) + quit(), ...(binary === "claude" ? [say(missing) + quit()] : [])]) {
+      install(binary, script);
+      await assert.rejects(send({ provider, persist: true, sessionId }), ordinary);
+      await assert.rejects(send({ provider, persist: true }), ordinary);
     }
-    // A first message has no session to lose.
-    await assert.rejects(send({ provider, persist: true }), (error) => /Check your CLI sign-in/.test(error.message) && !error.unopened);
-    install(binary, `process.stdout.write(${JSON.stringify(JSON.stringify(opened) + "\n")});` + quit);
-    await assert.rejects(send({ provider, persist: true, sessionId }), (error) => /Check your CLI sign-in/.test(error.message) && !error.unopened);
   }
 });
 

@@ -172,6 +172,7 @@ function execute(options, cwd, input, env) {
     );
     let child;
     const group = process.platform !== "win32";
+    const resumesCodex = provider === "Codex" && Boolean(options.sessionId);
     try {
       const directories = (env.PATH ?? "").split(delimiter).filter(isAbsolute);
       const path = executable(command, directories);
@@ -191,11 +192,16 @@ function execute(options, cwd, input, env) {
         cwd,
         env: { ...env, PATH: directories.join(delimiter), PWD: cwd },
         detached: group,
-        stdio: ["pipe", "pipe", "ignore"],
+        stdio: ["pipe", "pipe", resumesCodex ? "pipe" : "ignore"],
       });
     } catch {
       return reject(unavailable);
     }
+    // Codex names a missing session only here. The rest can be private and is dropped.
+    let complaint = "";
+    child.stderr?.setEncoding("utf8").on("data", (text) => {
+      if (complaint.length < 16_384) complaint += text;
+    }).on("error", () => {});
 
     const failed = new Error(
       `${provider} couldn’t reply. Check your CLI sign-in and connection, then try again.`,
@@ -280,6 +286,7 @@ function execute(options, cwd, input, env) {
       terminate();
       child.stdout.destroy();
     }
+    let quiet;
     function decided() {
       if (exited && options.editable && !settle && (failure || cancelSent || exitFailed || output.done()))
         settle = setTimeout(release, 30_000);
@@ -288,6 +295,8 @@ function execute(options, cwd, input, env) {
       exited = true;
       exitFailed = code !== 0;
       options.onExit?.();
+      // A worker that only holds this open has nothing to add.
+      if (child.stderr) quiet = setTimeout(() => child.stderr.destroy(), 1_000);
       if (options.editable) idle = setTimeout(release, 5 * 60_000);
       decided();
     });
@@ -295,12 +304,14 @@ function execute(options, cwd, input, env) {
       clearTimeout(timeout);
       clearTimeout(idle);
       clearTimeout(settle);
+      clearTimeout(quiet);
       signal?.removeEventListener("abort", abort);
       // A signal request can succeed after a normal exit. Keep reading the
       // original result until the child's status confirms termination.
       if (cancelSent && code === null && exitSignal === "SIGKILL") return reject(signal.reason);
-      // CLIs delete old sessions. One that quits before opening the saved one ran nothing.
-      if (!failure && code !== 0 && options.sessionId && output.opened?.() === false)
+      // CLIs delete old sessions. One that says the saved one is missing ran nothing.
+      if (!failure && code !== 0 && options.sessionId &&
+          (output.lost?.() || complaint.includes("no rollout found for thread id " + options.sessionId)))
         return reject(Object.assign(new Error(lostSession(provider)), { unopened: true }));
       if (failure || code !== 0) return reject(failure ?? failed);
       try {

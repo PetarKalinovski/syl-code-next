@@ -28,6 +28,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", as
   const respond = (result) => emit({ id, result });
   if (method === "initialize")
     return respond({ protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, promptCapabilities: { image: true } } });
+  // What Antigravity 1.6.2 answers for a session it can't read, and for a missing sign-in.
+  if (method === "session/resume" && fs.existsSync(__dirname + "/lost"))
+    return emit({ id, error: { code: -32603, message: "Failed to read session " + params.sessionId + "; retry, or load it with session/load" } });
+  if (method === "session/resume" && fs.existsSync(__dirname + "/signed-out"))
+    return emit({ id, error: { code: -32000, message: "Authentication required" } });
   if (method === "session/new" || method === "session/resume") {
     server = params.mcpServers[0];
     resumed = params.sessionId ?? "";

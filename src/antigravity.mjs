@@ -111,8 +111,8 @@ export function antigravityTurn(options, cwd, input, stdin, whenReady) {
     }
     if (!method || message.id !== id) throw new Error();
     const result = message.result;
-    // Without its session nothing was sent. The next message starts a new one.
-    if (method === "session/resume" && (message.error || !result))
+    // It names the session it can't read. Nothing was sent, and the next message starts a new one.
+    if (method === "session/resume" && String(message.error?.message).startsWith("Failed to read session " + sessionId))
       throw Object.assign(new AntigravityError("Antigravity couldn’t open this chat’s session. Send again to continue from its recent messages."),
         { unopened: true });
     requireState(!message.error && result, "Antigravity couldn’t complete this request. Check agy login, model and project access.");

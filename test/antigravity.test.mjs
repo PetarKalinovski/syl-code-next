@@ -153,6 +153,17 @@ test("canceling during the final profile lookup never dispatches an Antigravity 
   await assert.rejects(log("agy-calls"), { code: "ENOENT" });
 });
 
+test("Antigravity says when it can't open a session, and other refusals keep their own message", async (t) => {
+  const { flag, bin, send, log } = await fixture(t);
+  const sessionId = randomUUID();
+  await flag("signed-out");
+  await assert.rejects(send({ sessionId }), (error) => /Check agy login/.test(error.message) && !error.unopened);
+  await fs.unlink(join(bin, "signed-out"));
+  await flag("lost");
+  await assert.rejects(send({ sessionId }), (error) => /couldn’t open this chat’s session\. Send again/.test(error.message) && error.unopened === true);
+  await assert.rejects(log("agy-calls"), { code: "ENOENT" });
+});
+
 test("failed, canceled and interrupted Antigravity turns cannot publish partial replies or diagnostics", async (t) => {
   const { flag, bin, send } = await fixture(t);
   await flag("fail");
