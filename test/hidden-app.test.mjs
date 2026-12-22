@@ -7,13 +7,24 @@ import { appArguments } from "../desktop/hidden-app.mjs";
 const root = join(import.meta.dirname, "..");
 
 test("checks never open a window on the computer that runs them", async () => {
-  // Any way to reach Electron has to name it, and any visible browser has to ask for one.
-  const opens = (text) => /(?<![@.])\b_?electron\b|Electron\.app|headless:(?!\s*true\b)/.test(text);
+  // Any way to start the app names Electron, its launcher or a script that does, and
+  // any visible browser has to ask for one.
+  const { scripts } = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
+  const launchers = Object.keys(scripts).filter((name) => /\belectron\b/.test(scripts[name]));
+  assert.deepEqual(launchers, ["desktop"]);
+  const signs = [/(?<!@|versions\.|devDependencies\.)\belectron\b/, /_electron(?![A-Za-z0-9])/, /Electron\.app|Syl Code Next\.(?:command|app)/,
+    /\bheadless["']?\s*(?:[,}=]|:(?!\s*true\b))/, /devtools["']?:\s*true/, /\b(?:exec|spawn)\w*\(\s*["'`](?:\/usr\/bin\/)?open\b/, new RegExp(`\\b(?:npm|pnpm|yarn|bun|npx)\\b[^;\\n]*(?<![\\w:/-])(?:${launchers.join("|")})(?![\\w:/-])`)];
+  const opens = (text) => signs.some((sign) => sign.test(text));
   for (const text of ['import electron from "electron";\nspawn(electron, ["desktop/main.mjs"]);', 'import { _electron } from "playwright";',
-    'spawn("npx", ["electron", "."]);', 'execSync("npx electron .");', 'execFile("node_modules/.bin/electron");', 'createRequire(url)("electron")',
-    'spawn(join(dist, "Electron.app/Contents/MacOS/Electron"));', "chromium.launch({ headless: false })", "chromium.launch({ headless: !shown })"])
+    'import playwright from "playwright";\nplaywright._electron.launch({ args: ["desktop/main.mjs"] });', 'playwright["_electron"].launch({});',
+    'playwright?._electron', 'spawn("npx", ["electron", "."]);', 'execSync("npx electron .");', 'execFile("node_modules/.bin/electron");',
+    'createRequire(url)("electron")', 'spawn(join(dist, "Electron.app/Contents/MacOS/Electron"));', 'spawn("pnpm", ["desktop"]);',
+    'execSync("pnpm desktop");', 'spawn("npm", ["run", "desktop"]);', 'execFile("desktop/Syl Code Next.command");', 'execSync("open -a \'Syl Code Next.app\'")',
+    'spawn("open", ["dist/syl.html"]);', "chromium.launch({ headless })", "const headless = false;", "chromium.launch({ devtools: true })",
+    "chromium.launch({ headless: false })", "chromium.launch({ headless: !shown })"])
     assert.ok(opens(text), text);
-  for (const text of ["chromium.launch({ headless: true })", "chromium.launch()", "if (process.versions.electron) return;"])
+  for (const text of ["chromium.launch({ headless: true })", "chromium.launch()", "if (process.versions.electron) return;", 'execSync("pnpm smoke:desktop")',
+    'execFile("node", ["desktop/build.mjs"])'])
     assert.ok(!opens(text), text);
 
   const found = [];
