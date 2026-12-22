@@ -331,6 +331,22 @@ test("both reports of a Claude message make one note each, in order, whenever th
     for (const thinking of [[], [{ type: "thinking", thinking: "" }]])
       check([begin(), block(0, { type: "thinking", thinking: "" }), block(1, ""), part(1, "Look"), block(2, read), begin("b"), part(0, "Next."),
         whole(...thinking, "Looking first.", read)], ["Looking first.", "Next."]);
+    // The whole message can come first, in one report or several, and leave out the thinking.
+    const bare = { type: "tool_use", name: "Read" }, quiet = { type: "thinking", thinking: "" };
+    const shown = (call) => [block(0, quiet), block(1, ""), part(1, "Look"), part(1, "ing first."), block(2, call), block(3, ""), part(3, "Then this.")];
+    for (const content of [[quiet, "Looking first.", read, "Then this."], ["Looking first.", read, "Then this."]])
+      for (const reports of [[whole(...content)], content.map((item) => whole(item))])
+        for (let at = 0; at <= 8; at++)
+          for (const call of [read, bare]) {
+            const events = [begin(), ...shown(call)];
+            check([...events.slice(0, at), ...reports, ...events.slice(at), block(4, { ...read, id: "t2" })], ["Looking first.", "Then this."], 2);
+          }
+    // One call is one step, whichever report comes first or lacks the id.
+    for (const [live, told] of [[read, read], [read, bare], [bare, read], [bare, bare]])
+      for (const events of [[begin(), block(0, live), whole(told)], [begin(), whole(told), block(0, live)], [whole(told), begin(), block(0, live)]]) {
+        check(events, []);
+        check([...events, block(1, { ...live, ...(live.id && { id: "t2" }) }), whole(told, { ...told, ...(told.id && { id: "t2" }) })], [], 2);
+      }
   }
   // A position the stream skipped is filled where it belongs.
   const lost = [begin(), stream({ type: "content_block_start", index: 1, content_block: { type: "text", text: "Second" } }),

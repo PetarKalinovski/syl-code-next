@@ -59,9 +59,7 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   let limit;
   let usage;
   const step = stepOnce();
-  const messages = claudeMessages({ progress, toolUpdate({ id, name }, finished) {
-    if (step(name, id, finished)) return { action: Object.hasOwn(claudeActions, name) ? claudeActions[name] : "Using tools" };
-  } });
+  const messages = claudeMessages({ progress, action: (name) => Object.hasOwn(claudeActions, name) ? claudeActions[name] : "Using tools" });
 
   function identify(value) {
     if (!persist) return;
