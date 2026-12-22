@@ -384,11 +384,31 @@ async function exercise(width) {
       quick.rows = [{ chat: { ...place, id: "draft-1", title: "New chat", history: [], unsent: true, model: "Codex",
         agent: { model: "", effort: "ultra", account: "", remember: true } }, settled: false, draft: "" }];
       quick.selected = "draft-1";
-      late = Promise.withResolvers();
-      launch();
-      await page.evaluate((value) => sessionStorage.setItem("syl:workspace", JSON.stringify(value)), quick);
-      await restart();
-      const sends = (await calls()).length;
+      const quickly = async () => {
+        late = Promise.withResolvers();
+        launch();
+        await page.evaluate((value) => sessionStorage.setItem("syl:workspace", JSON.stringify(value)), quick);
+        await restart();
+        return (await calls()).length;
+      };
+      // A CLI that takes too long can't hold it. The level is left out, because
+      // the model may not have it, and stays set for the next message.
+      const asked = await quickly();
+      await find("#compose textarea").fill("Not for long");
+      await click(".send");
+      await find(".byline.working").waitFor();
+      await find("#compose textarea").fill("Then this");
+      await page.keyboard.press("Enter");
+      await find(".response").first().waitFor();
+      const unchecked = (await calls()).slice(asked);
+      assert.equal(unchecked.length, 1);
+      assert.doesNotMatch(unchecked[0].args.join(), /model_reasoning_effort/);
+      assert.deepEqual([(await current()).agent.effort, (await current()).history[1].model], ["ultra", undefined]);
+      late.resolve();
+      await find(".response").nth(1).waitFor();
+      assert.ok((await calls()).at(-1).args.includes('model_reasoning_effort="high"'));
+      assert.deepEqual([(await current()).agent.effort, (await current()).history[3].model], ["high", "Test Small · High"]);
+      const sends = await quickly();
       await find("#compose textarea").fill("Straight away");
       await click(".send");
       await find(".byline.working").waitFor();

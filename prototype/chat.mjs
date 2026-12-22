@@ -22,7 +22,7 @@ import { dictation } from "./dictation.mjs";
 import { localProviders, effortName, accessFor, accessModes, agentDefaults, editAccess, hasAgentHistory, newChatDefaults, sendOptions, settingsFor, taskAgent } from "../src/agent-options.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
 import { modelLabel, modelNames, restoreModelName } from "./agent-choice.mjs";
-import { amountLeft, describeModel, effective, level, refreshStatus, resetTime, statuses, statusOf, tightest, usableEffort, windowName } from "./agent-status.mjs";
+import { amountLeft, describeModel, effective, level, refreshStatus, resetTime, statuses, statusOf, tightest, uncheckedEffort, usableEffort, windowName } from "./agent-status.mjs";
 import { meter, showUsage } from "./usage.mjs";
 import { modelPicker } from "./model-picker.mjs";
 import { createSession } from "../src/session.mjs";
@@ -986,12 +986,12 @@ function openChat(chat, persist = true, read = true) {
   if (persist) saveWorkspace();
 }
 
-// Which levels Default has depends on the model the CLI picks. Right after a
-// start that isn't known yet. A CLI that hangs can't hold a message for long.
-async function knowDefault(provider, { model, effort, account }) {
-  if (!effort || model || statusOf(provider, account)?.models) return;
+// Right after a start the effort can't be checked yet. A CLI that hangs can't
+// hold a message for long.
+async function knowDefault(provider, agent) {
+  if (!uncheckedEffort(provider, agent)) return;
   let timer;
-  await Promise.race([refreshStatus(agents, provider, account), new Promise((done) => { timer = setTimeout(done, 3_000); })]);
+  await Promise.race([refreshStatus(agents, provider, agent.account), new Promise((done) => { timer = setTimeout(done, 3_000); })]);
   clearTimeout(timer);
 }
 
@@ -1473,7 +1473,12 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
     if (!saveWorkspace()) throw new Error("Restore saving before sending.");
     await prepare(knowDefault(model, settingsFor(chat)));
     if (turn.stopping || work.active !== turn) throw new Error("Stopped before sending.");
+    const before = chat.agent;
     fitAgent(chat);
+    // The user didn't change these settings, so what was queued under the old ones still goes out.
+    if (chat.agent !== before) expectedScope = undefined;
+    // It stays set for the next message.
+    const unchecked = uncheckedEffort(model, chat.agent);
     if (!saveWorkspace()) throw new Error("Restore saving before sending.");
     const options = settingsFor(chat);
     if (!options.profile) {
@@ -1487,7 +1492,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
     }
     let files;
     const target = localTarget(chat);
-    const uses = effective(model, chat.agent, target.editable);
+    const uses = effective(model, unchecked ? { ...chat.agent, effort: "" } : chat.agent, target.editable);
     turn.uses = describeModel({ ...uses, name: uses.name || modelLabel(chat.agent, model) });
     if (withFiles) {
       const prior = navigation;
@@ -1514,7 +1519,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
     if (!chat.mission && chat.machineId === "local") turn.choice = { model, agent: reusable(chat.agent) };
     requested = true;
     response = await agents.run({
-      ...target, owner: chat.owner, turnId: turn.turnId, expectedScope, linkTicket, files, taskKey: chat.taskKey, brief: chat.mission?.brief,
+      ...target, ...(unchecked && { leaveEffort: true }), owner: chat.owner, turnId: turn.turnId, expectedScope, linkTicket, files, taskKey: chat.taskKey, brief: chat.mission?.brief,
       history: chat.legacy ? chat.history.slice(chat.legacy.importedMessages) : chat.history, text,
     });
     if (withFiles && response.answer) response.files = work.files.map(picked);

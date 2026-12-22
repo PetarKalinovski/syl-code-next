@@ -844,6 +844,25 @@ test("an account signed in while a message is being prepared gets neither the co
   assert.match((await lines("calls"))[1], new RegExp("--resume " + id));
 });
 
+test("an effort nobody could check is left out, and the chat's scope and session stay", async (t) => {
+  let saved;
+  const { root, send } = await fixture(t, () => saved);
+  await signInCodex(root);
+  const id = randomUUID();
+  const calls = await installCodex(root, id);
+  const request = { options: { ...agentDefaults, effort: "ultra", remember: true } };
+  const first = await send({ ...request, leaveEffort: true });
+  assert.equal(first.answer, "Ready");
+  assert.doesNotMatch((await calls())[0], /model_reasoning_effort/);
+  // Once it is known to fit, the next message in the queue sends it in the same session.
+  saved = first.session;
+  const next = await send({ ...request, expectedScope: first.scope });
+  assert.deepEqual([next.answer, next.scope], ["Ready", first.scope]);
+  const call = (await calls())[1];
+  assert.match(call, /model_reasoning_effort="ultra"/);
+  assert.match(call, new RegExp("resume.*" + id));
+});
+
 test("a message can be stopped while the CLI is asked who is signed in", async (t) => {
   const asking = Promise.withResolvers(), answer = Promise.withResolvers();
   const { root, send, stop } = await fixture(t, () => undefined, undefined, () => {

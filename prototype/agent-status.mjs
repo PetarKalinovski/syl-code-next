@@ -42,6 +42,11 @@ export function refreshStatus(agents, provider, account = "", age) {
   return request;
 }
 
+// Which levels Default has depends on the model the CLI picks. Before the CLI
+// has listed its models, nobody can say whether the chosen one is among them.
+export const uncheckedEffort = (provider, { model, effort, account } = {}) =>
+  Boolean(effort) && !model && !statusOf(provider, account)?.models;
+
 // The model and effort a message really goes to, with defaults filled in.
 export function effective(provider, { model, effort, account } = {}, editable) {
   const status = statusOf(provider, account);
@@ -50,7 +55,8 @@ export function effective(provider, { model, effort, account } = {}, editable) {
   const entry = status?.models?.find((item) => item.id === id);
   // Codex has one configured effort for every model, Claude Code one for each.
   const set = standard?.effort && (!standard.only || id === standard.model) ? standard.effort : "";
-  return { id, name: entry?.name ?? id, effort: fitEffort(effort || set, entry) || entry?.effort || "" };
+  const chosen = uncheckedEffort(provider, { model, effort, account }) ? "" : effort;
+  return { id, name: entry?.name ?? id, effort: fitEffort(chosen || set, entry) || entry?.effort || "" };
 }
 
 // The chosen effort, or the closest one the model has. The model behind
