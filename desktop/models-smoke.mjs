@@ -7,6 +7,7 @@ import { attachAgents } from "./agent-ipc.mjs";
 import { installTaskAgents } from "./agent-tasks-fixture.mjs";
 import { installAntigravity } from "./antigravity-fixture.mjs";
 import { headlessDesktop } from "./headless.mjs";
+import { listsModels } from "./status-fixture.mjs";
 import { git, taskFixture } from "./task-fixture.mjs";
 import { attachTasks } from "./task-ipc.mjs";
 import { taskTools } from "./task-tools.mjs";
@@ -55,7 +56,9 @@ async function exercise(width) {
         server = taskTools(controller.agentTasks);
         bridge.saving = controller.saving;
         bridge.saved = controller.saved;
-        attachAgents({ ...bridge, accounts, taskTools: server });
+        const status = listsModels(accounts, { "Claude Code": { sonnet: "Sonnet", haiku: "Haiku" },
+          Antigravity: { garden: "Garden", orchard: "Orchard" } });
+        attachAgents({ ...bridge, accounts, taskTools: server, status });
       },
     }, async ({ page, snapshot, restart, capture }) => {
       const find = (selector) => page.locator(selector);
@@ -226,7 +229,7 @@ async function exercise(width) {
       await click("[data-action=models]");
       await picker.locator('[data-provider="Codex"]').click();
       await click("[data-action=agent-settings]");
-      await choose(prefs, "Codex", "test-coder", "high");
+      await choose(prefs, "Codex", "test-coder", "");
       await prefs.locator("[name=remember]").check();
       await prefs.locator(".apply").click();
       assert.equal((await current()).chat.id, paused.chat.id);
@@ -267,9 +270,9 @@ async function exercise(width) {
       await fits();
       await click("[data-action=coordinator]");
       await choose(prefs, "Antigravity", "orchard", "high");
-      // Off unless asked for, since Syl can't see who Antigravity is signed in as.
-      assert.ok(!await prefs.locator("[name=remember]").isChecked());
-      await prefs.locator("[name=remember]").check();
+      // Syl can't see who Antigravity is signed in as, so it never keeps a session there.
+      assert.ok(await prefs.locator("[name=remember]").isDisabled() && !await prefs.locator("[name=remember]").isChecked());
+      assert.match(await prefs.locator(".remember-hint").innerText(), /can’t say who is signed in/);
       await prefs.locator("[name=when]").selectOption("restart");
       await prefs.locator(".apply").click();
       await find(".response").filter({ hasText: "Ready 🌱 orchard" }).nth(1).waitFor();
@@ -279,10 +282,10 @@ async function exercise(width) {
       assert.equal(done.chat.history.filter((m) => m.text === "Summarize the flowers.").length, 1);
       assert.equal(done.chat.history.filter((m) => m.task).length, 1);
       assert.equal(done.chat.model, "Antigravity");
-      // The new coordinator starts a session of its own.
       assert.equal((await log("agy-calls")).at(-1).resumed, "");
-      assert.notEqual(done.chat.agentSession.id, codexSession.id);
-      assert.notEqual(done.chat.agentSession.scope, codexSession.scope);
+      assert.equal(done.chat.agentSession, undefined);
+      // The setting itself waits for a provider that can keep one.
+      assert.equal(done.chat.agent.remember, true);
       assert.equal(done.chat.project, project);
       assert.equal(done.chat.machineId, "local");
       assert.equal(done.chat.taskKey, start.chat.taskKey);
@@ -475,11 +478,11 @@ async function exercise(width) {
       await picker.getByRole("button", { name: "Haiku", exact: true }).click();
       const changed = (await current()).chat;
       assert.equal(changed.agent.model, "haiku");
-      // This CLI hasn't said that Haiku has a low effort, so none is sent.
-      assert.equal(changed.agent.effort, "");
+      assert.equal(changed.agent.effort, "low");
       assert.equal(changed.agentSession, undefined);
       const freshCall = await askWork("Start the new plan.");
       assert.ok(!freshCall.args.includes("--resume"));
+      assert.equal(freshCall.args[freshCall.args.indexOf("--effort") + 1], "low");
       assert.ok((await current()).chat.agentSession?.id);
       await button.click();
       await browse(picker, "Personal");

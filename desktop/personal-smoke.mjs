@@ -7,6 +7,7 @@ import { attachAgents } from "./agent-ipc.mjs";
 import { attachDictation } from "./dictation-permission.mjs";
 import { installEditFixture } from "./edit-fixture.mjs";
 import { headlessDesktop } from "./headless.mjs";
+import { listsModels } from "./status-fixture.mjs";
 
 function syntheticSpeech() {
   const runs = window.runs = [];
@@ -62,7 +63,9 @@ async function exercise(width) {
     await headlessDesktop({
       profile: root, width, choose: () => project,
       setup(bridge) {
-        attachAgents({ ...bridge, accounts: agentAccounts(root), approve: () => assert.fail("A local turn asked for approval") });
+        const accounts = agentAccounts(root);
+        attachAgents({ ...bridge, accounts, status: listsModels(accounts, { Codex: { "other-model": "Other Model" } }),
+          approve: () => assert.fail("A local turn asked for approval") });
         Object.assign(bridge.contents, {
           mainFrame: { url: pageUrl }, isFocused: () => true,
           session: { setPermissionCheckHandler() {}, setPermissionRequestHandler(check) {

@@ -33,8 +33,15 @@ export function effective(provider, { model, effort, account } = {}, editable) {
   const id = model || standard?.model || "";
   const entry = status?.models?.find((item) => item.id === id);
   // Codex has one configured effort for every model, Claude Code one for each.
-  const set = standard?.effort && (!standard.only || id === standard.model) ? fitEffort(standard.effort, entry) : "";
-  return { id, name: entry?.name ?? id, effort: effort || set || entry?.effort || "" };
+  const set = standard?.effort && (!standard.only || id === standard.model) ? standard.effort : "";
+  return { id, name: entry?.name ?? id, effort: fitEffort(effort || set, entry) || entry?.effort || "" };
+}
+
+// The chosen effort, or the closest one the model has. The model behind
+// Default can differ with the chat's access.
+export function usableEffort(provider, agent, editable) {
+  const { id } = effective(provider, agent, editable);
+  return agent.effort && fitEffort(agent.effort, statusOf(provider, agent.account)?.models?.find((item) => item.id === id));
 }
 
 export const describeModel = ({ name, effort }) => [name, effortName(effort)].filter(Boolean).join(" · ");

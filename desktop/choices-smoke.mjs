@@ -46,7 +46,7 @@ async function exercise(width) {
   for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_HOME"]) delete process.env[key];
   const calls = async () => (await readFile(join(bin, "calls"), "utf8")).trim().split("\n").map(JSON.parse);
   // The CLIs answer only once this is released, from the page's first question on.
-  const late = Promise.withResolvers();
+  let late = Promise.withResolvers();
   let folder = project, status, launch;
   try {
     await headlessDesktop({
@@ -122,7 +122,7 @@ async function exercise(width) {
       // Codex says nothing about a custom model.
       await settings.locator("[name=model]").selectOption("@");
       await settings.locator("[name=custom]").fill("my-own-model");
-      assert.equal(await offered(), ",low,medium,high,xhigh,max,ultra");
+      assert.equal(await offered(), "");
       assert.match(await settings.locator(".catalog-state").innerText(), /can’t check which effort levels/);
       await close(settings);
       console.log(width, "Effort waited for a slow CLI, then offered the default model's own levels.");
@@ -142,13 +142,62 @@ async function exercise(width) {
       assert.ok(soil.args.includes('model_reasoning_effort="low"') && !soil.args.includes("--ephemeral"));
       console.log(width, "Low, High and Low again reached the CLI as Low.");
 
+      // Opening the settings changes nothing, also not an effort set for the default.
+      await button.click();
+      assert.equal(await row("Default").getAttribute("aria-pressed"), "true");
+      await click("[data-action=agent-settings]");
+      await settings.locator(".apply:enabled").waitFor();
+      assert.equal(await settings.locator("[name=effort]").inputValue(), "low");
+      await settings.locator(".apply").click();
+      assert.deepEqual([(await current()).agent.model, (await current()).agent.effort], ["", "low"]);
+      // Choosing Default itself does.
+      await button.click();
+      await row("Default").click();
+      assert.equal((await current()).agent.effort, "");
+      await button.click();
+      await effort("Low").click();
+      await close(picker);
+      await send("And sand?", 2);
+      assert.ok((await calls()).at(-1).args.includes('model_reasoning_effort="low"'));
+
+      // Another model is behind Default in Read only, with more levels than the one in Auto.
+      const access = async (mode) => {
+        await click("[data-action=mode]");
+        await click(`[data-value="${mode}"]`);
+      };
+      await newChat("Notes");
+      await access("Read only");
+      await button.click();
+      await effort("Ultra").click();
+      await close(picker);
+      await access("Auto");
+      assert.equal((await current()).agent.effort, "high");
+      await send("Notes on roots");
+      const { args } = (await calls()).at(-1);
+      assert.ok(args.includes('model_reasoning_effort="high"') && !args.join().includes("ultra"));
+      await access("Read only");
+      await button.click();
+      await effort("Ultra").click();
+      await close(picker);
+      await send("More on roots", 2);
+      assert.ok((await calls()).at(-1).args.includes('model_reasoning_effort="ultra"'));
+      // A new chat starts in Auto, so it can't take Ultra along.
+      await newChat("Notes");
+      await send("Notes on stems");
+      assert.ok((await calls()).at(-1).args.includes('model_reasoning_effort="high"'));
+      await button.click();
+      await effort("Low").click();
+      await close(picker);
+      await send("More on stems", 2);
+      console.log(width, "An effort for the default survived the settings. Ultra stayed behind when the model for the new access had no such level.");
+
       // What was sent with last counts, not the order in the sidebar.
       await newChat("Notes");
       await pick("Claude Code", "Sonnet 5.6", "Work");
       await shows("Claude Code · Work · Sonnet 5.6");
       await send("Notes on shade");
       await open("Notes on soil");
-      await send("And clay?", 2);
+      await send("And clay?", 3);
       await newChat();
       assert.equal((await current()).project, null);
       await pick("Claude Code", "Opus 5.6");
@@ -181,20 +230,57 @@ async function exercise(width) {
       assert.deepEqual([(await current()).machineId, (await current()).model, (await current()).agent.model], ["local", "Claude Code", "sonnet"]);
       console.log(width, "New chats and drafts took the choice last used in their project, after a close and a reload too.");
 
-      // Antigravity can't say who is signed in, so there a session is only kept on request.
+      // A message that never reached the agent says nothing about what was last used.
+      const known = (await snapshot()).choices;
+      const accountsFile = join(profile, "agent-accounts.json"), labels = await readFile(accountsFile);
+      await newChat("Notes");
+      await pick("Claude Code", "Sonnet 5.6", "Work");
+      await writeFile(accountsFile, "{}");
+      await find("#compose textarea").fill("Lost on the way");
+      await click(".send");
+      await find(".notice").waitFor();
+      assert.deepEqual((await snapshot()).choices, known);
+      await writeFile(accountsFile, labels);
+      await find("#compose textarea").fill("");
+      await newChat("Notes");
+      await shows("Codex · Test Small · Low");
+
+      // Keeping the session is the chat's own setting. Taking the project away
+      // and giving it back doesn't turn it on.
+      await newChat();
+      await pick("Codex", "Test Small");
+      await attach(garden);
+      await button.click();
+      await click("[data-action=agent-settings]");
+      await settings.locator(".apply:enabled").waitFor();
+      assert.ok(await keep.isChecked());
+      await keep.uncheck();
+      await settings.locator(".apply").click();
+      await click("[data-action=projects]");
+      await find('#project-picker .option[data-project=""]').first().click();
+      assert.deepEqual([(await current()).project, (await current()).agent.remember], [null, false]);
+      await attach(garden);
+      assert.equal((await current()).agent.remember, false);
+      await send("Notes on moss");
+      assert.ok((await calls()).at(-1).args.includes("--ephemeral"));
+      await newChat();
+      await attach(garden);
+      console.log(width, "A message that wasn't sent changed no choice. A session turned off stayed off without and with a project.");
+
+      // Antigravity can't say who is signed in, so there no session is kept.
       await pick("Antigravity", "Garden");
       await button.click();
       await row("Default").filter({ hasText: "doesn’t say which model" }).waitFor();
       await click("[data-action=agent-settings]");
       await settings.locator(".apply:enabled").waitFor();
-      assert.ok(!await keep.isChecked());
-      assert.match(await settings.locator(".remember-hint").innerText(), /can’t see which account/);
+      assert.ok(await keep.isDisabled() && !await keep.isChecked());
+      assert.match(await settings.locator(".remember-hint").innerText(), /can’t say who is signed in/);
       await close(settings);
       await pick("Codex", "Test Coder");
       assert.equal((await current()).agent.remember, true);
 
       // A workspace from before sign-in checks and kept sessions.
-      const old = await snapshot();
+      const old = await snapshot(), { choices: before } = old;
       const place = { machineId: "local", project };
       old.rows = [
         { chat: { ...place, id: "chat-1", title: "Older talk", model: "Codex", history: [{ role: "user", text: "Private question" },
@@ -222,6 +308,50 @@ async function exercise(width) {
       await send("A fresh start");
       assert.doesNotMatch((await calls()).at(-1).input, /Private/);
       console.log(width, "An older conversation never moved to the sign-in in use now.");
+
+      // A provider this version doesn't have can't become the project's choice.
+      old.rows.push({ chat: { ...place, id: "chat-2", title: "From elsewhere", model: "Pi", history: [{ role: "user", text: "Hello" }],
+        agent: { model: "", effort: "", account: "", remember: false, profile: "a".repeat(64) } }, settled: false, draft: "" });
+      old.choices = before;
+      await older();
+      await open("From elsewhere");
+      await find("#compose textarea").fill("Anyone?");
+      await click(".send");
+      await find(".notice").waitFor();
+      assert.deepEqual((await snapshot()).choices, before);
+      await restart();
+      assert.equal((await snapshot()).rows.length, 3, "The workspace must still open");
+      old.rows.pop();
+      delete old.choices;
+
+      // A message sent right after a start waits until the CLI has said which
+      // levels the model behind Default has. A draft follows its project then too.
+      const quick = structuredClone(old);
+      quick.rows = [{ chat: { ...place, id: "draft-1", title: "New chat", history: [], unsent: true, model: "Codex",
+        agent: { model: "", effort: "ultra", account: "", remember: true } }, settled: false, draft: "" }];
+      quick.selected = "draft-1";
+      late = Promise.withResolvers();
+      launch();
+      await page.evaluate((value) => sessionStorage.setItem("syl:workspace", JSON.stringify(value)), quick);
+      await restart();
+      const sends = (await calls()).length;
+      await find("#compose textarea").fill("Straight away");
+      await click(".send");
+      await find(".byline.working").waitFor();
+      assert.equal((await calls()).length, sends);
+      late.resolve();
+      await find(".response").waitFor();
+      assert.ok((await calls()).at(-1).args.includes('model_reasoning_effort="high"'));
+      await pick("Codex", "Test Coder");
+      await send("From here on", 2);
+      await newChat();
+      await attach(garden);
+      await pick("Claude Code", "Sonnet 5.6");
+      await send("Notes on ferns");
+      await newChat("Notes");
+      await restart();
+      await attach(garden);
+      await shows("Claude Code · Sonnet 5.6");
 
       // Its draft keeps no session until the user turns that on.
       await older();

@@ -169,7 +169,8 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
   };
   footer.onclick = () => {
     dialog.close();
-    settings(choice(current() ? initial.model : ""));
+    // Opening settings changes nothing, so an effort chosen for Default goes along.
+    settings(current() ? { ...choice(initial.model), effort } : choice(""));
   };
   get("[data-dismiss]").onclick = () => dialog.close();
   dialog.onclick = (event) => { if (event.target === dialog) dialog.close(); };

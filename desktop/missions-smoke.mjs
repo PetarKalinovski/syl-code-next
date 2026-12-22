@@ -6,6 +6,7 @@ import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { installTaskAgents } from "./agent-tasks-fixture.mjs";
 import { headlessDesktop } from "./headless.mjs";
+import { listsModels } from "./status-fixture.mjs";
 import { remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 import { taskFixture } from "./task-fixture.mjs";
@@ -47,7 +48,8 @@ async function exercise(width) {
         const controller = attachTasks({ ...bridge, profile, accounts });
         server = taskTools(controller.agentTasks);
         bridge.saved = controller.saving;
-        attachAgents({ ...bridge, accounts, taskTools: server, approve: () => assert.fail("No approval expected") });
+        attachAgents({ ...bridge, accounts, taskTools: server, status: listsModels(accounts, { "Claude Code": { sonnet: "Sonnet" } }),
+          approve: () => assert.fail("No approval expected") });
       },
     }, async ({ page, capture, snapshot, restart }) => {
       const find = (selector) => page.locator(selector);

@@ -22,7 +22,7 @@ import { dictation } from "./dictation.mjs";
 import { localProviders, effortName, accessFor, accessModes, agentDefaults, editAccess, hasAgentHistory, newChatDefaults, sendOptions, settingsFor, taskAgent } from "../src/agent-options.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
 import { modelLabel, modelNames, restoreModelName } from "./agent-choice.mjs";
-import { amountLeft, describeModel, effective, level, refreshStatus, resetTime, statuses, statusOf, tightest, windowName } from "./agent-status.mjs";
+import { amountLeft, describeModel, effective, level, refreshStatus, resetTime, statuses, statusOf, tightest, usableEffort, windowName } from "./agent-status.mjs";
 import { meter, showUsage } from "./usage.mjs";
 import { modelPicker } from "./model-picker.mjs";
 import { createSession } from "../src/session.mjs";
@@ -125,7 +125,14 @@ agents?.onProgress(({ id, turnId, ...update }) => {
   if (!chat || chat.id !== id) return;
   const work = workFor(chat);
   const turn = work.active;
-  if (!turn || turn.turnId !== turnId || turn.stopping) return;
+  if (!turn || turn.turnId !== turnId) return;
+  // The agent has started, so this is now what the project was last used with.
+  if (update.action === "Working" && turn.choice) {
+    choices.set(chat.project, turn.choice);
+    delete turn.choice;
+    saveWorkspace();
+  }
+  if (turn.stopping) return;
   const prior = work.label;
   work.progress(update);
   if (prior !== work.label) {
@@ -980,6 +987,24 @@ function openChat(chat, persist = true, read = true) {
   if (persist) saveWorkspace();
 }
 
+// Which levels Default has depends on the model the CLI picks. Right after a
+// start that isn't known yet. A CLI that hangs can't hold a message for long.
+async function knowDefault(provider, { model, effort, account }) {
+  if (!effort || model || statusOf(provider, account)?.models) return;
+  let timer;
+  await Promise.race([refreshStatus(agents, provider, account), new Promise((done) => { timer = setTimeout(done, 3_000); })]);
+  clearTimeout(timer);
+}
+
+// Another model can stand behind Default, or have other effort levels.
+function fitAgent(chat) {
+  if (!agents || !chat.agent) return;
+  const effort = usableEffort(modelFor(chat), chat.agent, editAccess(chat));
+  if (effort === chat.agent.effort) return;
+  chat.agent = { ...chat.agent, effort };
+  delete chat.agentSession;
+}
+
 // A new chat starts with what was last used in the same project, or else
 // with what the open chat uses.
 function lastChoice(project) {
@@ -1021,6 +1046,7 @@ function start(machineId = computer, project = null, model, agent, mode) {
     unsent: true,
   });
   if (!picked) inherited.add(current);
+  fitAgent(current);
 }
 
 function startMission({ title, project, choice, mode, brief, kickoff }) {
@@ -1349,6 +1375,7 @@ function select({ kind, index, value }) {
       return notice("Finish or remove queued messages before changing permissions.");
     if (agents && accessFor(current) !== value) delete current.agentSession;
     current.mode = value;
+    fitAgent(current);
   }
   saveWorkspace();
   composer();
@@ -1446,7 +1473,10 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   const prepare = (task) => turn.fileStop ? Promise.race([task, turn.fileStop.promise]) : task;
   try {
     if (chat.project && !project) throw new Error("Choose this project again.");
-    if (!chat.mission && chat.machineId === "local") choices.set(chat.project, { model, agent: reusable(settingsFor(chat)) });
+    if (!saveWorkspace()) throw new Error("Restore saving before sending.");
+    await prepare(knowDefault(model, settingsFor(chat)));
+    if (turn.stopping || work.active !== turn) throw new Error("Stopped before sending.");
+    fitAgent(chat);
     if (!saveWorkspace()) throw new Error("Restore saving before sending.");
     const options = settingsFor(chat);
     if (!options.profile) {
@@ -1484,6 +1514,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
       chat.taskKey = crypto.randomUUID();
       if (!saveWorkspace()) throw new Error("Restore saving before sending.");
     }
+    if (!chat.mission && chat.machineId === "local") turn.choice = { model, agent: reusable(chat.agent) };
     requested = true;
     response = await agents.run({
       ...target, owner: chat.owner, turnId: turn.turnId, expectedScope, linkTicket, files, taskKey: chat.taskKey, brief: chat.mission?.brief,

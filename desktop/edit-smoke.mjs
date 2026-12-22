@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { headlessDesktop } from "./headless.mjs";
+import { listsModels } from "./status-fixture.mjs";
 import { installEditFixture } from "./edit-fixture.mjs";
 
 async function exercise(width) {
@@ -31,8 +32,9 @@ async function exercise(width) {
     await headlessDesktop({
       profile: dir, width, choose: () => project,
       setup(bridge) {
+        const accounts = agentAccounts(dir);
         attachAgents({
-          ...bridge, accounts: agentAccounts(dir),
+          ...bridge, accounts, status: listsModels(accounts, { Codex: { "test-model": "Test Model" }, "Claude Code": { sonnet: "Sonnet" } }),
           approve: (info) => { prompts.push(info); return false; },
         });
       },
@@ -121,7 +123,7 @@ async function exercise(width) {
       const executable = join(bin, "codex");
       await rename(executable, executable + "-missing");
       await send("Follow up");
-      await alert(/Cannot start Codex/);
+      await alert(/Codex isn’t installed/);
       assert.equal(await draft.inputValue(), "Follow up");
       assert.doesNotMatch(await page.locator(".notice").innerText(), /edits before retrying/);
       await restart();

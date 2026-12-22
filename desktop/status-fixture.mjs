@@ -1,5 +1,6 @@
 import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { agentStatus } from "./agent-status.mjs";
 
 // Stand-in CLIs that answer questions about a sign-in the way the real ones
 // do. `status.json` beside them holds what they report, and each question is
@@ -53,6 +54,15 @@ if (!asks) {
     await writeFile(join(bin, name), script(name));
     await chmod(join(bin, name), 0o755);
   }
+}
+
+// Models with the common effort levels, for checks about something else. A
+// provider that isn't in `lists` doesn't answer.
+export function listsModels(accounts, lists) {
+  return agentStatus(accounts, { read: async (provider) => {
+    if (!lists[provider]) throw new Error("No list");
+    return { models: Object.entries(lists[provider]).map(([id, name]) => ({ id, name, efforts: ["low", "medium", "high"] })) };
+  } });
 }
 
 const day = 86_400_000;

@@ -143,18 +143,20 @@ export function bindAgentFields(dialog, preset, changed, { agents = window.sylAg
   let fieldsProfile;
   let models;
   let settled = false;
+  let saved = preset;
 
-  // Offer only the levels the model has. Until the CLI has listed them the
-  // current one stays. It says nothing about a custom model, so that has them all.
+  // Offer only the levels the model has. Until the CLI has listed them, and
+  // for a model it doesn't list, only the one already in use stays.
   function levels() {
     const id = selected || effective(provider.value, { account }, editable).id;
     const entry = models?.find((item) => item.id === id);
-    for (const option of effort.options) option.hidden = option.disabled = Boolean(option.value) &&
-      (entry?.efforts ? !entry.efforts.includes(option.value) : !settled && option.value !== effort.value);
-    effort.value = fitEffort(effort.value, entry);
+    const own = provider.value === saved.provider && account === saved.account && selected === saved.model;
+    const known = entry?.efforts ?? [settled ? own && saved.effort : effort.value];
+    effort.value = entry?.efforts ? fitEffort(effort.value, entry) : known.includes(effort.value) ? effort.value : "";
+    for (const option of effort.options) option.hidden = option.disabled = Boolean(option.value) && !known.includes(option.value);
     const listed = models?.length;
     status.textContent = !models ? "Loading models…" : [!listed && !state?.error && "No list available. Use the provider default or a custom ID.",
-      settled && state?.profile && !entry?.efforts && "Syl can’t check which effort levels this model has."].filter(Boolean).join(" ");
+      settled && state?.profile && !entry?.efforts && "Syl can’t check which effort levels this model has, so it doesn’t offer any."].filter(Boolean).join(" ");
   }
 
   function fields(value) {
@@ -230,7 +232,7 @@ export function bindAgentFields(dialog, preset, changed, { agents = window.sylAg
   select(start);
   return {
     reset(value) {
-      preset = value;
+      preset = saved = value;
       select(value);
     },
   };
