@@ -1,14 +1,31 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { openPty } from "../src/pty.mjs";
 
 const limits = { timeout: 10_000 };
+
+// A killed process stays listed until the system collects it. The bound is
+// shorter than any job here lasts, so one that wasn't killed still fails.
+async function gone(pid) {
+  const deadline = Date.now() + 2000;
+  while (true) {
+    try {
+      process.kill(Number(pid), 0);
+    } catch (error) {
+      assert.equal(error.code, "ESRCH");
+      return;
+    }
+    assert.ok(Date.now() < deadline, "The process is still running");
+    await pause(10);
+  }
+}
 
 function fixture(t) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "syl-pty-")));
@@ -70,7 +87,8 @@ test("opens a controlling TTY in the approved project, resizes it and drains out
     assert.match(output(), /\/dev\/\S+\r\n/);
     assert.ok(output().includes(options.cwd + "\r\n"));
     terminal.resize(120, 37);
-    terminal.write("stty size; printf 'start-\\360\\237'; read line; printf '\\221\\213-end\\n'; exit 17\r");
+    // Sizes and typed text use separate channels, so let the new size arrive.
+    terminal.write("until stty size | grep -q '^37 '; do sleep 0.01; done; stty size; printf 'start-\\360\\237'; read line; printf '\\221\\213-end\\n'; exit 17\r");
     await until(/37 120\r\nstart-/);
     terminal.write("\r");
     while (!exits.length) await once(events, "change", { signal: t.signal });
@@ -101,13 +119,11 @@ test("pause and resume preserve output and limit oversized or queued input", lim
   assert.throws(() => terminal.write("a".repeat(65_537)), /65,536/);
   const file = join(options.cwd, "sent");
   writeFileSync(file, "");
-  const watcher = watch(file);
-  t.after(() => watcher.close());
   terminal.pause();
   const before = output();
-  const wrote = once(watcher, "change", { signal: t.signal });
   terminal.write("printf 'after%s\\n' pause; printf ack >sent\r");
-  await wrote;
+  // Read the file itself. A change notice can be lost right after watching starts.
+  while (readFileSync(file, "utf8") !== "ack") await pause(10, undefined, { signal: t.signal });
   assert.equal(output(), before);
   terminal.resume();
   await until(/afterpause\r\n/);
@@ -130,7 +146,7 @@ test("closing a busy shell releases the terminal even with unread output", limit
   terminal.pause();
   await terminal.close();
   assert.deepEqual(exits, [{ code: null, error: null }]);
-  assert.throws(() => process.kill(Number(pid), 0), { code: "ESRCH" });
+  await gone(pid);
 });
 
 for (const mode of ["-m", "+m"]) {
@@ -142,7 +158,7 @@ for (const mode of ["-m", "+m"]) {
     process.kill(Number(pid), 0);
     terminal.pause();
     await Promise.all([terminal.close(), terminal.close()]);
-    assert.throws(() => process.kill(Number(pid), 0), { code: "ESRCH" });
+    await gone(pid);
     assert.deepEqual(exits, [{ code: null, error: null }]);
   });
 }
@@ -162,7 +178,7 @@ test("losing the desktop's pipe closes the session even with a foreground job", 
   child.stdin.end();
   const [code] = await closed;
   assert.equal(code, 0);
-  assert.throws(() => process.kill(Number(pid), 0), { code: "ESRCH" });
+  await gone(pid);
 });
 
 test("rejects invalid grants, replaced projects and links to the original project", limits, async (t) => {
