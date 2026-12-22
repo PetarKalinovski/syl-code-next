@@ -7,6 +7,8 @@ import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { agentStatus } from "./agent-status.mjs";
 import { headlessDesktop } from "./headless.mjs";
+import { remoteFixture } from "./remote-fixture.mjs";
+import { attachRemotes } from "./remote-ipc.mjs";
 import { installStatusClis, sampleStatus } from "./status-fixture.mjs";
 import { git, taskFixture } from "./task-fixture.mjs";
 
@@ -55,6 +57,7 @@ async function exercise(width) {
         const accounts = agentAccounts(profile);
         launch = () => { status = agentStatus(accounts, { patience: 50, read: (...args) => late.promise.then(() => readStatus(...args)) }); };
         launch();
+        attachRemotes({ ...bridge, ...remoteFixture() });
         attachAgents({ ...bridge, accounts, approve: () => false,
           status: { check: (...args) => status.check(...args), models: (...args) => status.models(...args), update() {} } });
       },
@@ -65,7 +68,7 @@ async function exercise(width) {
         const state = await snapshot();
         return state.rows.find(({ chat }) => chat.id === state.selected).chat;
       };
-      const nav = async () => { if (!await find("aside").isVisible()) await click("main [data-action=show]"); };
+      const nav = async () => { if (!await find("aside").isVisible()) await click("main:visible [data-action=show]"); };
       const button = find("#compose [data-action=models]");
       const shows = (text) => button.and(page.locator(`[title="Choose model · ${text}"]`)).waitFor();
       const picker = find("#model-picker"), settings = find("#agent-settings");
@@ -400,13 +403,23 @@ async function exercise(width) {
       planning.selected = "chat-2";
       await page.evaluate((value) => sessionStorage.setItem("syl:workspace", JSON.stringify(value)), planning);
       await restart();
+      // While a chat on another computer is open, the mission behind it isn't.
+      const fedora = (action) => find(`nav [data-machine="fedora-1"][data-remote="${action}"]`);
+      await nav();
+      await fedora("connect").click();
+      await fedora("open").first().click();
+      await find("#remote-feed article").first().waitFor();
+      await newChat("Garden");
+      await shows("Codex · Test Small · High");
+      assert.deepEqual([(await current()).project, (await current()).agent.account], [garden, ""]);
+      await open("Plan the beds");
       await newChat("Garden");
       await shows("Claude Code · Work · Sonnet 5.6 · Low");
       assert.deepEqual([(await current()).project, (await current()).agent.remember, (await current()).mission], [garden, true, undefined]);
       await open("Older talk");
       await newChat("Garden");
       await shows("Codex · Test Small · High");
-      console.log(width, "Without a recorded choice a new chat took the open mission's agent, and never that of another chat.");
+      console.log(width, "Without a recorded choice a new chat took the open mission's agent, and never that of another chat or of one hidden behind a remote chat.");
 
       // A message sent right after a start waits until the CLI has said which
       // levels the model behind Default has. A draft follows its project then too.

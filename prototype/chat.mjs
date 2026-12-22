@@ -1014,8 +1014,8 @@ function lastChoice(project) {
   if (!agents) return;
   const last = choices.get(project);
   if (last) return { model: last.model, agent: renewed(last.agent) };
-  // Antigravity can't work without a project.
-  if (current?.machineId !== "local" || !current.agent || (!project && modelFor(current) === "Antigravity")) return;
+  // Behind a chat on another computer the last local one isn't open. Antigravity can't work without a project.
+  if (remote?.active || current?.machineId !== "local" || !current.agent || (!project && modelFor(current) === "Antigravity")) return;
   return { model: modelFor(current), agent: renewed(reusable(current.agent)) };
 }
 
