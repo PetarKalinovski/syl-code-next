@@ -7,6 +7,12 @@ import { createWorkspaceStore } from "../src/workspace.mjs";
 import { projectAccess } from "./projects.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 
+// Projects that list no chat open from one row below the others.
+export async function openProjects(page) {
+  const row = page.locator("nav [data-action=more-projects]");
+  if (await row.getAttribute("aria-expanded") !== "true") await row.click();
+}
+
 // Load the same renderer and preload in a windowless, offline browser. Only the
 // Electron transport, synchronous workspace handoff and native chooser are simulated.
 export async function headlessDesktop({

@@ -521,12 +521,23 @@ function importedProjects(active) {
     </section>`;
   }).join("");
 }
+const inProject = (project) => (chat) => !chat.mission &&
+  (project ? chat.project === project.path && chat.machineId === project.machineId : chat.project === null && !importedGroup(chat));
+
+// Projects that list no chat share one row, which opens them.
+let moreProjects = false;
+function projectGroups(chats) {
+  const listed = [], more = [];
+  projects.forEach((project, index) => (chats.some(inProject(project)) ? listed : more).push(group(project, index, chats)));
+  if (chats.some(inProject(null))) listed.push(group(null, projects.length, chats));
+  return listed.join("") + importedProjects(chats) + (more.length ? `<button class="more-projects" data-action="more-projects" aria-expanded="${moreProjects}">
+    ${more.length} ${listed.length ? "more " : ""}${more.length === 1 ? "project" : "projects"}${icon(moreProjects ? "down" : "right", 13)}</button>${moreProjects ? more.join("") : ""}` : "");
+}
+
 
 function group(project, index, active) {
   const title = project?.name ?? "No project";
-  const members = active.filter((c) => !c.mission &&
-    (project ? c.project === project.path && c.machineId === project.machineId : c.project === null && !importedGroup(c)));
-  if (!project && !members.length) return "";
+  const members = active.filter(inProject(project));
   const closed = folded.has(projectKey(project));
   const duplicates = project
     ? projects.filter((p) => p !== project && p.name.toLowerCase() === title.toLowerCase())
@@ -588,14 +599,15 @@ function sidebar() {
     const rest = all.filter((chat) => !top.has(chat));
     const missions = rest.filter((chat) => chat.mission);
     $("nav").innerHTML = (now && `<div class="projects-line"><span>Now</span></div><section class="now">${now}</section>`) +
-      (tasks ? `<div class="projects-line">${missions.length ? sectionToggle("missions", "Missions", folded) : "<span>Missions</span>"}
+      (missions.length ? `<div class="projects-line">${sectionToggle("missions", "Missions", folded)}
       <button data-action="new-mission" aria-label="New mission" title="New mission" aria-haspopup="dialog">${icon("plus", 16)}</button>
-    </div>${folded.has("missions") || !missions.length ? "" : `<section class="missions"><div class="tree">${
+    </div>${folded.has("missions") ? "" : `<section class="missions"><div class="tree">${
       missions.map((chat) => row(chat, false, true)).join("")}</div></section>`}` : "") +
       `<div class="projects-line">${sectionToggle("projects", remote?.active ? "Projects · " + local.machine : "Projects", folded)}
+      ${tasks && !missions.length ? '<button data-action="new-mission" aria-haspopup="dialog">New mission</button>' : ""}
       <button data-action="add-project" aria-label="Add project" title="Add project" aria-haspopup="dialog">${icon("plus", 16)}</button>
     </div>${folded.has("projects") ? "" :
-      [...projects, null].map((p, i) => group(p, i, rest)).join("") + importedProjects(rest)}${extra?.html ?? ""}`;
+      projectGroups(rest)}${extra?.html ?? ""}`;
   }
   const closedCount = showClosed ? all.length + (extra?.active ?? 0) : settled.length + (extra?.closed ?? 0);
   $("#shelf").innerHTML = `${extra?.computers ?? ""}${agents?.status ? '<button data-action="usage" aria-haspopup="dialog"></button>' : ""}
@@ -1868,6 +1880,10 @@ $("#app").addEventListener("click", (event) => {
       break;
     case "show":
       toggleNav(true);
+      break;
+    case "more-projects":
+      moreProjects = !moreProjects;
+      sidebar();
       break;
     case "open":
       openChat(rows[index]);

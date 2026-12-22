@@ -6,7 +6,7 @@ import { readStatus } from "../src/agent-status.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { agentStatus } from "./agent-status.mjs";
-import { headlessDesktop } from "./headless.mjs";
+import { headlessDesktop, openProjects } from "./headless.mjs";
 import { openComputers, remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 import { installStatusClis, sampleStatus } from "./status-fixture.mjs";
@@ -93,7 +93,9 @@ async function exercise(width) {
         if (!name) return page.keyboard.press("ControlOrMeta+Shift+o");
         const before = (await snapshot()).selected;
         await nav();
-        await click(`[data-action^="add-"][title*="${name}"]`);
+        const add = `[data-action^="add-"][title*="${name}"]`;
+        if (!await find(add).count()) await openProjects(page);
+        await click(add);
         // The sidebar checks the project's folder first, so the chat opens a moment later.
         const deadline = Date.now() + 6_000;
         while ((await snapshot()).selected === before) {

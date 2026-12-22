@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { installTaskAgents } from "./agent-tasks-fixture.mjs";
-import { headlessDesktop } from "./headless.mjs";
+import { headlessDesktop, openProjects } from "./headless.mjs";
 import { listsModels } from "./status-fixture.mjs";
 import { openComputers, remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
@@ -463,6 +463,7 @@ async function exercise(width) {
       await rm(join(bin, "hold"));
       await discard();
       await capture("mission-draft");
+      assert.equal(await find("#feed :is(.backdrop, .home-chats)").count(), 0, "A mission draft shows its brief instead");
       await find("#compose textarea").fill("");
       await nav();
       await missionRow("Ship the notes").locator("[data-action=open]").click();
@@ -548,6 +549,7 @@ async function exercise(width) {
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await dialog.waitFor({ state: "detached" });
       assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "new-mission");
+      await openProjects(page);
       await find("nav").getByRole("button", { name: "New chat in " + garden }).waitFor();
       assert.deepEqual((await snapshot()).projects.map(({ path }) => path), [garden, project]);
 

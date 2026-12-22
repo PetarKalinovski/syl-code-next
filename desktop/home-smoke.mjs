@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
-import { headlessDesktop } from "./headless.mjs";
+import { headlessDesktop, openProjects } from "./headless.mjs";
 import { openComputers, remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 
@@ -77,7 +77,8 @@ for (const width of [1170, 390]) {
       }), "Nothing was painted");
       await nav();
       assert.equal(await find("nav .row, nav .now, nav .missions").count(), 0);
-      assert.equal(await find("nav").getByText("No project").count(), 0);
+      assert.deepEqual((await find("nav").innerText()).split(/\s*\n\s*/).filter(Boolean), ["Projects", "New mission"], "Only the heading with its actions");
+      assert.ok(await find("nav").evaluate((nav) => [...nav.children].reduce((sum, e) => sum + e.offsetHeight, 0)) <= 44);
       await fits("first");
 
       // Two chats work. A new chat lists them, and so does the top of the sidebar.
@@ -98,12 +99,17 @@ for (const width of [1170, 390]) {
       assert.equal(await below("Water the roses").count(), 0, "A chat is listed once");
       await hide();
       assert.deepEqual((await homeRows()).map(([title]) => title).sort(), ["Fail on purpose", "Water the roses"]);
-      // Folding the project keeps its work in view.
+      // Its project lists nothing else, so it waits behind one row. Folding it keeps its work in view.
       await nav();
+      assert.equal(await find("nav .group").count(), 0);
+      assert.equal(await find("[data-action=more-projects]").innerText(), "1 project");
+      await openProjects(page);
       const folder = find("[data-action=fold]").filter({ hasText: "Garden" });
       await folder.click();
       assert.ok(await top("Water the roses").isVisible());
       await folder.click();
+      await click("[data-action=more-projects]");
+      assert.equal(await folder.count(), 0);
 
       // One finishes and one fails out of sight. Both ask for a look.
       await release("Water");
@@ -126,6 +132,7 @@ for (const width of [1170, 390]) {
       await is("Fail on purpose", "open");
       await below("Water the roses").waitFor();
       assert.equal(await top("Water the roses").count(), 0);
+      assert.equal(await find("[data-action=more-projects]").count(), 0, "Every project lists a chat");
       await open(below("Water the roses"));
       await nav();
       await below("Fail on purpose").waitFor();
