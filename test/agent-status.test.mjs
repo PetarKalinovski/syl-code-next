@@ -108,7 +108,11 @@ test("a refused, broken or missing CLI keeps the rest and never repeats its erro
   assert.equal(partial.models.length, 3);
   assert.equal(partial.limits, undefined, "Unknown limits must not look like empty or full ones");
   assert.equal(partial.refused, true);
-  assert.deepEqual(partial.standard.edit, { model: "test-coder" });
+  // Without its configuration nobody knows which model it picks. One that
+  // was read and sets nothing leaves the catalog's own default.
+  assert.deepEqual(partial.standard, { read: { model: "test-coder" }, edit: { model: "" } });
+  await report({ codex: { ...codex, "config/read": { config: {} } }, claude: { broken: true }, agy: { ...agy, usage: "nonsense" } });
+  assert.deepEqual((await readStatus("Codex")).standard.edit, { model: "test-coder" });
   assert.equal((await readStatus("Antigravity")).refused, true);
   // An API key has no limits, which is an answer.
   await report({ codex: { ...codex, "account/read": { account: { type: "apiKey" } } }, claude: { broken: true }, agy });
@@ -166,6 +170,45 @@ test("answers are shared, kept for a while and dropped when the sign-in changes"
   await writeFile(join(dir, "work/settings.json"), "{}");
   assert.notEqual((await status.check("Claude Code", "Work")).profile, work.profile);
   assert.equal(reads.length, 5);
+});
+
+test("a reply's limits count at once, whichever answer arrives first", async (t) => {
+  const { dir } = await fixture(t);
+  let answer = { models: [], who: "me", limits: [{ minutes: 10080, remaining: 67 }, { scope: "Spark", minutes: 300, remaining: 50 }] };
+  let late, time = 1_000_000;
+  const status = agentStatus(agentAccounts(dir), { now: () => time, read: async () => { await late?.promise; return answer; } });
+  const check = () => status.check("Codex", "", 60_000);
+  const left = async () => (await check()).limits.map(({ scope, minutes, remaining }) => [scope ?? minutes, remaining]);
+  const { profile } = await check();
+  const least = async () => tightest(await check(), { id: "garden", name: "Garden" }, time).remaining;
+  assert.equal(await least(), 67);
+  // The window that runs out first can be one the CLI had left out.
+  status.update(profile, [{ minutes: 300, remaining: 3 }]);
+  assert.deepEqual(await left(), [[300, 3], [10080, 67], ["Spark", 50]]);
+  assert.equal(await least(), 3);
+  // A read that started before the reply ended knows less than the reply.
+  time += 5 * 60_000;
+  late = Promise.withResolvers();
+  answer = { ...answer, limits: [{ minutes: 300, remaining: 40 }, { minutes: 10080, remaining: 66 }] };
+  const reading = check();
+  await new Promise(setImmediate);
+  status.update(profile, [{ minutes: 300, remaining: 2 }]);
+  late.resolve();
+  await reading;
+  assert.deepEqual(await left(), [[300, 2], [10080, 66]]);
+  // One that started after it knows more.
+  time += 5 * 60_000;
+  assert.deepEqual(await left(), [[300, 40], [10080, 66]]);
+  // Numbers of the account before a change say nothing about the new one.
+  time += 5 * 60_000;
+  late = Promise.withResolvers();
+  answer = { ...answer, who: "someone else" };
+  const other = check();
+  await new Promise(setImmediate);
+  status.update(profile, [{ minutes: 300, remaining: 1 }]);
+  late.resolve();
+  await other;
+  assert.deepEqual(await left(), [[300, 40], [10080, 66]]);
 });
 
 test("a refused usage question keeps the last numbers of the same account only", async (t) => {

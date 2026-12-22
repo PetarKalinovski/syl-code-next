@@ -133,8 +133,10 @@ async function codex(cli) {
     .filter(Number.isSafeInteger) ?? [];
   return {
     models,
-    // Read only leaves out the user's configuration.
-    standard: { read: { model: usual }, edit: { model: text(model) ?? usual, ...(effortLevels.includes(effort) && { effort }) } },
+    // Read only leaves out the user's configuration. If that can't be read, the
+    // model it picks is unknown.
+    standard: { read: { model: usual }, edit: !config ? { model: "" } :
+      { model: text(model) ?? usual, ...(effortLevels.includes(effort) && { effort }) } },
     who: codexOwner(account),
     ...(!usage && !unlimited && { refused: true }),
     ...(usage && { limits, ...(text(usage.rateLimits?.planType) && { plan: text(usage.rateLimits.planType) }) }),
@@ -200,7 +202,7 @@ async function claude(cli) {
 }
 
 const print = async ({ path, env, cwd, patience }, ...args) => {
-  const run = promisify(execFile)(path, args, { env, cwd, timeout: patience, maxBuffer: 1024 * 1024 });
+  const run = promisify(execFile)(path, args, { env, cwd, timeout: patience, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 });
   run.child.stdin.end();
   return (await run).stdout;
 };

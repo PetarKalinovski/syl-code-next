@@ -7,6 +7,13 @@ const minute = 60_000;
 const secret = randomBytes(32);
 const sameAs = (who) => who ? createHmac("sha256", secret).update(who).digest("hex") : undefined;
 
+// Newer numbers replace the same window and add one that was missing.
+function merge(limits = [], newer = []) {
+  const same = (a) => (b) => a.minutes === b.minutes && a.scope === b.scope;
+  return [...limits.map((limit) => newer.find(same(limit)) ?? limit), ...newer.filter((limit) => !limits.some(same(limit)))]
+    .sort((a, b) => Boolean(a.scope) - Boolean(b.scope) || (a.scope ? 0 : a.minutes - b.minutes));
+}
+
 // Remember what each sign-in reported. Reads start a CLI, so a provider gets
 // one at a time and callers share the one that is running.
 export function agentStatus(accounts, { read = readStatus, now = Date.now, patience = 2_500 } = {}) {
@@ -29,6 +36,7 @@ export function agentStatus(accounts, { read = readStatus, now = Date.now, patie
       return entry.pending ?? entry;
     const before = entry.who;
     const turn = (running.get(provider) ?? Promise.resolve()).then(async () => {
+      delete entry.reported;
       try {
         const { who, refused, ...status } = await read(provider, account?.path);
         const current = await accounts.resolve(provider, label, account);
@@ -42,6 +50,8 @@ export function agentStatus(accounts, { read = readStatus, now = Date.now, patie
           entry.error = provider + " didn’t share its limits.";
           if (limits && before === owner) Object.assign(entry, { limits, time, ...(plan && { plan }), ...(resets && { resets }) });
         }
+        // A reply that ended while the CLI was answering knows better.
+        if (entry.reported && (!before || before === owner)) entry.limits = merge(entry.limits, entry.reported);
       } catch (error) {
         entry.error = error instanceof NotInstalled ? error.message : provider + " didn’t answer.";
         entry.missing = error instanceof NotInstalled;
@@ -69,10 +79,11 @@ export function agentStatus(accounts, { read = readStatus, now = Date.now, patie
     // A reply can report limits too. They are newer than the last read, but
     // cover fewer windows.
     update(profile, limits) {
-      const entry = known.get(profile);
-      if (!entry?.limits || !limits?.length) return;
-      entry.limits = entry.limits.map((limit) => limit.scope ? limit :
-        limits.find(({ minutes }) => minutes === limit.minutes) ?? limit);
+      if (!limits?.length) return;
+      const entry = known.get(profile) ?? remember(profile, { profile });
+      entry.limits = merge(entry.limits, limits);
+      entry.time ??= now();
+      entry.reported = merge(entry.reported, limits);
     },
   };
 }
