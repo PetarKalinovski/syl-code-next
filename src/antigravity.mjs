@@ -1,4 +1,5 @@
 import { validSessionId } from "./agent-options.mjs";
+import { stepOnce } from "./agent-output.mjs";
 
 // Only errors constructed here can be shown to the user. ACP errors can include
 // prompts, account data, tool arguments and connection headers.
@@ -27,6 +28,7 @@ export function antigravityTurn(options, cwd, input, stdin, whenReady) {
   const config = [["mode", editable === "auto" ? "auto" : "default"], ["model", model], ["thought_level", effort]]
     .filter(([, value]) => value);
   const edits = new Map();
+  const step = stepOnce();
   let pending = "";
   let session;
   let method;
@@ -76,7 +78,9 @@ export function antigravityTurn(options, cwd, input, stdin, whenReady) {
       onProgress?.({ ...(!answer && { reset: true }), delta });
       answer += delta;
     } else if (event.sessionUpdate === "tool_call" || event.sessionUpdate === "tool_call_update") {
-      if (event.sessionUpdate === "tool_call") onProgress?.({ action: "Using tools" });
+      const first = event.sessionUpdate === "tool_call";
+      // An update without an id can't be told from the call it belongs to.
+      if ((first || event.toolCallId) && step("tool", event.toolCallId, !first)) onProgress?.({ action: "Using tools" });
       if (event.kind === "edit" && event.toolCallId) edits.set(event.toolCallId, event.locations ?? []);
       if (event.status === "completed" && edits.has(event.toolCallId)) {
         for (const location of event.locations ?? edits.get(event.toolCallId)) onFileEdit?.(location.path);

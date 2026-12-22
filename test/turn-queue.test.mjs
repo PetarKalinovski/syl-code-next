@@ -224,10 +224,41 @@ test("every tool call is one step, whichever tool it is and whenever it is repor
   assert.equal(steps(both("a", "mcp_tool_call", { server: "notes", tool: "find" }), both("b", "mcp_tool_call", { server: "syl", tool: "start_task" }),
     both("c", "collab_tool_call", { tool: "spawn_agent" })), 3);
   assert.equal(steps(item("completed", "a", "file_change", { status: "completed", changes: [] })), 1);
+  // Without an id, a finish belongs to a start that has none yet. Any other finish is a call of its own.
+  const [start, , finish] = both(undefined, "file_change"), [other] = both(undefined, "command_execution");
+  assert.equal(steps(finish), 1);
+  assert.equal(steps(start, finish), 1);
+  assert.equal(steps(start, finish, finish, start, start, finish, finish), 4);
+  assert.equal(steps(start, other, finish, finish), 3);
+  assert.equal(steps(start, item("completed", "a", "file_change")), 1);
   assert.equal(steps(both("a", "reasoning"), both("b", "todo_list"), both("c", "error")), 0);
 
   const use = (type, name) => ({ type: "stream_event", event: { type: "content_block_start", content_block: { type, name } } });
   const end = { type: "result", subtype: "success", is_error: false, result: "Done." };
   assert.equal(replay("Claude Code", [use("tool_use", "Read"), use("tool_use", "mcp__notes__find"), use("server_tool_use", "web_search"),
     use("text"), use("thinking"), end]).steps, 3);
+  const call = { type: "tool_use", id: "t1", name: "Read" };
+  const live = { type: "stream_event", event: { type: "content_block_start", content_block: call } };
+  const whole = (parent, ...content) => ({ type: "assistant", ...(parent && { parent_tool_use_id: parent }), message: { content } });
+  const count = (...events) => replay("Claude Code", [...events, end]).steps;
+  assert.equal(count(whole(null, call)), 1);
+  assert.equal(count(live, whole(null, call)), 1);
+  assert.equal(count(live, whole(null, call, { ...call, id: "t2" }), whole(null, { ...call, id: "t2" })), 2);
+  assert.equal(count(use("tool_use", "Read"), whole(null, call)), 1);
+  assert.equal(count(live, whole("t1", { ...call, id: "t3" })), 1);
+});
+
+test("a Claude message that was never streamed is kept once, and only from the agent itself", () => {
+  const stream = (event) => ({ type: "stream_event", event });
+  const whole = (id, text, value) => ({ type: "assistant", message: { id, content: [{ type: "text", text }] }, ...value });
+  const live = (id, text) => [stream({ type: "message_start", message: { id } }),
+    stream({ type: "content_block_delta", delta: { type: "text_delta", text } }), whole(id, text)];
+  const end = { type: "result", subtype: "success", is_error: false, result: "Done." };
+  const notes = (...events) => replay("Claude Code", [...events.flat(), end]).notes;
+  assert.deepEqual(notes(whole("a", "Looking first."), whole("b", "Done.")), ["Looking first."]);
+  assert.deepEqual(notes(live("a", "Looking first."), whole("b", "Checking."), live("c", "Done.")), ["Looking first.", "Checking."]);
+  assert.deepEqual(notes(whole("a", "From a subagent.", { parent_tool_use_id: "t1" }), live("b", "Done.")), []);
+  const error = whole("a", "API Error");
+  error.message.model = "<synthetic>";
+  assert.deepEqual(notes(error, live("b", "Done.")), []);
 });

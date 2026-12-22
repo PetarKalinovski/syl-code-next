@@ -25,22 +25,28 @@ const token = new RegExp([
 
 const unescaped = (text) => text.replace(/\\([!-\/:-@[-`{-~])/g, "$1");
 
-// Names in any script, IP addresses, local hosts and ports. Lookalike letters,
-// other dots and invisible marks count too, because only the parsed host says
-// where a link goes. Showing it once too often does no harm.
-const address = new RegExp([
-  String.raw`:\/\/|::|\S:\d|localhost|\d(?:\.\d+){3}|\p{Bidi_Control}`,
-  String.raw`\S[.\u3002][^\s\p{P}\d][^\s\p{P}]`,
-  String.raw`\p{Script=Latin}[^\s\x21-\x7e\p{Script=Latin}\p{M}\u2010-\u2019]\p{Script=Latin}`,
-].join("|"), "iu");
+// Addresses can be written in more ways than a list can name. So a label hides
+// the host only when each word is an ordinary one: letters of one script or a
+// short number, with nothing inside but a hyphen, apostrophe or the like.
+const signs = (never) => String.raw`(?:(?![${never}])[\p{P}\p{S}]\p{M}*)*`;
+const joined = (letter) => String.raw`${letter}(?:${letter}|\p{M})*(?:['\u2019&_\u2010-\u2015-]${letter}(?:${letter}|\p{M})*)*`;
+const latin = joined(String.raw`[\p{Script=Latin}\d]`), other = joined(String.raw`(?:(?!\p{Script=Latin})[\p{L}\d])`);
+const after = signs(String.raw`\/\\@`);
+const word = new RegExp(String.raw`^(?:${signs(String.raw`.\/\\:@`)}(?:${latin}|${other}|\p{Nd}+)${after}|${after})$`, "u");
+// Local and numeric hosts, and letters drawn as a dot.
+const suspect = /localhost|::|^0x|\d{8}|[\ua78f\u1427\u318d\ua4f8-\ua4fb]/i;
+
+function plainWords(label) {
+  if (/[^\S ]|[\p{Cc}\p{Cf}]/u.test(label)) return false;
+  return label.normalize("NFKC").split(" ").every((part) => word.test(part) && !suspect.test(part));
+}
 
 function linkButton(raw, label) {
   const link = webLink(raw);
   if (!link) return;
   const shown = label.replace(/^https?:\/\//i, "").toLowerCase();
   const honest = shown.startsWith(link.host) && /^(?:$|[/?#])/.test(shown.slice(link.host.length));
-  const hidden = !honest && (address.test(label) || address.test(label.normalize("NFKC").replace(/\p{Cf}/gu, "")));
-  const host = hidden ? ` <span class="link-host">(${escape(link.host)})</span>` : "";
+  const host = honest || plainWords(label) ? "" : ` <span class="link-host">(${escape(link.host)})</span>`;
   return `<button type="button" class="web-link" data-url="${escape(link.href)}" title="${escape(link.href)}">${
     escape(label || link.host)}</button>${host}`;
 }
@@ -155,14 +161,11 @@ function inline(text, root) {
 
   let result = "", last = 0;
   for (const { start, end, markup, path } of fixed.concat(marks.found).sort((a, b) => a.start - b.start)) {
-    let plain = text.slice(last, start), name = path;
+    let from = start;
     // Underscores that turned out not to be emphasis belong to the file name.
-    if (path) {
-      const [lead] = /_*$/.exec(plain);
-      plain = plain.slice(0, plain.length - lead.length);
-      name = lead + path;
-    }
-    result += escape(plain) + (markup ?? (fileButton(name, root) || escape(name)));
+    if (path) while (from > last && text[from - 1] === "_") from--;
+    const name = text.slice(from, end);
+    result += escape(text.slice(last, from)) + (markup ?? (fileButton(name, root) || escape(name)));
     last = end;
   }
   return result + escape(text.slice(last));
@@ -235,13 +238,15 @@ function closes(line, fence) {
 }
 
 function listAt(lines, start, root, depth) {
-  const ordered = bullet.exec(lines[start])[2] !== undefined;
-  const first = Number(bullet.exec(lines[start])[2]);
+  const opening = bullet.exec(lines[start]);
+  const ordered = opening[2] !== undefined, first = Number(opening[2]);
+  // Another bullet, or 1) after 1., starts a list with its own numbers.
+  const style = (mark) => mark[0].trim().at(-1);
   const items = [];
   let i = start;
   while (i < lines.length) {
     const mark = bullet.exec(lines[i]);
-    if (!mark || (mark[2] !== undefined) !== ordered || rule.test(lines[i])) break;
+    if (!mark || style(mark) !== style(opening) || rule.test(lines[i])) break;
     const { body, loose, next } = itemAt(lines, i, mark);
     const task = /^\[([ xX])\]\s+/.exec(body[0]);
     if (task) body[0] = body[0].slice(task[0].length);

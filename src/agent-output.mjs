@@ -13,6 +13,7 @@ const taskActions = {
   redirect_task: "Redirecting a task", cancel_task: "Canceling a task",
 };
 for (const [tool, action] of Object.entries(taskActions)) claudeActions["mcp__syl__" + tool] = action;
+const isToolUse = (block) => typeof block?.type === "string" && block.type.endsWith("tool_use");
 const codexActions = { command_execution: "Running a command", file_change: "Editing files", web_search: "Searching the web" };
 
 // Every tool call is a step. One without its own wording, such as a tool the
@@ -22,6 +23,24 @@ function codexAction(item) {
   if (Object.hasOwn(codexActions, item.type)) return codexActions[item.type];
   if (item.server === "syl" && Object.hasOwn(taskActions, item.tool)) return taskActions[item.tool];
   if (item.type.endsWith("tool_call")) return "Using tools";
+}
+
+// A tool call can be reported when it starts, when it finishes or both, with or
+// without an id. Whatever arrives, it is one step.
+export function stepOnce() {
+  const ids = new Set(), open = new Map();
+  return (kind, id, finished) => {
+    const known = typeof id === "string" && id;
+    if (known && ids.has(id)) return false;
+    if (known) ids.add(id);
+    const waiting = open.get(kind) ?? 0;
+    if (finished && waiting) {
+      open.set(kind, waiting - 1);
+      return false;
+    }
+    if (!finished && !known) open.set(kind, waiting + 1);
+    return true;
+  };
 }
 
 // Keep provider tool arguments, raw commands, stderr and thinking out of progress.
@@ -36,7 +55,8 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   let limit;
   let usage;
   let writing = false;
-  const started = new Set();
+  const streamed = new Set();
+  const step = stepOnce();
 
   function identify(value) {
     if (!persist) return;
@@ -69,12 +89,7 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (type === "turn.completed") complete = true;
     if (type === "item.started" || type === "item.completed") {
       const action = codexAction(item);
-      // Some calls are only reported once they finish. The id keeps each at one step.
-      const fresh = typeof item?.id === "string" ? !started.has(item.id) : type === "item.started";
-      if (action && fresh) {
-        started.add(item.id);
-        progress({ action });
-      }
+      if (action && step(item.type, item.id, type === "item.completed")) progress({ action });
     }
     if (type === "item.completed" && item?.type === "command_execution" && typeof item.id === "string") {
       const status = Number.isSafeInteger(item.exit_code) ? " · exit " + item.exit_code : "";
@@ -91,6 +106,24 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     else if (item.phase !== "commentary") return;
     writing = false;
     text(item.text);
+  }
+
+  function claudeTool({ id, name }, finished) {
+    if (step(name, id, finished))
+      endMessage({ action: Object.hasOwn(claudeActions, name) ? claudeActions[name] : "Using tools" });
+  }
+
+  // The CLI also reports each message whole. That is the only report of one it
+  // couldn't stream, and a repeat of any other. It writes its own errors this way too.
+  function claudeMessage({ id, model, content }) {
+    if (!Array.isArray(content)) return;
+    const unseen = typeof id === "string" && !streamed.has(id) && model !== "<synthetic>";
+    for (const block of content) {
+      if (isToolUse(block)) claudeTool(block, true);
+      if (block?.type !== "text" || !unseen) continue;
+      endMessage();
+      text(block.text);
+    }
   }
 
   function claude(event) {
@@ -123,9 +156,13 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
       if (event.subtype === "success" && event.is_error === false) answer = event.result;
       return;
     }
+    if (event.type === "assistant" && event.message) claudeMessage(event.message);
     if (event.type !== "stream_event") return;
-    const { type, content_block: block, delta } = event.event;
-    if (type === "message_start") endMessage();
+    const { type, message, content_block: block, delta } = event.event;
+    if (type === "message_start") {
+      endMessage();
+      streamed.add(message?.id);
+    }
     if (type === "content_block_delta" && delta?.type === "text_delta") text(delta.text);
     if (type === "content_block_start") {
       // A new block or a tool call completes the text before it.
@@ -133,9 +170,7 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
         endMessage();
         text(block.text);
       }
-      if (typeof block?.type === "string" && block.type.endsWith("tool_use")) {
-        endMessage({ action: Object.hasOwn(claudeActions, block.name) ? claudeActions[block.name] : "Using tools" });
-      }
+      if (isToolUse(block)) claudeTool(block, false);
     }
   }
 

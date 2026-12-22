@@ -62,6 +62,26 @@ async function fixture(t) {
   return { dir, home, bin, cwd, log, flag, send };
 }
 
+test("Antigravity counts a tool call once, even when only its updates arrive", () => {
+  const actions = [];
+  const turn = antigravityTurn({ editable: "auto", onProgress: (value) => actions.push(value.action) }, "/empty", "Go",
+    { write() {}, end() {} }, (send) => send());
+  const receive = (message) => turn.write(Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n"));
+  const sessionId = randomUUID();
+  const update = (sessionUpdate, toolCallId, value) => receive({ method: "session/update", params: { sessionId, update: { sessionUpdate, toolCallId, ...value } } });
+  turn.start();
+  receive({ id: 1, result: { protocolVersion: 1 } });
+  receive({ id: 2, result: { sessionId, configOptions: [{ id: "mode", currentValue: "auto" }] } });
+  update("tool_call", "a");
+  update("tool_call_update", "a", { status: "in_progress" });
+  update("tool_call_update", "a", { status: "completed" });
+  update("tool_call_update", "b", { status: "completed" });
+  update("tool_call");
+  update("tool_call_update", undefined, { status: "completed" });
+  update("tool_call", "c", { parentToolCallId: "a" });
+  assert.deepEqual(actions, ["Using tools", "Using tools", "Using tools"]);
+});
+
 test("Antigravity confirms model and effort, streams one session, attaches images and resumes only its own ID", async (t) => {
   const { log, send, cwd } = await fixture(t);
   const progress = [], edits = [];

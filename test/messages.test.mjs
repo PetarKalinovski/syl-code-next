@@ -74,6 +74,8 @@ test("tables, nested steps and checklists keep the structure the agent wrote", (
   assert.match(compact("Intro\n\n```sh\nrun\n```\n2. Second"), /<ol start="2"><li>Second<\/li><\/ol>/);
   assert.match(compact("- ```js\n  let a = 1;\n\n    b()\n  ```\n- next"), /<pre tabindex="0"><code><span class="code-word">let<\/span> a = <span class="code-number">1<\/span>;\n\n  b\(\)<\/code><\/pre>.*<li>next<\/li>/s);
   assert.match(compact("```js src/<a>.js\nlet a\n```"), /<span>js src\/&lt;a&gt;.js<\/span>.*code-word/);
+  assert.equal(compact("1. One\n2. Two\n\n1) First\n2) Second\n- Dash\n* Star").replace(/^<div[^>]*>|<\/div>$/g, ""),
+    "<ol><li>One</li><li>Two</li></ol><ol><li>First</li><li>Second</li></ol><ul><li>Dash</li></ul><ul><li>Star</li></ul>");
   const tasks = compact("- [x] Fixed\n- [ ] Docs");
   assert.match(tasks, /aria-label="Done">✓<\/span>Fixed/);
   assert.match(tasks, /aria-label="Not done"><\/span>Docs/);
@@ -94,9 +96,10 @@ test("web links open only plain pages and never hide where they go", () => {
     "http://3232235777", "apple\u3002com", "apple\uff0ecom", "apple\u2024com", "apple.\u200bcom", "\u202emoc.elppa", "date-fns.org.evil", "date-fns.org@evil", "d\u0430te-fns.org"])
     assert.match(compact("[" + label.replace(/^\[(.*?)\]/, "$1") + "](https://date-fns.org/a)"), /\(date-fns.org\)<\/span>/, label);
   // Any script, with or without combining marks, and dots or letters that only look right.
-  for (const label of ["example.भारत", "उदाहरण.परीक्षा", "пример.рф", "例え.jp", "مثال.إختبار", "example.co\u0301m", "apple\u00b7com", "apple\ua4f8com", "apple\u0660com", "p\u0430ypal"])
+  for (const label of ["example.भारत", "उदाहरण.परीक्षा", "пример.рф", "例え.jp", "مثال.إختبار", "example.co\u0301m", "apple\u00b7com", "apple\ua4f8com", "apple\u0660com", "p\u0430ypal",
+    "127.1/docs", "//intranet/docs", "intranet/docs", "2130706433", "0x7f000001", "::", "me@example.org", "https:\\\\a.b", "example%2ecom", "apple\u200acom", "apple\uff61com", "\u043f\u0440\ua4f8\u0440\u0444", "example.orgs"])
     assert.match(compact("[" + label + "](https://example.org)"), /\(example.org\)<\/span>/, label);
-  for (const label of ["Read more...", "e.g. this one", "Version 2.1", "What\u2019s new", "\u201cQuoted\u201d", "Caf\u00e9 menu", "भाषा", "日本語", "date-fns.org", "date-fns.org/a", "https://date-fns.org/b", "Step 2: read"])
+  for (const label of ["Read more...", "What\u2019s new", "\u201cQuoted\u201d (R&D)", "Caf\u00e9 menu", "भाषा", "日本語", "Документација", "第3章", "٢٠٢٦", "Issue #12", "two-step file_name", "C++", "\ud83d\ude80 Next \u2192", "date-fns.org", "date-fns.org/a", "https://date-fns.org/b", "Step 2: read"])
     assert.doesNotMatch(compact("[" + label + "](https://date-fns.org/a)"), /link-host/, label);
   assert.match(compact("https://\u0430pple.com/a"), /\(xn--pple-43d.com\)/);
   assert.match(compact('[x](https://a.b/"onclick=alert(1))'), /data-url="https:\/\/a.b\/%22onclick=alert\(1\)" title=/);
@@ -173,7 +176,8 @@ test("an unfinished or hostile reply still renders quickly", () => {
     "# a" + " ".repeat(200_000) + "x", "- ".repeat(100_000), "**a".repeat(60_000),
     "| a | b |\n| - | - |\n" + "`|".repeat(100_000), ("**x https://a.b/" + "*_~".repeat(600) + " ").repeat(100),
     ("https://a.b/" + ")".repeat(2_000) + " ").repeat(100), "https://a.b/~ ".repeat(15_000), "https://a.b/_".repeat(15_000),
-    "```js\n" + "/*".repeat(9_000), "*a ".repeat(80_000) + "b*".repeat(80_000), "_".repeat(250_000), "x" + "_".repeat(200_000) + "a:1",
+    "```js\n" + "/*".repeat(9_000), "*a ".repeat(80_000) + "b*".repeat(80_000), "_".repeat(250_000), "x" + "_".repeat(200_000) + "a:1", "x" + "_".repeat(250_000) + " a.js:1", "_".repeat(250_000) + "a.js:1",
+    ("__ a.js:1 ").repeat(25_000), ("[x" + "\u0301".repeat(500) + "/](https://a.b) ").repeat(480), ("[" + "(".repeat(500) + "/](https://a.b) ").repeat(480),
     "*a_b~~".repeat(40_000), "*a **b ".repeat(10_000) + "[x](https://a.b/_) ".repeat(9_000)];
   const start = performance.now();
   for (const text of inputs) assert.ok(markdown(text, root).endsWith("</div>"));
