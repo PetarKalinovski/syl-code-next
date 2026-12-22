@@ -86,11 +86,11 @@ Opening the terminal requires a verified project on this computer. If you replac
 
 ### Ask a coding agent
 
-Install and sign in to Codex, Claude Code or Antigravity on the computer where you want to work. Below the message field, the button names the provider, model and effort your next message uses, such as **Codex · GPT-6.3-Astra · High**. Click it to change them. Pick a provider, choose an account if you have several, then click a model. You can search the list. **Default** follows the CLI’s own settings and says which model that is. Read only leaves those settings out, so its default can differ. Syl reads your own settings, so if a project’s CLI configuration picks another default, the name shown can be wrong. Press **Esc** to cancel.
+Install and sign in to Codex, Claude Code or Antigravity on the computer where you want to work. Below the message field, the button names the provider, model and effort your next message uses, such as **Codex · GPT-6.3-Astra · High**. Click it to change them. Pick a provider, choose an account if you have several, then click a model. You can search the list. **Default** follows the CLI’s own settings and says which model that is. Read only leaves those settings out, so its default can differ. Syl asks Codex and Claude Code what your own settings lead to, so if a project’s CLI configuration picks another default, the name shown can be wrong. Antigravity doesn’t say which model its default is. The effort levels are the ones the CLI lists for the model. They wait until it has answered, and the menu leaves them out if it can’t. Press **Esc** to cancel.
 
 **Effort** in the same menu offers the levels the model has, from Low up to Max or Ultra. A click applies at once and leaves the menu open, so you can pick a model as well. If a model lacks the level you chose, it uses the closest lower one. Syl asks each installed CLI for its models, defaults and limits. Asking sends no message, and your Claude Code hooks don’t start. If a CLI doesn’t answer, Codex suggestions come from the selected profile’s local model cache and Claude Code offers Opus, Fable, Sonnet and Haiku. Availability depends on the account. For another model, open **More settings** and select **Custom ID…** under **Model**. The same settings let you adjust conversation context and session history.
 
-You can change the model or effort in the middle of a chat. It carries on there with the context you selected, and each reply names the model that wrote it. Choosing a different provider or account starts a separate chat on the same computer and project, so a conversation never goes to another account. The previous conversation, drafts and queue stay together. [Missions](#missions) let you change coordinators in place. A new chat starts with the model, effort and account last used in the same project, or those of the chat you have open.
+You can change the model or effort in the middle of a chat. It carries on there with the context you selected, and each reply names the model that wrote it. Choosing a different provider or account starts a separate chat on the same computer and project, so a conversation never goes to another account. The previous conversation, drafts and queue stay together. [Missions](#missions) let you change coordinators in place. A new chat starts with the model, effort and account of the last message you sent in the same project, or else those of the chat you have open. An unsent draft follows the project you choose for it, unless you already picked a model there.
 
 When a recovered message has no verified sign-in, check the selected CLI profile and choose **Verify sign-in**. Review the draft or queue, then choose **Send** or **Resume**. Verifying alone sends nothing.
 
@@ -100,7 +100,9 @@ When a recovered message has no verified sign-in, check the selected CLI profile
 
 Without a project, the CLI starts in a private temporary folder on this computer. This sets its working directory. It does not isolate the CLI from all files it can read. Use **Syl context for this chat** to send just your message, include the previous pair or include up to 20 recent messages. Syl limits earlier messages to 32,768 characters. The CLI can also gather its own context. Changing the project keeps this chat’s history and resets edit permission.
 
-A new chat or mission in a project keeps the agent’s session. A follow-up sends just your message, and the agent still knows the files it read and the commands it ran. The CLI stores that session in its own history on this computer, where its resume list can show it. Clear **Keep the agent’s session** in agent settings to turn this off for one chat. Chats from before this became the default keep the setting they had. Without a project, or with shorter context, every message starts without a session.
+A new chat or mission in a project keeps the agent’s session with Codex and Claude Code. A follow-up sends just your message, and the agent still knows the files it read and the commands it ran. The CLI stores that session in its own history on this computer, where its resume list can show it. Clear **Keep the agent’s session** in agent settings to turn this off for one chat. Chats from before this became the default keep the setting they had. Without a project, or with shorter context, every message starts without a session.
+
+Before each reply, Syl asks the CLI which account is signed in. If that changed, Syl doesn’t continue the old account’s session. It puts your message back and asks you to choose **Start fresh next time**. If the CLI can’t say, the message starts a new session. Antigravity never says who is signed in, so its sessions are off until you turn them on for a chat. If you switch accounts there, choose **Start fresh next time** yourself.
 
 Changing the model, effort, access, account or project starts a fresh session, and so does a stopped or failed reply. The next message then carries the context you selected. **Start fresh next time** and **Save settings** forget the current session. The chat remains in Syl and the old session remains with the CLI. CLIs delete old sessions. If this chat’s session is gone, Syl says so and puts your message back. Send it again to continue from the recent messages.
 
@@ -112,7 +114,7 @@ While the agent works, its earlier messages stay above the text it’s writing, 
 
 **Usage** at the bottom of the sidebar shows how much is left of the limit your next message would reach first. Click it to see every account: the five-hour and weekly limits, limits for a single model, when each resets and any free resets. The model menu shows the same for the account you’re choosing. When less than 20% is left, a note also appears beside the model. Labels that lead to the same account share one section.
 
-The numbers come from the CLIs. Syl looks again after a reply, when you return to the window and when you choose **Check again**. If a CLI doesn’t answer, the last known numbers stay with a note. They clear when the app quits. Syl never estimates a limit from token counts.
+The numbers come from the CLIs. Syl looks again after a reply, when you return to the window and when you choose **Check again**. If a CLI doesn’t answer or won’t share its limits, the last known numbers stay with a note. They clear when the app quits. Syl never estimates a limit from token counts.
 
 #### Optional accounts
 
@@ -337,7 +339,11 @@ Run `node desktop/models-smoke.mjs` to select a model in chat, change a Mission 
 
 Run `node desktop/usage-smoke.mjs` to check named defaults, effort, model changes inside a chat, the choice a new chat starts with and usage for several accounts. Stand-in CLIs answer the same questions as the real ones. It also covers a CLI that stops answering.
 
-Run `node desktop/memory-smoke.mjs` to check that a new project chat keeps the agent’s session through follow-ups, a restart and a change of account, that a deleted session is named, and that turning it off keeps nothing.
+Run `node desktop/choices-smoke.mjs` to check effort levels while a CLI is slow or silent, changing an effort back, which model a new chat or draft starts with after replies, a close and a reload, and conversations saved before Syl checked sign-ins.
+
+Run `node desktop/real-cli-check.mjs` with Claude Code and Codex installed. It starts both in temporary profiles against a model server on this computer, without an account or a real message. It compares the default Syl shows with the one each CLI uses, checks that reading the status starts no hook and that Syl opens no sign-in file, and checks how each CLI reports a missing session. Run it again after a CLI update.
+
+Run `node desktop/memory-smoke.mjs` to check that a new project chat keeps the agent’s session through follow-ups and a restart, that a replaced sign-in or another account never continues it, that a deleted session is named, and that turning it off keeps nothing.
 
 Run `node desktop/sidebar-folds-smoke.mjs` to collapse and expand sections, individual missions, imported and local projects, and connected computers across search and reload.
 
