@@ -534,7 +534,33 @@ async function elsewhere(width) {
       await find("[data-action=quiet]").click();
       await find("#search").fill("");
 
-      console.log(width, "On another computer, a stop while a chat opened counted as seen and a mark made meanwhile stayed. A restart kept unread, working and read runs apart, brought back a closed chat with a new reply and kept Hide here.");
+      // Its conversation reconnects behind a search. Neither that nor the unsent reply is lost.
+      await open(shoreline);
+      await text();
+      await find("#remote-chat textarea").fill("Take the ferry");
+      for (const socket of fedora.sockets) socket.drop();
+      await nav();
+      await find("nav .connection-error").waitFor();
+      await find("#search").fill("nothing like this");
+      await connect();
+      const place = find(`#computer-list [data-remote=machines][data-machine="${fedora.id}"]`);
+      await place.waitFor();
+      await find("#remote-chat .connection-error, #remote-chat [data-remote=reconnect]").waitFor({ state: "detached" });
+      assert.equal(await find("#search").inputValue(), "nothing like this");
+      assert.ok(await place.isVisible());
+      assert.equal(await find("#remote-chat textarea").inputValue(), "Take the ferry");
+      // Loading the open chat again leaves the search alone too.
+      for (const socket of fedora.sockets) if (socket.stream === "thread") socket.drop();
+      const reload = find("#remote-chat [data-remote=reload]");
+      await reload.waitFor({ state: "attached" });
+      if (await find("#app.drawer").count()) await find("aside [data-action=hide]").click();
+      await reload.click();
+      await reload.waitFor({ state: "detached" });
+      assert.equal(await find("#search").inputValue(), "nothing like this");
+      await nav();
+      await place.click();
+      await is(shoreline, "open");
+      console.log(width, "On another computer, a stop while a chat opened counted as seen and a mark made meanwhile stayed. A restart kept unread, working and read runs apart, brought back a closed chat with a new reply and kept Hide here. A reconnect left the search and the unsent reply alone.");
     });
   } finally {
     await rm(profile, { recursive: true, force: true });

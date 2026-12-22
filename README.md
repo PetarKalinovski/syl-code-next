@@ -355,7 +355,7 @@ Run `node desktop/memory-smoke.mjs` to check that a new project chat or mission 
 
 Run `node desktop/sidebar-folds-smoke.mjs` to collapse and expand sections, individual missions, imported and local projects, and connected computers across search and reload, with a working mission kept in view.
 
-Run `node desktop/home-smoke.mjs` to check that working, finished and failed chats move to the top of the sidebar and appear on a new chat, with Quiet mode and a connected computer. It also restarts with unread, working and closed chats on that computer. `SYL_WIDTHS=390` runs one width.
+Run `node desktop/home-smoke.mjs` to check that working, finished and failed chats move to the top of the sidebar and appear on a new chat, with Quiet mode and a connected computer. It also restarts with unread, working and closed chats on that computer, and reconnects an open one during a search. `SYL_WIDTHS=390` runs one width.
 
 Run `node desktop/sidebar-smoke.mjs` to check sidebar filters, quiet mode, linked approval, focus, Close and Reopen with temporary profiles and simulated computers at desktop and narrow widths.
 

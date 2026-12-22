@@ -80,7 +80,7 @@ export function mountRemotes({
     change, edit, send, api, annotate, changed: redraw, viewportChanged, home,
     reconnect(target) {
       if (target !== selected) return;
-      return target.host.live ? select(target.host, target.ref.chatId) : connect(target.host, target.host.minutes);
+      return target.host.live ? select(target.host, target.ref.chatId, { stay: true }) : connect(target.host, target.host.minutes);
     },
   });
   let selected;
@@ -151,7 +151,7 @@ export function mountRemotes({
     if (first || confirmed || visibilityChanged || target.searchChanged?.()) sidebar();
   }
 
-  async function select(host, chatId, { restore = false } = {}) {
+  async function select(host, chatId, { restore = false, stay = restore } = {}) {
     if (!host.live) return;
     const { catalog } = host;
     const original = catalog.chats.find((row) => row.id === chatId);
@@ -174,7 +174,8 @@ export function mountRemotes({
     const target = { host, ref: address, catalog, original, draft, state, opening: true, unreadVersion: restore ? null : state.unreadVersion };
     selected = target;
     if (catalog.chats.indexOf(original) >= 6) host.expanded = true;
-    enter();
+    // Its page is already open. Leave a search or the sidebar over it alone.
+    if (!stay) enter();
     redraw();
     if (!original) return;
     const result = await api.open(address);
@@ -427,8 +428,8 @@ export function mountRemotes({
       }
       case "disconnect": return disconnect(host);
       case "new": return select(host, null);
-      case "open":
-      case "reload": return select(host, chatId);
+      case "open": return select(host, chatId);
+      case "reload": return select(host, chatId, { stay: true });
       case "fold": return toggleFold("computer:" + host.machineId);
       case "more": host.expanded = !host.expanded; return sidebar();
       case "close":
