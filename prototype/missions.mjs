@@ -6,7 +6,8 @@ import { escape, icon } from "./icons.mjs";
 const kickoff = "Start the mission.";
 
 // Starts a mission when projects are given, otherwise edits the brief.
-// pickFolder(project, done) lets the person choose a folder and hands its project to done.
+// pickFolder(project, done, refused) lets the person choose a folder. It hands the
+// project to done, or why there is none to refused.
 export function editMission({ projects, providers, brief = "", pickFolder, save }) {
   const creating = Boolean(projects);
   const trigger = document.activeElement;
@@ -36,12 +37,12 @@ export function editMission({ projects, providers, brief = "", pickFolder, save 
   // Markup would drop a leading newline.
   form.elements.brief.value = brief;
   const alert = dialog.querySelector("[role=alert]");
-  let choice, signIn;
+  let choice, signIn, refusal = "";
   // Start waits for a folder and a sign-in, and what is missing stays named.
   function refresh() {
     const { project } = form.elements;
     if (creating) dialog.querySelector(".apply").disabled = project.disabled || !choice?.profile;
-    alert.textContent = signIn || (project?.disabled ? "Choose a folder on this computer first." : "");
+    alert.textContent = refusal || signIn || (project?.disabled ? "Choose a folder on this computer first." : "");
   }
   function listProjects(selected) {
     const { project } = form.elements;
@@ -53,14 +54,25 @@ export function editMission({ projects, providers, brief = "", pickFolder, save 
   }
   if (creating) {
     listProjects(projects[0]);
-    dialog.querySelector(".add-folder").onclick = () => pickFolder(projects[form.elements.project.value], (project) => {
-      if (!projects.includes(project)) projects.unshift(project);
-      listProjects(project);
+    const refuse = (reason) => {
+      refusal = reason;
       refresh();
-      form.elements.project.focus();
-    });
+      if (reason) alert.scrollIntoView({ block: "nearest" });
+    };
+    dialog.querySelector(".add-folder").onclick = () => {
+      refuse("");
+      pickFolder(projects[form.elements.project.value], (project) => {
+        if (!projects.includes(project)) projects.unshift(project);
+        listProjects(project);
+        refresh();
+        form.elements.project.focus();
+      }, refuse);
+    };
   }
-  form.oninput = refresh;
+  form.oninput = () => {
+    refusal = "";
+    refresh();
+  };
   for (const button of dialog.querySelectorAll("[data-dismiss]")) button.onclick = () => dialog.close();
   form.onsubmit = (event) => {
     event.preventDefault();

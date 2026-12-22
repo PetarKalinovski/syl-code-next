@@ -76,7 +76,8 @@ export function remoteFixture() {
   const pi = computer("pi", "Pi", "8894");
   const computers = [fedora, mac, pi];
   const machines = computers.map((host) => host.machine);
-  const calls = [], commands = [], errors = [];
+  // Everything asked over a socket is in frames, and what changes a chat in commands.
+  const calls = [], frames = [], commands = [], errors = [];
   const find = (url) => computers.find((host) => host.machine.origin === url.origin.replace("wss:", "https:"));
 
   async function request(input, options) {
@@ -144,6 +145,7 @@ export function remoteFixture() {
       const frame = JSON.parse(data);
       if (frame._tag === "Ping") return this.receive({ _tag: "Pong" });
       if (frame._tag !== "Request") return;
+      frames.push({ machine: this.host.id, tag: frame.tag });
       queueMicrotask(() => {
         try {
           this.handle(frame);
@@ -212,5 +214,5 @@ export function remoteFixture() {
       exit({ sequence: host.shell.snapshotSequence });
     }
   }
-  return { fedora, mac, pi, machines, calls, commands, errors, hostname, request, Socket };
+  return { fedora, mac, pi, machines, calls, frames, commands, errors, hostname, request, Socket };
 }

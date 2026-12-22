@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
@@ -27,7 +27,7 @@ async function exercise(width) {
   await symlink(gitPath, join(tools, "git"));
   const env = { ...process.env };
   Object.assign(process.env, { PATH: [bin, tools].join(":"), HOME: dir, TMPDIR: dir });
-  delete process.env.CODEX_HOME;
+  for (const name of ["CODEX_HOME", "CLAUDE_CONFIG_DIR"]) delete process.env[name];
   const calls = async () => (await readFile(join(bin, "calls"), "utf8")).trim().split("\n").map(JSON.parse);
   const compact = width < 680;
   const remote = remoteFixture();
@@ -106,7 +106,14 @@ async function exercise(width) {
       const pick = dialog.getByRole("button", { name: /^(Choose|Add) a folder$/ });
       const missing = dialog.locator("[role=alert]").filter({ hasText: "Choose a folder on this computer first." });
       const entered = () => dialog.locator("form").evaluate(({ elements }) =>
-        ["name", "brief", "mode", "provider"].map((name) => elements[name].value));
+        ["name", "brief", "mode", "provider", "account", "model", "effort", "custom"].map((name) => elements[name].value));
+      const alert = dialog.locator("[role=alert]");
+      const inView = () => alert.evaluate((e) => {
+        const { top, bottom } = e.getBoundingClientRect(), box = e.closest("dialog").getBoundingClientRect();
+        return top >= box.top && bottom <= box.bottom;
+      });
+      // Every request to another computer, and everything asked over a connection to one.
+      const contact = () => structuredClone([remote.calls, remote.frames]);
       const chosen = () => dialog.locator("[name=project]").evaluate((select) =>
         [select.selectedOptions[0].text, select.options.length, select === document.activeElement]);
       const openPicker = async () => {
@@ -124,6 +131,8 @@ async function exercise(width) {
       await nav();
       await missions.getByText("Plan bigger work with a coordinator").waitFor();
       assert.deepEqual((await snapshot())?.projects ?? [], []);
+      await find(`nav [data-machine="${remote.fedora.id}"][data-remote="connect"]`).waitFor();
+      let contacted = contact();
       await click("[data-action=new-mission]");
       await dialog.getByRole("button", { name: "Choose a folder" }).waitFor();
       await missing.waitFor();
@@ -138,27 +147,52 @@ async function exercise(width) {
       await dialog.locator(".agent-options summary").click();
       await dialog.locator("[name=provider]").selectOption("Claude Code");
       await dialog.locator("[name=account]:enabled").waitFor();
-      const typed = ["Ship the notes", firstBrief, "Full access", "Claude Code"];
-      const unchanged = async () => {
+      const typed = ["Ship the notes", firstBrief, "Full access", "Claude Code", "", "", "", ""];
+      const unchanged = async (message = "Choose a folder on this computer first.") => {
         await folders.waitFor({ state: "detached" });
+        assert.equal(await alert.innerText(), message);
         assert.deepEqual(await entered(), typed);
-        await missing.waitFor();
         assert.ok(await dialog.locator(".apply").isDisabled());
         assert.ok(await pick.evaluate((button) => button === document.activeElement));
       };
       await openPicker();
       await page.keyboard.press("Escape");
       await unchanged();
-      // Cancelling the computer's own dialog, and choosing a folder that's refused.
-      for (const [result, message] of [[null, ""], [shortcut, "Choose a folder instead of a symbolic link."]]) {
-        folder = result;
-        await openPicker();
-        await folders.locator("[data-view=open]").click();
-        await folders.locator("[data-view=open]:enabled").waitFor();
-        assert.equal(await folders.locator("> [role=alert]").innerText(), message);
-        await folders.getByRole("button", { name: "Cancel project selection" }).click();
-        await unchanged();
+      // Cancelling the computer's own dialog, or choosing a folder that's refused, goes straight back.
+      for (const view of ["open", "create"]) {
+        for (const [result, message] of [[shortcut, "Choose a folder instead of a symbolic link."], [null]]) {
+          folder = result;
+          await openPicker();
+          await folders.locator(`[data-view=${view}]`).click();
+          await unchanged(message);
+        }
       }
+      // So does one that's gone by the time it's opened. Its reason stays until something is entered.
+      folder = join(dir, "Gone");
+      await mkdir(folder);
+      await openPicker();
+      await folders.locator("[data-view=open]").click();
+      await folders.locator(".confirm").waitFor();
+      await rm(folder, { recursive: true });
+      await folders.locator(".confirm").click();
+      await folders.waitFor({ state: "detached" });
+      const gone = await alert.innerText();
+      assert.ok(gone && gone !== "Choose a folder on this computer first.", gone);
+      await unchanged(gone);
+      await dialog.locator("[name=brief]").press("End");
+      await dialog.locator("[name=brief]").press("Space");
+      await missing.waitFor();
+      await dialog.locator("[name=brief]").press("Backspace");
+      // A name that can't be used is corrected in the chooser instead.
+      folder = dir;
+      await openPicker();
+      await folders.locator("[data-view=create]").click();
+      await folders.locator("[name=folder]").fill("Garden");
+      await folders.locator(".confirm").click();
+      await folders.locator("> [role=alert]").filter({ hasText: /\S/ }).waitFor();
+      assert.equal(await folders.locator("[name=folder]").inputValue(), "Garden");
+      await folders.getByRole("button", { name: "Cancel project selection" }).click();
+      await unchanged();
       assert.deepEqual((await snapshot())?.projects ?? [], []);
       folder = project;
       await openFolder();
@@ -215,6 +249,7 @@ async function exercise(width) {
       assert.equal(await find("header h1").innerText(), "Ship the notes");
       const kickoff = (await calls()).find((call) => call.text === "Start the mission.");
       assert.deepEqual([kickoff.brief, kickoff.coordinator, kickoff.tools, kickoff.cwd], [firstBrief, true, true, project]);
+      assert.deepEqual(contact(), contacted, "Another computer was contacted");
       const children = (await calls()).filter((call) => call.text.startsWith("Write "));
       assert.equal(children.length, 4);
       assert.ok(children.every((call) => call.brief === undefined && call.tools === false));
@@ -416,34 +451,83 @@ async function exercise(width) {
         row.queue?.includes("Then list them")));
       await missionRow("Ship the notes").waitFor();
 
-      // Another folder can be added without losing what was entered, or why Start waits.
-      const profileFile = join(dir, ".codex");
-      await writeFile(profileFile, "");
-      const signIn = dialog.locator("[role=alert]").filter({ hasText: "Check the CLI profile folder and sign-in." });
+      // Another folder can be added without losing anything that was entered, the coordinator included.
+      const accounts = join(dir, "agent-accounts.json"), work = join(dir, "work-profile");
+      await mkdir(work);
+      await writeFile(accounts, JSON.stringify({ "Claude Code": { Work: work } }));
       await nav();
+      contacted = contact();
       await click("[data-action=new-mission]");
-      await signIn.waitFor();
       await dialog.locator("[name=name]").fill("Grow the brief");
       await dialog.locator("[name=brief]").fill("Peek");
+      await dialog.locator("[name=mode]").selectOption("Full access");
+      await dialog.locator(".agent-options summary").click();
+      await dialog.locator("[name=provider]").selectOption("Claude Code");
+      await dialog.locator("[name=account]:enabled").selectOption("Work");
+      await dialog.locator("[name=model]:enabled").selectOption("sonnet");
+      await dialog.locator("[name=effort]").selectOption("high");
+      const custom = ["Grow the brief", "Peek", "Full access", "Claude Code", "Work", "sonnet", "high", ""];
+      const kept = async (selected, message = "") => {
+        await folders.waitFor({ state: "detached" });
+        if (message) assert.ok(await inView(), "The reason should be in view");
+        assert.deepEqual((await chosen()).slice(0, 2), selected);
+        assert.deepEqual(await entered(), custom);
+        assert.equal(await alert.innerText(), message);
+        assert.ok(await dialog.locator(".apply").isEnabled());
+      };
+      const notes = ["Notes · " + project, 1], both = ["Garden · " + garden, 2];
       await dialog.getByRole("button", { name: "Add a folder" }).waitFor();
+      await kept(notes);
       await openPicker();
       await page.keyboard.press("Escape");
-      await folders.waitFor({ state: "detached" });
-      assert.deepEqual((await chosen()).slice(0, 2), ["Notes · " + project, 1]);
+      await kept(notes);
+      // In a short window the reason is scrolled to.
+      const size = page.viewportSize();
+      await page.setViewportSize({ ...size, height: 480 });
+      for (const [result, message] of [[shortcut, "Choose a folder instead of a symbolic link."], [null]]) {
+        folder = result;
+        await openPicker();
+        await folders.locator("[data-view=open]").click();
+        await kept(notes, message);
+      }
+      await page.setViewportSize(size);
       folder = garden;
       await openFolder();
-      assert.deepEqual(await chosen(), ["Garden · " + garden, 2, true]);
-      assert.deepEqual(await entered(), ["Grow the brief", "Peek", "Auto", "Codex"]);
-      assert.ok(await signIn.isVisible() && await dialog.locator(".apply").isDisabled());
-      await rm(profileFile);
+      await kept(both);
+      assert.ok((await chosen())[2]);
       assert.deepEqual(await overflow(), []);
       await capture("mission-added-folder");
-      // It stays a project when the mission is cancelled, and the sidebar keeps the focus.
+      // A project whose folder is gone is refused too, and the one that was selected stays.
+      await rename(project, project + "-away");
+      await openPicker();
+      await folders.locator(`[data-project="${project}"]`).click();
+      await folders.waitFor({ state: "detached" });
+      const away = await alert.innerText();
+      assert.ok(away);
+      await kept(both, away);
+      await rename(project + "-away", project);
+      await rm(accounts);
+      // The folder stays a project when the mission is cancelled, and the sidebar keeps the focus.
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await dialog.waitFor({ state: "detached" });
       assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "new-mission");
       await find("nav").getByRole("button", { name: "New chat in " + garden }).waitFor();
       assert.deepEqual((await snapshot()).projects.map(({ path }) => path), [garden, project]);
+
+      // Why Start waits stays visible when a folder is chosen.
+      const profileFile = join(dir, ".codex");
+      await writeFile(profileFile, "");
+      const signIn = dialog.locator("[role=alert]").filter({ hasText: "Check the CLI profile folder and sign-in." });
+      await click("[data-action=new-mission]");
+      await signIn.waitFor();
+      await openPicker();
+      await folders.locator(`[data-project="${project}"]`).click();
+      await folders.waitFor({ state: "detached" });
+      assert.deepEqual(await chosen(), ["Notes · " + project, 2, true]);
+      assert.ok(await signIn.isVisible() && await dialog.locator(".apply").isDisabled());
+      await rm(profileFile);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await dialog.waitFor({ state: "detached" });
 
       // Saving a brief never moves the view, also with the card partly in view.
       await click("[data-action=new-mission]");
@@ -470,6 +554,7 @@ async function exercise(width) {
       assert.equal(before.gap <= 1 && before.last, true);
       const added = await savedMission((await snapshot()).selected);
       assert.deepEqual([added.machineId, added.project, (await calls()).at(-1).cwd], ["local", garden, garden]);
+      assert.deepEqual(contact(), contacted, "Another computer was contacted");
       await click("#mission-brief .apply");
       await dialog.waitFor({ state: "detached" });
       assert.equal(await card.locator("p").textContent(), "Peek\nKeep every reply short.\nList the tasks each time.");
@@ -514,7 +599,7 @@ async function exercise(width) {
       assert.deepEqual([plain.brief, plain.coordinator, plain.tools], [undefined, false, true]);
       assert.ok(Math.abs(await projectWidth() - missionWidth) <= 1, "Mission and normal headers differ");
       assert.deepEqual(remote.commands, [], "Another computer got work");
-      console.log(width, "With no projects, New mission offered to choose a folder. Cancelling, or choosing a refused one, kept everything entered, and the chosen folder was selected, saved and used on this computer. Another folder was added from the Project field the same way. A mission started from its dialog, got its brief and the task tools, split the work into four tasks and saw their results. A brief edited during its first reply was saved, shown at once and used next. Saving a brief never moved the view: at the bottom, reading above it with the card out of view, with the card partly in view, and from the keyboard. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, showed each saved brief at once, ignored a brief that couldn't be saved, kept a leading newline, and survived a reload, closing and reopening. A mission whose kickoff failed stayed until discarded, and discarding it on Claude Code with its own model and session persistence, after another failure and a rejected file, left a clean Codex chat in the same project for the next message, and one whose first reply was stopped stayed until discarded, which waited for its queued message and attachment to be removed. A normal chat got no brief and the same header room.");
+      console.log(width, "With no projects, New mission offered to choose a folder. Cancelling, or choosing a refused one, went straight back with everything entered, the coordinator included, and the reason, and the chosen folder was selected, saved and used on this computer. Another folder was added from the Project field the same way. A mission started from its dialog, got its brief and the task tools, split the work into four tasks and saw their results. A brief edited during its first reply was saved, shown at once and used next. Saving a brief never moved the view: at the bottom, reading above it with the card out of view, with the card partly in view, and from the keyboard. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, showed each saved brief at once, ignored a brief that couldn't be saved, kept a leading newline, and survived a reload, closing and reopening. A mission whose kickoff failed stayed until discarded, and discarding it on Claude Code with its own model and session persistence, after another failure and a rejected file, left a clean Codex chat in the same project for the next message, and one whose first reply was stopped stayed until discarded, which waited for its queued message and attachment to be removed. A normal chat got no brief and the same header room.");
     });
   } finally {
     await server?.close();

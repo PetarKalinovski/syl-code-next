@@ -10,6 +10,8 @@ const actions = [
   ["clone", "Clone from Git", "branch"],
 ];
 
+// With leave, cancelling the computer's own folder window or choosing a folder
+// that's refused closes the picker and hands over the reason, instead of staying.
 export function pickProject({
   machines,
   projects,
@@ -22,6 +24,7 @@ export function pickProject({
   importChats,
   reconnect,
   accept,
+  leave,
 }) {
   const dialog = document.createElement("dialog");
   dialog.id = "project-picker";
@@ -337,7 +340,10 @@ export function pickProject({
     try {
       await work();
     } catch (error) {
-      showError(error.message || "Could not access this folder.");
+      const message = error.message || "Could not access this folder.";
+      // Other views hold a name or an address that can be corrected.
+      if (leave && (view === "list" || view === "open")) quit(message);
+      else showError(message);
     } finally {
       busy = false;
       dialog.removeAttribute("aria-busy");
@@ -362,7 +368,10 @@ export function pickProject({
       }
       if (!next) {
         location = await local.choose();
-        if (!location) return;
+        if (!location) {
+          if (leave && view === "list") quit("");
+          return;
+        }
         next = location;
         children = await local.list(location, next);
         pending.length = 0;
@@ -403,6 +412,11 @@ export function pickProject({
         !existing,
       );
     }, view === "checkout" ? "clone" : "folder");
+  }
+
+  function quit(reason) {
+    dialog.close();
+    leave(reason);
   }
 
   function choose(project, added = false) {

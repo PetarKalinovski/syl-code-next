@@ -1035,10 +1035,10 @@ function recheckTerminal() {
 }
 
 // A mission runs on this computer, so its folder comes from here.
-function chooseMissionFolder(selected, done) {
+function chooseMissionFolder(selected, done, leave) {
   pickProject({
     machines: session.machines(), projects, folders, local,
-    machineId: "local", selected: selected?.path ?? null, locked: true, required: true,
+    machineId: "local", selected: selected?.path ?? null, locked: true, required: true, leave,
     accept(machineId, project, added, pending) {
       const kept = keepProject(project, added, pending);
       if (projectOf(current) === kept) {
