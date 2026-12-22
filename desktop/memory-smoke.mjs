@@ -6,6 +6,8 @@ import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { headlessDesktop } from "./headless.mjs";
 import { taskFixture } from "./task-fixture.mjs";
+import { attachTasks } from "./task-ipc.mjs";
+import { taskTools } from "./task-tools.mjs";
 
 const gitPath = execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim();
 
@@ -65,10 +67,18 @@ async function exercise(width) {
   const calls = async () => (await readFile(join(bin, "calls"), "utf8")).trim().split("\n").map(JSON.parse);
   const last = async () => (await calls()).at(-1);
   const sessions = join(dir, "sessions");
+  let server;
   try {
     await headlessDesktop({
       profile, width, choose: () => project,
-      setup: (bridge) => attachAgents({ ...bridge, accounts: agentAccounts(profile), approve: () => false }),
+      setup(bridge) {
+        const accounts = agentAccounts(profile);
+        const controller = attachTasks({ ...bridge, profile, accounts });
+        server = taskTools(controller.agentTasks);
+        bridge.saving = controller.saving;
+        bridge.saved = controller.saved;
+        attachAgents({ ...bridge, accounts, taskTools: server, approve: () => false });
+      },
     }, async ({ page, snapshot, capture, restart }) => {
       const find = (selector) => page.locator(selector);
       const click = (selector) => find(selector).click();
@@ -162,28 +172,63 @@ async function exercise(width) {
       await send("Read with Claude", 1, "I read");
       await send("Do you know them?", 2, "I remember");
       assert.ok((await last()).claude);
-      // The sign-in behind it is replaced. Its session holds the first account's conversation.
-      const held = (await current()).agentSession.id, before = (await calls()).length;
-      await writeFile(join(bin, "who"), "second@example.invalid");
-      await submit("Who is this?");
-      await find(".notice").filter({ hasText: "sign-in changed. Start a fresh session" }).waitFor();
-      assert.equal((await calls()).length, before, "Nothing may reach the other account");
-      assert.equal(await find("#compose textarea").inputValue(), "Who is this?");
+      // The sign-in behind it is replaced. The conversation still belongs to the
+      // first account, with its session and also after another model ended that.
+      const held = await current(), before = (await calls()).length;
+      const signIn = (who) => writeFile(join(bin, "who"), who);
+      const refused = async (reason) => {
+        await submit("Who is this?");
+        await find(".notice").filter({ hasText: reason }).filter({ hasText: "nothing was sent" }).waitFor();
+        assert.equal((await calls()).length, before, "Nothing may reach the other account");
+        assert.equal(await find("#compose textarea").inputValue(), "Who is this?");
+      };
+      const pickModel = async (id) => {
+        await click("#compose [data-action=models]");
+        await click(`#model-picker [data-model="${id}"]:enabled`);
+      };
+      await signIn("second@example.invalid");
+      await refused("is signed in to another account now");
       await capture("memory-replaced");
-      await settings();
-      await click("#agent-settings .fresh");
-      await click("#agent-settings .apply");
+      assert.equal((await current()).agentSession.id, held.agentSession.id);
+      await restart();
+      await pickModel("opus");
+      assert.deepEqual([(await current()).id, (await current()).agentSession], [held.id, undefined]);
+      await refused("is signed in to another account now");
+      // When the CLI can't say who it is, the message waits too.
+      await signIn("");
+      await refused("couldn’t check who is signed in");
+      // The first account can go on where it was.
+      await signIn("first@example.invalid");
       await click(".send");
       await find(".response").nth(2).filter({ hasText: "I read" }).waitFor();
-      assert.deepEqual([(await last()).resume, (await current()).agentSession.id === held], ["", false]);
+      assert.deepEqual((await last()).texts.filter((text) => !text.startsWith("I ")), ["Read with Claude", "Do you know them?", "Who is this?"]);
       await rm(sessions, { recursive: true });
       await submit("Are they still there?");
       await notice.filter({ hasText: "Claude Code" }).waitFor();
       await click(".send");
       await find(".response").nth(3).filter({ hasText: "I read" }).waitFor();
+      // The other account gets a new chat, from the settings or the menu.
+      await signIn("second@example.invalid");
+      const whole = await current();
+      for (const choose of [
+        async () => { await settings(); await capture("memory-moved"); await find("#agent-settings .apply").filter({ hasText: "Start new chat" }).click(); },
+        () => pickModel("sonnet"),
+      ]) {
+        await submit("And now?");
+        await find(".notice").filter({ hasText: "is signed in to another account now" }).waitFor();
+        await choose();
+        assert.deepEqual([(await current()).history, (await current()).owner], [[], undefined]);
+        await send("Hello from the other one", 1, "I read");
+        assert.deepEqual([(await last()).texts, (await last()).resume], [["Hello from the other one"], ""]);
+        assert.notEqual((await current()).owner, whole.owner);
+        await nav();
+        await find(".row").filter({ hasText: "Read with Claude" }).locator("[data-action=open]").click();
+        assert.deepEqual((await current()).history, whole.history);
+      }
+      await signIn("first@example.invalid");
 
       // Another account gets a new chat. It keeps its own session there.
-      const other = (await current()).agentSession.id;
+      const other = whole.agentSession.id;
       await settings();
       await find("#agent-settings [name=account]").waitFor();
       await page.keyboard.press("Escape");
@@ -197,9 +242,24 @@ async function exercise(width) {
       await send("Known at work?", 2, "I remember");
       assert.notEqual((await last()).resume, other);
       assert.equal((await readdir(join(work, "sessions"))).length, 1);
-      console.log(width, "New project chats keep the agent’s session through follow-ups and a restart. A replaced sign-in never gets one. A deleted session is named and the next send carries the recent messages. Off stays off. No project keeps nothing.");
+      await rm(join(work, "sessions"), { recursive: true });
+
+      // A mission's coordinator keeps its session as well, without being asked to.
+      await nav();
+      await click("[data-action=new-mission]");
+      const mission = find("#mission-brief");
+      await mission.locator("[name=name]").fill("Plan the beds");
+      await mission.locator("[name=brief]").fill("Plan the herb beds.");
+      await mission.locator(".apply:enabled").click();
+      await find(".response").filter({ hasText: "I read" }).waitFor().catch(async () => { await send("Begin", 1, "I read"); });
+      const plan = (await current()).agentSession;
+      assert.deepEqual([(await last()).kept, (await last()).resume, Boolean((await current()).mission)], [true, "", true]);
+      await send("And the shade?", 2, "I remember");
+      assert.deepEqual([(await last()).resume, (await last()).texts], [plan.id, ["And the shade?"]]);
+      console.log(width, "New project chats and missions keep the agent’s session through follow-ups and a restart. A replaced sign-in gets neither the session nor the conversation, whatever the model. A deleted session is named and the next send carries the recent messages. Off stays off. No project keeps nothing.");
     });
   } finally {
+    await server?.close();
     process.env = env;
     await cleanup();
   }

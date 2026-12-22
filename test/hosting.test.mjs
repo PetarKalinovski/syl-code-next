@@ -54,7 +54,7 @@ function fixture(t, { provider = "Codex", named = true, path, project } = {}) {
     if (name === "syl:task-state") contents.emit("tasks", structuredClone(message.tasks));
   };
   const hosting = attachHosting({
-    ...bridge, signedIn: signedIn.ask, load: () => structuredClone(snapshot), copy: (link) => clipboard.push(link),
+    ...bridge, owner: signedIn.ask, load: () => structuredClone(snapshot), copy: (link) => clipboard.push(link),
     async listen(host, options) {
       events.push({ host, ...options });
       return "https://work.test-net.ts.net:8899";

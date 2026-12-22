@@ -295,6 +295,8 @@ if (agents) {
 // or elsewhere without the user picking it.
 const choices = new Map(saved?.choices?.map(({ project, ...choice }) => [project, choice]));
 const inherited = new WeakSet();
+// Chats written by another account than the one their CLI is signed in to now.
+const moved = new WeakSet();
 
 let saveTimer;
 let saveFailed = false;
@@ -1212,13 +1214,19 @@ function needsVerification(chat) {
 }
 
 function applyCoordinator(chat, { provider, options, reset }) {
-  const previous = { model: chat.model, agent: chat.agent, agentSession: chat.agentSession };
+  const previous = { model: chat.model, agent: chat.agent, agentSession: chat.agentSession, owner: chat.owner };
   const work = workFor(chat);
   work.pause();
+  // A coordinator with another sign-in takes the mission over.
+  if (moved.has(chat) || modelFor(chat) !== provider || settingsFor(chat).account !== options.account) {
+    delete chat.owner;
+    reset = true;
+  }
   chat.model = provider;
   chat.agent = options;
   if (reset) delete chat.agentSession;
   if (saveWorkspace(null, chat.taskKey)) {
+    moved.delete(chat);
     tasks?.parentChanged(chat.taskKey);
     return true;
   }
@@ -1228,6 +1236,8 @@ function applyCoordinator(chat, { provider, options, reset }) {
 
 function chooseModel(chat, anchor) {
   const initial = taskAgent(modelFor(chat), settingsFor(chat));
+  // It can't go on with the account in use now.
+  if (moved.has(chat)) delete initial.profile;
   const work = workFor(chat);
   // Another sign-in never receives this conversation.
   const separate = !chat.mission && hasContent(chat);
@@ -1248,7 +1258,7 @@ function chooseModel(chat, anchor) {
       const { provider, ...fields } = choice;
       const same = initial.provider === provider && initial.account === choice.account;
       // A conversation from before sign-in checks can't show which account it belongs to.
-      const verified = same && (previous.profile || !separate);
+      const verified = same && !moved.has(chat) && (previous.profile || !separate);
       if (needsVerification(chat) || (same && previous.profile && previous.profile !== choice.profile)) {
         configureAgent(chat, needsVerification(chat), choice);
         return;
@@ -1287,7 +1297,7 @@ function configureAgent(chat, verify = needsVerification(chat), selected) {
   const turn = work.active;
   if (turn && (!chat.mission || turn.withFiles || turn.fromLink || turn.stopping)) return;
   editAgentSettings({
-    agents, provider, chat, hasContent: hasContent(chat), verify,
+    agents, provider, chat, hasContent: hasContent(chat), moved: moved.has(chat), verify,
     initial: selected, pending: turn?.handoff, running: Boolean(turn), queued: Boolean(work.items.length),
     save(options, separate, forget, chosen, when) {
       if (current !== chat || remote?.active || work.active !== turn || turn?.stopping || work.files)
@@ -1362,6 +1372,7 @@ function recordAnswer(chat, text, project, model, response) {
     if (response.review) rememberReview(next, response.review);
     next.agent = chat.agent;
     next.agentSession = response.session;
+    if (response.owner) next.owner = response.owner;
     workByChat.set(next, workFor(chat));
   }
   drafts.delete(chat);
@@ -1475,7 +1486,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
     }
     requested = true;
     response = await agents.run({
-      ...target, turnId: turn.turnId, expectedScope, linkTicket, files, taskKey: chat.taskKey, brief: chat.mission?.brief,
+      ...target, owner: chat.owner, turnId: turn.turnId, expectedScope, linkTicket, files, taskKey: chat.taskKey, brief: chat.mission?.brief,
       history: chat.legacy ? chat.history.slice(chat.legacy.importedMessages) : chat.history, text,
     });
     if (withFiles && response.answer) response.files = work.files.map(picked);
@@ -1490,6 +1501,8 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   if (work.active !== turn || response.abandoned) return;
   const draft = session.draft(chat);
   if (response.interrupted) delete chat.agentSession;
+  if (response.moved) moved.add(chat);
+  else if (response.answer) moved.delete(chat);
   if (response.answer) {
     response.work = work.record(response.answer);
     response.model = turn.uses;

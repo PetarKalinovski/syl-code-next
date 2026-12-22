@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -310,6 +311,21 @@ test("a reply from the longest model ID at any effort can be saved, and nothing 
   }
   data.rows[0].chat.history[1].model = "m".repeat(161);
   assert.throws(() => store.save(data), /invalid workspace/);
+});
+
+test("a chat keeps its account and its session setting, with or without a project", (t) => {
+  const { store } = fixture(t);
+  const data = workspace();
+  const { chat } = data.rows[0];
+  Object.assign(chat, { owner: "a".repeat(64), project: null, agent: { ...agentDefaults, remember: true } });
+  delete chat.agentSession;
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+  for (const change of [{ owner: "me@example.invalid" }, { owner: "" }, { agentSession: { id: randomUUID(), scope: "b".repeat(64) } }]) {
+    const wrong = structuredClone(data);
+    Object.assign(wrong.rows[0].chat, change);
+    assert.throws(() => store.save(wrong), /invalid workspace/, JSON.stringify(change));
+  }
 });
 
 test("the choice last used in each project is saved once per known project", (t) => {

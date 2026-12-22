@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { linkedProfile, profileKey } from "./agent-accounts.mjs";
 import { attachReviews } from "./change-review.mjs";
 import { modelSuggestions, runAgent } from "../src/agents.mjs";
-import { readOwner } from "../src/agent-status.mjs";
+import { NotInstalled, readOwner } from "../src/agent-status.mjs";
 import { localProviders, agentDefaults, chatContext, editLevels, validBrief, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
 
 function identifyTurn(project, provider, account, options, editable) {
@@ -28,21 +28,27 @@ export function legacySession(project, provider, account, options, editable, ses
     [true, false].some((old) => sessionScope(project, provider, account, options, old) === session.scope);
 }
 
-// A CLI session holds a whole conversation, so it stays with the account it
-// began with. A sign-in kept in a file is already part of the scope. For one
-// in the keychain, ask the CLI. Without an answer the session isn't reused.
-async function boundScope(scope, provider, account, owner) {
-  // Antigravity can't answer. The user turned its session on knowing that.
-  if (provider === "Antigravity" || !linkedProfile(provider, account).confirmLogin) return scope;
-  const who = await owner(provider, account?.path).catch(() => "");
-  return who ? createHash("sha256").update(JSON.stringify([scope, who])).digest("hex") : undefined;
+const digest = (...fields) => createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+
+// Who a conversation goes to. A sign-in kept in a file is already part of the
+// profile, so there is nothing to add. One in the keychain can be replaced
+// without a trace, so ask the CLI. The result is empty when it can't say.
+export async function signedIn(provider, account, owner = readOwner) {
+  if (!linkedProfile(provider, account).confirmLogin) return;
+  const who = await owner(provider, account?.path).catch((error) => {
+    if (error instanceof NotInstalled) throw error;
+    return "";
+  });
+  return who && digest(provider, who);
 }
 
 // What the next message does with a saved session: `fits` continues it and
 // `replaced` starts a new one. With neither it belongs to something else.
-export async function checkSession(session, { project, provider, account, options, editable }, owner = readOwner) {
+export function checkSession(session, { project, provider, account, options, editable }, who) {
   const scope = sessionScope(project, provider, account, options, editable);
-  const bound = await boundScope(scope, provider, account, owner);
+  // A session holds a whole conversation, so it stays with the account it
+  // began with. Without knowing that account it isn't reused.
+  const bound = who === undefined ? scope : who && digest(scope, who);
   // One saved before accounts were checked could be anyone's.
   const unproven = !bound || (bound !== scope && session?.scope === scope);
   const replaced = unproven || legacySession(project, provider, account, options, editable, session);
@@ -157,7 +163,7 @@ export function attachAgents({
     if (!trusted(event) || !localChat(request)) {
       return { error: "Choose a chat on this computer." };
     }
-    const { id, turnId, expectedScope, provider, project, history, text, files, taskKey, brief,
+    const { id, turnId, expectedScope, provider, project, history, text, files, taskKey, brief, owner: expectedOwner,
       options = agentDefaults, editable = false } = request;
     if (!validSessionId(turnId)) return { error: "Start a new turn and try again." };
     if (!localProviders.includes(provider) || !validOptions(options) ||
@@ -223,10 +229,17 @@ export function attachAgents({
         signal.throwIfAborted();
         if (!allowed) return { error: "Request declined.", declined: true };
       }
-      const saved = options.remember ? await previous(id) : undefined;
-      const { bound, replaced, fits } = options.remember
-        ? await checkSession(saved, { project: grant, provider, account, options, editable }, owner) : {};
+      const [who, saved] = await Promise.all([signedIn(provider, account, owner), options.remember ? previous(id) : undefined]);
       signal.throwIfAborted();
+      // The conversation belongs to the account that wrote it, whatever model,
+      // access or session comes next.
+      if (expectedOwner !== undefined && who !== expectedOwner) {
+        return who === "" ? { error: `Syl couldn’t check who is signed in to ${provider}, so nothing was sent. Try again.` }
+          : { moved: true, error: `${provider} is signed in to another account now, so nothing was sent. Sign back in, or ` +
+            (brief === undefined ? "start a new chat from agent settings." : "save the coordinator again in agent settings to go on with this account.") };
+      }
+      const { bound, replaced, fits } = options.remember
+        ? checkSession(saved, { project: grant, provider, account, options, editable }, who) : {};
       if (saved && !replaced && !fits) {
         return { error: "The project or sign-in changed. Start a fresh session in agent settings." };
       }
@@ -282,7 +295,7 @@ export function attachAgents({
       const session = { id: sessionId, scope: bound };
       const review = await capture?.finish();
       signal.throwIfAborted();
-      return { answer, scope, ...(tools.length && { tools }), session: validSession(session) ? session : undefined, review };
+      return { answer, scope, ...(who && { owner: who }), ...(tools.length && { tools }), session: validSession(session) ? session : undefined, review };
     } catch (error) {
       if (!scope) hosting?.checkScope(id, null);
       const stopped = runSignal.aborted && error === runSignal.reason;

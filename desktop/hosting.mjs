@@ -3,11 +3,11 @@ import { isDeepStrictEqual } from "node:util";
 import { chatToHost, hostedChat } from "../src/hosted-chat.mjs";
 import { hostHttp } from "../src/host-http.mjs";
 import { linkedProfile } from "./agent-accounts.mjs";
-import { checkSession, sessionScope } from "./agent-ipc.mjs";
+import { checkSession, sessionScope, signedIn } from "./agent-ipc.mjs";
 import { serveTailnet } from "./tailnet-serve.mjs";
 
 export function attachHosting({
-  contents, ipcMain, trusted, load, accounts, verifyGrant, copy, tunnel = serveTailnet, listen = hostHttp, signedIn,
+  contents, ipcMain, trusted, load, accounts, verifyGrant, copy, tunnel = serveTailnet, listen = hostHttp, owner: whoIs,
 }) {
   let owner;
   let review;
@@ -100,8 +100,8 @@ export function attachHosting({
       const identity = await checkIdentity(host, initial);
       if (initial.session) {
         const { project, options, editable } = initial.route;
-        const session = await checkSession(initial.session, { project, provider: identity.provider, account: identity.account,
-          options: { ...options, profile: initial.profile }, editable }, signedIn);
+        const session = checkSession(initial.session, { project, provider: identity.provider, account: identity.account,
+          options: { ...options, profile: initial.profile }, editable }, await signedIn(identity.provider, identity.account, whoIs).catch(() => ""));
         // The next message can replace a session. A link bound to it now would
         // end when that message saves the new one.
         replaced = session.replaced;

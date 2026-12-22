@@ -14,7 +14,7 @@ import { TurnQueue } from "../src/turn-queue.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 
-async function fixture(t, previous = () => { throw new Error("Unexpected resume"); }, taskTools, owner = () => { throw new Error("Unexpected sign-in check"); }) {
+async function fixture(t, previous = () => { throw new Error("Unexpected resume"); }, taskTools, owner = async () => "") {
   const root = await realpath(await mkdtemp(join(tmpdir(), "syl-grants-")));
   const environment = process.env;
   process.env = { HOME: root, PATH: root, TMPDIR: root };
@@ -760,6 +760,21 @@ printf '%s\\n' '{"type":"system","subtype":"init","session_id":"${id}"}' '{"type
   const replaced = await send(request);
   assert.match(replaced.error, /sign-in changed.*fresh session/);
   assert.equal((await lines("calls")).length, 2, "Nothing is sent");
+  // The conversation is as private as its session. A new model, effort or
+  // access starts a new session but not a new conversation.
+  assert.match(first.owner, /^[a-f0-9]{64}$/);
+  for (const change of [{ options: { ...request.options, model: "sonnet" } }, { options: { ...request.options, effort: "low" } },
+    { editable: "full" }, { options: agentDefaults }, { project: null, editable: false, options: agentDefaults }]) {
+    const reply = await send({ ...request, ...change, owner: first.owner });
+    assert.deepEqual([reply.moved, /another account now, so nothing was sent/.test(reply.error)], [true, true], JSON.stringify(change));
+  }
+  who = "";
+  const unsure = await send({ ...request, owner: first.owner });
+  assert.deepEqual([unsure.moved, /couldn’t check who is signed in.*nothing was sent/.test(unsure.error)], [undefined, true]);
+  assert.equal((await lines("calls")).length, 2, "Nothing is sent");
+  who = "first@example.invalid";
+  assert.equal((await send({ ...request, options: { ...request.options, model: "sonnet" }, previous: undefined, owner: first.owner })).error,
+    "The project or sign-in changed. Start a fresh session in agent settings.");
   // Nobody can say whose it is: carry on without it and don't save another.
   for (const unknown of ["", new Error("PRIVATE")]) {
     who = unknown;
@@ -774,9 +789,11 @@ printf '%s\\n' '{"type":"system","subtype":"init","session_id":"${id}"}' '{"type
   const renewed = await send(request);
   assert.deepEqual([renewed.answer, renewed.session], ["Ready", first.session]);
   assert.doesNotMatch((await lines("calls")).at(-1), /--resume/);
+  // Without a session too, the answer names the account the next message may go to.
   asked = 0;
-  await send({ ...request, options: agentDefaults });
-  assert.equal(asked, 0, "Without a session nobody is asked");
+  const plain = await send({ ...request, options: agentDefaults, owner: first.owner });
+  assert.deepEqual([plain.answer, plain.owner, asked], ["Ready", first.owner, 1]);
+  assert.deepEqual([(await send({ ...request, provider: "Antigravity" })).error, asked], ["Antigravity can’t keep a session.", 1]);
 });
 
 test("local profiles stay provider-specific and unavailable paths never become default sign-ins", async (t) => {

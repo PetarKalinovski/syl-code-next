@@ -18,7 +18,8 @@ function describeUsage(report, status) {
 // The last reply and the last look at the account both carry limits.
 const newest = (report, status) => status?.limits && !(report?.limits.length && report.time > status.time) ? status : report;
 
-export function editAgentSettings({ agents, provider, chat, hasContent, queued, verify, save, initial, pending, running }) {
+// `moved` means the CLI is signed in to another account than the one that wrote this chat.
+export function editAgentSettings({ agents, provider, chat, hasContent, moved, queued, verify, save, initial, pending, running }) {
   const mission = Boolean(chat.mission);
   const dialog = document.createElement("dialog");
   dialog.id = "agent-settings";
@@ -64,7 +65,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
   let refresh;
   // A different sign-in never receives this conversation. A different model of
   // the same one can carry on with it.
-  const separate = () => hasContent && (choice.provider !== provider || choice.account !== options.account ||
+  const separate = () => hasContent && (moved || choice.provider !== provider || choice.account !== options.account ||
     (options.profile ? options.profile !== choice.profile : !chat.unsent && hasAgentHistory(chat)));
 
   function update() {
@@ -135,7 +136,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, queued, 
       return;
     }
     const previous = { context: "recent", ...options };
-    const reset = forget || selected !== provider || Object.keys(value).some((key) => previous[key] !== value[key]);
+    const reset = forget || moved || selected !== provider || Object.keys(value).some((key) => previous[key] !== value[key]);
     const error = save(value, !mission && separate(), reset, selected, when?.value);
     if (typeof error === "string") alert.textContent = error;
     else dialog.close();
