@@ -34,14 +34,23 @@ reader.validateLink = (address) => Boolean(webLink(address) || fileReference(add
 // Web addresses and file paths written without Markdown. Underscores before one
 // can be emphasis, so they are left for the reader to pair.
 const plainAddress = new RegExp(String.raw`(?<![A-Za-z0-9.\/:@-]_{0,8})(?:` +
-  String.raw`(?<web>[Hh][Tt][Tt][Pp][Ss]?:\/\/(?:[^\s<>"\x60\[\]\u3000-\u303f\uff01-\uff20]|\[[^\s<>"\x60\[\]]*\])+)|` +
+  String.raw`(?<web>[Hh][Tt][Tt][Pp][Ss]?:\/\/(?:[^\s<>"\x60\[\]]|\[[^\s<>"\x60\[\]]*\])+)|` +
   String.raw`(?<file>(?:\.?\/[\w@+-]|\.[\w@+-]|[A-Za-z0-9@+-])[\w./@+-]{0,511}?(?::[1-9]\d{0,7}(?::[1-9]\d{0,7})?|#L[1-9]\d{0,7}))(?!_{0,8}[A-Za-z0-9\/:-]))`, "g");
 
-// An address ends before the punctuation and marks of the sentence around it.
+// An address runs until a space, as on GitHub, without the punctuation and marks
+// that end the sentence around it. A closing bracket stays if it opened inside.
+const sentenceEnd = ".,:!?}*_~\u2026\u3002\uff0e\uff61\uff0c\u3001\uff1b\uff1a\uff01\uff1f";
+const quotes = { "'": "'", "\u2019": "\u2018" };
+const brackets = { ")": "(", "\uff09": "\uff08", "\u300d": "\u300c", "\u300f": "\u300e", "\u3011": "\u3010", "\u300b": "\u300a",
+  "\u201d": "\u201c", "\u00bb": "\u00ab" };
+const closing = Object.fromEntries(Object.entries(brackets).map(([close, open]) => [open, close]));
+
 function addressEnd(raw, prior) {
-  const quotes = { "'": "'", "\u2019": "\u2018" };
-  let spare = 0;
-  for (const char of raw) spare += char === ")" ? 1 : char === "(" ? -1 : 0;
+  const spare = {};
+  for (const char of raw) {
+    if (char in brackets) spare[char] = (spare[char] ?? 0) + 1;
+    else if (char in closing) spare[closing[char]] = (spare[closing[char]] ?? 0) - 1;
+  }
   let end = raw.length;
   for (; end && raw[end - 2] !== "\\"; end--) {
     const last = raw[end - 1];
@@ -50,7 +59,7 @@ function addressEnd(raw, prior) {
       const code = /&#?\w{1,31};$/.exec(raw.slice(Math.max(0, end - 34), end))?.[0];
       if (code && reader.utils.unescapeAll(code) !== code) end -= code.length - 1;
     }
-    else if (last === ")" ? spare-- <= 0 : last in quotes ? prior !== quotes[last] : !".,:!?}*_~\u201d\u00bb\u2026".includes(last)) break;
+    else if (last in brackets ? spare[last]-- <= 0 : last in quotes ? prior !== quotes[last] : !sentenceEnd.includes(last)) break;
   }
   return end;
 }
@@ -147,8 +156,23 @@ function joinLinks(tokens) {
 // A pipe inside inline code belongs to the code. Extra cells join the last
 // column, so a row never loses text.
 function cells(line, columns) {
+  const row = line.replace(/^[\s>]*\|?/, "").trimEnd();
+  // Inline code ends at the next run of exactly as many backticks, if there is one.
+  const runs = new Map();
+  for (const { 0: { length }, index } of [...row.matchAll(/`+/g)].reverse()) {
+    if (!runs.has(length)) runs.set(length, []);
+    runs.get(length).push(index);
+  }
   const result = [""];
-  for (const [part] of line.replace(/^[\s>]*\|?/, "").trimEnd().matchAll(/`[^`]+`|\\?[^]/g)) {
+  for (let at = 0, next; at < row.length; at = next) {
+    next = at + (row[at] === "\\" ? 2 : 1);
+    if (row[at] === "`") {
+      while (row[next] === "`") next++;
+      const size = next - at, ends = runs.get(size) ?? [];
+      while (ends.at(-1) <= at) ends.pop();
+      if (ends.length) next = ends.at(-1) + size;
+    }
+    const part = row.slice(at, next);
     if (part === "|") result.push("");
     else result[result.length - 1] += part.replaceAll("\\|", "|");
   }

@@ -67,6 +67,12 @@ test("tables, nested steps and checklists keep the structure the agent wrote", (
   // A row with too many cells keeps all its text in the last column.
   assert.match(compact("| a | b |\n| - | - |\n| 1 | 2 | 3 |\n| `c \\| d` | |\n| ` | 4 |"), new RegExp("<tr><td>1</td><td>2 \\| 3</td></tr>" +
     "<tr><td><code>c \\| d</code></td><td></td></tr><tr><td>`</td><td>4</td></tr>"));
+  // Inline code can use any number of backticks. A run without its pair is text.
+  const row = (text) => compact("| a | b |\n| - | - |\n" + text).match(/<tbody><tr>(.*)<\/tr><\/tbody>/)[1];
+  assert.equal(row("| ``a`|b`` | 42 |"), "<td><code>a`|b</code></td><td>42</td>");
+  assert.equal(row("| ```x|``|y``` | `z|` |"), "<td><code>x|``|y</code></td><td><code>z|</code></td>");
+  assert.equal(row("| ``a | b` |"), "<td>``a</td><td>b`</td>");
+  assert.equal(row("| \\`a | b` |"), "<td>`a</td><td>b`</td>");
   assert.doesNotMatch(compact("a | b\nplain words"), /<table>/);
   assert.equal(compact("1. Open\n   - find\n   - remove\n\n2. Run\n\n   Twice\n3. Done"),
     '<div class="markdown" dir="auto"><ol><li><p>Open</p><ul><li>find</li><li>remove</li></ul></li>' +
@@ -81,6 +87,15 @@ test("tables, nested steps and checklists keep the structure the agent wrote", (
   assert.match(tasks, /aria-label="Done">✓<\/span>Fixed/);
   assert.match(tasks, /aria-label="Not done"><\/span>Docs/);
   assert.match(compact("It shipped in\n2024. Then nothing."), /<p>It shipped in\n2024. Then nothing.<\/p>/);
+});
+
+test("an address opens the same page however the agent writes it", () => {
+  const opened = (text) => [...markdown(text).matchAll(/data-url="([^"]*)"/g)].map((match) => match[1]);
+  for (const address of ["https://example\u3002org/a", "https://site\uff11\uff12\uff13.example/docs", "https://\u4f8b\u3048.jp/\u3001x",
+    "https://example.org/a\uff08b\uff09", "https://example.org/\u6771\u4eac\u3002\u5730\u56f3", "https://example.org/\u300ca\u300d",
+    "https://example.org/a|b", "https://\ud83c\udf55.example/a", "https://example.org/a(b)?c=[d]"])
+    for (const text of ["See " + address + " now", "[here](" + address + ")", "<" + address + ">"])
+      assert.deepEqual(opened(text), [webLink(address).href.replaceAll("&", "&amp;")], text);
 });
 
 test("web links open only plain pages and never hide where they go", () => {
@@ -152,7 +167,7 @@ test("a link in a reply opens exactly the address the agent wrote", () => {
     "https://example.org/~_*_": "https://example.org/~_*_",
     "**https://example.org/_?_** and https://example.org/*,* *b*": ["https://example.org/_?_", "https://example.org/*,*"],
     "\u201chttps://example.org/a\u201d and \u2018https://example.org/b\u2019": ["https://example.org/a", "https://example.org/b"],
-    "\u898bhttps://example.org/a\u3002\u6b21": "https://example.org/a",
+    "\u300chttps://example.org/a\u300d\u3002 \uff08https://example.org/b\uff09": ["https://example.org/a", "https://example.org/b"],
     "https://example.org/a_.": "https://example.org/a_",
     "[see https://example.org/a](https://example.org/b)": "https://example.org/b",
     "[https://example.org/a_b_](https://example.org/b)": "https://example.org/b",
