@@ -233,6 +233,56 @@ test("a link in a reply opens exactly the address the agent wrote", () => {
   assert.equal(compact("<https://example.org/a>").replace(/<[^>]*>/g, ""), "https://example.org/a");
 });
 
+test("an encoded character in an address reads like the character itself", () => {
+  const opened = (text) => [...markdown(text).matchAll(/data-url="([^"]*)"[^>]*>([^<]*)</g)].map(([, ...link]) => link);
+  for (const [text, url, label] of [["https://example.or&#103;", "https://example.org/", "https://example.org"],
+    ["https://ex&#x61;mple.org/a", "https://example.org/a", "https://example.org/a"],
+    ["https://example.org/caf&eacute;", "https://example.org/caf%C3%A9", "https://example.org/caf\u00e9"],
+    ["https://example.org/caf&eacute;s.", "https://example.org/caf%C3%A9s", "https://example.org/caf\u00e9s"],
+    ["https://example.org/a&#49;, then", "https://example.org/a1", "https://example.org/a1"],
+    ["https://example.org/?a&#61;", "https://example.org/?a=", "https://example.org/?a="],
+    ["https://example.org/a&#95;", "https://example.org/a_", "https://example.org/a_"], ["*See https://example.org/a&ast;.*", "https://example.org/a*", "https://example.org/a*"],
+    ["https://example.org/a%&#63;_.", "https://example.org/a%?_", "https://example.org/a%?_"], ["https://example.org/a?&#95;", "https://example.org/a?_", "https://example.org/a?_"]])
+    assert.deepEqual(opened(text), [[url, label]], text);
+  // Punctuation, brackets and quotes around it stay outside, and a space or "<" ends it.
+  for (const text of ["&lt;https://example.org/a&gt;", "(https://example.org/a&#41;", "&#40;https://example.org/a&rpar;.", "https://example.org/a&period;", "https://example.org/a&hellip;",
+    "&quot;https://example.org/a&quot;", '"https://example.org/a&quot;b"', "&#39;https://example.org/a&#39;", "https://example.org/a&nbsp;b", "https://example.org/a&lt;b"])
+    assert.deepEqual(opened(text), [["https://example.org/a", "https://example.org/a"]], text);
+  assert.deepEqual(opened("https://example.org/a_&#40;b&#41;"), [["https://example.org/a_(b)", "https://example.org/a_(b)"]]);
+});
+
+test("a link that can't open stays text, with nothing in it to open", () => {
+  const text = (html) => html.replace(/^<div[^>]*>|<\/div>$/g, "").replace(/<\/?(?:strong|code)>/g, "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"');
+  const targets = ["file:///tmp/test", "ftp://files.example/a", "https://user:pass@label.example/", "https://label.example\\@evil.example/", "javascript:alert(1)", "data:text/html,a", "mailto:a@b.example",
+    "//label.example", "#part", "/etc/passwd", "../up.md", "https://a.example/\u202e", 'ftp://files.example/a "https://title.example"'];
+  const labels = ["https://label.example", "<https://label.example>", "see <https://label.example>, https://b.example", "**https://label.example**", "`src/a.mjs:12`", "src/a.mjs:12", "![shot](https://label.example/a.png)"];
+  for (const target of targets)
+    for (const label of labels) {
+      const shown = label.replace(/[*`]/g, "");
+      for (const mark of ["", "!"]) {
+        const html = markdown("Go " + mark + "[" + label + "](" + target + ") now", root);
+        assert.doesNotMatch(html, /<button/, target);
+        if (!mark) assert.equal(text(html), "<p>Go [" + shown + "](" + target.replace("\\", "") + ") now</p>");
+      }
+      // The definition of a link can stand apart. It stays readable too.
+      const [use, definition] = markdown("[" + label + "][r]\n\n[r]: " + target, root).split("</p><p>");
+      assert.doesNotMatch(use, /<button/, target);
+      assert.match(definition, /^\[r\]: /);
+    }
+  for (const plain of ["<ftp://files.example/a>", "<see:(https://label.example)>", "<a@b.example>", "std::vector<std::string>"])
+    assert.equal(text(markdown(plain, root)), "<p>" + plain + "</p>");
+  // What stands beside it still opens, and a definition that can open still works.
+  assert.match(compact("[a](ftp://b.example) https://c.example"), /<p>\[a\]\(ftp:\/\/b.example\) <button[^>]*data-url="https:\/\/c.example\/"/);
+  assert.match(compact("[a][r]\n\n[r]: https://b.example"), /^<div[^>]*><p><button[^>]*data-url="https:\/\/b.example\/"[^>]*>a<\/button><bdi[^>]*>\(b.example\)<\/bdi><\/p><\/div>$/);
+});
+
+test("a link is one button, whatever its label holds", () => {
+  for (const [label, shown] of [["see <https://one.example> then <https://two.example>", "see https://one.example then https://two.example"],
+    ["<https://one.example><https://two.example>", "https://one.examplehttps://two.example"], ["**a** <https://one.example> `b` ![c](https://img.example/c.png)", "a https://one.example b c"]])
+    assert.match(compact("[" + label + "](https://target.example) after"), new RegExp('^<div[^>]*><p><button[^>]*data-url="https://target.example/"[^>]*>' + shown +
+      '</button><bdi class="link-host">\\(target.example\\)</bdi> after</p></div>$'), label);
+});
+
 test("emphasis pairs up as CommonMark describes, around links, code and file paths", () => {
   const cases = {
     "*(*foo*)*": "<em>(<em>foo</em>)</em>", "**foo \"*bar*\" foo**": "<strong>foo &quot;<em>bar</em>&quot; foo</strong>",

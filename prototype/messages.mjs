@@ -26,12 +26,14 @@ function linkButton(raw, label) {
 // written. A web address is only data on a button, checked here and again by
 // the process that opens it. Images and other addresses never load.
 const reader = new MarkdownIt({ html: false, linkify: false, typographer: false });
-const [ordinaryText] = reader.inline.ruler.getRules("");
-const [table] = reader.block.ruler.getRules("");
+const [ordinaryText] = reader.inline.ruler.getRules(""), [table] = reader.block.ruler.getRules("");
+const [link, image, autolink] = reader.inline.ruler.getRules("").slice(7), reference = reader.block.ruler.getRules("")[6];
 const otherBlocks = reader.block.ruler.getRules("paragraph").filter((rule) => rule !== table);
 let project;
 reader.normalizeLink = reader.normalizeLinkText = (address) => address;
-reader.validateLink = (address) => Boolean(webLink(address) || fileReference(address, project));
+reader.validateLink = () => true;
+const opens = (address) => Boolean(webLink(address) || fileReference(address, project));
+const { unescapeAll } = reader.utils;
 
 // Inline code ends at the next run of exactly as many backticks. A run without
 // one is ordinary text.
@@ -75,14 +77,20 @@ reader.inline.ruler.push("bracket", (state, silent) => {
   return false;
 });
 
+// Any character can be written as a code. These read the one at or before a place.
+const decode = (code = "") => unescapeAll(code);
+const charAt = (src, at) => src[at] === "&" ? decode(/^&#?\w{1,31};/.exec(src.slice(at, at + 34))?.[0] ?? "&") : src[at];
+const charBefore = (src, at) => decode(/(?:&#?\w{1,31};|[^])$/.exec(src.slice(Math.max(0, at - 34), at))?.[0]);
+
 // A web address runs until a space or "<", as on GitHub. It also stops at inline
 // code, at the quote that opened right before it and where a bracket around it
 // closes. The reader only looks ahead silently inside what may be a link's label.
 function webAddress({ src, pos, posMax, open }, runs, silent) {
+  const quoted = charBefore(src, pos) === '"';
   let end = pos, own = 0;
   for (; end < posMax; end++) {
-    const char = src[end], next = src[end + 1];
-    if (/[\s<]/.test(char) || (char === '"' && src[pos - 1] === '"')) break;
+    const char = src[end], next = src[end + 1], read = charAt(src, end);
+    if (/^[\s<]$/.test(read) || (read === '"' && quoted)) break;
     if (char === "`") {
       const { length } = /^`+/.exec(src.slice(end, posMax))[0];
       if (runs.get(length) >= end + length) break;
@@ -98,32 +106,36 @@ function webAddress({ src, pos, posMax, open }, runs, silent) {
 
 // It leaves out the punctuation and marks that end the sentence around it. A
 // closing bracket or quote stays if it opened inside the address.
-const sentenceEnd = ".,:!?*_~\u2026\u3002\uff0e\uff61\uff0c\u3001\uff1b\uff1a\uff01\uff1f";
+const sentenceEnd = ".,:;!?*_~\u2026\u3002\uff0e\uff61\uff0c\u3001\uff1b\uff1a\uff01\uff1f";
 const brackets = { ")": "(", "]": "[", "}": "{", ">": "<", "\uff09": "\uff08", "\u300d": "\u300c", "\u300f": "\u300e", "\u3011": "\u3010",
   "\u300b": "\u300a", "\u201d": "\u201c", "\u2019": "\u2018", "\u00bb": "\u00ab" };
 const closing = Object.fromEntries(Object.entries(brackets).map(([close, open]) => [open, close]));
 
+// An escape or an encoded character counts as the character it stands for.
+function* marks(raw) {
+  for (const [text] of raw.matchAll(/\\[!-\/:-@[-`{-~]|&#?\w{1,31};|[^]/g)) {
+    const char = text.length > 1 ? decode(text) : text;
+    if (char === text) for (const char of text) yield { char, length: 1 };
+    else yield { char, length: text.length, escaped: text[0] === "\\" };
+  }
+}
+
 function addressEnd(raw, prior) {
-  const spare = { "'": 0, '"': 0 };
-  let quoted = prior === "'";
-  for (const char of raw) {
+  const spare = { "'": 0, '"': 0 }, all = [...marks(raw)];
+  let quoted = prior === "'", end = raw.length;
+  for (const { char } of all) {
     if (char in brackets || char === "'" || char === '"') spare[char] = (spare[char] ?? 0) + 1;
     else if (char in closing) spare[closing[char]] = (spare[closing[char]] ?? 0) - 1;
   }
-  let end = raw.length;
-  for (; end && raw[end - 2] !== "\\"; end--) {
-    const last = raw[end - 1];
-    if (last === ";") {
-      // An encoded character is one mark, such as the &gt; after a quoted address.
-      const code = /&#?\w{1,31};$/.exec(raw.slice(Math.max(0, end - 34), end))?.[0];
-      if (code && reader.utils.unescapeAll(code) !== code) end -= code.length - 1;
+  for (const { char, length, escaped } of all.reverse()) {
+    if (escaped) break;
+    if (char === "'" || char === '"') {
+      if (!(char === "'" && quoted) && spare[char] % 2 === 0) break;
+      if (char === "'") quoted = false;
+      spare[char]--;
     }
-    else if (last === "'" || last === '"') {
-      if (!(last === "'" && quoted) && spare[last] % 2 === 0) break;
-      if (last === "'") quoted = false;
-      spare[last]--;
-    }
-    else if (last in brackets ? spare[last]-- <= 0 : !sentenceEnd.includes(last)) break;
+    else if (char in brackets ? spare[char]-- <= 0 : !sentenceEnd.includes(char)) break;
+    end -= length;
   }
   return end;
 }
@@ -136,8 +148,8 @@ reader.inline.ruler.before("text", "address", (state, silent) => {
   if (!here || state.pos < state.refused) return false;
   const { web } = here, raw = web ? webAddress(state, runs, silent) : here.raw;
   if (state.pos + raw.length > state.posMax) return false;
-  const end = web ? addressEnd(raw, state.src[state.pos - 1]) : raw.length;
-  const address = web ? reader.utils.unescapeAll(raw.slice(0, end)) : raw;
+  const end = web ? addressEnd(raw, charBefore(state.src, state.pos)) : raw.length;
+  const address = web ? unescapeAll(raw.slice(0, end)) : raw;
   if (!(web ? webLink(address) : fileReference(raw, project))) {
     if (web) state.refused = state.pos + raw.length;
     return false;
@@ -145,7 +157,7 @@ reader.inline.ruler.before("text", "address", (state, silent) => {
   if (!silent) {
     const token = state.push(web ? "web_address" : "file_path", "", 0);
     token.content = address;
-    token.meta = { after: web && raw.slice(end).split("&", 1)[0] };
+    token.meta = { after: web && unescapeAll(raw.slice(end)) };
   }
   state.pos += end;
   return true;
@@ -166,7 +178,7 @@ reader.inline.ruler2.before("balance_pairs", "address_marks", ({ tokens, delimit
   const after = new Set();
   tokens.forEach(({ type, meta }, i) => {
     if (type !== "web_address") return;
-    for (let left = meta.after.length; left > 0 && tokens[++i]?.type === "text"; left -= tokens[i].content.length) after.add(i);
+    for (let left = meta.after.length; left > 0 && /^text/.test(tokens[++i]?.type); left -= tokens[i].content.length) after.add(i);
   });
   for (const mark of delimiters) if (after.has(mark.token)) mark.open = false;
 });
@@ -202,19 +214,62 @@ function limitDepth(tokens) {
 const plainText = (tokens) => tokens.map(({ type, content, children }) =>
   type === "image" ? plainText(children) : type.endsWith("break") ? " " : content).join("");
 
-// A link shows its label as plain text, so it never holds another button.
+// The library takes any destination. One that can't open keeps what the agent wrote
+// around the label. Its definition, if it has one apart, stays readable as well.
+for (const [name, rule] of Object.entries({ link, image, autolink })) reader.inline.ruler.at(name, (state, silent) => {
+  const { pos, src } = state, first = state.tokens.length + (state.pending ? 1 : 0);
+  if (!rule(state, silent)) return false;
+  if (silent) return true;
+  const token = state.tokens[first];
+  if (name === "image") token.meta = { source: unescapeAll(src.slice(pos, state.pos)) };
+  else if (!opens(token.attrGet("href"))) token.meta = { refused: name === "autolink" ? ["<", ">"] :
+    ["[", unescapeAll(src.slice(reader.helpers.parseLinkLabel(state, pos, true), state.pos))] };
+  return true;
+});
+reader.block.ruler.at("reference", (state, start, end, silent) => {
+  const { env, tokens, line } = state, count = tokens.length, known = env.references ?? {};
+  env.references = {};
+  const found = reference(state, start, end, silent), [[label, link] = []] = Object.entries(env.references);
+  env.references = known;
+  if (!link) return found;
+  known[label] ??= link;
+  if (opens(link.href)) return true;
+  tokens.length = count;
+  state.line = line;
+  return false;
+});
+
+// A link shows its label as plain text, so it never holds another button. Nothing
+// in the label of one that can't open is a button either.
 function joinLinks(tokens) {
   const result = [];
+  const write = (token, content) => {
+    if (result.at(-1)?.type === "text") result.at(-1).content += content;
+    else result.push(Object.assign(token, { type: "text", tag: "", nesting: 0, content }));
+  };
   for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i].type === "link_open") {
-      const start = i;
-      while (tokens[i].type !== "link_close") i++;
-      const link = tokens[start];
-      link.type = "link";
-      link.nesting = 0;
-      link.content = plainText(tokens.slice(start + 1, i));
-      result.push(link);
-    } else result.push(tokens[i]);
+    const link = tokens[i], start = i;
+    if (link.type !== "link_open") {
+      if (link.type === "text") write(link, link.content);
+      else result.push(link);
+      continue;
+    }
+    // An address in angle brackets can stand inside a label.
+    for (let depth = 1; depth; depth += { link_open: 1, link_close: -1 }[tokens[i].type] ?? 0) i++;
+    const label = tokens.slice(start + 1, i), { refused } = link.meta ?? {};
+    if (!refused) {
+      result.push(Object.assign(link, { type: "link", nesting: 0, content: plainText(label) }));
+      continue;
+    }
+    write(link, refused[0]);
+    for (const token of label) {
+      if (token.type === "link_open") write(token, "<");
+      else if (token.type === "link_close") write(token, ">");
+      else if (token.type === "image") write(token, token.meta.source);
+      else if (/^(text|web_address|file_path)$/.test(token.type)) write(token, token.content);
+      else result.push(token.type === "code_inline" ? Object.assign(token, { meta: { refused } }) : token);
+    }
+    write(tokens[i], refused[1]);
   }
   return result;
 }
@@ -297,7 +352,7 @@ reader.core.ruler.push("replies", ({ tokens, Token }) => {
 
 function codeBlock({ content, info }) {
   // Agents often put a file name after the language, so show the whole label.
-  const label = reader.utils.unescapeAll(info).trim();
+  const label = unescapeAll(info).trim();
   const language = label.split(/\s/, 1)[0].slice(0, 32);
   return `<div class="code-block"><div><span>${escape(label || "Code")}</span>
     <button type="button" data-copy-code>${icon("copy", 14)}Copy code</button></div>
@@ -316,8 +371,6 @@ reader.renderer.renderToken = (tokens, i) => {
   }).join("");
   return `<${nesting < 0 ? "/" : ""}${name}${values}>`;
 };
-// Without a page to open, a link stays as the agent wrote it.
-const source = (token, name) => escape("[" + token.content + "](" + token.attrGet(name) + ")");
 const show = (rules) => {
   for (const [type, rule] of Object.entries(rules)) reader.renderer.rules[type] = (tokens, i) => rule(tokens[i]);
 };
@@ -326,12 +379,12 @@ show({
   hardbreak: () => "<br>",
   fence: codeBlock,
   code_block: codeBlock,
-  code_inline: ({ content }) => ((content.includes("/") || /:\d+|#L\d+/.test(content)) && fileButton(content, project)) ||
+  code_inline: ({ content, meta }) => (!meta && (content.includes("/") || /:\d+|#L\d+/.test(content)) && fileButton(content, project)) ||
     "<code>" + escape(content) + "</code>",
   file_path: ({ content }) => fileButton(content, project) || escape(content),
   web_address: ({ content }) => linkButton(content, content) || escape(content),
-  link: (token) => fileButton(token.attrGet("href"), project) || linkButton(token.attrGet("href"), token.content) || source(token, "href"),
-  image: (token) => linkButton(token.attrGet("src"), plainText(token.children)) || "!" + source(token, "src"),
+  link: (token) => fileButton(token.attrGet("href"), project) || linkButton(token.attrGet("href"), token.content),
+  image: (token) => linkButton(token.attrGet("src"), plainText(token.children)) || escape(token.meta.source),
   task_box: ({ meta: done }) => `<span class="task-box" role="img" aria-label="${done ? "Done" : "Not done"}">${done ? "✓" : ""}</span>`,
   table_open: () => '<div class="table" tabindex="0" role="region" aria-label="Table"><table>',
   table_close: () => "</table></div>",
