@@ -453,6 +453,9 @@ export function mountRemotes({
         else html += row;
         continue;
       }
+      // Results have no list of computers, so the one just chosen stays where it was.
+      if (results) idle += `<div><button data-remote="machines" class="connect" data-machine="${machineId}" title="Show its chats">
+        ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><small>Connected</small></button></div>`;
       const rows = [];
       const fresh = drafts.get(key(ref(host, null)));
       const entries = fresh?.text || fresh?.files ? [{ id: null, title: fresh.text.slice(0, 72) || "New chat", projectId: fresh.projectId },

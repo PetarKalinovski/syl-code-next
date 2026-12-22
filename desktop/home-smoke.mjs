@@ -269,8 +269,13 @@ for (const width of [1170, 390]) {
       assert.equal(await find("#search").inputValue(), "tide");
       delete remote.fedora.blockShell;
       await connect(remote.fedora).click();
-      await connect(remote.fedora).waitFor({ state: "detached" });
-      await find("#search").fill("");
+      const connected = find(`#computer-list [data-remote=machines][data-machine="${remote.fedora.id}"]`);
+      await connected.filter({ hasText: "Connected" }).waitFor();
+      await find("#search").fill("nothing like this");
+      await find("nav").getByText("No chats found").waitFor();
+      assert.ok(await connected.isVisible());
+      await connected.click();
+      assert.equal(await find("#search").inputValue(), "");
       await shoreline.waitFor();
       assert.deepEqual(remote.commands, []);
       console.log(width, "Working, finished and failed chats moved to the top once, stayed while open and went back after. A new chat listed them over the painted view. Quiet mode hid their names, also behind a filter. A connected computer’s chats joined them. Coming back to the window counted as seen, a restart kept what wasn’t, and a failed connection showed during a search.");
