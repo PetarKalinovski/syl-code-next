@@ -47,8 +47,10 @@ export function optionalAgent(title, editable = true) {
   </details>`;
 }
 
+// agent-accounts.json refuses this name, so no other account can look like it.
+const cliSignIn = "Current CLI sign-in";
 export const accountField = `<label>Account<select name="account" disabled>
-  <option value="">Current sign-in</option></select></label>`;
+  <option value="">${cliSignIn}</option></select></label>`;
 
 export function agentFields(title, editable = true) {
   return `<div class="agent-choice">
@@ -106,7 +108,7 @@ export function bindAccount(dialog, agents, changed, models) {
     provider = value.provider;
     profile = undefined;
     account.disabled = true;
-    account.replaceChildren(new Option("Current sign-in", ""));
+    account.replaceChildren(new Option(cliSignIn, ""));
     changed(value.account);
     models();
     const { accounts, error } = await agents.accounts(provider).catch(() => ({ error: "Couldn’t load accounts." }));

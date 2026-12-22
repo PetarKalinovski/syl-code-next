@@ -12,6 +12,7 @@ import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { installEditFixture } from "../desktop/edit-fixture.mjs";
 import { TurnQueue } from "../src/turn-queue.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
+import { accountField } from "../prototype/agent-choice.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 
 async function fixture(t, previous = () => { throw new Error("Unexpected resume"); }, taskTools, owner = async () => "") {
@@ -811,6 +812,19 @@ test("local profiles stay provider-specific and unavailable paths never become d
   await assert.rejects(accounts.list("Codex"), /absolute/);
   await writeFile(file, "private invalid config");
   await assert.rejects(accounts.list("Codex"), (error) => !error.message.includes("private"));
+});
+
+test("no configured account can have the name of the CLI's own sign-in", async (t) => {
+  const { accounts, root, path } = await fixture(t);
+  const file = join(root, "agent-accounts.json");
+  const [, name] = /<option value="">([^<]+)</.exec(accountField);
+  for (const label of [name, name.toLowerCase()]) {
+    await writeFile(file, JSON.stringify({ Codex: { [label]: path } }));
+    await assert.rejects(accounts.list("Codex"), /distinct name/);
+  }
+  // One that was accepted before keeps working.
+  await writeFile(file, JSON.stringify({ Codex: { "Current sign-in": path } }));
+  assert.deepEqual(await accounts.list("Codex"), ["Current sign-in"]);
 });
 
 test("an Auto or Full access turn gets task tools for its own chat until the turn ends", async (t) => {
