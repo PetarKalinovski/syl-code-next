@@ -224,6 +224,19 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
       assert.equal(await top("Mow the lawn").count(), 0);
       await release("Mow");
 
+      // Closing the last result by keyboard keeps the focus in the results. The new chat page has rows of its own.
+      await mark(below("Prune the hedge"));
+      await mark(below("Water the roses"));
+      await find("#chat-filter").selectOption("unread");
+      const results = find("nav .results .row");
+      assert.equal(await results.count(), 2);
+      await results.first().locator("[data-action=close]").focus();
+      await results.last().locator("[data-action=close]").focus();
+      await page.keyboard.press("Enter");
+      await results.nth(1).waitFor({ state: "detached" });
+      assert.ok(await results.locator("[data-action=open]").evaluate((node) => node === document.activeElement));
+      await open(results);
+
       // The view follows the clock while the page stays open.
       await fresh();
       for (const [hour, period] of [[23, "Night"], [8, "Morning"], [18, "Evening"]]) {

@@ -591,7 +591,10 @@ function sidebar() {
       ${extra?.coverage ? `<small class="live-coverage" role="status">${escape(extra.coverage)}</small>` : ""}
       ${filter && window.sylRemote?.savedList ? `<button class="search-saved" data-action="search-saved" aria-haspopup="dialog">${icon("search", 16)}Search saved chats on Pi</button>` : ""}
       ${(items.map((chat) => row(chat, closed.has(chat))).join("") + (extra?.html ?? "")) || "<p>No chats found</p>"}</div>`;
+    // These rows aren't in the sidebar, so its own keep their positions.
+    const shown = rows.length;
     nowRows.innerHTML = nowMarkup();
+    rows.length = shown;
   } else {
     const now = nowMarkup();
     nowRows.innerHTML = now;
