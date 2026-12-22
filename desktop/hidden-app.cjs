@@ -4,6 +4,17 @@ const { app, BrowserWindow, dialog, shell } = require("electron");
 
 if (process.platform === "darwin") app.setActivationPolicy("prohibited");
 
+// Record what the system reports, whatever the app is told below. launchApp
+// fails a check whose window was ever on screen or in front.
+const { isVisible, isFocused } = BrowserWindow.prototype;
+globalThis.windowsSeen = 0;
+globalThis.lookForWindows = () => {
+  for (const win of BrowserWindow.getAllWindows())
+    if (isVisible.call(win) || isFocused.call(win)) globalThis.windowsSeen++;
+  return globalThis.windowsSeen;
+};
+setInterval(globalThis.lookForWindows, 50).unref();
+
 const shown = new WeakSet();
 BrowserWindow.prototype.show = BrowserWindow.prototype.showInactive = function () {
   shown.add(this);
