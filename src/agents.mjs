@@ -49,7 +49,7 @@ function commandLine({ provider, editable, model, effort, persist, sessionId, im
   ];
 }
 
-function environment(provider, accountHome) {
+export function environment(provider, accountHome) {
   const env = { ...process.env };
   delete env[toolKey];
   if (provider === "Antigravity") {
@@ -74,7 +74,7 @@ function environment(provider, accountHome) {
   return env;
 }
 
-function executable(command, directories) {
+export function executable(command, directories) {
   // On macOS spawn can search the host's original PATH even with a custom child environment.
   for (const directory of directories) {
     const path = join(directory, command);

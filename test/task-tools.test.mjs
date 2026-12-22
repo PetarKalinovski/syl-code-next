@@ -85,7 +85,7 @@ test("tool arguments are checked before any task changes", async (t) => {
   const { server, calls } = fixture(t);
   const access = await server.grant({ parentKey: key, chat: "chat-1" }, new AbortController().signal);
   for (const [name, args] of [
-    ["start_task", {}], ["start_task", { instruction: 4 }], ["start_task", { instruction: "Go", effort: "max" }],
+    ["start_task", {}], ["start_task", { instruction: 4 }], ["start_task", { instruction: "Go", effort: "most" }],
     ["start_task", { instruction: "Go", extra: true }], ["start_task", []], ["redirect_task", { id: taskId }],
     ["cancel_task", { id: "task-1" }], ["wait_for_tasks", { seconds: 0 }], ["wait_for_tasks", { seconds: 601 }],
     ["wait_for_tasks", { ids: ["task-1"] }], ["delete_task", { id: taskId }],

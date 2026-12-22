@@ -6,6 +6,8 @@ export async function offlineEnv(dir, { recordPrompts = false } = {}) {
   const bin = join(dir, "test-tools");
   await mkdir(bin, { recursive: true });
   const script = `#!${process.execPath}
+// Questions about the sign-in carry no prompt. These programs don't answer them.
+if (process.argv[2] === "app-server" || process.argv.includes("--setting-sources")) process.exit(1);
 let input = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => { input += chunk; });

@@ -15,6 +15,7 @@ import { attachTerminals } from "./terminal-ipc.mjs";
 import { attachBranchReviews } from "./branch-ipc.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
+import { agentStatus } from "./agent-status.mjs";
 import { attachTasks } from "./task-ipc.mjs";
 import { taskTools } from "./task-tools.mjs";
 import { attachDictation } from "./dictation-permission.mjs";
@@ -183,7 +184,7 @@ else
     attachChatFiles({ win, trusted, dialog, ipcMain });
     attachLegacyImport({ win, contents, trusted, dialog, ipcMain, profile, load: store.load });
     const { reserveProject } = attachAgents({
-      contents, trusted, ipcMain,
+      contents, trusted, ipcMain, status: agentStatus(accounts),
       verifyGrant, accounts, hosting, taskTools: tools,
       previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
       async confirmUndo({ project, path, remove }) {

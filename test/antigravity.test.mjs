@@ -187,6 +187,6 @@ test("the native CLI account and model lists stay separate from Claude and Codex
   ] }));
   assert.deepEqual(await modelSuggestions("Codex"), [{ id: "shown", name: "Shown model" }, { id: "safe", name: "safe" }]);
   assert.deepEqual(await modelSuggestions("Claude Code"), [
-    { id: "sonnet", name: "Sonnet" }, { id: "opus", name: "Opus" }, { id: "haiku", name: "Haiku" },
+    { id: "opus", name: "Opus" }, { id: "fable", name: "Fable" }, { id: "sonnet", name: "Sonnet" }, { id: "haiku", name: "Haiku" },
   ]);
 });

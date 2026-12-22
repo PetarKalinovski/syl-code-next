@@ -39,7 +39,7 @@ function fileScope({ machineId, id, provider }, grant, account, session, env) {
 }
 
 export function attachAgents({
-  contents, trusted, verifyGrant, ipcMain, accounts, approve, previous, confirmUndo, hosting, taskTools,
+  contents, trusted, verifyGrant, ipcMain, accounts, status, approve, previous, confirmUndo, hosting, taskTools,
 }) {
   const reviews = attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo });
   const turns = new Map();
@@ -71,11 +71,23 @@ export function attachAgents({
     try {
       const account = await accounts.resolve(provider, label);
       if (profileKey(provider, label, account) !== profile) return [];
-      const models = await modelSuggestions(provider, account?.path);
+      const models = await status?.models(provider, label) ?? await modelSuggestions(provider, account?.path);
       const current = await accounts.resolve(provider, label, account);
       return profileKey(provider, label, current) === profile ? models : [];
     } catch {
       return [];
+    }
+  });
+  // Models, defaults and limits as the CLI reports them. Asking sends no message.
+  ipcMain.handle("syl:status", async (event, provider, label, age) => {
+    if (!status || !trusted(event) || !localProviders.includes(provider) || !validOptions({ ...agentDefaults, account: label }))
+      return {};
+    try {
+      const { profile, who, models, standard, limits, plan, resets, time, error, missing } =
+        await status.check(provider, label, Number.isFinite(age) ? Math.max(10_000, age) : undefined);
+      return { profile, who, models, standard, limits, plan, resets, time, error, missing };
+    } catch (error) {
+      return { error: error.message };
     }
   });
   ipcMain.handle("syl:accounts", async (event, provider, label) => {
@@ -242,6 +254,7 @@ export function attachAgents({
       });
       signal.throwIfAborted();
       accounts.recordUsage?.(profile, usage);
+      status?.update(profile, usage?.limits);
       const session = { id: sessionId, scope };
       const review = await capture?.finish();
       signal.throwIfAborted();

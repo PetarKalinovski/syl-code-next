@@ -1,5 +1,6 @@
 export const localProviders = Object.freeze(["Codex", "Claude Code", "Antigravity"]);
-export const claudeModels = ["Sonnet", "Opus", "Haiku"].map((name) => ({ id: name.toLowerCase(), name }));
+// Shown until the CLI has listed its own models.
+export const claudeModels = ["Opus", "Fable", "Sonnet", "Haiku"].map((name) => ({ id: name.toLowerCase(), name }));
 
 export const agentDefaults = Object.freeze({
   model: "",
@@ -65,7 +66,17 @@ export function chatContext(history, context = "recent") {
   return history.slice(-20);
 }
 
-export const effortLevels = ["low", "medium", "high", "xhigh"];
+const effortNames = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
+export const effortLevels = Object.keys(effortNames);
+export const effortName = (level) => effortNames[level] ?? "";
+
+// A model can stop short of the effort chosen for another one. Use the
+// closest it has below that, and its own default if there is none.
+export function fitEffort(effort, model) {
+  if (!model?.efforts || model.efforts.includes(effort)) return effort;
+  const most = effortLevels.indexOf(effort);
+  return model.efforts.findLast((level) => effortLevels.indexOf(level) < most) ?? "";
+}
 
 export function validOptions(value) {
   return value !== null && typeof value === "object" &&
