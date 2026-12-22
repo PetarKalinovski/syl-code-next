@@ -95,6 +95,15 @@ printf '%s\\n' '{"type":"thread.started","thread_id":"${sessionId}"}' \
   return async () => (await readFile(record, "utf8")).trim().split("\n");
 }
 
+async function installClaude(root, id) {
+  await writeFile(join(root, "claude"), `#!/bin/sh
+while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line" >> "$PATH/inputs"; done
+printf '%s\\n' "$*" >> "$PATH/calls"
+printf '%s\\n' '{"type":"system","subtype":"init","session_id":"${id}"}' '{"type":"result","subtype":"success","is_error":false,"result":"Ready","session_id":"${id}"}'
+`, { mode: 0o700 });
+  return async (name) => (await readFile(join(root, name), "utf8")).trim().split("\n");
+}
+
 const files = [{ name: "note.txt", type: "file", mimeType: "text/plain", sizeBytes: 3, bytes: Buffer.from("abc") }];
 
 test("model names belong to the saved profile even if a named sign-in moves during lookup", async (t) => {
@@ -742,12 +751,7 @@ test("a session never continues under a replaced sign-in that leaves no trace in
     return who;
   });
   const id = randomUUID();
-  await writeFile(join(root, "claude"), `#!/bin/sh
-while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line" >> "$PATH/inputs"; done
-printf '%s\\n' "$*" >> "$PATH/calls"
-printf '%s\\n' '{"type":"system","subtype":"init","session_id":"${id}"}' '{"type":"result","subtype":"success","is_error":false,"result":"Ready","session_id":"${id}"}'
-`, { mode: 0o700 });
-  const lines = async (name) => (await readFile(join(root, name), "utf8")).trim().split("\n");
+  const lines = await installClaude(root, id);
   const request = { provider: "Claude Code", options: { ...agentDefaults, remember: true }, history: [{ role: "user", text: "Earlier question" }] };
   const first = await send(request);
   assert.equal(first.answer, "Ready");
@@ -795,6 +799,62 @@ printf '%s\\n' '{"type":"system","subtype":"init","session_id":"${id}"}' '{"type
   const plain = await send({ ...request, options: agentDefaults, owner: first.owner });
   assert.deepEqual([plain.answer, plain.owner, asked], ["Ready", first.owner, 1]);
   assert.deepEqual([(await send({ ...request, provider: "Antigravity" })).error, asked], ["Antigravity can’t keep a session.", 1]);
+});
+
+test("an account signed in while a message is being prepared gets neither the conversation nor its session", async (t) => {
+  let saved, who = "first@example.invalid", granting;
+  const taskTools = { async grant() { granting?.(); } };
+  const { root, send, hold } = await fixture(t, () => saved, taskTools, async () => who);
+  const id = randomUUID();
+  const lines = await installClaude(root, id);
+  const request = { provider: "Claude Code", options: { ...agentDefaults, remember: true }, taskKey: randomUUID(),
+    history: [{ role: "user", text: "Earlier question" }] };
+  const { session, owner } = await send(request);
+  saved = session;
+  // The other account is signed in during the last project check, or even later.
+  const during = async (patch, change) => {
+    const held = hold();
+    const reply = send({ ...request, ...patch });
+    await held.reached;
+    change();
+    held.release();
+    return reply;
+  };
+  const replaced = () => { who = "second@example.invalid"; };
+  for (const change of [replaced, () => { granting = replaced; }]) {
+    for (const [patch, error] of [[{ owner }, /another account now, so nothing was sent/], [{}, /sign-in changed.*fresh session/]]) {
+      who = "first@example.invalid";
+      granting = undefined;
+      const reply = await during(patch, change);
+      assert.equal(who, "second@example.invalid");
+      assert.equal(reply.answer, undefined, "Nothing may reach the other account");
+      assert.match(reply.error, error);
+      assert.equal(reply.interrupted, undefined);
+    }
+  }
+  assert.equal((await lines("calls")).length, 1, "Nothing is sent");
+  // The same account goes on with its session.
+  who = "first@example.invalid";
+  granting = undefined;
+  assert.equal((await during({ owner }, () => {})).answer, "Ready");
+  assert.match((await lines("calls"))[1], new RegExp("--resume " + id));
+});
+
+test("a message can be stopped while the CLI is asked who is signed in", async (t) => {
+  const asking = Promise.withResolvers(), answer = Promise.withResolvers();
+  const { root, send, stop } = await fixture(t, () => undefined, undefined, () => {
+    asking.resolve();
+    return answer.promise;
+  });
+  const lines = await installClaude(root, randomUUID());
+  const turnId = randomUUID();
+  const reply = send({ provider: "Claude Code", turnId });
+  await asking.promise;
+  assert.equal(await stop(turnId), true);
+  answer.resolve("first@example.invalid");
+  const { error, stopped, interrupted } = await reply;
+  assert.deepEqual([error, stopped, interrupted], ["Stopped.", true, false]);
+  await assert.rejects(lines("calls"), { code: "ENOENT" });
 });
 
 test("local profiles stay provider-specific and unavailable paths never become default sign-ins", async (t) => {

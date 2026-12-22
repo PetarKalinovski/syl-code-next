@@ -229,20 +229,6 @@ export function attachAgents({
         signal.throwIfAborted();
         if (!allowed) return { error: "Request declined.", declined: true };
       }
-      const [who, saved] = await Promise.all([signedIn(provider, account, owner), options.remember ? previous(id) : undefined]);
-      signal.throwIfAborted();
-      // The conversation belongs to the account that wrote it, whatever model,
-      // access or session comes next.
-      if (expectedOwner !== undefined && who !== expectedOwner) {
-        return who === "" ? { error: `Syl couldn’t check who is signed in to ${provider}, so nothing was sent. Try again.` }
-          : { moved: true, error: `${provider} is signed in to another account now, so nothing was sent. Sign back in, or ` +
-            (brief === undefined ? "start a new chat from agent settings." : "save the coordinator again in agent settings to go on with this account.") };
-      }
-      const { bound, replaced, fits } = options.remember
-        ? checkSession(saved, { project: grant, provider, account, options, editable }, who) : {};
-      if (saved && !replaced && !fits) {
-        return { error: "The project or sign-in changed. Start a fresh session in agent settings." };
-      }
       if (editable) {
         await verifyGrant(project.root, cwd);
         signal.throwIfAborted();
@@ -258,6 +244,22 @@ export function attachAgents({
       const taskAccess = editable && validSessionId(taskKey)
         ? await taskTools?.grant({ parentKey: taskKey, chat: id }, AbortSignal.any([runSignal, ended.signal])) : undefined;
       signal.throwIfAborted();
+      // Someone can sign in to another account while all this is prepared, so
+      // ask last. After the answer only attached files are copied before the CLI starts.
+      const [who, saved] = await Promise.all([signedIn(provider, account, owner), options.remember ? previous(id) : undefined]);
+      runSignal.throwIfAborted();
+      // The conversation belongs to the account that wrote it, whatever model,
+      // access or session comes next.
+      if (expectedOwner !== undefined && who !== expectedOwner) {
+        return who === "" ? { error: `Syl couldn’t check who is signed in to ${provider}, so nothing was sent. Try again.` }
+          : { moved: true, error: `${provider} is signed in to another account now, so nothing was sent. Sign back in, or ` +
+            (brief === undefined ? "start a new chat from agent settings." : "save the coordinator again in agent settings to go on with this account.") };
+      }
+      const { bound, replaced, fits } = options.remember
+        ? checkSession(saved, { project: grant, provider, account, options, editable }, who) : {};
+      if (saved && !replaced && !fits) {
+        return { error: "The project or sign-in changed. Start a fresh session in agent settings." };
+      }
       const { answer, sessionId, usage } = await runAgent({
         provider, cwd, history: chatContext(history, options.context), text, editable,
         accountHome: account?.path, onProgress, files,
