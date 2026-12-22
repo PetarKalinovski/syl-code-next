@@ -253,6 +253,27 @@ async function exercise(width) {
       await attach(project);
       const kept = await current();
       assert.deepEqual([kept.model, kept.agent.model, kept.agent.account], ["Claude Code", "opus", "Work"]);
+      // Unsent words don't make it one, before a reload or after it.
+      for (const reload of [async () => {}, restart]) {
+        await newChat();
+        await find("#compose textarea").fill("Unsent words");
+        await reload();
+        assert.equal((await current()).agent.account, "Work");
+        await attach(project);
+        await shows("Codex · Test Small · Low");
+        assert.equal(await find("#compose textarea").inputValue(), "Unsent words");
+        await find("#compose textarea").fill("");
+      }
+      // Clicking the model that is already set does.
+      for (const reload of [async () => {}, restart]) {
+        await newChat();
+        await shows("Claude Code · Work · Sonnet 5.6 · Medium").catch(() => shows("Claude Code · Work · Sonnet 5.6"));
+        await pick("Claude Code", "Sonnet 5.6");
+        await reload();
+        await attach(project);
+        const same = await current();
+        assert.deepEqual([same.model, same.agent.model, same.agent.account], ["Claude Code", "sonnet", "Work"]);
+      }
       // A draft from before this was saved keeps all it had, also a session that is off.
       const earlier = await snapshot();
       const draft = { id: earlier.selected = "draft-90", machineId: "local", project: null, title: "New chat", history: [], unsent: true,
@@ -262,7 +283,7 @@ async function exercise(width) {
       await restart();
       await attach(project);
       assert.deepEqual((await current()).agent, draft.agent);
-      console.log(width, "After a reload a copied account still gave way to the project's choice, and a picked one stayed. An older draft kept its settings.");
+      console.log(width, "Before and after a reload a copied account gave way to the project's choice, also with unsent words, and a picked one stayed. An older draft kept its settings.");
 
       // A message that never reached the agent says nothing about what was last used.
       const known = (await snapshot()).choices;
@@ -274,8 +295,17 @@ async function exercise(width) {
       await click(".send");
       await find(".notice").waitFor();
       assert.deepEqual((await snapshot()).choices, known);
+      // It was meant for that account, also when nobody picked it. So it stays there.
+      await newChat();
+      await find("#compose textarea").fill("Lost again");
+      await click(".send");
+      await find(".notice").waitFor();
       await writeFile(accountsFile, labels);
+      await restart();
+      await attach(project);
+      assert.deepEqual([(await current()).agent.account, await find("#compose textarea").inputValue()], ["Work", "Lost again"]);
       await find("#compose textarea").fill("");
+      await newChat();
       await newChat("Notes");
       await shows("Codex · Test Small · Low");
 

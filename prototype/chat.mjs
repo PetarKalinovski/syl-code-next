@@ -198,7 +198,8 @@ for (const row of restored) {
   // A cancelled CLI may have recorded more than our last completed answer.
   if (row.inFlight) delete chat.agentSession;
   const work = workFor(chat);
-  if (row.draft || row.inFlight || row.queue?.length) recoveredWork.add(work);
+  // Unsent words alone don't tie a draft to settings nobody chose for it.
+  if (row.inFlight || row.queue?.length || (row.draft && !chat.inherited)) recoveredWork.add(work);
   session.setDraft(chat, work.restore(row));
   trackDraft(chat);
 }
@@ -1286,7 +1287,14 @@ function chooseModel(chat, anchor) {
         configureAgent(chat, needsVerification(chat), choice);
         return;
       }
-      if (verified && previous.model === choice.model && previous.effort === choice.effort) return true;
+      if (verified && previous.model === choice.model && previous.effort === choice.effort) {
+        // A click on what is already set makes it the user's choice.
+        if (chat.inherited) {
+          delete chat.inherited;
+          saveWorkspace();
+        }
+        return true;
+      }
       const options = { ...previous, ...fields };
       if (chat.mission) {
         if (!applyCoordinator(chat, { provider, options, reset: true }))
@@ -1464,6 +1472,8 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   activeChats.set(turn.turnId, chat);
   const project = projectOf(chat);
   const model = modelFor(chat);
+  // From here on the message belongs to these settings, also when it fails.
+  delete chat.inherited;
   refreshTurn(chat, !expectedScope);
   let response;
   let requested = false;
