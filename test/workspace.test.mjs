@@ -326,6 +326,14 @@ test("a chat keeps its account and its session setting, with or without a projec
     Object.assign(wrong.rows[0].chat, change);
     assert.throws(() => store.save(wrong), /invalid workspace/, JSON.stringify(change));
   }
+  // A chat has a known owner, an unknown one, or a sign-in that needs neither.
+  chat.unverified = true;
+  assert.throws(() => store.save(data), /invalid workspace/);
+  delete chat.owner;
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+  chat.unverified = false;
+  assert.throws(() => store.save(data), /invalid workspace/);
 });
 
 test("only a draft can say that nobody chose its model", (t) => {

@@ -754,7 +754,8 @@ test("a session never continues under a replaced sign-in that leaves no trace in
   const lines = await installClaude(root, id);
   const request = { provider: "Claude Code", options: { ...agentDefaults, remember: true }, history: [{ role: "user", text: "Earlier question" }] };
   const first = await send(request);
-  assert.equal(first.answer, "Ready");
+  assert.deepEqual([first.answer, first.unverified], ["Ready", undefined]);
+  assert.doesNotMatch((await lines("calls"))[0], /--no-session-persistence/);
   assert.notEqual(first.session.scope, first.scope);
   assert.doesNotMatch(JSON.stringify(first), /example/);
   saved = first.session;
@@ -786,6 +787,9 @@ test("a session never continues under a replaced sign-in that leaves no trace in
     const reply = await send(request);
     assert.deepEqual([reply.answer, reply.session], ["Ready", undefined]);
     assert.doesNotMatch((await lines("calls")).at(-1), /--resume/);
+    // The CLI stores no session nobody will use, and the chat can tell it has no known owner.
+    assert.match((await lines("calls")).at(-1), /--no-session-persistence/);
+    assert.deepEqual([reply.owner, reply.unverified], [undefined, true]);
     assert.match((await lines("inputs")).at(-1), /Earlier question/);
   }
   // A session saved before accounts were checked starts over once.

@@ -1231,12 +1231,13 @@ function needsVerification(chat) {
 }
 
 function applyCoordinator(chat, { provider, options, reset }) {
-  const previous = { model: chat.model, agent: chat.agent, agentSession: chat.agentSession, owner: chat.owner };
+  const previous = { model: chat.model, agent: chat.agent, agentSession: chat.agentSession, owner: chat.owner, unverified: chat.unverified };
   const work = workFor(chat);
   work.pause();
   // A coordinator with another sign-in takes the mission over.
   if (moved.has(chat) || modelFor(chat) !== provider || settingsFor(chat).account !== options.account) {
     delete chat.owner;
+    delete chat.unverified;
     reset = true;
   }
   chat.model = provider;
@@ -1253,11 +1254,12 @@ function applyCoordinator(chat, { provider, options, reset }) {
 
 function chooseModel(chat, anchor) {
   const initial = taskAgent(modelFor(chat), settingsFor(chat));
-  // It can't go on with the account in use now.
-  if (moved.has(chat)) delete initial.profile;
   const work = workFor(chat);
   // Another sign-in never receives this conversation.
   const separate = !chat.mission && hasContent(chat);
+  // Another account wrote it than the one in use now, or nobody knows which one did.
+  const foreign = () => moved.has(chat) || (separate && chat.unverified);
+  if (foreign()) delete initial.profile;
   const active = () => current === chat && !remote?.active && !work.active && !work.files;
   modelPicker({
     agents, initial, anchor, editable: editAccess(chat), mission: chat.mission, separate,
@@ -1275,7 +1277,7 @@ function chooseModel(chat, anchor) {
       const { provider, ...fields } = choice;
       const same = initial.provider === provider && initial.account === choice.account;
       // A conversation from before sign-in checks can't show which account it belongs to.
-      const verified = same && !moved.has(chat) && (previous.profile || !separate);
+      const verified = same && !foreign() && (previous.profile || !separate);
       if (needsVerification(chat) || (same && previous.profile && previous.profile !== choice.profile)) {
         configureAgent(chat, needsVerification(chat), choice);
         return;
@@ -1314,7 +1316,7 @@ function configureAgent(chat, verify = needsVerification(chat), selected) {
   const turn = work.active;
   if (turn && (!chat.mission || turn.withFiles || turn.fromLink || turn.stopping)) return;
   editAgentSettings({
-    agents, provider, chat, hasContent: hasContent(chat), moved: moved.has(chat), verify,
+    agents, provider, chat, hasContent: hasContent(chat), moved: moved.has(chat), unverified: chat.unverified, verify,
     initial: selected, pending: turn?.handoff, running: Boolean(turn), queued: Boolean(work.items.length),
     save(options, separate, forget, chosen, when) {
       if (current !== chat || remote?.active || work.active !== turn || turn?.stopping || work.files)
@@ -1390,7 +1392,10 @@ function recordAnswer(chat, text, project, model, response) {
     if (response.review) rememberReview(next, response.review);
     next.agent = chat.agent;
     next.agentSession = response.session;
-    if (response.owner) next.owner = response.owner;
+    if (response.owner) {
+      next.owner = response.owner;
+      delete next.unverified;
+    } else if (response.unverified) next.unverified = true;
     workByChat.set(next, workFor(chat));
   }
   drafts.delete(chat);

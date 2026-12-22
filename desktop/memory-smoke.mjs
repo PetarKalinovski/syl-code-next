@@ -251,6 +251,40 @@ async function exercise(width) {
       assert.equal((await readdir(join(work, "sessions"))).length, 1);
       await rm(join(work, "sessions"), { recursive: true });
 
+      // While the CLI couldn't say who was signed in, it stored nothing. Such a
+      // chat could be anyone's, so another model gets a chat of its own.
+      await signIn("");
+      await newChat("Notes");
+      await click("#compose [data-action=models]");
+      await click('#model-picker [data-provider="Claude Code"]');
+      await click('#model-picker [data-model="sonnet"]:enabled');
+      await send("Whose is this?", 1, "I read");
+      assert.deepEqual([(await last()).kept, (await last()).resume], [false, ""]);
+      const unknown = await current();
+      assert.deepEqual([unknown.owner, unknown.unverified, unknown.agentSession], [undefined, true, undefined]);
+      await signIn("second@example.invalid");
+      await restart();
+      for (const choose of [() => pickModel("opus"), async () => {
+        await settings();
+        await find("#agent-settings [name=model]").selectOption("opus");
+        await capture("memory-unverified");
+        await find("#agent-settings .apply").filter({ hasText: "Start new chat" }).click();
+      }]) {
+        await choose();
+        assert.deepEqual((await current()).history, []);
+        await send("Hello from the second", 1, "I read");
+        assert.deepEqual((await last()).texts, ["Hello from the second"]);
+        await nav();
+        await find(".row").filter({ hasText: "Whose is this?" }).locator("[data-action=open]").click();
+        assert.deepEqual(await current(), unknown);
+      }
+      // Once a reply names the account, the model can change in the chat again.
+      await signIn("first@example.invalid");
+      await send("It is mine", 2, "I read");
+      assert.deepEqual([(await current()).owner, (await current()).unverified, (await last()).kept], [whole.owner, undefined, true]);
+      await pickModel("opus");
+      assert.deepEqual([(await current()).id, (await current()).history.length], [unknown.id, 4]);
+
       // A mission's coordinator keeps its session as well, without being asked to.
       await nav();
       await click("[data-action=new-mission]");
@@ -264,7 +298,7 @@ async function exercise(width) {
       await restart();
       await send("And the shade?", 2, "I remember");
       assert.deepEqual([(await last()).resume, (await last()).texts], [plan.id, ["And the shade?"]]);
-      console.log(width, "New project chats and missions keep the agent’s session through follow-ups and a restart. A replaced sign-in gets neither the session nor the conversation, whatever the model. A deleted session is named and the next send carries the recent messages. Off stays off. No project keeps nothing.");
+      console.log(width, "New project chats and missions keep the agent’s session through follow-ups and a restart. A replaced sign-in gets neither the session nor the conversation, whatever the model. A chat without a known account leaves no session, and another model starts a new one. A deleted session is named and the next send carries the recent messages. Off stays off. No project keeps nothing.");
     });
   } finally {
     await server?.close();

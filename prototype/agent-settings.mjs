@@ -19,7 +19,8 @@ function describeUsage(report, status) {
 const newest = (report, status) => status?.limits && !(report?.limits.length && report.time > status.time) ? status : report;
 
 // `moved` means the CLI is signed in to another account than the one that wrote this chat.
-export function editAgentSettings({ agents, provider, chat, hasContent, moved, queued, verify, save, initial, pending, running }) {
+// `unverified` means nobody could say which account that was.
+export function editAgentSettings({ agents, provider, chat, hasContent, moved, unverified, queued, verify, save, initial, pending, running }) {
   const mission = Boolean(chat.mission);
   const dialog = document.createElement("dialog");
   dialog.id = "agent-settings";
@@ -66,6 +67,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, moved, q
   // A different sign-in never receives this conversation. A different model of
   // the same one can carry on with it.
   const separate = () => hasContent && (moved || choice.provider !== provider || choice.account !== options.account ||
+    (unverified && (choice.model !== options.model || choice.effort !== options.effort)) ||
     (options.profile ? options.profile !== choice.profile : !chat.unsent && hasAgentHistory(chat)));
 
   function update() {

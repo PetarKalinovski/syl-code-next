@@ -260,6 +260,8 @@ export function attachAgents({
       if (saved && !replaced && !fits) {
         return { error: "The project or sign-in changed. Start a fresh session in agent settings." };
       }
+      // Antigravity never says who it is. For the others this is a chat that could be anyone's.
+      const unverified = who === "" && provider !== "Antigravity";
       const { answer, sessionId, usage } = await runAgent({
         provider, cwd, history: chatContext(history, options.context), text, editable,
         accountHome: account?.path, onProgress, files,
@@ -288,7 +290,8 @@ export function attachAgents({
           link?.started();
           onProgress({ action: "Working" });
         },
-        model: options.model, effort: options.effort, persist: options.remember,
+        // A session nobody can be matched to is never used again, so the CLI shouldn't store it.
+        model: options.model, effort: options.effort, persist: options.remember && !unverified,
         sessionId: fits ? saved.id : undefined, tools: taskAccess, brief,
       });
       signal.throwIfAborted();
@@ -297,7 +300,7 @@ export function attachAgents({
       const session = { id: sessionId, scope: bound };
       const review = await capture?.finish();
       signal.throwIfAborted();
-      return { answer, scope, ...(who && { owner: who }), ...(tools.length && { tools }), session: validSession(session) ? session : undefined, review };
+      return { answer, scope, ...(who && { owner: who }), ...(unverified && { unverified }), ...(tools.length && { tools }), session: validSession(session) ? session : undefined, review };
     } catch (error) {
       if (!scope) hosting?.checkScope(id, null);
       const stopped = runSignal.aborted && error === runSignal.reason;
