@@ -298,10 +298,8 @@ if (agents) {
   }).observe(messages);
 }
 
-// What was last sent with in each project, and what a new chat got from there
-// or elsewhere without the user picking it.
+// What was last sent with in each project.
 const choices = new Map(saved?.choices?.map(({ project, ...choice }) => [project, choice]));
-const inherited = new WeakSet();
 // Chats written by another account than the one their CLI is signed in to now.
 const moved = new WeakSet();
 
@@ -1044,8 +1042,9 @@ function start(machineId = computer, project = null, model, agent, mode) {
     ...(mode && { mode }),
     history: [],
     unsent: true,
+    // Nobody chose this model for the draft. It is saved, because the settings alone can't show it.
+    ...(!picked && { inherited: true }),
   });
-  if (!picked) inherited.add(current);
   fitAgent(current);
 }
 
@@ -1086,15 +1085,10 @@ function resetProjectAccess(chat) {
 function setDraftDestination(machineId, project) {
   if (current.machineId !== machineId || current.project !== project) {
     log.delete(current);
-    // A choice nobody made for this chat gives way to the one last used in the
-    // project. After a reload, a choice someone made still has its sign-in.
-    const untouched = inherited.has(current) || (current.agent && !current.agent.profile);
-    const open = untouched && !hasContent(current);
+    // A choice nobody made for this chat gives way to the one last used in the project.
+    const open = current.inherited && !hasContent(current);
     resetProjectAccess(current);
-    if (open && choices.has(project)) {
-      Object.assign(current, lastChoice(project));
-      inherited.add(current);
-    }
+    if (open && choices.has(project)) Object.assign(current, lastChoice(project));
   }
   const text = session.draft(current);
   session.setDraft(current, "");
@@ -1301,7 +1295,7 @@ function chooseModel(chat, anchor) {
         chat.model = provider;
         chat.agent = options;
         delete chat.agentSession;
-        inherited.delete(chat);
+        delete chat.inherited;
         if (!same && editAccess(chat)) delete chat.mode;
         saveWorkspace();
       }
@@ -1345,7 +1339,7 @@ function configureAgent(chat, verify = needsVerification(chat), selected) {
       if (editAccess(chat) && (chosen !== provider || options.account !== settingsFor(chat).account)) delete chat.mode;
       if (chosen !== provider) chat.model = chosen;
       if (forget) delete chat.agentSession;
-      inherited.delete(chat);
+      delete chat.inherited;
       chat.agent = options;
       saveWorkspace();
       composer();

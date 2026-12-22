@@ -237,6 +237,33 @@ async function exercise(width) {
       assert.deepEqual([(await current()).machineId, (await current()).model, (await current()).agent.model], ["local", "Claude Code", "sonnet"]);
       console.log(width, "New chats and drafts took the choice last used in their project, after a close and a reload too.");
 
+      // A draft remembers whether anyone chose for it. A copied account name doesn't look like a choice after a reload.
+      await newChat();
+      await pick("Claude Code", "Sonnet 5.6", "Work");
+      await send("Also at work");
+      await newChat();
+      await restart();
+      assert.deepEqual([(await current()).agent.account, Boolean((await current()).agent.profile)], ["Work", true]);
+      await attach(project);
+      await shows("Codex · Test Small · Low");
+      assert.deepEqual([(await current()).agent.account, (await current()).agent.remember], ["", true]);
+      await newChat();
+      await pick("Claude Code", "Opus 5.6", "Work");
+      await restart();
+      await attach(project);
+      const kept = await current();
+      assert.deepEqual([kept.model, kept.agent.model, kept.agent.account], ["Claude Code", "opus", "Work"]);
+      // A draft from before this was saved keeps all it had, also a session that is off.
+      const earlier = await snapshot();
+      const draft = { id: earlier.selected = "draft-90", machineId: "local", project: null, title: "New chat", history: [], unsent: true,
+        model: "Codex", agent: { model: "", effort: "", account: "", remember: false } };
+      earlier.rows = [{ chat: draft, settled: false, draft: "" }, ...earlier.rows.filter(({ chat }) => !chat.unsent)];
+      await page.evaluate((value) => sessionStorage.setItem("syl:workspace", JSON.stringify(value)), earlier);
+      await restart();
+      await attach(project);
+      assert.deepEqual((await current()).agent, draft.agent);
+      console.log(width, "After a reload a copied account still gave way to the project's choice, and a picked one stayed. An older draft kept its settings.");
+
       // A message that never reached the agent says nothing about what was last used.
       const known = (await snapshot()).choices;
       const accountsFile = join(profile, "agent-accounts.json"), labels = await readFile(accountsFile);

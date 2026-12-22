@@ -35,7 +35,7 @@ function validMessage(message, parent) {
 
 function validChat(chat, projects) {
   if (
-    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "owner", "taskKey", "legacy", "mission"]) ||
+    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "owner", "taskKey", "legacy", "mission", "inherited"]) ||
     chat.machineId !== "local" ||
     typeof chat.id !== "string" ||
     typeof chat.title !== "string" ||
@@ -44,6 +44,8 @@ function validChat(chat, projects) {
     (chat.mode !== undefined && typeof chat.mode !== "string") ||
     (chat.agent !== undefined && !validOptions(chat.agent)) ||
     (chat.owner !== undefined && (chat.unsent || typeof chat.owner !== "string" || !/^[a-f0-9]{64}$/.test(chat.owner))) ||
+    // Only a draft can still have a model nobody chose for it.
+    (chat.inherited !== undefined && (chat.inherited !== true || !chat.unsent)) ||
     (chat.taskKey !== undefined && !validSessionId(chat.taskKey)) ||
     // A mission runs tasks, so it needs a project and write access.
     (chat.mission !== undefined && (!validMission(chat.mission) || chat.project === null || chat.mode === "Read only")) ||

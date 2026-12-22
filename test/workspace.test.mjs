@@ -328,6 +328,25 @@ test("a chat keeps its account and its session setting, with or without a projec
   }
 });
 
+test("only a draft can say that nobody chose its model", (t) => {
+  const { store } = fixture(t);
+  const data = workspace();
+  const draft = { chat: { id: "draft-1", machineId: "local", project: null, title: "New chat", history: [], unsent: true,
+    agent: { ...agentDefaults, account: "Work", profile: "a".repeat(64) } }, settled: false, draft: "Unsent words" };
+  data.rows.unshift(draft);
+  // One saved before this was recorded still opens.
+  for (const inherited of [undefined, true]) {
+    if (inherited) draft.chat.inherited = inherited;
+    store.save(data);
+    assert.deepEqual(store.load(), data);
+  }
+  for (const [row, inherited] of [[0, false], [0, "yes"], [1, true]]) {
+    const wrong = structuredClone(data);
+    wrong.rows[row].chat.inherited = inherited;
+    assert.throws(() => store.save(wrong), /invalid workspace/);
+  }
+});
+
 test("the choice last used in each project is saved once per known project", (t) => {
   const { store } = fixture(t);
   const agent = { model: "sonnet", effort: "low", account: "Work", profile: "a".repeat(64) };
