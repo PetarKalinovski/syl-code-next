@@ -521,6 +521,10 @@ try {
     console.log("A delayed agent could not start under the project, provider, account or access picker. Changing to No project left history, drafts and saving intact.");
 
     await act("#new");
+    // A new chat keeps the last account. This one uses the default sign-in.
+    await act("[data-action=models]");
+    await select(owner, "#model-picker [name=account]").selectOption("");
+    await act('#model-picker [data-model=""]:enabled');
     await send(owner, "Read <strong>literally</strong> with no project");
     const projectless = await invite();
     await net.phone(owner.context().browser(), projectless, async (page) => {

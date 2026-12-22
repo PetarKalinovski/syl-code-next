@@ -105,6 +105,10 @@ try {
   await click("[data-action=projects]");
   await click("[data-view=open]");
   await click("#project-picker .confirm");
+  assert.match(await page.locator("[data-action=models]").innerText(), /Claude Code/, "A new chat keeps the last provider");
+  await click("[data-action=models]");
+  await click('[data-provider="Codex"]');
+  await click('[data-model=""]:enabled');
   await send("Inspect the selected project");
   await page.locator(".response").waitFor();
   assert.match(await page.locator(".response p").innerText(), /Codex in Project/);

@@ -972,7 +972,22 @@ function openChat(chat, persist = true, read = true) {
   if (persist) saveWorkspace();
 }
 
+// A new chat starts with what was last used in the same project, or else
+// with what the open chat uses.
+function lastChoice(project) {
+  if (!agents) return;
+  const usable = (chat) => chat?.machineId === "local" && chat.agent && !chat.mission && (project || modelFor(chat) !== "Antigravity");
+  const { active, settled } = session.list();
+  const chats = [current, ...active, ...settled].filter(usable);
+  const chat = chats.find((item) => item.project === project) ?? chats[0];
+  if (!chat) return;
+  const { profile, ...agent } = chat.agent;
+  // Without a name the first message binds the sign-in in use by then.
+  return { model: modelFor(chat), agent: { ...agent, ...(agent.account && profile && { profile }), remember: Boolean(project && agent.remember) } };
+}
+
 function start(machineId = computer, project = null, model, agent, mode) {
+  if (!model) ({ model, agent } = lastChoice(project) ?? {});
   let id;
   do {
     id = "draft-" + ++serial;
@@ -1775,7 +1790,7 @@ $("#app").addEventListener("click", (event) => {
         return notice("Remove the queued messages and attachments before discarding the mission.");
       if (holdsTasks(chat)) return notice("Send the mission again to keep its tasks’ results.");
       // Drop the draft with its errors and settings, and continue in a fresh chat.
-      delete chat.mission;
+      for (const key of ["mission", "model", "agent"]) delete chat[key];
       session.setDraft(chat, "");
       drafts.delete(chat);
       workByChat.delete(chat);
