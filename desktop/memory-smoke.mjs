@@ -261,6 +261,7 @@ async function exercise(width) {
       await find(".response").filter({ hasText: "I read" }).waitFor().catch(async () => { await send("Begin", 1, "I read"); });
       const plan = (await current()).agentSession;
       assert.deepEqual([(await last()).kept, (await last()).resume, Boolean((await current()).mission)], [true, "", true]);
+      await restart();
       await send("And the shade?", 2, "I remember");
       assert.deepEqual([(await last()).resume, (await last()).texts], [plan.id, ["And the shade?"]]);
       console.log(width, "New project chats and missions keep the agent’s session through follow-ups and a restart. A replaced sign-in gets neither the session nor the conversation, whatever the model. A deleted session is named and the next send carries the recent messages. Off stays off. No project keeps nothing.");
