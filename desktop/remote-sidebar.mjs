@@ -21,7 +21,7 @@ const button = (host, name, label, image) => `<button class="square" data-machin
 
 export function mountRemotes({
   app, api, sidebar, notice, enter, back, localName, newChatShortcut, showChats, shareable, names, copyHere, annotate,
-  folded, toggleFold,
+  folded, toggleFold, home,
 }) {
   const computers = hosts.map(([machineId, label, image]) =>
     ({ machineId, label, image, nickname: names[machineId] ?? "" }));
@@ -51,7 +51,7 @@ export function mountRemotes({
   }
 
   const panel = remotePanel(app, {
-    change, edit, send, api, annotate, changed: redraw, viewportChanged,
+    change, edit, send, api, annotate, changed: redraw, viewportChanged, home,
     reconnect(target) {
       if (target !== selected) return;
       return target.host.live ? select(target.host, target.ref.chatId) : connect(target.host, target.host.minutes);

@@ -1,5 +1,5 @@
 import { includesChat, pinnedFirst, topState } from "../src/sidebar.mjs";
-import { displayName, entryId, isVisibleChat, markers, menuButton, quietMode } from "../prototype/sidebar.mjs";
+import { displayName, entryId, isVisibleChat, markers, menuButton, quietMode, topLine } from "../prototype/sidebar.mjs";
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { accessFor } from "../src/agent-options.mjs";
@@ -364,8 +364,9 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
       const row = (place) => `<div class="row remote-row linked-row" data-key="${entryId(state)}" ${place ? `data-top="${place}"` : ""}>
         <button data-remote="linked" data-entry="${escape(id)}" aria-current="${current?.id === id}">
           <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>
-          <small class="clip">${escape(label)} · ${escape(view.project)}${entry.closed ? " · Closed" : ""}</small></span>
-          ${hint ? `<em>${hint}</em>` : ""}
+          ${place ? topLine(hint ? `<em class="turn-status" data-state="${hint}">${hint}</em>` : "", label + " · " + view.project)
+            : `<small class="clip">${escape(label)} · ${escape(view.project)}${entry.closed ? " · Closed" : ""}</small>`}</span>
+          ${hint && !place ? `<em>${hint}</em>` : ""}
         </button>
         <button class="row-action" data-remote="linked-${action}" data-entry="${escape(id)}"
           aria-label="${entry.closed ? "Reopen" : "Close"} ${escape(title)} here" title="Only on this computer">

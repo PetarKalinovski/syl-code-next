@@ -64,7 +64,9 @@ Use **Undo import** before dismissing the confirmation. Next also saves a privat
 
 **Now** at the top of the sidebar holds every chat and mission that is working, waits for you or has something you haven’t seen, with its project. Purple means it’s working and orange means it needs a look. After you open one it stays there until you go to another chat, then returns to its project. The list also covers connected computers, and folding a project doesn’t hide it.
 
-A new chat repeats up to four of these below the project button. The painted view behind it follows the time of day.
+A new chat, here or on a connected computer, repeats up to four of these below the project button. The painted view behind it follows the time of day.
+
+Projects that list no chat share one row below the others, such as **3 more projects**. Click it to see them and to start a chat in one.
 
 Click **Missions** or **Projects** to collapse or expand a section. Use the arrow beside an individual mission, project or computer to fold just that item. Your choices survive reload. Searching also finds chats inside collapsed groups. Clear the search to return to your previous view. Folding a group leaves chats open and computers connected.
 

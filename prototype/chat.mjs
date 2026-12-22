@@ -241,7 +241,7 @@ let navigation = 0;
 export function registerRemote(mount) {
   remote = mount({
     app: $("#app"), api: window.sylRemote, localName: local.machine, sidebar,
-    folded, toggleFold,
+    folded, toggleFold, home,
     newChatShortcut: shortcuts.newChat,
     notice() {
       if (workByChat.get(current)?.active?.fromLink) notice();
@@ -615,30 +615,30 @@ function sidebar() {
     ${icon(showClosed ? "chat" : "archive", 17)}${showClosed ? "Active chats" : "Closed"}
     ${closedCount ? `<span>${closedCount}</span>` : ""}</button>`;
   usageRow();
-  homeChats();
+  home();
   restoreFocus?.();
 }
 
 // The new chat page repeats what is at the top of the sidebar, also while search results or a filter replace that.
 const nowRows = document.createElement("template");
-function homeChats() {
-  const list = $("#feed .home-chats");
-  if (!list) return;
+function home() {
+  showBackdrop();
   const items = nowRows.content.querySelectorAll(".row:not([data-top=open])");
   const focus = document.activeElement?.closest(".home-chats button")?.dataset.key;
-  list.innerHTML = Array.from(items).slice(0, 4).map((item) => {
+  const markup = Array.from(items).slice(0, 4).map((item) => {
     const { key, top } = item.dataset;
     const part = (selector) => item.querySelector(selector)?.textContent.trim();
     return `<button data-action="resume" data-key="${key}" data-top="${top}"><span class="clip">${escape(part(".row-name"))}</span>
       <small class="clip">${escape([part(".turn-status"), part(".top-line small")].filter(Boolean).join(" · "))}</small></button>`;
   }).join("");
-  if (focus) list.querySelector(`[data-key="${focus}"]`)?.focus();
+  for (const list of document.querySelectorAll(".home-chats")) list.innerHTML = markup;
+  if (focus) $(`main:not([hidden]) .home-chats [data-key="${focus}"]`)?.focus();
 }
 
 // Paint once per part of the day. The new chat page is drawn again often.
 const backdrop = document.createElement("canvas");
 function showBackdrop() {
-  const holder = $("#feed .backdrop");
+  const holder = $("#remote-feed .backdrop") ?? $("#feed .backdrop");
   if (!holder) return;
   const part = periodAt(new Date());
   if (backdrop.dataset.period !== part) {
@@ -762,8 +762,7 @@ function feed() {
       </div>
     <small>${!local ? "Demo · Messages stay in this tab" : current.project ? "" : "Agents can read here. Choose a project to let them edit."}</small>
       ${current.mission ? "" : '<div class="home-chats"></div>'}</div>`;
-    showBackdrop();
-    homeChats();
+    home();
     return;
   }
   $("#feed").innerHTML = `<article class="column">${missionCard(current, running)}${current.history
