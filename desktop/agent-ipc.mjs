@@ -132,6 +132,16 @@ export function attachAgents({
       return { error: error.message };
     }
   });
+  // Which account a sign-in leads to, written the way chats record theirs, so
+  // the page can say whose chat it is about to quote.
+  ipcMain.handle("syl:owner", async (event, provider, label) => {
+    if (!trusted(event) || !localProviders.includes(provider) || !validOptions({ ...agentDefaults, account: label })) return {};
+    try {
+      return { owner: await signedIn(provider, await accounts.resolve(provider, label), owner) || undefined };
+    } catch {
+      return {};
+    }
+  });
   ipcMain.handle("syl:project-file", async (event, project, ref) => {
     const blocked = { error: "Choose a UTF-8 file up to 256 KiB inside the current project. Links and private files are skipped." };
     if (!trusted(event) || typeof ref?.path !== "string" || !Number.isSafeInteger(ref.line)) return blocked;
@@ -163,7 +173,7 @@ export function attachAgents({
     if (!trusted(event) || !localChat(request)) {
       return { error: "Choose a chat on this computer." };
     }
-    const { id, turnId, expectedScope, provider, project, history, text, files, taskKey, brief, owner: expectedOwner,
+    const { id, turnId, expectedScope, provider, project, history, text, files, taskKey, brief, quotes, owner: expectedOwner,
       options = agentDefaults, editable = false } = request;
     if (!validSessionId(turnId)) return { error: "Start a new turn and try again." };
     if (!localProviders.includes(provider) || !validOptions(options) ||
@@ -287,7 +297,7 @@ export function attachAgents({
           onProgress({ action: "Working" });
         },
         model: options.model, effort: options.effort, persist: options.remember,
-        sessionId: fits ? saved.id : undefined, tools: taskAccess, brief,
+        sessionId: fits ? saved.id : undefined, tools: taskAccess, brief, quotes,
       });
       signal.throwIfAborted();
       accounts.recordUsage?.(profile, usage);

@@ -8,6 +8,7 @@ import { agentDefaults, claudeModels, editLevels, localProviders, validBrief, va
 import { antigravityTurn, AntigravityError } from "./antigravity.mjs";
 import { withAgentFiles } from "./agent-files.mjs";
 import { agentOutput } from "./agent-output.mjs";
+import { quotedText, validQuotes } from "./chat-references.mjs";
 
 // The CLI reads the key from its environment, so it stays out of the command line.
 export const toolKey = "SYL_TASK_TOKEN";
@@ -132,7 +133,7 @@ const coordinator = "You coordinate a mission in this project. Work toward its b
   "their branches. Do small or tightly coupled steps yourself. Keep the user posted in short updates and ask when " +
   "a decision is theirs.";
 
-function prompt(history, text, editable, brief) {
+function prompt(history, text, editable, brief, quotes) {
   if (typeof text !== "string" || !text.trim()) throw new Error("Write a message before sending.");
   if (Buffer.byteLength(text) > 128 * 1024) throw new Error("Shorten your message to 128 KiB or less.");
   const messages = [{ role: "user", text }];
@@ -145,7 +146,8 @@ function prompt(history, text, editable, brief) {
   }
   const access = editable ? "You may edit files in this project for this request." : "You have read-only access.";
   const mission = brief ? `${coordinator}\n<brief>\n${brief}\n</brief>\n\n` : "";
-  return mission + `Answer the last user message in this conversation. ${access}\n` + JSON.stringify(messages);
+  return mission + `Answer the last user message in this conversation. ${access}\n` + JSON.stringify(messages) +
+    (quotes ? quotedText(quotes) : "");
 }
 
 function stillGranted(path, grant) {
@@ -330,7 +332,7 @@ function execute(options, cwd, input, env) {
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
   accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart, preparePrompt,
-  tools, brief,
+  tools, brief, quotes,
 }) {
   if (!localProviders.includes(provider)) throw new Error("Choose Codex, Claude Code or Antigravity.");
   if (provider === "Antigravity" && (!editable || cwd === null))
@@ -351,11 +353,12 @@ export async function runAgent({
   if (brief !== undefined && (!editable || !validBrief(brief))) {
     throw new Error("A mission needs Auto or Full access and a brief up to 16 KiB.");
   }
+  if (quotes !== undefined && !validQuotes(quotes)) throw new Error("Remove the quoted chats, then add them again.");
   const options = { provider, editable, model, effort, persist, sessionId, signal, onTool, onProgress, tools,
     accountHome, accountGrant, projectGrant, beforeStart, preparePrompt, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
   const env = environment(provider, accountHome);
   if (tools && provider !== "Antigravity") env[toolKey] = tools.token;
-  const input = prompt(sessionId ? [] : history, text, editable, brief);
+  const input = prompt(sessionId ? [] : history, text, editable, brief, quotes);
   const run = (directory) => withAgentFiles(provider, files, input, signal, (stdin, imagePaths, streamInput) =>
     execute({ ...options, imagePaths, streamInput }, directory, stdin, env));
   if (cwd !== null) {
