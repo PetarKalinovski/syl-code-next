@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron } from "playwright";
+import { launchApp } from "./hidden-app.mjs";
 
 const answer = [
   "## What I found", "", "See [the docs](https://example.com/docs) for the rule.", "",
@@ -36,11 +35,7 @@ async function exercise(width) {
   try {
     await Promise.all([mkdir(bin), mkdir(project)]);
     await writeFile(join(bin, "claude"), script, { mode: 0o700 });
-    app = await electron.launch({
-      executablePath: createRequire(import.meta.url)("electron"), timeout: 15000,
-      args: ["--user-data-dir=" + join(dir, "profile"), join(import.meta.dirname, "main.mjs")],
-      env: { HOME: dir, TMPDIR: dir, PATH: bin, LANG: "en_US.UTF-8" },
-    });
+    app = await launchApp(join(dir, "profile"), { HOME: dir, TMPDIR: dir, PATH: bin, LANG: "en_US.UTF-8" });
     const page = await app.firstWindow(), errors = [];
     page.setDefaultTimeout(8000);
     page.on("pageerror", (error) => errors.push(error.message));

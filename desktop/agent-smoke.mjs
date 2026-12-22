@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { mkdir, mkdtemp, realpath, rename, rm, writeFile, watch } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron } from "playwright";
+import { launchApp } from "./hidden-app.mjs";
 import { offlineEnv } from "./fixture.mjs";
 
-const require = createRequire(import.meta.url);
 const dir = await realpath(await mkdtemp(join(tmpdir(), "syl-agents-")));
 const profile = join(dir, "profile");
 const project = join(dir, "Studio");
@@ -16,12 +14,7 @@ let app;
 try {
   await mkdir(project);
   await writeFile(join(project, "test-marker"), "fixture");
-  app = await electron.launch({
-    executablePath: require("electron"),
-    args: ["--user-data-dir=" + profile, join(import.meta.dirname, "main.mjs")],
-    env: await offlineEnv(dir),
-    timeout: 15000,
-  });
+  app = await launchApp(profile, await offlineEnv(dir));
   const page = await app.firstWindow();
   page.setDefaultTimeout(6000);
   page.on("pageerror", (e) => errors.push(e.message));

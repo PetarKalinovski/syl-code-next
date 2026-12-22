@@ -1,12 +1,10 @@
 import { offlineEnv } from "./fixture.mjs";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron } from "playwright";
+import { launchApp } from "./hidden-app.mjs";
 
-const require = createRequire(import.meta.url);
 const dir = await realpath(await mkdtemp(join(tmpdir(), "syl-restore-")));
 const profile = join(dir, "profile");
 const file = join(profile, "workspace.json");
@@ -22,12 +20,7 @@ const loaded = async () => {
 };
 async function launch(data = profile) {
   const env = await offlineEnv(dir);
-  app = await electron.launch({
-    executablePath: require("electron"),
-    args: ["--user-data-dir=" + data, join(import.meta.dirname, "main.mjs")],
-    env,
-    timeout: 15000,
-  });
+  app = await launchApp(data, env);
   page = await app.firstWindow();
   page.setDefaultTimeout(4500);
   page.on("pageerror", (error) => errors.push(error.message));

@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { mkdir, mkdtemp, readFile, rename, rm, watch, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron } from "playwright";
+import { launchApp } from "./hidden-app.mjs";
 import { phoneBrowser, phoneShots } from "../phone/engine.mjs";
 import { offlineEnv } from "./fixture.mjs";
 import { decodeHandoff } from "../src/handoff.mjs";
 
-const require = createRequire(import.meta.url);
 const dir = await mkdtemp(join(tmpdir(), "syl-handoff-"));
 const first = join(dir, "one");
 const second = join(dir, "two");
@@ -139,12 +137,7 @@ async function phoneFile() {
 }
 
 async function launch(profile) {
-  app = await electron.launch({
-    executablePath: require("electron"),
-    args: ["--user-data-dir=" + profile, join(import.meta.dirname, "main.mjs")],
-    env: await offlineEnv(dir, { recordPrompts: true }),
-    timeout: 15000,
-  });
+  app = await launchApp(profile, await offlineEnv(dir, { recordPrompts: true }));
   page = await app.firstWindow();
   observe();
   await field().waitFor();
