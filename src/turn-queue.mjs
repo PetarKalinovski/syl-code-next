@@ -65,7 +65,7 @@ export class TurnQueue {
   // An agent often writes a few short messages before its answer. Keep them
   // readable while it works. Only the final answer joins the saved history.
   // A note can arrive late or be corrected, counting back from the latest one.
-  progress({ action, delta, reset, note, back }) {
+  progress({ action, delta, reset, note, back, insert }) {
     const turn = this.active;
     if (action) {
       turn.action = action;
@@ -77,7 +77,7 @@ export class TurnQueue {
     }
     if (note && back <= turn.notes.length) {
       const index = turn.notes.length - back;
-      turn.notes[index] = note;
+      turn.notes.splice(index, insert ? 0 : 1, note);
       turn.revised = Math.min(turn.revised ?? index, index);
     }
     if (delta) {

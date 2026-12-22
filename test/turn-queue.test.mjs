@@ -301,3 +301,39 @@ test("a Claude message that was never streamed is kept once, and only from the a
   error.message.model = "<synthetic>";
   assert.deepEqual(notes(error, live("b", "Done.")), []);
 });
+
+test("both reports of a Claude message make one note each, in order, whenever they arrive", () => {
+  const stream = (event) => ({ type: "stream_event", event });
+  const read = { type: "tool_use", id: "t1", name: "Read" };
+  const begin = (id = "a") => stream({ type: "message_start", message: { id } });
+  const whole = (...content) => ({ type: "assistant", message: { id: "a", content: content.map((part) => typeof part === "string" ? { type: "text", text: part } : part) } });
+  const end = { type: "result", subtype: "success", is_error: false, result: "Done." };
+  // The stream numbers its blocks. Older recordings may not.
+  for (const numbered of [true, false]) {
+    const at = (index) => numbered && { index };
+    const block = (index, part) => stream({ type: "content_block_start", ...at(index), content_block: typeof part === "string" ? { type: "text", text: part } : part });
+    const part = (index, text) => stream({ type: "content_block_delta", ...at(index), delta: { type: "text_delta", text } });
+    const check = (events, notes, steps = 1) => {
+      const result = replay("Claude Code", [...events, end]);
+      assert.deepEqual(result, { answer: "Done.", notes, steps, recovery: '{"inFlight":"Fix the schedule"}' }, JSON.stringify(events));
+    };
+    // The whole message comes before the rest of its own stream.
+    check([begin(), part(0, "Looking"), whole("Looking first.", read), part(0, " fir"), part(0, "st."), block(1, read)], ["Looking first."]);
+    check([begin(), part(0, "Looking"), whole("Looking first."), block(1, read), whole(read)], ["Looking first."]);
+    check([whole("Looking first.", read), begin(), block(0, ""), part(0, "Looking first."), block(1, read)], ["Looking first."]);
+    // One text can be the start of another, or the same as what came next.
+    const alike = [begin(), block(0, ""), part(0, "Look"), block(1, ""), part(1, "Looking"), block(2, read)];
+    check([...alike, whole("Looking"), whole("Looking more")], ["Looking", "Looking more"]);
+    check([...alike, whole("Looking", "Looking more", read)], ["Looking", "Looking more"]);
+    check([...alike, whole("Look"), whole("Looking"), whole("Look", "Looking", read)], ["Look", "Looking"]);
+    check([begin(), part(0, "One."), block(1, ""), part(1, "One."), block(2, read), whole("One."), whole("One."), whole(read)], ["One.", "One."]);
+    // Thinking takes a position too, whether or not it is reported.
+    for (const thinking of [[], [{ type: "thinking", thinking: "" }]])
+      check([begin(), block(0, { type: "thinking", thinking: "" }), block(1, ""), part(1, "Look"), block(2, read), begin("b"), part(0, "Next."),
+        whole(...thinking, "Looking first.", read)], ["Looking first.", "Next."]);
+  }
+  // A position the stream skipped is filled where it belongs.
+  const lost = [begin(), stream({ type: "content_block_start", index: 1, content_block: { type: "text", text: "Second" } }),
+    stream({ type: "content_block_start", index: 2, content_block: read })];
+  assert.deepEqual(replay("Claude Code", [...lost, whole("First."), whole("Second one."), whole(read), end]).notes, ["First.", "Second one."]);
+});

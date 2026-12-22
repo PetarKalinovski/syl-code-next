@@ -1,6 +1,7 @@
 import { toolOutput } from "./tools.mjs";
 import { readUsage, readLimit } from "./agent-usage.mjs";
 import { validSessionId } from "./agent-options.mjs";
+import { claudeMessages } from "./claude-messages.mjs";
 
 const claudeActions = {
   Read: "Reading files", Glob: "Reading files", Grep: "Reading files",
@@ -13,7 +14,6 @@ const taskActions = {
   redirect_task: "Redirecting a task", cancel_task: "Canceling a task",
 };
 for (const [tool, action] of Object.entries(taskActions)) claudeActions["mcp__syl__" + tool] = action;
-const isToolUse = (block) => typeof block?.type === "string" && block.type.endsWith("tool_use");
 const codexActions = { command_execution: "Running a command", file_change: "Editing files", web_search: "Searching the web" };
 
 // Every tool call is a step. One without its own wording, such as a tool the
@@ -58,15 +58,10 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   let complete = false;
   let limit;
   let usage;
-  let writing = false;
-  // The text of each Claude message so far, block by block, and the block still
-  // open. A closed one is a note on the page, numbered in the order they closed.
-  const messages = new Map();
-  let blocks = [];
-  let block;
-  let unnamed = true;
-  let notes = 0;
   const step = stepOnce();
+  const messages = claudeMessages({ progress, toolUpdate({ id, name }, finished) {
+    if (step(name, id, finished)) return { action: Object.hasOwn(claudeActions, name) ? claudeActions[name] : "Using tools" };
+  } });
 
   function identify(value) {
     if (!persist) return;
@@ -78,42 +73,6 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
 
   function progress(update) {
     if (!signal?.aborted && (!sessionId || id)) onProgress?.(update);
-  }
-
-  function text(delta) {
-    if (typeof delta !== "string" || !delta) return;
-    progress(writing ? { delta } : { reset: true, delta });
-    writing = true;
-  }
-
-  // Whatever follows, the text so far is a complete message.
-  function endMessage(update) {
-    if (writing || update) progress({ ...update, ...(writing && { reset: true }) });
-    if (writing && block?.text.trim()) block.note = ++notes;
-    writing = false;
-    block = undefined;
-  }
-
-  function openMessage(id) {
-    blocks = messages.get(id) ?? [];
-    unnamed = typeof id !== "string";
-    if (!unnamed) messages.set(id, blocks);
-  }
-
-  function claudeText(delta, fresh) {
-    if (fresh) endMessage();
-    if (typeof delta !== "string") return;
-    if (block?.whole && delta) {
-      // The whole message came first, so the rest of its stream repeats it.
-      if (block.ahead.startsWith(delta)) {
-        block.ahead = block.ahead.slice(delta.length);
-        return;
-      }
-      endMessage();
-    }
-    if (!block) blocks.push(block = { text: "" });
-    block.text += delta;
-    text(delta);
   }
 
   function codex(event) {
@@ -138,56 +97,7 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (type !== "item.completed" || item?.type !== "agent_message") return;
     if (item.phase === "final_answer" || item.phase == null) answer = item.text;
     else if (item.phase !== "commentary") return;
-    writing = false;
-    text(item.text);
-  }
-
-  // A tool call completes the text before it, unless it is reported late.
-  function claudeTool({ id, name }, finished, late) {
-    const update = step(name, id, finished) &&
-      { action: Object.hasOwn(claudeActions, name) ? claudeActions[name] : "Using tools" };
-    if (update && late) progress(update);
-    else if (update || (finished && block?.whole && !late)) endMessage(update || undefined);
-  }
-
-  // The CLI also reports each message whole. It repeats what was streamed, fills
-  // in what wasn't, or is the only report. It can come after a tool call or a later
-  // message, so a closed note is corrected in place and open text is left alone.
-  // Text without a message id can't be matched to one, and the CLI's own errors
-  // are not the agent's words.
-  function claudeMessage({ id, model, content }) {
-    if (!Array.isArray(content)) return;
-    const named = typeof id === "string";
-    const late = named && messages.has(id) && messages.get(id) !== blocks;
-    // Text streamed without a message id belongs to the next one reported whole.
-    if (named && !late && !(unnamed && blocks.length)) openMessage(id);
-    else if (named && !late) {
-      messages.set(id, blocks);
-      unnamed = false;
-    }
-    const own = messages.get(id), matched = new Set();
-    for (const part of content) {
-      if (isToolUse(part)) claudeTool(part, true, late);
-      if (part?.type !== "text" || typeof part.text !== "string" || !named || model === "<synthetic>") continue;
-      const shown = own.filter((item) => !matched.has(item) && (item === block || item.note));
-      const same = shown.filter((item) => item.text === part.text);
-      let sent = same.find((item) => !item.whole) ?? same[0];
-      // Reports come in order, so the first block this one continues is its own.
-      sent ??= shown.find((item) => !item.whole && part.text.startsWith(item.text));
-      const rest = part.text.slice(sent?.text.length);
-      if (sent && sent === block) claudeText(rest);
-      else if (sent && rest) progress({ note: part.text, back: notes - sent.note + 1 });
-      else if (!sent && late) {
-        if (!part.text.trim()) continue;
-        progress({ note: part.text, back: 0 });
-        own.push(sent = { note: ++notes });
-      } else if (!sent) {
-        claudeText(part.text, true);
-        sent = block;
-      }
-      if (!sent.whole) Object.assign(sent, { text: part.text, whole: true, ahead: sent === block ? rest : "" });
-      matched.add(sent);
-    }
+    if (typeof item.text === "string" && item.text) progress({ reset: true, delta: item.text });
   }
 
   function claude(event) {
@@ -220,19 +130,8 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
       if (event.subtype === "success" && event.is_error === false) answer = event.result;
       return;
     }
-    if (event.type === "assistant" && event.message) claudeMessage(event.message);
-    if (event.type !== "stream_event") return;
-    const { type, message, content_block: part, delta } = event.event;
-    if (type === "message_start") {
-      endMessage();
-      openMessage(message?.id);
-    }
-    if (type === "content_block_delta" && delta?.type === "text_delta") claudeText(delta.text);
-    if (type === "content_block_start") {
-      // A new block or a tool call completes the text before it.
-      if (part?.type === "text") claudeText(part.text ?? "", true);
-      if (isToolUse(part)) claudeTool(part, false);
-    }
+    if (event.type === "assistant" && event.message) messages.whole(event.message);
+    if (event.type === "stream_event") messages.stream(event.event);
   }
 
   function line(value) {
