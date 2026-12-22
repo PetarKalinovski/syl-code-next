@@ -86,11 +86,11 @@ Opening the terminal requires a verified project on this computer. If you replac
 
 ### Ask a coding agent
 
-Install and sign in to Codex, Claude Code or Antigravity on the computer where you want to work. Below the message field, click the model name, such as **Codex · Default**. Pick a provider, choose an account if you have several, then click a model by name. You can search the list or keep **Provider default**. Press **Esc** to cancel.
+Install and sign in to Codex, Claude Code or Antigravity on the computer where you want to work. Below the message field, the button names the provider, model and effort your next message uses, such as **Codex · GPT-6.3-Astra · High**. Click it to change them. Pick a provider, choose an account if you have several, then click a model. You can search the list. **Default** follows the CLI’s own settings and says which model that is. Read only leaves those settings out, so its default can differ. Syl reads your own settings, so if a project’s CLI configuration picks another default, the name shown can be wrong. Press **Esc** to cancel.
 
-Codex reads suggestions from the selected profile’s local model cache. Claude Code offers Sonnet, Opus and Haiku. Antigravity uses the current `agy` sign-in and the models its CLI lists. Availability depends on the account. If you need another model, open **Account, effort & context** and select **Custom ID…** under **Model**. The same settings let you adjust reasoning effort, conversation context and session history.
+**Effort** in the same menu offers the levels the model has, from Low up to Max or Ultra. A click applies at once and leaves the menu open, so you can pick a model as well. If a model lacks the level you chose, it uses the closest lower one. Syl asks each installed CLI for its models, defaults and limits. Asking sends no message, and your Claude Code hooks don’t start. If a CLI doesn’t answer, Codex suggestions come from the selected profile’s local model cache and Claude Code offers Opus, Fable, Sonnet and Haiku. Availability depends on the account. For another model, open **More settings** and select **Custom ID…** under **Model**. The same settings let you adjust conversation context and session history.
 
-A new unsent draft follows the model you pick. For an existing agent conversation, recovered work or a queue, changing the provider, account, model or effort can start a separate chat on the same computer and project. The previous conversation, drafts and queue stay together. [Missions](#missions) let you change coordinators in place.
+You can change the model or effort in the middle of a chat. It carries on there with the context you selected, and each reply names the model that wrote it. Choosing a different provider or account starts a separate chat on the same computer and project, so a conversation never goes to another account. The previous conversation, drafts and queue stay together. [Missions](#missions) let you change coordinators in place. A new chat starts with the model, effort and account last used in the same project, or those of the chat you have open.
 
 When a recovered message has no verified sign-in, check the selected CLI profile and choose **Verify sign-in**. Review the draft or queue, then choose **Send** or **Resume**. Verifying alone sends nothing.
 
@@ -105,6 +105,12 @@ In a project, enable **Resume the CLI session** in agent settings to keep a sess
 You can switch chats as work progresses. The sidebar shows which chat is working, waiting for approval, finished or needs attention. Only completed replies and their prompts join the saved history.
 
 While the agent works, its earlier messages stay above the text it’s writing, with the number of steps and the time so far. After the reply, open **Worked for** to read those messages again. They clear when the app reloads.
+
+#### Usage
+
+**Usage** at the bottom of the sidebar shows how much is left of the limit your next message would reach first. Click it to see every account: the five-hour and weekly limits, limits for a single model, when each resets and any free resets. The model menu shows the same for the account you’re choosing. When less than 20% is left, a note also appears beside the model. Labels that lead to the same account share one section.
+
+The numbers come from the CLIs. Syl looks again after a reply, when you return to the window and when you choose **Check again**. If a CLI doesn’t answer, the last known numbers stay with a note. They clear when the app quits. Syl never estimates a limit from token counts.
 
 #### Optional accounts
 
@@ -326,6 +332,8 @@ Run `node desktop/legacy-smoke.mjs` with Node’s built-in SQLite support to che
 Run `node desktop/files-smoke.mjs` to browse temporary projects, open text and images, check unavailable paths and return to the same draft at three window widths.
 
 Run `node desktop/models-smoke.mjs` to select a model in chat, change a Mission coordinator during a reply and restart one task on its original branch. Stand-in CLIs exercise default and explicit choices without using a real account.
+
+Run `node desktop/usage-smoke.mjs` to check named defaults, effort, model changes inside a chat, the choice a new chat starts with and usage for several accounts. Stand-in CLIs answer the same questions as the real ones. It also covers a CLI that stops answering.
 
 Run `node desktop/sidebar-folds-smoke.mjs` to collapse and expand sections, individual missions, imported and local projects, and connected computers across search and reload.
 
