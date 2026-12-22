@@ -12,12 +12,12 @@ function fileButton(raw, root) {
     aria-label="Open ${label}" aria-haspopup="dialog">${label}</button>`;
 }
 
-// The site always follows the label. It is left out only when the label is itself
-// the address that opens, with the site spelled the way the browser will read it.
+// The site always follows the label. It is left out only when the label is letter
+// for letter the address given, with the site spelled the way the browser reads it.
 function linkButton(raw, label) {
   const link = webLink(raw);
   if (!link) return;
-  const exact = webLink(label)?.href === link.href && label.startsWith(new URL(link.href).origin);
+  const exact = label === raw && label.startsWith(new URL(link.href).origin);
   return `<button type="button" class="web-link" dir="auto" data-url="${escape(link.href)}" title="${escape(link.href)}">${
     escape(label.trim() || link.href)}</button>${exact ? "" : ` <bdi class="link-host">(${escape(link.host)})</bdi>`}`;
 }
@@ -28,27 +28,74 @@ function linkButton(raw, label) {
 const reader = new MarkdownIt({ html: false, linkify: false, typographer: false });
 const [ordinaryText] = reader.inline.ruler.getRules("");
 let project;
-reader.normalizeLink = (address) => address;
+reader.normalizeLink = reader.normalizeLinkText = (address) => address;
 reader.validateLink = (address) => Boolean(webLink(address) || fileReference(address, project));
+
+// Inline code ends at the next run of exactly as many backticks. A run without
+// one is ordinary text.
+function codeSpans(text) {
+  const runs = new Map(), spans = [];
+  for (const { 0: { length }, index } of [...text.matchAll(/`+/g)].reverse()) {
+    if (!runs.has(length)) runs.set(length, []);
+    runs.get(length).push(index);
+  }
+  const walk = /\\[^]|`+/g;
+  for (let match; (match = walk.exec(text));) {
+    const { 0: { length }, index } = match, ends = text[index] === "`" ? runs.get(length) ?? [] : [];
+    while (ends.at(-1) <= index) ends.pop();
+    if (!ends.length) continue;
+    walk.lastIndex = ends.at(-1) + length;
+    spans.push([index, walk.lastIndex]);
+  }
+  return spans;
+}
 
 // Web addresses and file paths written without Markdown. Underscores before one
 // can be emphasis, so they are left for the reader to pair.
-const plainAddress = new RegExp(String.raw`(?<![A-Za-z0-9.\/:@-]_{0,8})(?:` +
-  String.raw`(?<web>[Hh][Tt][Tt][Pp][Ss]?:\/\/(?:[^\s<>"\x60\[\]]|\[[^\s<>"\x60\[\]]*\])+)|` +
+const plainAddress = new RegExp(String.raw`(?<![A-Za-z0-9.\/:@-]_{0,8})(?:(?<web>[Hh][Tt][Tt][Pp][Ss]?:\/\/)|` +
   String.raw`(?<file>(?:\.?\/[\w@+-]|\.[\w@+-]|[A-Za-z0-9@+-])[\w./@+-]{0,511}?(?::[1-9]\d{0,7}(?::[1-9]\d{0,7})?|#L[1-9]\d{0,7}))(?!_{0,8}[A-Za-z0-9\/:-]))`, "g");
 
-// An address runs until a space, as on GitHub, without the punctuation and marks
-// that end the sentence around it. A closing bracket stays if it opened inside.
-const sentenceEnd = ".,:!?}*_~\u2026\u3002\uff0e\uff61\uff0c\u3001\uff1b\uff1a\uff01\uff1f";
-const quotes = { "'": "'", "\u2019": "\u2018" };
-const brackets = { ")": "(", "\uff09": "\uff08", "\u300d": "\u300c", "\u300f": "\u300e", "\u3011": "\u3010", "\u300b": "\u300a",
-  "\u201d": "\u201c", "\u00bb": "\u00ab" };
+// Where one could start. A link can turn out to hold the first of two that touch,
+// so how far each runs is only read once the reader gets there.
+function findAddresses(src) {
+  const found = new Map(), codes = new Set(codeSpans(src).map(([from]) => from));
+  let labels = 0, seen = 0;
+  for (const { index, groups: { web, file } } of src.matchAll(plainAddress)) {
+    for (const [mark] of src.slice(seen, index).matchAll(/\\[^]|[[\]]/g))
+      labels = Math.max(0, labels + (mark === "[" ? 1 : mark === "]" ? -1 : 0));
+    seen = index;
+    found.set(index, { web: Boolean(web), raw: file, labels, codes });
+  }
+  return found;
+}
+
+// A web address runs until a space or "<", as on GitHub. It also stops at inline
+// code, at the quote that opened right before it and at the end of a link's label.
+function webAddress(src, start, { labels, codes }) {
+  let end = start, open = 0;
+  for (; end < src.length; end++) {
+    const char = src[end], next = src[end + 1];
+    if (/[\s<]/.test(char) || codes.has(end) || (char === '"' && src[start - 1] === '"')) break;
+    if (char === "[") open++;
+    if (char === "]" && open) open--;
+    else if (char === "]" && labels) break;
+    if (char === "\\" && next && !/[\s<]/.test(next)) end++;
+  }
+  return src.slice(start, end);
+}
+
+// It leaves out the punctuation and marks that end the sentence around it. A
+// closing bracket or quote stays if it opened inside the address.
+const sentenceEnd = ".,:!?*_~\u2026\u3002\uff0e\uff61\uff0c\u3001\uff1b\uff1a\uff01\uff1f";
+const brackets = { ")": "(", "]": "[", "}": "{", ">": "<", "\uff09": "\uff08", "\u300d": "\u300c", "\u300f": "\u300e", "\u3011": "\u3010",
+  "\u300b": "\u300a", "\u201d": "\u201c", "\u2019": "\u2018", "\u00bb": "\u00ab" };
 const closing = Object.fromEntries(Object.entries(brackets).map(([close, open]) => [open, close]));
 
 function addressEnd(raw, prior) {
-  const spare = {};
+  const spare = { "'": 0, '"': 0 };
+  let quoted = prior === "'";
   for (const char of raw) {
-    if (char in brackets) spare[char] = (spare[char] ?? 0) + 1;
+    if (char in brackets || char === "'" || char === '"') spare[char] = (spare[char] ?? 0) + 1;
     else if (char in closing) spare[closing[char]] = (spare[closing[char]] ?? 0) - 1;
   }
   let end = raw.length;
@@ -59,27 +106,35 @@ function addressEnd(raw, prior) {
       const code = /&#?\w{1,31};$/.exec(raw.slice(Math.max(0, end - 34), end))?.[0];
       if (code && reader.utils.unescapeAll(code) !== code) end -= code.length - 1;
     }
-    else if (last in brackets ? spare[last]-- <= 0 : last in quotes ? prior !== quotes[last] : !sentenceEnd.includes(last)) break;
+    else if (last === "'" || last === '"') {
+      if (!(last === "'" && quoted) && spare[last] % 2 === 0) break;
+      if (last === "'") quoted = false;
+      spare[last]--;
+    }
+    else if (last in brackets ? spare[last]-- <= 0 : !sentenceEnd.includes(last)) break;
   }
   return end;
 }
 
-function addressAt(state) {
-  state.addresses ??= new Map(Array.from(state.src.matchAll(plainAddress), (match) => [match.index, match]));
-  return state.addresses.get(state.pos);
-}
+const addresses = (state) => state.addresses ??= findAddresses(state.src);
 
 reader.inline.ruler.before("text", "address", (state, silent) => {
-  const match = addressAt(state);
-  if (!match || match.index + match[0].length > state.posMax) return false;
-  const { web, file } = match.groups;
-  const end = web ? addressEnd(web, state.src[match.index - 1]) : file.length;
-  const address = web ? reader.utils.unescapeAll(web.slice(0, end)) : file;
-  if (!(web ? webLink(address) : fileReference(file, project))) return false;
+  const found = addresses(state).get(state.pos);
+  // Nothing inside an address that can't open becomes a link either.
+  if (!found || state.pos < state.refused) return false;
+  const { web, raw } = found;
+  found.raw ??= webAddress(state.src, state.pos, found);
+  if (state.pos + found.raw.length > state.posMax) return false;
+  const end = web ? addressEnd(found.raw, state.src[state.pos - 1]) : raw.length;
+  const address = web ? reader.utils.unescapeAll(found.raw.slice(0, end)) : raw;
+  if (!(web ? webLink(address) : fileReference(raw, project))) {
+    if (web) state.refused = state.pos + found.raw.length;
+    return false;
+  }
   if (!silent) {
     const token = state.push(web ? "web_address" : "file_path", "", 0);
     token.content = address;
-    token.meta = { after: web?.slice(end).split("&", 1)[0] };
+    token.meta = { after: web && found.raw.slice(end).split("&", 1)[0] };
   }
   state.pos += end;
   return true;
@@ -90,7 +145,7 @@ reader.inline.ruler.at("text", (state, silent) => {
   const start = state.pos;
   if (!ordinaryText(state, true)) return false;
   const end = state.pos;
-  for (state.pos = start + 1; state.pos < end && !addressAt(state);) state.pos++;
+  for (state.pos = start + 1; state.pos < end && !addresses(state).has(state.pos);) state.pos++;
   if (!silent) state.pending += state.src.slice(start, state.pos);
   return true;
 });
@@ -112,7 +167,7 @@ function joinMarks(tokens) {
     const near = tokens[i + (token.type === "file_path" ? -1 : 1)];
     if (near?.type !== "text") return;
     if (token.type === "web_address") {
-      const own = /^[^)}]*[*_~]/.exec(near.content.slice(0, token.meta.after.length))?.[0] ?? "";
+      const own = /^[*_~.,:;!?]*[*_~]/.exec(near.content.slice(0, token.meta.after.length))?.[0] ?? "";
       token.content += own;
       near.content = near.content.slice(own.length);
     } else if (token.type === "file_path") {
@@ -153,42 +208,56 @@ function joinLinks(tokens) {
   return result;
 }
 
-// A pipe inside inline code belongs to the code. Extra cells join the last
-// column, so a row never loses text.
-function cells(line, columns) {
-  const row = line.replace(/^[\s>]*\|?/, "").trimEnd();
-  // Inline code ends at the next run of exactly as many backticks, if there is one.
-  const runs = new Map();
-  for (const { 0: { length }, index } of [...row.matchAll(/`+/g)].reverse()) {
-    if (!runs.has(length)) runs.set(length, []);
-    runs.get(length).push(index);
+// A pipe inside inline code belongs to the code, in a table's heading too. The
+// library splits a row before it looks for code, so those pipes are hidden from
+// it. It never leaves a null character in the text, so one can stand for a pipe.
+function hidePipes(line) {
+  let result = "", at = 0;
+  for (const [from, to] of codeSpans(line)) {
+    result += line.slice(at, from) + line.slice(from, to).replace(/\\?\|/g, "\0");
+    at = to;
   }
+  return result + line.slice(at);
+}
+const showPipes = (text) => text.replaceAll("\0", "|");
+
+function cells(line) {
   const result = [""];
-  for (let at = 0, next; at < row.length; at = next) {
-    next = at + (row[at] === "\\" ? 2 : 1);
-    if (row[at] === "`") {
-      while (row[next] === "`") next++;
-      const size = next - at, ends = runs.get(size) ?? [];
-      while (ends.at(-1) <= at) ends.pop();
-      if (ends.length) next = ends.at(-1) + size;
-    }
-    const part = row.slice(at, next);
+  for (const [part] of hidePipes(line.replace(/^[\s>]*\|?/, "").trimEnd()).matchAll(/\\[^]|\||[^\\|]+|\\$/g)) {
     if (part === "|") result.push("");
-    else result[result.length - 1] += part.replaceAll("\\|", "|");
+    else result[result.length - 1] += part === "\\|" ? "|" : showPipes(part);
   }
   if (result.length > 1 && !result.at(-1).trim()) result.pop();
-  if (result.length > columns) result.push(result.splice(columns - 1).join("|"));
   return result.map((cell) => cell.trim());
 }
 
-reader.core.ruler.after("block", "rows", ({ src, tokens }) => {
+reader.core.ruler.before("block", "headings", (state) => {
+  state.env.source = state.src;
+  if (!state.src.includes("`") || !state.src.includes("|")) return;
+  const lines = state.src.split("\n");
+  state.src = lines.map((line, i) => {
+    const rule = lines[i + 1];
+    if (!rule || !line.includes("`") || !line.includes("|") || !/^[\s>|:-]+$/.test(rule)) return line;
+    const columns = rule.replace(/^[\s>]*\|?/, "").trimEnd().replace(/\|$/, "").split("|").length;
+    const heading = line.replace(/^(?:[\s>]|[-+*][ \t]|\d{1,9}[.)][ \t])+/, "");
+    const hidden = hidePipes(line);
+    return hidden.includes("|") && cells(heading).length === columns ? hidden : line;
+  }).join("\n");
+});
+
+// Extra cells join the last column, so a row never loses text.
+reader.core.ruler.after("block", "rows", (state) => {
   let lines, row;
-  tokens.forEach((token, i) => {
+  state.src = state.env.source;
+  state.tokens.forEach((token, i) => {
+    token.content = showPipes(token.content);
+    token.info = showPipes(token.info);
     if (token.type === "tr_open") row = { line: token.map[0], cells: [] };
-    if (token.type === "inline" && tokens[i - 1].type === "td_open") row.cells.push(token);
+    if (token.type === "inline" && state.tokens[i - 1].type === "td_open") row.cells.push(token);
     if (token.type !== "tr_close" || !row.cells.length) return;
-    lines ??= src.split("\n");
-    const values = cells(lines[row.line], row.cells.length);
+    lines ??= state.src.split("\n");
+    const values = cells(lines[row.line]), columns = row.cells.length;
+    if (values.length > columns) values.push(values.splice(columns - 1).join(" | "));
     row.cells.forEach((cell, n) => { cell.content = values[n] ?? ""; });
   });
 });

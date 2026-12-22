@@ -73,6 +73,13 @@ test("tables, nested steps and checklists keep the structure the agent wrote", (
   assert.equal(row("| ```x|``|y``` | `z|` |"), "<td><code>x|``|y</code></td><td><code>z|</code></td>");
   assert.equal(row("| ``a | b` |"), "<td>``a</td><td>b`</td>");
   assert.equal(row("| \\`a | b` |"), "<td>`a</td><td>b`</td>");
+  const heading = (text, rule = "| - | - |") => compact(text + "\n" + rule + "\n| 1 | 2 |").match(/<thead><tr>(.*)<\/tr><\/thead>/)?.[1];
+  assert.equal(heading("| `a|b` | c |"), "<th><code>a|b</code></th><th>c</th>");
+  assert.equal(heading("``a`|b`` | `c\\|d`", "--|--"), "<th><code>a`|b</code></th><th><code>c|d</code></th>");
+  for (const start of ["> ", "- ", "1. "])
+    assert.equal(heading(start + "| `a|b` | c |", start.replace(/[^>]/g, " ") + "| - | - |"), "<th><code>a|b</code></th><th>c</th>");
+  assert.equal(heading("| x `a|b` |"), "<th>x `a</th><th>b`</th>", "As on GitHub, a heading with too few cells splits at every pipe.");
+  assert.match(compact("```\n| `a|b` | c |\n| - | - |\n```"), /\| `a\|b` \| c \|\n\| - \| - \|/);
   assert.doesNotMatch(compact("a | b\nplain words"), /<table>/);
   assert.equal(compact("1. Open\n   - find\n   - remove\n\n2. Run\n\n   Twice\n3. Done"),
     '<div class="markdown" dir="auto"><ol><li><p>Open</p><ul><li>find</li><li>remove</li></ul></li>' +
@@ -93,7 +100,10 @@ test("an address opens the same page however the agent writes it", () => {
   const opened = (text) => [...markdown(text).matchAll(/data-url="([^"]*)"/g)].map((match) => match[1]);
   for (const address of ["https://example\u3002org/a", "https://site\uff11\uff12\uff13.example/docs", "https://\u4f8b\u3048.jp/\u3001x",
     "https://example.org/a\uff08b\uff09", "https://example.org/\u6771\u4eac\u3002\u5730\u56f3", "https://example.org/\u300ca\u300d",
-    "https://example.org/a|b", "https://\ud83c\udf55.example/a", "https://example.org/a(b)?c=[d]"])
+    "https://example.org/a|b", "https://\ud83c\udf55.example/a", "https://example.org/a(b)?c=[d]",
+    "https://example.org/data?q=[[1,2],[3,4]]", "https://example.org/?q={active}", 'https://example.org/?q={"a":["b",{"c":1}]}',
+    "https://example.org/a[b", "https://example.org/a]b", "https://example.org/?q='x'", 'https://example.org/?q="x"',
+    "https://example.org/a`b", "https://example.org/{a}/(b)/[c]", "http://[::1]:3000/a", "https://example.org/\u201ca\u201d"])
     for (const text of ["See " + address + " now", "[here](" + address + ")", "<" + address + ">"])
       assert.deepEqual(opened(text), [webLink(address).href.replaceAll("&", "&amp;")], text);
 });
@@ -117,6 +127,13 @@ test("web links open only plain pages and never hide where they go", () => {
   assert.match(compact("https://\u0430pple.com/xn--pple-43d.com"), /\(xn--pple-43d.com\)/);
   assert.match(compact('[x](https://a.b/"onclick=alert(1))'), /data-url="https:\/\/a.b\/%22onclick=alert\(1\)" title=/);
   assert.match(compact("![shot](https://a.b/c.png) and ![local](c.png)"), />shot<\/button><bdi class="link-host">\(a.b\)<\/bdi> and !\[local\]\(c.png\)<\/p>/);
+  // Only the address itself, letter for letter, can stand without its site.
+  const shown = (text) => /class="link-host">\(([^<]*)\)</.exec(markdown(text))?.[1];
+  for (const label of ["https://example.org/archive/%2e%2e/current", "https://example.org:443/current", "https://example.org/./current",
+    "https://example.org/%63urrent", "https://example.org/current ", "https://EXAMPLE.org/current", "https://example.org/current#"])
+    assert.equal(shown("[" + label + "](https://example.org/current)"), "example.org", label);
+  for (const text of ["[https://example.org/a_(b)](https://example.org/a_(b))", "<https://example.org/%C3%A9>", "https://example.org/a/../b"])
+    assert.equal(shown(text), undefined, text);
   assert.match(compact("[label]() ![shot]()"), /<p>\[label\]\(\) !\[shot\]\(\)<\/p>/);
   assert.match(compact("See [the docs][1].\n\n[1]: https://a.b/c"), /data-url="https:\/\/a.b\/c"[^>]*>the docs<\/button><bdi class="link-host">\(a.b\)/);
   assert.doesNotMatch(compact("[go](javascript:alert(1)) [in](https://a:b@c.d/)"), /data-url/);
@@ -139,6 +156,15 @@ test("a link in a reply opens exactly the address the agent wrote", () => {
     "(see https://example.org/a_(b)).": "https://example.org/a_(b)",
     "[https://example.org/a].": "https://example.org/a",
     "'https://example.org/a', and": "https://example.org/a",
+    "'https://example.org/it's' and 'see https://example.org/a'": ["https://example.org/it's", "https://example.org/a"],
+    '"https://example.org/a","https://example.org/b" and "see https://example.org/c".': ["https://example.org/a", "https://example.org/b", "https://example.org/c"],
+    "[see [this] https://example.org/a](https://example.org/b) and {https://example.org/c}.": ["https://example.org/b", "https://example.org/c"],
+    "https://example.org/a`code`": "https://example.org/a",
+    "[x](https://example.org/a),https://example.org/b and <https://example.org/c>;https://example.org/d":
+      ["https://example.org/a", "https://example.org/b", "https://example.org/c", "https://example.org/d"],
+    "![x](https://example.org/a)(https://example.org/b)": ["https://example.org/a", "https://example.org/b"],
+    "https://me:pass@example.org/?next=(https://example.org/a)": [],
+    "https://example.org/a>b and [x](https://example.org/a>b)": ["https://example.org/a%3Eb", "https://example.org/a%3Eb"],
     "Is it https://example.org/a?b=1?": "https://example.org/a?b=1",
     "**See https://example.org/a_**": "https://example.org/a_",
     "**See *this* https://example.org/a.**": "https://example.org/a",
