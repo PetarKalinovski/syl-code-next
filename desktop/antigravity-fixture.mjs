@@ -18,7 +18,7 @@ const configOptions = [["mode", ["default", "auto"]], ["model", ["garden", "orch
 const emit = (record) => console.log(JSON.stringify({ jsonrpc: "2.0", ...record }));
 const note = (update, sid = sessionId) => emit({ method: "session/update", params: { sessionId: sid, update } });
 const chunk = (text, sid) => note({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }, sid);
-let server;
+let server, resumed;
 require("node:readline").createInterface({ input: process.stdin }).on("line", async (line) => {
   const { method, id, params, result } = JSON.parse(line);
   if (!method) {
@@ -30,6 +30,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", as
     return respond({ protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true }, promptCapabilities: { image: true } } });
   if (method === "session/new" || method === "session/resume") {
     server = params.mcpServers[0];
+    resumed = params.sessionId ?? "";
     if (params.cwd !== process.cwd()) process.exit(2);
     if (method === "session/resume") chunk("OLD");
     return respond({ sessionId, configOptions });
@@ -43,7 +44,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", as
   const input = params.prompt[0].text;
   const config = Object.fromEntries(configOptions.map(field => [field.id, field.currentValue]));
   fs.appendFileSync(__dirname + "/agy-calls", JSON.stringify({
-    cwd: process.cwd(), args, config, input, image: params.prompt[1]?.mimeType,
+    cwd: process.cwd(), args, config, input, resumed, image: params.prompt[1]?.mimeType,
     tools: Boolean(server?.headers?.[0]?.value?.startsWith("Bearer ")),
     envToken: Boolean(process.env.SYL_TASK_TOKEN),
   }) + "\n");

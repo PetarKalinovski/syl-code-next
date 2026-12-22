@@ -132,7 +132,7 @@ async function exercise(width) {
       await shot("work-usage");
       await account.selectOption("Personal");
       await usage.waitFor({ state: "hidden" });
-      assert.ok(!await remember.isChecked());
+      assert.ok(await remember.isChecked(), "The new chat keeps a session of its own");
       assert.equal(await apply.innerText(), "Start new chat");
       assert.match(await find("#agent-settings .separate").innerText(), /new chat starts in Auto/);
       await shot("separate-chat");

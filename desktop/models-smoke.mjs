@@ -258,7 +258,8 @@ async function exercise(width) {
 
       await send("Peek");
       await find(".response").filter({ hasText: "Listed complete" }).waitFor();
-      assert.ok((await current()).chat.agentSession);
+      const codexSession = (await current()).chat.agentSession;
+      assert.ok(codexSession);
       await writeFile(join(bin, "hold"), "");
       await send("Summarize the flowers.");
       await find(".working").filter({ hasText: "Working" }).waitFor();
@@ -275,7 +276,10 @@ async function exercise(width) {
       assert.equal(done.chat.history.filter((m) => m.text === "Summarize the flowers.").length, 1);
       assert.equal(done.chat.history.filter((m) => m.task).length, 1);
       assert.equal(done.chat.model, "Antigravity");
-      assert.equal(done.chat.agentSession, undefined);
+      // The new coordinator starts a session of its own.
+      assert.equal((await log("agy-calls")).at(-1).resumed, "");
+      assert.notEqual(done.chat.agentSession.id, codexSession.id);
+      assert.notEqual(done.chat.agentSession.scope, codexSession.scope);
       assert.equal(done.chat.project, project);
       assert.equal(done.chat.machineId, "local");
       assert.equal(done.chat.taskKey, start.chat.taskKey);
@@ -423,7 +427,8 @@ async function exercise(width) {
         if (route === "settings") await browse(prefs, "Personal");
         if (route === "settings" || route === "both") {
           assert.equal(await prefs.locator("[name=account]").inputValue(), "Personal");
-          assert.ok(!await resume.isChecked());
+          // Keeping a session is the mission's own choice. The session never moves along.
+          assert.ok(await resume.isChecked());
           assert.equal(await prefs.locator("[name=effort]").inputValue(), "");
           await browse(prefs, "Work");
         }
@@ -477,7 +482,7 @@ async function exercise(width) {
       await writeFile(join(work, "settings.json"), "{}");
       await browse(picker, "Work");
       await settings();
-      assert.ok(!await resume.isChecked());
+      assert.ok(await resume.isChecked());
       assert.equal(await prefs.locator("[name=effort]").inputValue(), "");
       await prefs.locator(".apply").click();
       await restart();
@@ -485,7 +490,7 @@ async function exercise(width) {
       assert.notEqual(replacement.agent.profile, original.agent.profile);
       assert.equal(replacement.agentSession, undefined);
       assert.equal((await log("calls")).length, calls + 2);
-      console.log(width, "Work → Personal → Work in and across both menus kept Low and the saved session through reload. The next call resumed its exact ID. A model change kept Low and dropped the session. A replacement profile inherited neither.");
+      console.log(width, "Work → Personal → Work in and across both menus kept Low and the saved session through reload. The next call resumed its exact ID. A model change kept Low and dropped the session. A replacement profile inherited neither the effort nor the session.");
       console.log(width, "Claude Work → Antigravity → Codex → Antigravity. Paused and resumed one queued message, kept one task branch through a live switch, restarted one coordinator message, then restored the mission, draft and both dynamic model names. A missing catalog recovered on reopening the picker.");
     });
   } finally {

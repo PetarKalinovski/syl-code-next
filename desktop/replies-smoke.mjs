@@ -23,7 +23,9 @@ const write = (id, text) => {
 const whole = (id, ...content) => console.log(JSON.stringify({ type: "assistant", message: { id, content } }));
 const tools = ["Read", "Bash"].map((name) => ({ type: "tool_use", id: name, name }));
 const file = async (name) => { while (!require("node:fs").existsSync(__dirname + "/" + name)) await wait(50); };
+const session_id = "3e547b76-6c60-45ad-90bc-61198c636001";
 process.stdin.resume().on("end", async () => {
+  console.log(JSON.stringify({ type: "system", subtype: "init", session_id }));
   write("first", "I will read the");
   await wait(150); for (const tool of tools) say({ type: "content_block_start", content_block: tool });
   await wait(1300); whole("second", { type: "text", text: "It *is* called twice." }); write("second", "Let me see");
@@ -33,7 +35,7 @@ process.stdin.resume().on("end", async () => {
   await file("report");
   whole("first", { type: "text", text: "I will read the **schedule** first." }, ...tools);
   await file("finish");
-  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: ${JSON.stringify(answer)} }));
+  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id, result: ${JSON.stringify(answer)} }));
 });`;
 
 async function exercise(width) {

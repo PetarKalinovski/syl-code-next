@@ -100,7 +100,9 @@ When a recovered message has no verified sign-in, check the selected CLI profile
 
 Without a project, the CLI starts in a private temporary folder on this computer. This sets its working directory. It does not isolate the CLI from all files it can read. Use **Syl context for this chat** to send just your message, include the previous pair or include up to 20 recent messages. Syl limits earlier messages to 32,768 characters. The CLI can also gather its own context. Changing the project keeps this chat’s history and resets edit permission.
 
-In a project, enable **Resume the CLI session** in agent settings to keep a session in the CLI’s local history. Subsequent messages use the recorded session ID. The CLI receives the new message and retains its own context. Changing permissions or projects starts a fresh session. You can change the model or effort and keep this preference. A different model starts a fresh session. Switching accounts or choosing shorter context turns off session reuse. **Start fresh next time** and **Save settings** forget the link to the current session. The chat remains in Syl and the old session remains with the CLI.
+A new chat or mission in a project keeps the agent’s session. A follow-up sends just your message, and the agent still knows the files it read and the commands it ran. The CLI stores that session in its own history on this computer, where its resume list can show it. Clear **Keep the agent’s session** in agent settings to turn this off for one chat. Chats from before this became the default keep the setting they had. Without a project, or with shorter context, every message starts without a session.
+
+Changing the model, effort, access, account or project starts a fresh session, and so does a stopped or failed reply. The next message then carries the context you selected. **Start fresh next time** and **Save settings** forget the current session. The chat remains in Syl and the old session remains with the CLI. CLIs delete old sessions. If this chat’s session is gone, Syl says so and puts your message back. Send it again to continue from the recent messages.
 
 You can switch chats as work progresses. The sidebar shows which chat is working, waiting for approval, finished or needs attention. Only completed replies and their prompts join the saved history.
 
@@ -334,6 +336,8 @@ Run `node desktop/files-smoke.mjs` to browse temporary projects, open text and i
 Run `node desktop/models-smoke.mjs` to select a model in chat, change a Mission coordinator during a reply and restart one task on its original branch. Stand-in CLIs exercise default and explicit choices without using a real account.
 
 Run `node desktop/usage-smoke.mjs` to check named defaults, effort, model changes inside a chat, the choice a new chat starts with and usage for several accounts. Stand-in CLIs answer the same questions as the real ones. It also covers a CLI that stops answering.
+
+Run `node desktop/memory-smoke.mjs` to check that a new project chat keeps the agent’s session through follow-ups, a restart and a change of account, that a deleted session is named, and that turning it off keeps nothing.
 
 Run `node desktop/sidebar-folds-smoke.mjs` to collapse and expand sections, individual missions, imported and local projects, and connected computers across search and reload.
 

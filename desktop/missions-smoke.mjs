@@ -424,8 +424,9 @@ async function exercise(width) {
       await reply("Listed").last().waitFor();
       const next = (await calls()).at(-1);
       assert.deepEqual([next.text, next.brief, next.coordinator, next.tools], ["Peek", undefined, false, true]);
-      // Codex with the CLI's own model, no saved session to resume.
-      assert.deepEqual([next.args[0], next.args.includes("--model"), next.args.includes("--ephemeral")], ["exec", false, true]);
+      // Codex with the CLI's own model, in a session of its own.
+      assert.deepEqual([next.args[0], next.args.includes("--model"), next.args.includes("resume"), next.args.includes("--ephemeral")],
+        ["exec", false, false, false]);
       const latest = await snapshot();
       const chat = latest.rows.find((row) => row.chat.id === latest.selected)?.chat;
       assert.deepEqual([chat.mission, chat.title === "Retry later", chat.project], [undefined, false, project]);

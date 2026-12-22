@@ -8,6 +8,8 @@ export async function offlineEnv(dir, { recordPrompts = false } = {}) {
   const script = `#!${process.execPath}
 // Questions about the sign-in carry no prompt. These programs don't answer them.
 if (process.argv[2] === "app-server" || process.argv.includes("--setting-sources")) process.exit(1);
+// The CLIs name their session in every turn.
+const session = "1657dc53-2040-489a-9d79-e66dcd6bc002";
 let input = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => { input += chunk; });
@@ -21,6 +23,7 @@ process.stdin.on("end", async () => {
     const watcher = fs.watch(__dirname, () => {
       if (fs.existsSync(__dirname + "/release" + suffix)) {
         watcher.close();
+        console.log(JSON.stringify({type:"thread.started",thread_id:session}));
         console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Background answer"}}));
         console.log(JSON.stringify({type:"turn.completed",usage:{}}));
       }
@@ -36,9 +39,9 @@ process.stdin.on("end", async () => {
   if (input.includes("Simulate failure")) { console.error("Hidden provider error"); process.exit(1); }
   const result = (claude ? "Claude" : "Codex") + " in " + (fs.existsSync("test-marker") ? "Project" : "No project") +
     (input.includes("Follow up") && input.includes("PRIVATE_TEXT") ? " with history" : "") + " <strong>text</strong>";
-  if (claude) console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result}));
+  if (claude) console.log(JSON.stringify({type:"result",subtype:"success",is_error:false,result,session_id:session}));
   else {
-    console.log(JSON.stringify({type:"thread.started",thread_id:"test"}));
+    console.log(JSON.stringify({type:"thread.started",thread_id:session}));
     console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:result}}));
     console.log(JSON.stringify({type:"turn.completed",usage:{}}));
   }

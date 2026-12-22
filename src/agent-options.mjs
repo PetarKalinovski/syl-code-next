@@ -9,8 +9,17 @@ export const agentDefaults = Object.freeze({
   remember: false,
 });
 
+const projectDefaults = Object.freeze({ ...agentDefaults, remember: true });
+
+// A new project chat keeps the agent's session, so a follow-up still knows
+// the files it read and the commands it ran. A CLI session holds every
+// message, so it doesn't fit a chat that sends fewer.
+export function keepsSession(project, { context = "recent" } = {}) {
+  return Boolean(project) && context === "recent";
+}
+
 export function settingsFor(chat) {
-  return chat.agent ?? agentDefaults;
+  return chat.agent ?? (chat.unsent && keepsSession(chat.project) ? projectDefaults : agentDefaults);
 }
 
 export function taskAgent(provider, { model, effort, account, profile }) {

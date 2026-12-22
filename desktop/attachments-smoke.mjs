@@ -9,16 +9,19 @@ import { attachRemotes } from "./remote-ipc.mjs";
 import { attachmentFixture, example, photo } from "./attachment-fixture.mjs";
 
 async function install(bin, provider) {
+  const session = "1657dc53-2040-489a-9d79-e66dcd6bc002";
   const result = provider === "codex" ? [
+    { type: "thread.started", thread_id: session },
     { type: "item.completed", item: { type: "command_execution", id: "item-1", command: "hidden input",
       aggregated_output: "Unit suite passed", exit_code: 0 } },
     { type: "item.completed", item: { type: "agent_message", text: example +
       "\n\n<img src=https://outside.invalid/track>\n\n![image](https://outside.invalid/track)" } },
     { type: "turn.completed" },
   ] : [
+    { type: "system", subtype: "init", session_id: session },
     { type: "assistant", message: { content: [{ id: "read", type: "tool_use", name: "Read" }] } },
     { type: "user", message: { content: [{ tool_use_id: "read", type: "tool_result", content: "Line two" }] } },
-    { type: "result", subtype: "success", is_error: false, result: "Reviewed the **photo**." },
+    { type: "result", subtype: "success", is_error: false, session_id: session, result: "Reviewed the **photo**." },
   ];
   await writeFile(join(bin, provider), `#!${process.execPath}
     const fs = require("node:fs");
@@ -241,8 +244,8 @@ async function exercise(width) {
       await field.press("Enter");
       await find("#feed .response").nth(1).waitFor();
       const followUp = await request();
-      assert.match(followUp.stdin, /Review this change/);
-      assert.doesNotMatch(followUp.stdin, /Unpublished note|hidden input|Unit suite|iVBOR/);
+      assert.ok(followUp.args.includes("resume"));
+      assert.doesNotMatch(followUp.stdin, /Review this change|Unpublished note|hidden input|Unit suite|iVBOR/);
       assert.ok(!followUp.args.includes("--image"), "A follow-up must not resend earlier images");
       await click("[data-action=models]");
       await click('[data-provider="Claude Code"]');
@@ -261,10 +264,17 @@ async function exercise(width) {
       assert.ok(second.args.includes("--input-format"));
       assert.equal(JSON.parse(second.stdin).message.content.at(-1).source.data, photo.toString("base64"));
       assert.doesNotMatch(second.stdin, /Unpublished note|hidden input|Unit suite/);
+      // Without a session the earlier messages go along, but never their files.
+      await click("[data-action=models]");
+      await click("[data-action=agent-settings]");
+      await find("#agent-settings .apply:enabled").waitFor();
+      await find("#agent-settings [name=remember]").uncheck();
+      await click("#agent-settings .apply");
       await field.fill("Any other notes?");
       await field.press("Enter");
       await find("#feed .response").nth(1).waitFor();
       const third = await request();
+      assert.ok(!third.args.includes("--resume"));
       assert.match(third.stdin, /Check the next image/);
       assert.doesNotMatch(third.stdin, /iVBOR|Line two|Unpublished note|Unit suite/);
       assert.doesNotMatch(JSON.stringify(await snapshot()), /hidden input|Unpublished note|iVBOR|Unit suite|clipboard\.png/);

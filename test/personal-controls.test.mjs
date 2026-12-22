@@ -10,7 +10,7 @@ import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { attachDictation } from "../desktop/dictation-permission.mjs";
 import { installEditFixture } from "../desktop/edit-fixture.mjs";
 import { chatToHost, hostedChat } from "../src/hosted-chat.mjs";
-import { agentDefaults, chatContext, hasAgentHistory, settingsFor, validOptions } from "../src/agent-options.mjs";
+import { agentDefaults, chatContext, hasAgentHistory, keepsSession, settingsFor, validOptions } from "../src/agent-options.mjs";
 import { agentOutput } from "../src/agent-output.mjs";
 
 test("context limits stay independent of permissions and cannot resume a larger CLI history", () => {
@@ -19,6 +19,13 @@ test("context limits stay independent of permissions and cannot resume a larger 
   assert.deepEqual(chatContext(prior, "last"), prior.slice(-2));
   assert.deepEqual(chatContext(prior), prior.slice(-20));
   assert.equal(settingsFor({}), agentDefaults);
+  // Only a new chat in a project starts by keeping its session.
+  assert.deepEqual(settingsFor({ unsent: true, project: "/work" }), { ...agentDefaults, remember: true });
+  assert.ok(validOptions(settingsFor({ unsent: true, project: "/work" })));
+  assert.equal(settingsFor({ unsent: true, project: null }), agentDefaults);
+  assert.equal(settingsFor({ project: "/work" }), agentDefaults);
+  assert.equal(settingsFor({ unsent: true, project: "/work", agent: agentDefaults }).remember, false);
+  assert.deepEqual([keepsSession("/work"), keepsSession("/work", { context: "last" }), keepsSession(null)], [true, false, false]);
   for (const context of ["none", "last", "recent"]) {
     assert.ok(validOptions({ ...agentDefaults, context }));
     assert.equal(validOptions({ ...agentDefaults, context, remember: true }), context === "recent");
