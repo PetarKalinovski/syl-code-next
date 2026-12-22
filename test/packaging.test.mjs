@@ -21,7 +21,7 @@ test("the packaged app holds exactly the outside code it uses, with its licenses
 });
 
 test("a page in a single file carries the licenses of the Markdown library", async () => {
-  const comment = await licenseComment(join(import.meta.dirname, ".."));
+  const comment = await licenseComment();
   for (const name of ["markdown-it", "entities", "linkify-it", "mdurl", "punycode.js", "uc.micro"])
     assert.match(comment, new RegExp("\\n" + name.replace(".", "\\.") + "\\n\\n[^]*?Copyright"));
   assert.match(comment, /^<!--\n[^]*\n-->$/);

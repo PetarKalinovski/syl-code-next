@@ -60,7 +60,7 @@ export async function stage(dir, revision) {
     if (version !== manifest.devDependencies[vendor]) throw new Error("Install the locked version of " + vendor);
     for (const file of files) await cp(join(root, base, file), join(dir, base, file));
   }
-  for (const { name, file, path } of await markdownLicenses(root))
+  for (const { name, file, path } of await markdownLicenses())
     await cp(path, join(dir, "node_modules/markdown-it", name === "markdown-it" ? "" : "licenses/" + name, file));
   await writeFile(join(dir, "package.json"), JSON.stringify({ ...config, revision }, null, 2) + "\n");
   return [...paths];

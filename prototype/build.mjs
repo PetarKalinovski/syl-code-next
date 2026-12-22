@@ -23,7 +23,7 @@ const { outputFiles } = await build({
 });
 const css = (await readFile("prototype/styles.css", "utf8")) +
   (await readFile("prototype/messages.css", "utf8"));
-const licenses = await licenseComment(".");
+const licenses = await licenseComment();
 const html = `<!doctype html>
 <html lang="en">
 <head>
