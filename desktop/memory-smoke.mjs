@@ -96,8 +96,15 @@ async function exercise(width) {
         await find(".response").nth(number - 1).filter({ hasText: answer }).waitFor();
       };
       const newChat = async (name) => {
+        const before = (await snapshot()).selected;
         await nav();
         await click(`[data-action^="add-"][title*="${name}"]`);
+        // The sidebar checks the project's folder first, so the chat opens a moment later.
+        const deadline = Date.now() + 6_000;
+        while ((await snapshot()).selected === before) {
+          assert.ok(Date.now() < deadline, "The new chat didn't open");
+          await page.waitForTimeout(20);
+        }
       };
       const settings = async () => {
         await click("#compose [data-action=models]");

@@ -88,8 +88,15 @@ async function exercise(width) {
       };
       const newChat = async (name) => {
         if (!name) return page.keyboard.press("ControlOrMeta+Shift+o");
+        const before = (await snapshot()).selected;
         await nav();
         await click(`[data-action^="add-"][title*="${name}"]`);
+        // The sidebar checks the project's folder first, so the chat opens a moment later.
+        const deadline = Date.now() + 6_000;
+        while ((await snapshot()).selected === before) {
+          assert.ok(Date.now() < deadline, "The new chat didn't open");
+          await page.waitForTimeout(20);
+        }
       };
       const pick = async (provider, model, account) => {
         await button.click();
