@@ -34,7 +34,7 @@ pnpm run desktop
 
 On a Mac, you can also double-click [Syl Code Next.command](desktop/Syl%20Code%20Next.command) after setup. This launches a development window with a separate profile. It does not replace the installed Syl Code app.
 
-**Choose project** in a new chat, or **Add** in the sidebar, opens the picker. **Open folder** and **New folder** both start with the system folder chooser. Pick a directory you trust. Browse inside it using the rows and breadcrumbs. Use **Change location** to pick a different starting directory.
+**Choose project** in a new chat, or **+** beside **Projects** in the sidebar, opens the picker. **Open folder** and **New folder** both start with the system folder chooser. Pick a directory you trust. Browse inside it using the rows and breadcrumbs. Use **Change location** to pick a different starting directory.
 
 - **Open folder** uses the current folder without writing to it.
 - **Create & enter** plans a subfolder. Repeat to go deeper. **Create project** or Enter in the name field creates the selected path on this computer. Only the last folder becomes a project. Cancel before confirming to leave the disk and draft unchanged.
@@ -62,17 +62,19 @@ Use **Undo import** before dismissing the confirmation. Next also saves a privat
 
 ### Keep track of background work
 
-Click **Missions**, **Projects** or **Computers** to collapse or expand a section. Use the arrow beside an individual mission, project or computer to fold just that item. Your choices survive reload. Searching also finds chats inside collapsed groups. Clear the search to return to your previous view. Folding a group leaves chats open and computers connected.
+**Now** at the top of the sidebar holds every chat and mission that is working, waits for you or has something you haven’t seen, with its project. Purple means it’s working and orange means it needs a look. After you open one it stays there until you go to another chat, then returns to its project. The list also covers connected computers, and folding a project doesn’t hide it.
+
+Click **Missions** or **Projects** to collapse or expand a section. Use the arrow beside an individual mission, project or computer to fold just that item. Your choices survive reload. Searching also finds chats inside collapsed groups. Clear the search to return to your previous view. Folding a group leaves chats open and computers connected.
 
 Use **…** beside a saved chat to rename it, pin it within its group or mark it unread. Open the chat to clear a manual mark. In a connected chat, the dot stays until you see each new or edited reply. Scroll up to read an edit to an earlier reply, or choose **Mark read** to clear the dot for the whole chat.
 
-Use **All chats** to filter by pinned, unread or running chats. **Waiting** includes chats that need input or approval. Choose **Approval** to see only permission requests. Combine a filter with search. **Esc** closes the current dialog first, then clears the search and filter before hiding the compact sidebar.
+Use the filter button beside **Search chats** to show only pinned, unread or running chats. **Waiting** includes chats that need input or approval. Choose **Approval** to see only permission requests. Combine a filter with search. **Esc** closes the current dialog first, then clears the search and filter before hiding the compact sidebar.
 
 Names are private labels. Copies and linked devices keep the original title. Local labels, pins and unread marks survive a restart. Choices for connected chats last for this desktop session. Closing a joined link hides its row here and keeps the connection and draft. Use **Disconnect** to leave it.
 
 A new answer or approval request can return a closed chat to the list without switching away from your work. If a connected computer still reports **Closed on host**, choose **Reopen chat** there before replying. Syl waits for that choice before changing the host.
 
-Turn on **Quiet mode** before sharing your screen. It hides titles and message previews in lists and queued follow-ups. The open conversation, draft, computer and project remain visible. **Review linked request** shows the full message from a linked device.
+Turn on **Quiet mode**, the moon beside **Search chats**, before sharing your screen. It hides titles and message previews in lists and queued follow-ups. The open conversation, draft, computer and project remain visible. **Review linked request** shows the full message from a linked device.
 
 ### Use the project terminal
 
@@ -165,9 +167,9 @@ Syl offers these tools to the CLI as an MCP server named `syl` on `127.0.0.1`. T
 
 ### Missions
 
-A mission is a chat whose agent coordinates bigger work. Choose **New** beside **Missions**, name the mission, choose a project and write a brief with the goal, constraints and what done looks like (up to 16 KiB). Without a project, or to work in another folder, use **Choose a folder** or **Add a folder** under **Project** to pick, create or clone one on this computer. If you cancel the folder window or the folder can’t be used, you’re back in the mission with everything you entered. A new folder’s name and a clone’s repository stay in the chooser, so you can correct them. You can leave **Coordinator** closed to use the defaults or expand it to choose a provider, account, model and effort. **Start mission** opens the coordinator and sends “Start the mission.”
+A mission is a chat whose agent coordinates bigger work. Choose **+** beside **Missions**, name the mission, choose a project and write a brief with the goal, constraints and what done looks like (up to 16 KiB). Without a project, or to work in another folder, use **Choose a folder** or **Add a folder** under **Project** to pick, create or clone one on this computer. If you cancel the folder window or the folder can’t be used, you’re back in the mission with everything you entered. A new folder’s name and a clone’s repository stay in the chooser, so you can correct them. You can leave **Coordinator** closed to use the defaults or expand it to choose a provider, account, model and effort. **Start mission** opens the coordinator and sends “Start the mission.”
 
-The coordinator gets the brief with every message, including queued messages, messages from a linked device and resumed sessions. It plans the work, runs independent parts as tasks, follows them and merges their branches, and it can pick a cheaper model or lower effort for simple tasks. Its tasks appear beneath it under **Missions**. The start of the brief is shown at the top of the mission. **Edit brief** changes it for the next message. A mission stays on this computer, keeps a project and keeps Auto or Full access. Close and reopen it like any chat. If its first message fails, the mission stays under **Missions** until you send it again or choose **Discard**. Remove its queued messages and attachments before discarding it.
+The coordinator gets the brief with every message, including queued messages, messages from a linked device and resumed sessions. It plans the work, runs independent parts as tasks, follows them and merges their branches, and it can pick a cheaper model or lower effort for simple tasks. Its tasks appear beneath it in the sidebar. The start of the brief is shown at the top of the mission. **Edit brief** changes it for the next message. A mission stays on this computer, keeps a project and keeps Auto or Full access. Close and reopen it like any chat. If its first message fails, the mission stays in the sidebar until you send it again or choose **Discard**. Remove its queued messages and attachments before discarding it.
 
 Use the model menu under the message to change coordinators. During a local text reply, choose the coordinator control and **After this reply**, or **Stop and restart this message** to repeat the prompt once the previous attempt has stopped. Choose **Keep current** to cancel a pending change. Wait for replies with attachments or messages from a linked device to finish before switching.
 
@@ -239,19 +241,19 @@ Choose **Annotate** in the preview. Video pauses on the current frame. Tap to ma
 
 ### Use Syl Connect
 
-Choose **Manage** beside **Computers** in the sidebar, or click the computer name above a local chat and choose **Manage connections**. Opening this panel checks the gateway without pairing. **Refresh** checks again. The pencil sets a nickname in this desktop’s `computer-names.json` profile file. It survives a restart. Clear the nickname to return to the original name.
+Choose **Computers → Manage connections** at the bottom of the sidebar, or click the computer name above a local chat and choose **Manage connections**. Opening this panel checks the gateway without pairing. **Refresh** checks again. The pencil sets a nickname in this desktop’s `computer-names.json` profile file. It survives a restart. Clear the nickname to return to the original name.
 
 - **Available** means the gateway reports that live access is available. **Connected** means this desktop has a live session. **Syl Code closed** means the computer answered but its app is closed. **Offline or asleep** means the gateway cannot distinguish those two states. **Status unknown** means it couldn’t confirm the host state.
 - The saved list shows its last reported sync time or age. **Stale** means the list is at least an hour old. Individual messages may be older or missing. A missing or invalid timestamp displays **Sync time unknown**.
 - Select a duration beside the computer and choose **Connect**. The timer starts when the connection succeeds. **Until disconnect** leaves the session open until you disconnect, reload or quit. A network interruption or the host’s own access limit can end any session earlier. Reconnecting starts a new session with the last duration you chose for that computer in this window.
 
-Under **Computers** in the desktop sidebar, choose **Connect** beside Fedora, MacBook or Pi. Connecting loads the live chat list for that computer. Open a chat to read recent messages and reply here. The conversation and the work stay on its host. Check the computer name above the chat and the existing agent’s permissions beside the composer before sending. If the agent needs approval, respond on the host.
+Click **Computers** at the bottom of the desktop sidebar and choose **Connect** beside Fedora, MacBook or Pi. The dots there show which are connected. Connecting closes this list and adds that computer’s live chats above. Open a chat to read recent messages and reply here. The conversation and the work stay on its host. Check the computer name above the chat and the existing agent’s permissions beside the composer before sending. If the agent needs approval, respond on the host.
 
 - Use **+** beside the computer to start a draft there. Choose a project from that computer or leave **No project** selected. Choose a model and send the first message to create the chat. New chats use **Ask first**. While viewing a remote chat, **New chat** also names and keeps that computer.
 - Use **Search chats** to combine words from a title, project, machine or recent text. The desktop searches local history and the most recent 65,536 characters in up to 12 conversations you’ve opened per live connection. Disconnecting clears that search data. Use **×** beside the chat to close it on the host. **Closed** includes chats from connected computers. Reopen a chat to reply. A host can refuse to close a chat while work is running.
 - Use the power icon to disconnect. This ends the connection in this window. Running work can continue on its host. Remote drafts stay in memory on this desktop until reload or quit. Reconnecting never sends a draft. If delivery is uncertain, check the conversation first. **Retry same message** keeps the original message ID. **Edit draft** starts a new attempt on your next send.
 - If the chat’s folder, agent, model or permissions change, check the new details and select **Use updated chat** before sending. An uncertain message can only be retried at its original destination. If it didn’t arrive and you want to send it to the updated chat, choose **Edit draft** first.
-- Select a local chat or the local computer name beside **Computers** to return. The project terminal, local queue and file review belong to local chats.
+- Select a local chat or the local computer name beside **Other computers** to return. The project terminal, local queue and file review belong to local chats.
 
 The live client uses the existing Syl Code host and Syl Connect. Save the bare Tailscale hostname of the gateway in the desktop profile’s `syl-connect-host` file before starting the app. Omit the scheme, port, path and credentials. The gateway on port 8894 handles pairing and Pi access. Its bridges on 8897 and 8898 reach Fedora and MacBook. Opening the app alone makes no connection. This desktop keeps credentials for the live sidebar in memory and leaves remote messages and drafts out of `workspace.json`.
 
@@ -347,7 +349,7 @@ Run `node desktop/real-cli-check.mjs` with Claude Code and Codex installed. It s
 
 Run `node desktop/memory-smoke.mjs` to check that a new project chat or mission keeps the agent’s session through follow-ups and a restart, that a replaced sign-in gets neither the session nor the conversation, that a deleted session is named, and that turning it off keeps nothing. It ends with the check of the installed CLIs, or says that it skipped it.
 
-Run `node desktop/sidebar-folds-smoke.mjs` to collapse and expand sections, individual missions, imported and local projects, and connected computers across search and reload.
+Run `node desktop/sidebar-folds-smoke.mjs` to collapse and expand sections, individual missions, imported and local projects, and connected computers across search and reload, with a working mission kept in view.
 
 Run `node desktop/sidebar-smoke.mjs` to check sidebar filters, quiet mode, linked approval, focus, Close and Reopen with temporary profiles and simulated computers at desktop and narrow widths.
 

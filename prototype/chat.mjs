@@ -1,7 +1,7 @@
-import { includesChat, pinnedFirst } from "../src/sidebar.mjs";
+import { hasUnread, includesChat, pinnedFirst, topState } from "../src/sidebar.mjs";
 import {
   displayName, editChat, entryId, filters, isVisibleChat, keepSidebarFocus,
-  markers, menuButton, quietMode, resetMenus, sectionToggle,
+  markers, menuButton, quietMode, resetMenus, sectionToggle, topLine,
 } from "./sidebar.mjs";
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { searchSaved } from "./saved-search.mjs";
@@ -65,14 +65,13 @@ if (!local) settled.forEach(session.settle);
 const $ = (selector) => document.querySelector(selector);
 const folders = local ? [] : [...sampleFolders];
 const projects = local
-  ? (saved?.projects ?? []).map(({ path, root }, tone) => ({
+  ? (saved?.projects ?? []).map(({ path, root }) => ({
       path,
       root,
-      tone,
       name: folderLabel(path) ?? "/",
       machineId: "local",
     }))
-  : sampleProjects.map((project, tone) => ({ ...project, tone }));
+  : sampleProjects.map((project) => ({ ...project }));
 const projectOf = (chat) =>
   projects.find((p) => p.path === chat.project && p.machineId === chat.machineId) ?? null;
 const button = (action, label, symbol, size = 18) =>
@@ -177,6 +176,8 @@ const modelFor = (chat) => models.includes(chat.model) ? chat.model :
   agents && chat.model ? "Unavailable provider" : models[0];
 const periods = { Morning: "sun", Evening: "dusk", Night: "moon" };
 const folded = new Set(saved?.folded);
+// Earlier versions could fold this section. It opens from the bottom row now.
+folded.delete("computers");
 const projectKey = (project) => project?.key ? "import:" + project.key :
   project ? (local ? project.path : JSON.stringify([project.machineId, project.path])) : "unassigned";
 
@@ -253,10 +254,12 @@ export function registerTerminal(loader) {
 $("#app").innerHTML = `
   <div id="scrim" data-action="hide"></div>
   <aside aria-label="Chats">
-    <div class="brand"><i>Syl</i><small>${local ? "Local" : "Demo"}</small>${button("hide", "Hide chats", "panel", 19)}</div>
+    <div class="brand"><i>Syl</i><small>${local ? "" : "Demo"}</small>${button("hide", "Hide chats", "panel", 19)}</div>
     <button id="new" data-action="new">${icon("write", 17)}New chat<kbd>${shortcuts.newChat}</kbd></button>
-    <label class="find">${icon("search", 17)}<input id="search" type="search" placeholder="Search chats" aria-label="Search chats"><kbd>${shortcuts.search}</kbd></label>
-    ${filters}
+    <div class="search-line">
+      <label class="find">${icon("search", 17)}<input id="search" type="search" placeholder="Search chats" aria-label="Search chats"><kbd>${shortcuts.search}</kbd></label>
+      ${filters}
+    </div>
     <button id="review-linked" hidden>Review linked request</button>
     <nav aria-label="Conversations"></nav>
     <div id="shelf"></div>
@@ -408,7 +411,25 @@ tasks = window.sylTasks && taskList({
   },
 });
 
-function row(chat, closed = false, mission = false) {
+function activitiesOf(chat) {
+  const work = workByChat.get(chat);
+  const own = work?.label === "Approval" ? "approval" : work?.active ? "running" : null;
+  return [own, ...tasks?.activities(chat) ?? []];
+}
+
+const placeOf = (chat) => folderLabel(chat.project) ?? importedName(importedGroup(chat)) ?? "";
+
+// The status of a chat at the top. Its tasks can still work after its own reply.
+function topStatus(chat) {
+  const work = workByChat.get(chat);
+  const running = tasks?.activities(chat) ?? [];
+  const label = (text, state) => `<em class="turn-status" data-state="${state}">${text}</em>`;
+  if (!work?.active && running.length) return running.includes("approval") ? label("Task needs approval", "Approval")
+    : label(running.length === 1 ? "1 task working" : running.length + " tasks working", "Working");
+  return statusBadge(work, session.draft(chat)) || (hasUnread(stateOf(chat)) ? label("Unread", "Unread") : "");
+}
+
+function row(chat, closed = false, mission = false, top) {
   const id = rows.push(chat) - 1;
   const host = machine(chat);
   const reference = host.name + (host.online ? "" : " · Offline") + (chat.legacy ? " · Imported" : "");
@@ -417,27 +438,32 @@ function row(chat, closed = false, mission = false) {
   const state = stateOf(chat);
   const title = displayName(state, chat.unsent && !chat.mission ? prompt.trim().slice(0, 72) || "New chat" : chat.title, chat.unsent);
   const badge = statusBadge(work, session.draft(chat));
+  // A reply that was read needs no label on screen.
+  const read = !top && !closed && work?.label === "Finished" && badge.endsWith(">Finished</em>");
   const project = quietMode() && chat.project ? folderLabel(chat.project) : importedName(importedGroup(chat)) || chat.project;
-  const subtitle = [reference, (query || showClosed || $("#chat-filter").value) && project, closed && !showClosed && "Closed"]
+  const results = Boolean(query || showClosed || $("#chat-filter").value);
+  const subtitle = [(results || chat.machineId !== "local" || chat.legacy) && reference, results && project, closed && !showClosed && "Closed"]
     .filter(Boolean)
     .join(" · ");
   const action = closed ? "reopen" : "close";
   const label = closed ? "Reopen" : "Close";
   const collapsed = mission && state.collapsed;
   const children = tasks?.rows(chat) ?? "";
-  const summary = mission && !children && !collapsed;
+  const summary = mission && !children && !collapsed && !top;
   const target = children ? "tasks" : "details";
-  return `<div class="row" data-key="${entryId(state)}">
-    ${mission ? `<button data-action="fold-mission" data-index="${id}" aria-expanded="${!collapsed}"
+  const fold = mission && (children || !top) ? `<button data-action="fold-mission" data-index="${id}" aria-expanded="${!collapsed}"
       aria-label="${collapsed ? "Expand" : "Collapse"} ${target} for ${escape(title)}" title="${collapsed ? "Show" : "Hide"} ${target}">
-      ${icon(collapsed ? "right" : "down", 14)}${collapsed && children ? '<b class="dot"></b>' : ""}</button>` : ""}
+      ${icon(collapsed ? "right" : "down", 14)}${collapsed && children && !top ? '<b class="dot"></b>' : ""}</button>` : "";
+  return `<div class="row${read ? " read" : ""}" data-key="${entryId(state)}" ${top ? `data-top="${top}"` : ""}>
+    ${top ? "" : fold}
     <button data-action="open" data-index="${id}" aria-current="${!remote?.active && same(current, chat)}"
         title="${escape(title)} · ${reference}">
-      <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>${summary
+      <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>${top ? topLine(topStatus(chat), placeOf(chat)) : (summary
         ? `<small class="mission-status">${escape(modelFor(chat))} · No active tasks</small>`
-        : `<small>${escape(subtitle)}</small>`}${badge}</span>
-      ${badge ? "" : session.draft(chat) || work?.files ? "<em>Draft</em>" : chat.legacy ? "" : `<time>${chat.age ?? "Now"}</time>`}
+        : `<small>${escape(subtitle)}</small>`) + badge}</span>
+      ${top || badge ? "" : session.draft(chat) || work?.files ? "<em>Draft</em>" : chat.age ? `<time>${chat.age}</time>` : ""}
     </button>
+    ${top ? fold : ""}
     ${
       chat.unsent
         ? ""
@@ -462,7 +488,7 @@ function importedProjects(active) {
     if (!chats) return "";
     const closed = folded.has(projectKey(project));
     return `<section class="legacy-project">
-      <div class="group tone3">
+      <div class="group">
         <button data-action="fold-import" data-index="${index}" aria-expanded="${!closed}">
           ${icon("archive", 17)}<span class="project-label"><span class="clip">${escape(importedName(project))}</span>
           <small>Imported · No folder</small></span>${icon(closed ? "right" : "down", 13)}
@@ -477,6 +503,7 @@ function group(project, index, active) {
   const title = project?.name ?? "No project";
   const members = active.filter((c) => !c.mission &&
     (project ? c.project === project.path && c.machineId === project.machineId : c.project === null && !importedGroup(c)));
+  if (!project && !members.length) return "";
   const closed = folded.has(projectKey(project));
   const duplicates = project
     ? projects.filter((p) => p !== project && p.name.toLowerCase() === title.toLowerCase())
@@ -486,13 +513,13 @@ function group(project, index, active) {
     ? `<small class="clip">${machine(project).name}${sameMachine ? `<span class="clip"><bdi>${escape(parentPath(project.path))}</bdi></span>` : ""}</small>`
     : "";
   return `<section>
-    <div class="group tone${project ? project.tone % 3 : 3}">
+    <div class="group">
       <button data-action="fold" data-index="${index}" aria-expanded="${!closed}" title="${escape(project?.path ?? title)}${project ? " · " + machine(project).name : ""}">
-        ${icon(project ? "folder" : "chat", 17)}<span class="project-label"><span class="clip">${escape(title)}</span>${source}</span>${icon(closed ? "right" : "down", 13)}
+        ${icon(project ? "folder" : "chat", 17)}<span class="project-label"><span class="clip">${escape(title)}</span>${source}</span>${members.length ? icon(closed ? "right" : "down", 13) : ""}
       </button>
       ${button("add-" + index, "New chat" + (project ? " in " + project.path + " on " + machine(project).name : " without a project"), "plus", 16)}
     </div>
-    ${closed ? "" : `<div class="tree">${members.map((chat) => row(chat)).join("") || "<small>All caught up</small>"}</div>`}
+    ${closed || !members.length ? "" : `<div class="tree">${members.map((chat) => row(chat)).join("")}</div>`}
   </section>`;
 }
 
@@ -512,35 +539,44 @@ function sidebar() {
     const source = filter ? [...all, ...settled] : showClosed ? settled : all;
     const items = source.filter((chat) => {
       const work = workByChat.get(chat);
-      const own = work?.label === "Approval" ? "approval" : work?.active ? "running" : null;
       const state = stateOf(chat);
-      if (![own, ...tasks?.activities(chat) ?? []].some((activity) => includesChat(category, state, activity)))
-        return false;
+      if (!activitiesOf(chat).some((activity) => includesChat(category, state, activity))) return false;
       return !filter || matchesChat(words, [chat.title, state.alias, displayName(state, "", chat.unsent),
         importedName(importedGroup(chat)), chat.project || "No project", machine(chat).name,
         session.draft(chat), work?.active?.text], work?.items.length ? [...work.items, ...chat.history] : chat.history);
     });
     const closed = new Set(settled);
     $("nav").innerHTML = `<div class="results">
-      <div class="group"><strong>${filter ? "All results" : showClosed ? "Closed chats" : "Active chats"}</strong>${button("back", "Show active chats", "close", 15)}</div>
+      <div class="group"><strong>${filter ? "All results" : showClosed ? "Closed chats" : $("#chat-filter").selectedOptions[0].text + " chats"}</strong>${button("back", "Show active chats", "close", 15)}</div>
       ${extra?.coverage ? `<small class="live-coverage" role="status">${escape(extra.coverage)}</small>` : ""}
       ${filter && window.sylRemote?.savedList ? `<button class="search-saved" data-action="search-saved" aria-haspopup="dialog">${icon("search", 16)}Search saved chats on Pi</button>` : ""}
       ${(items.map((chat) => row(chat, closed.has(chat))).join("") + (extra?.html ?? "")) || "<p>No chats found</p>"}</div>`;
   } else {
-    const missions = all.filter((chat) => chat.mission);
-    $("nav").innerHTML = (tasks ? `<div class="projects-line">${sectionToggle("missions", "Missions", folded)}
-      <button data-action="new-mission" aria-haspopup="dialog">${icon("plus", 15)}New</button>
-    </div>${folded.has("missions") ? "" : `<section class="missions"><div class="tree">${missions.map((chat) => row(chat, false, true)).join("") ||
-      "<small>Plan bigger work with a coordinator</small>"}</div></section>`}` : "") +
+    const top = new Map();
+    for (const chat of all) {
+      const label = workByChat.get(chat)?.label;
+      const state = topState(stateOf(chat), { activities: activitiesOf(chat), stopped: Boolean(label && label !== "Finished"),
+        open: !remote?.active && same(current, chat) });
+      if (state) top.set(chat, state);
+    }
+    const rest = all.filter((chat) => !top.has(chat));
+    const missions = rest.filter((chat) => chat.mission);
+    const now = [...top].map(([chat, state]) => row(chat, false, Boolean(chat.mission), state)).join("") + (extra?.top ?? "");
+    $("nav").innerHTML = (now && `<div class="projects-line"><span>Now</span></div><section class="now">${now}</section>`) +
+      (tasks ? `<div class="projects-line">${missions.length ? sectionToggle("missions", "Missions", folded) : "<span>Missions</span>"}
+      <button data-action="new-mission" aria-label="New mission" title="New mission" aria-haspopup="dialog">${icon("plus", 16)}</button>
+    </div>${folded.has("missions") || !missions.length ? "" : `<section class="missions"><div class="tree">${
+      missions.map((chat) => row(chat, false, true)).join("")}</div></section>`}` : "") +
       `<div class="projects-line">${sectionToggle("projects", remote?.active ? "Projects · " + local.machine : "Projects", folded)}
-      <button data-action="add-project" aria-label="Add project" aria-haspopup="dialog">${icon("plus", 15)}Add</button>
+      <button data-action="add-project" aria-label="Add project" title="Add project" aria-haspopup="dialog">${icon("plus", 16)}</button>
     </div>${folded.has("projects") ? "" :
-      [...projects, null].map((p, i) => group(p, i, all)).join("") + importedProjects(all)}${extra?.html ?? ""}`;
+      [...projects, null].map((p, i) => group(p, i, rest)).join("") + importedProjects(rest)}${extra?.html ?? ""}`;
   }
-  $("#shelf").innerHTML = `${agents?.status ? '<button data-action="usage" aria-haspopup="dialog"></button>' : ""}
+  const closedCount = showClosed ? all.length + (extra?.active ?? 0) : settled.length + (extra?.closed ?? 0);
+  $("#shelf").innerHTML = `${extra?.computers ?? ""}${agents?.status ? '<button data-action="usage" aria-haspopup="dialog"></button>' : ""}
     <button data-action="closed" aria-pressed="${showClosed}">
     ${icon(showClosed ? "chat" : "archive", 17)}${showClosed ? "Active chats" : "Closed"}
-    <span>${showClosed ? all.length + (extra?.active ?? 0) : settled.length + (extra?.closed ?? 0)}</span></button>`;
+    ${closedCount ? `<span>${closedCount}</span>` : ""}</button>`;
   usageRow();
   restoreFocus?.();
 }
@@ -1143,7 +1179,7 @@ async function importChats() {
 function keepProject(project, added, pending) {
   if (!added) return project;
   folders.push(...pending);
-  projects.unshift({ ...project, tone: projects.length });
+  projects.unshift({ ...project });
   return projects[0];
 }
 

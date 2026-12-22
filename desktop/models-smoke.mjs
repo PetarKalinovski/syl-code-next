@@ -196,6 +196,10 @@ async function exercise(width) {
 
       await writeFile(join(bin, "hold-agy"), "");
       await nav();
+      const openMission = find(".now .row").filter({ hasText: "Garden notes" });
+      assert.equal(await openMission.locator("[data-action=fold-mission]").count(), 0, "There is nothing to fold yet");
+      await click("#new");
+      await nav();
       const emptyMission = find(".missions .row").filter({ hasText: "Garden notes" });
       const details = emptyMission.getByText("Antigravity · No active tasks", { exact: true });
       assert.ok(await details.isVisible());
@@ -203,6 +207,7 @@ async function exercise(width) {
       assert.ok(!await details.isVisible());
       await emptyMission.locator("[data-action=fold-mission]").click();
       assert.ok(await details.isVisible());
+      await emptyMission.locator("[data-action=open]").click();
       await hide();
       await click("[data-action=delegate]");
       await task.locator("textarea").fill("Write rose");

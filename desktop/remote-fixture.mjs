@@ -216,3 +216,9 @@ export function remoteFixture() {
   }
   return { fedora, mac, pi, machines, calls, frames, commands, errors, hostname, request, Socket };
 }
+
+// The computers that aren't connected open from the row at the bottom of the sidebar.
+export async function openComputers(page) {
+  const row = page.locator("#shelf [data-remote=computers]");
+  if (await row.getAttribute("aria-expanded") !== "true") await row.click();
+}

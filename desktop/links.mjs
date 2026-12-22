@@ -1,4 +1,4 @@
-import { includesChat, pinnedFirst } from "../src/sidebar.mjs";
+import { includesChat, pinnedFirst, topState } from "../src/sidebar.mjs";
 import { displayName, entryId, isVisibleChat, markers, menuButton, quietMode } from "../prototype/sidebar.mjs";
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
@@ -347,14 +347,13 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
     if (!chat && !sharing) input.focus();
   }
 
+  const button = () => current && !sharing ? "" : `<button class="connect link-action" data-remote="links" aria-haspopup="dialog">
+    ${icon("link", 17)}${sharing ? "Manage sharing" : "Link a chat"}
+    <small>${sharing ? sharing.devices + " linked" : "Share or join"}</small></button>`;
+
   function list(filter, closed, category) {
-    let html = "";
+    let html = "", top = "";
     const results = filter || closed || category;
-    if (!results && (!current || sharing)) {
-      html += `<button class="connect link-action" data-remote="links" aria-haspopup="dialog">
-        ${icon("link", 17)}${sharing ? "Manage sharing" : "Link a chat"}
-        <small>${sharing ? sharing.devices + " linked" : "Share or join"}</small></button>`;
-    }
     for (const entry of pinnedFirst([...connections.values()], (target) => target.state)) {
       const { id, label, view, badge, state, online } = entry;
       const activity = !online ? null : view.receipt?.status === "approval" ? "approval" :
@@ -365,7 +364,8 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
         : closed !== entry.closed) continue;
       const action = entry.closed ? "reopen" : "close";
       const hint = activity === "approval" ? "Approval" : badge;
-      html += `<div class="row remote-row linked-row" data-key="${entryId(state)}">
+      const place = !results && topState(state, { activities: [activity], open: current?.id === id });
+      const row = `<div class="row remote-row linked-row" data-key="${entryId(state)}" ${place ? `data-top="${place}"` : ""}>
         <button data-remote="linked" data-entry="${escape(id)}" aria-current="${current?.id === id}">
           <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>
           <small class="clip">${escape(label)} · ${escape(view.project)}${entry.closed ? " · Closed" : ""}</small></span>
@@ -375,12 +375,13 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
           aria-label="${entry.closed ? "Reopen" : "Close"} ${escape(title)} here" title="Only on this computer">
           ${icon(action, 17)}</button>${menuButton(state, title)}
       </div>`;
+      if (place) top += row;
+      else html += row;
     }
-    if (!results && connections.size) html += '<div class="connect-label">Syl Connect</div>';
-    return html;
+    return { html, top };
   }
   return {
-    list, hide, manage, select, refreshTitle,
+    list, button, hide, manage, select, refreshTitle,
     setClosed(id, closed) {
       const target = connections.get(id);
       if (!target) return;

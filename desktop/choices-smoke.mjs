@@ -7,7 +7,7 @@ import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { agentStatus } from "./agent-status.mjs";
 import { headlessDesktop } from "./headless.mjs";
-import { remoteFixture } from "./remote-fixture.mjs";
+import { openComputers, remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 import { installStatusClis, sampleStatus } from "./status-fixture.mjs";
 import { git, taskFixture } from "./task-fixture.mjs";
@@ -404,8 +404,9 @@ async function exercise(width) {
       await page.evaluate((value) => sessionStorage.setItem("syl:workspace", JSON.stringify(value)), planning);
       await restart();
       // While a chat on another computer is open, the mission behind it isn't.
-      const fedora = (action) => find(`nav [data-machine="fedora-1"][data-remote="${action}"]`);
+      const fedora = (action) => find(`aside [data-machine="fedora-1"][data-remote="${action}"]`);
       await nav();
+      await openComputers(page);
       await fedora("connect").click();
       await fedora("open").first().click();
       await find("#remote-feed article").first().waitFor();

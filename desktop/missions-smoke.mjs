@@ -7,7 +7,7 @@ import { attachAgents } from "./agent-ipc.mjs";
 import { installTaskAgents } from "./agent-tasks-fixture.mjs";
 import { headlessDesktop } from "./headless.mjs";
 import { listsModels } from "./status-fixture.mjs";
-import { remoteFixture } from "./remote-fixture.mjs";
+import { openComputers, remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 import { taskFixture } from "./task-fixture.mjs";
 import { attachTasks } from "./task-ipc.mjs";
@@ -57,7 +57,7 @@ async function exercise(width) {
       const nav = async () => { if (!await find("aside").isVisible()) await click("main:visible [data-action=show]"); };
       const hide = async () => { if (compact && await find("aside").isVisible()) await click("aside [data-action=hide]"); };
       const reply = (text) => find(".response").filter({ hasText: text });
-      const missions = find("nav section.missions");
+      const missions = find("nav section:is(.now, .missions)");
       const missionRow = (name) => missions.locator(".row").filter({ hasText: name });
       const dialog = find("#mission-brief");
       const card = find(".mission-card");
@@ -131,9 +131,9 @@ async function exercise(width) {
         await folders.waitFor({ state: "detached" });
       };
       await nav();
-      await missions.getByText("Plan bigger work with a coordinator").waitFor();
+      assert.equal(await missions.count(), 0, "An empty section takes no room");
       assert.deepEqual((await snapshot())?.projects ?? [], []);
-      await find(`nav [data-machine="${remote.fedora.id}"][data-remote="connect"]`).waitFor();
+      await find("#shelf [data-remote=computers]").waitFor();
       let contacted = contact();
       await click("[data-action=new-mission]");
       await dialog.getByRole("button", { name: "Choose a folder" }).waitFor();
@@ -299,7 +299,7 @@ async function exercise(width) {
       // It's listed under Missions, not in its project, and its header keeps room for the project.
       await nav();
       await missionRow("Ship the notes").waitFor();
-      assert.equal(await find("nav section:not(.missions) .row").filter({ hasText: "Ship the notes" }).count(), 0);
+      assert.equal(await find("nav section:not(.now, .missions) .row").filter({ hasText: "Ship the notes" }).count(), 0);
       await capture("mission-sidebar");
       await hide();
       assert.equal(await find("header [data-action=mission]").count(), 0);
@@ -351,7 +351,8 @@ async function exercise(width) {
 
       // Missions stay listed while a remote chat is open.
       await nav();
-      await find(`nav [data-machine="${remote.fedora.id}"][data-remote="connect"]`).click();
+      await openComputers(page);
+      await find(`#shelf [data-machine="${remote.fedora.id}"][data-remote="connect"]`).click();
       await find(`nav [data-machine="${remote.fedora.id}"][data-remote="open"][data-chat="chat-1"]`).click();
       await find("#remote-feed article").waitFor();
       await nav();
@@ -364,7 +365,7 @@ async function exercise(width) {
       await restart();
       await nav();
       await missionRow("Ship the notes").locator("[data-action=close]").click();
-      await missions.getByText("Plan bigger work with a coordinator").waitFor();
+      await missionRow("Ship the notes").waitFor({ state: "detached" });
       await click("[data-action=closed]");
       await find("nav .row").filter({ hasText: "Ship the notes" }).locator("[data-action=reopen]").click();
       await click("[data-action=closed]");

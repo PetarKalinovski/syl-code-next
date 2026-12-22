@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { browser, errors, noOverflow, phone, snap } from "../phone/touch.mjs";
 import { headlessDesktop } from "./headless.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
-import { remoteFixture } from "./remote-fixture.mjs";
+import { openComputers, remoteFixture } from "./remote-fixture.mjs";
 
 function fixtures() {
   const same = { id: "same", title: "work chat", project: "Gallery", parent: "main", work: true };
@@ -149,7 +149,8 @@ async function desktop(width) {
       };
       await get("#compose textarea").fill("Keep my private draft");
       await sidebar();
-      await get('nav [data-machine="fedora-1"][data-remote=connect]').click();
+      await openComputers(page);
+      await get('#shelf [data-machine="fedora-1"][data-remote=connect]').click();
       const first = get('nav [data-machine="fedora-1"][data-remote=open][data-chat="chat-1"]');
       await first.waitFor();
       const search = get("#search");

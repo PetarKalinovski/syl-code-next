@@ -6,9 +6,38 @@ import test from "node:test";
 import { chatToHost } from "../src/hosted-chat.mjs";
 import { remoteCatalog } from "../src/remote-catalog.mjs";
 import {
-  hasUnread, hideHere, includesChat, markRead, markUnread, observeRemote, observeTranscript, pinnedFirst, readVisible,
+  hasUnread, hideHere, includesChat, markRead, markUnread, observeRemote, observeTranscript, pinnedFirst, readVisible, topState,
 } from "../src/sidebar.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
+
+test("the top of the sidebar keeps a chat until it was opened and left", () => {
+  const running = { activities: ["running", null] };
+  const state = {};
+  assert.equal(topState(state, {}), null);
+  assert.equal(topState(state, { open: true }), null, "Opening a quiet chat doesn't move it");
+  assert.equal(topState(state, running), "working");
+  assert.equal(topState(state, { activities: ["running", "approval"] }), "attention");
+  // It finishes while another chat is open, is read, then left.
+  markUnread(state);
+  assert.equal(topState(state, {}), "attention");
+  markRead(state);
+  assert.equal(topState(state, { open: true }), "open");
+  assert.equal(topState(state, { open: true }), "open");
+  assert.equal(topState(state, {}), null);
+  assert.equal(topState(state, { open: true }), null);
+});
+
+test("a reply that stopped out of sight stays at the top until it was seen", () => {
+  const state = {}, stopped = { stopped: true };
+  assert.equal(topState(state, stopped), null, "A stop from before the restart");
+  topState(state, { activities: ["running"] });
+  assert.equal(topState(state, stopped), "attention");
+  assert.equal(topState(state, stopped), "attention");
+  assert.equal(topState(state, { ...stopped, open: true }), "open");
+  assert.equal(topState(state, stopped), null);
+  topState(state, { activities: ["running"], open: true });
+  assert.equal(topState(state, stopped), null, "The user saw it stop");
+});
 
 test("sidebar choices survive restart without changing the original chat, history or shared title", (t) => {
   const profile = mkdtempSync(join(tmpdir(), "syl-sidebar-"));

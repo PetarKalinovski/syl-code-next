@@ -8,7 +8,7 @@ import { attachAgents } from "./agent-ipc.mjs";
 import { installEditFixture } from "./edit-fixture.mjs";
 import { headlessDesktop } from "./headless.mjs";
 import { attachHosting } from "./hosting.mjs";
-import { remoteFixture } from "./remote-fixture.mjs";
+import { openComputers, remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 
 async function exercise(width) {
@@ -91,7 +91,7 @@ async function exercise(width) {
       }, top);
       const esc = () => page.keyboard.press("Escape");
       const focused = (el) => el.evaluate((node) => node === document.activeElement);
-      const titles = () => find("nav .row [data-action=open] .clip").allTextContents();
+      const titles = () => find("nav .row [data-action=open] .row-name .clip").allTextContents();
       const check = async (name) => {
         const overflow = await page.evaluate(() => [...document.querySelectorAll(
           "#app, aside, nav, .chat-filters, main, header, .row, .composer, dialog[open]",
@@ -234,7 +234,8 @@ async function exercise(width) {
       await check("incoming");
       await menu(chat(alias));
       await click("[data-flag=pinned]");
-      assert.deepEqual(await titles(), [second, alias]);
+      assert.equal(await chat(alias).locator(".pinned").count(), 0);
+      assert.deepEqual(await titles(), [alias, second], "An unread reply keeps its chat at the top");
       await menu(chat(alias));
       await click("#chat-options [data-reset]");
       await open(first);
@@ -288,7 +289,8 @@ async function exercise(width) {
       console.log(width, "Local rename, pin, unread, filters, restart, Esc, preserved draft and caret, and an Auto edit without approval in quiet mode passed.");
 
       await nav();
-      await click('nav [data-remote=links]');
+      await openComputers(page);
+      await click('#shelf [data-remote=links]');
       await click("#chat-links [data-invite]");
       await find(".link-result").filter({ hasText: "Copied" }).waitFor();
       await click("#chat-links [data-close]");
@@ -315,10 +317,11 @@ async function exercise(width) {
       await click("[data-action=quiet]");
       assert.deepEqual(await titles(), [first, second]);
 
-      const on = (host, action, id = "chat-1") => find(`nav [data-machine="${host.id}"][data-remote="${action}"]` +
+      const on = (host, action, id = "chat-1") => find(`aside [data-machine="${host.id}"][data-remote="${action}"]` +
         (["open", "close", "reopen"].includes(action) ? `[data-chat="${id}"]` : ""));
       const remote = (host) => on(host, "open").locator("..");
       for (const host of [fedora, mac]) {
+        await openComputers(page);
         await on(host, "connect").click();
         await on(host, "open").waitFor();
       }
@@ -359,7 +362,8 @@ async function exercise(width) {
       const manager = find("#connections");
       const toggle = manager.locator('[data-host="' + fedora.id + '"] [data-connect]');
       const reconnectBehindManager = async (offline) => {
-        await click("nav [data-remote=connections]");
+        await openComputers(page);
+        await click("#shelf [data-remote=connections]");
         await manager.getByText(/Gateway reachable/).waitFor();
         await toggle.click();
         await toggle.filter({ hasText: "Reconnect" }).waitFor();
@@ -1203,13 +1207,15 @@ async function exercise(width) {
       await nav();
       await on(fedora, "disconnect").click();
       fedora.environment.environmentId = "replacement";
+      await openComputers(page);
       await on(fedora, "connect").click();
       await remote(fedora).filter({ hasText: "Changed title" }).waitFor();
       assert.equal(await remote(fedora).locator(".pinned").count(), 0);
       assert.deepEqual(fixture.errors, []);
       console.log(width, "Matching IDs on Fedora, Mac and here remained separate. A replacement approval marked only its chat unread. Only explicit user actions changed the host.");
 
-      await click('nav [data-remote=links]');
+      await openComputers(page);
+      await click('#shelf [data-remote=links]');
       await find("#chat-links input[type=password]").fill("test");
       await click("#chat-links [data-join]");
       const linkInput = find(".linked-chat textarea");

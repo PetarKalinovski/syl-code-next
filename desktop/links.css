@@ -1,7 +1,6 @@
 #app.sharing .brand small { padding: 0; border-color: #a0dec846 }
 #app.sharing .brand small button { padding: 3px 8px; color: #a1dcc6; font-size: 12px }
 #app.sharing .host[data-action=computers]::after { content: "Sharing"; color: #a1dcc6; font-size: 12px }
-.connect-label { margin: 12px 10px 3px; color: var(--dim); font-size: 12px }
 .link-access { display: block; color: #bab7c8; padding-left: 26px; margin-top: 2px }
 .link-access:empty { display: none }
 .linked-row [data-remote=linked] { width: 100%; padding: 8px 10px; font: inherit }

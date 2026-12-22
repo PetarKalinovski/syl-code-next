@@ -1,6 +1,6 @@
 .child-row { width: 100%; min-width: 0; padding: 6px 6px 6px 21px; gap: 6px; color: var(--dim); font-size: 12px; min-height: 33px }
 .child-row .clip { flex: 1 }
-.child-row small { color: var(--lilac); font-size: 11px }
+.child-row small { color: var(--dim); font-size: 11px }
 .task-panel { width: min(500px, 94vw); padding: 17px; max-height: 94dvh; overflow: auto }
 .task-panel [hidden] { display: none }
 .task-panel .heading { justify-content: space-between; margin: 0 0 10px; color: var(--ink) }

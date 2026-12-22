@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { attachChatFiles } from "./chat-files.mjs";
 import { headlessDesktop } from "./headless.mjs";
 import { hostFixture } from "./host-fixture.mjs";
-import { remoteFixture } from "./remote-fixture.mjs";
+import { openComputers, remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 import { attachTransfers } from "./transfer-ipc.mjs";
 
@@ -194,7 +194,8 @@ async function exercise(width) {
       assert.deepEqual(imported.chat.history, requests[0].messages);
       assert.equal(after.rows.find((row) => row.chat.id === original.selected).draft, "Private draft");
       if (!await page.locator("aside").isVisible()) await click(page, "main:visible [data-action=show]");
-      await click(page, 'nav [data-machine="fedora-1"][data-remote=connect]');
+      await openComputers(page);
+      await click(page, '#shelf [data-machine="fedora-1"][data-remote=connect]');
       await click(page, 'nav [data-machine="fedora-1"][data-remote=open][data-chat="chat-1"]');
       await page.locator("#remote-chat textarea").fill("Private remote draft");
       await click(page, "#remote-chat [data-remote=copy]");

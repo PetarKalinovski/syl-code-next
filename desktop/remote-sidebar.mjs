@@ -1,5 +1,5 @@
-import { hideHere, includesChat, observeRemote, observeTranscript, pinnedFirst, readVisible } from "../src/sidebar.mjs";
-import { displayName, entryId, isVisibleChat, markers, menuButton, sectionToggle } from "../prototype/sidebar.mjs";
+import { hideHere, includesChat, observeRemote, observeTranscript, pinnedFirst, readVisible, topState } from "../src/sidebar.mjs";
+import { displayName, entryId, isVisibleChat, markers, menuButton, topLine } from "../prototype/sidebar.mjs";
 import { forgetRemoved, matchesChat, rememberLiveText, terms } from "../src/saved-search.mjs";
 import { machineSource } from "../src/phone-labels.mjs";
 import { clearFiles, readFiles, uploadProgress } from "../prototype/attachments.mjs";
@@ -58,6 +58,7 @@ export function mountRemotes({
     },
   });
   let selected;
+  let choosing = false;
   let refreshConnections;
   const links = chatLinks({ app, sidebar: refreshSidebar, notice, enter, back, shareable, leave, copyHere });
 
@@ -331,10 +332,13 @@ export function mountRemotes({
     }
   }
 
+  // Connecting, or having failed to, keeps a computer in the list above.
+  const listed = (host) => host.live || host.connecting || Boolean(host.error);
+
   function reveal(host) {
-    if (folded.has("computers")) toggleFold("computers");
+    if (!listed(host)) choosing = true;
     showChats();
-    const row = document.querySelector(`nav [data-machine="${host.machineId}"]`);
+    const row = document.querySelector(`aside [data-machine="${host.machineId}"]`);
     row?.scrollIntoView({ block: "nearest" });
   }
 
@@ -358,6 +362,9 @@ export function mountRemotes({
     const host = machine ? computers.find((h) => h.machineId === machine) : selected?.host;
     const chatId = chat === undefined ? selected?.ref.chatId : chat || null;
     switch (remote) {
+      case "computers":
+        choosing = !choosing;
+        return sidebar();
       case "connections": return connections();
       case "links": return links.manage();
       case "linked": return links.select(el.dataset.entry);
@@ -374,7 +381,13 @@ export function mountRemotes({
       }
       case "home": return back();
       case "machines": return reveal(host);
-      case "connect": return connect(host, host.minutes);
+      case "connect": {
+        // It moves to the list above, so the one it came from can close.
+        choosing = false;
+        const connected = connect(host, host.minutes);
+        document.querySelector(`nav [data-machine="${host.machineId}"]`)?.scrollIntoView({ block: "nearest" });
+        return connected;
+      }
       case "disconnect": return disconnect(host);
       case "new": return select(host, null);
       case "open":
@@ -420,15 +433,11 @@ export function mountRemotes({
     const brand = app.querySelector(".brand small");
     const markup = links.sharing
       ? '<button data-remote="links" aria-label="Manage sharing">Sharing</button>'
-      : count ? count + " live" : links.active ? "Offline" : "Local";
+      : count ? count + " live" : links.active ? "Offline" : "";
     if (brand.innerHTML !== markup) brand.innerHTML = markup;
     let active = links.count - links.closed, hidden = links.closed;
-    const hide = !results && folded.has("computers");
-    let html = results ? "" : `<div class="projects-line computers-title">${sectionToggle("computers", "Computers", folded)}
-      <button data-remote="connections" aria-label="Manage connections" aria-haspopup="dialog">Manage</button>
-      ${selected || links.active ? `<button data-remote="home">${icon("back", 14)}<span class="clip">${escape(localName)}</span></button>` : ""}
-      </div>`;
-    if (!hide) html += links.list(filter, closed, category);
+    const linked = links.list(filter, closed, category);
+    let html = linked.html, top = linked.top, idle = "";
     for (const host of computers) {
       const { label, machineId, catalog } = host;
       const collapsed = folded.has("computer:" + machineId);
@@ -436,10 +445,12 @@ export function mountRemotes({
       const problem = host.error ? `<small class="connection-error" role="alert">${escape(host.error)}</small>` : "";
       if (!host.live) {
         const action = host.connecting ? "Cancel" : host.disconnected || host.error ? "Reconnect" : "Connect";
-        if (!results && !hide) html += `<div><button data-remote="${host.connecting ? "disconnect" : "connect"}"
+        const row = `<div><button data-remote="${host.connecting ? "disconnect" : "connect"}"
           class="connect" data-machine="${machineId}" aria-label="${action}${host.connecting ? "" : " to"} ${name}">
           ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><small>${action}</small>
           </button>${problem}</div>`;
+        if (!listed(host)) idle += row;
+        else if (!results) html += row;
         continue;
       }
       const rows = [];
@@ -455,7 +466,7 @@ export function mountRemotes({
           active++;
           total++;
         }
-        if (hide || !includesChat(category, state, chat.activity)) continue;
+        if (!includesChat(category, state, chat.activity)) continue;
         const draft = drafts.get(key(ref(host, chat.id)));
         const project = projectName(catalog, chat.projectId);
         const title = displayName(state, chat.title, chat.id === null);
@@ -471,7 +482,9 @@ export function mountRemotes({
           }
           if (!matched) continue;
         } else if (settled !== closed) continue;
-        if (!results && (collapsed || (!host.expanded && rows.length >= 6))) continue;
+        const place = !results && topState(state, { activities: [chat.activity], open: current });
+        if (place) total--;
+        else if (!results && (collapsed || (!host.expanded && rows.length >= 6))) continue;
         const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;
         const toggle = settled ? "Reopen" : "Close";
         const destination = state.surfaced ? "here" : "on " + label;
@@ -480,38 +493,50 @@ export function mountRemotes({
           chat.activity === "waiting" ? "Waiting for input" : status;
         const subtitle = [results && label, project, filter && settled && "Closed"]
           .filter(Boolean).join(" · ");
-        rows.push(`<div class="row remote-row" data-key="${entryId(state)}">
+        const statusLine = activity ? `<em class="turn-status" data-state="${status}">${escape(activity)}</em>` : "";
+        const row = `<div class="row remote-row" data-key="${entryId(state)}" ${place ? `data-top="${place}"` : ""}>
           <button data-remote="open" ${attrs} aria-current="${current}" title="${escape(title)} · ${label}">
-            <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span><small class="clip">${escape(subtitle)}</small>
+            <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>
+              ${place ? topLine(statusLine, [label, project].filter(Boolean).join(" · ")) : `<small class="clip">${escape(subtitle)}</small>`}
               ${state.surfaced ? '<small class="clip">Closed on host</small>' : ""}
-              ${activity ? `<em class="turn-status" data-state="${status}">${escape(activity)}</em>` : ""}</span>
+              ${place ? "" : statusLine}</span>
             ${draft?.text || draft?.files ? `<em>${draft.pending ? "Sending" : "Draft"}</em>` : ""}
           </button>
           ${chat.id === null ? "" : `<button class="row-action" data-remote="${toggle.toLowerCase()}" ${attrs}
             ${host.closing ? "disabled" : ""} title="${state.surfaced ? "Hide here" : toggle + " chat"}" aria-label="${toggle} ${escape(title)} ${destination}">
             ${icon(toggle.toLowerCase(), 17)}</button>${menuButton(state, title)}`}
-        </div>`);
+        </div>`;
+        if (place) top += row;
+        else rows.push(row);
       }
-      if (hide) continue;
       if (results) {
         html += rows.join("") + problem;
         continue;
       }
       html += `<section class="computer">
-        <div class="group tone1">
+        <div class="group">
           <button data-remote="fold" data-machine="${machineId}" aria-expanded="${!collapsed}">
             ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><b class="dot"></b>${icon(collapsed ? "right" : "down", 13)}
           </button>
           ${button(host, "disconnect", "Disconnect " + label, "power")}
           ${button(host, "new", "New chat on " + label, "plus")}
         </div>${problem}
-        ${collapsed ? "" : `<div class="tree">${rows.join("") || "<small>No active chats</small>"}
+        ${collapsed || !rows.length ? "" : `<div class="tree">${rows.join("")}
           ${total > 6 ? `<button class="more" data-remote="more" data-machine="${machineId}">
             ${host.expanded ? "Show fewer" : "Show all " + total}</button>` : ""}
         </div>`}
       </section>`;
     }
-    return { html, active, closed: hidden, coverage };
+    // The way back sits with the other computers' chats while one of them is open.
+    if (!results && (html || selected || links.active)) html = `<div class="projects-line computers-title">
+      <span>Other computers</span>${selected || links.active
+        ? `<button data-remote="home">${icon("back", 14)}<span class="clip">${escape(localName)}</span></button>` : ""}</div>` + html;
+    const shelf = `${choosing ? `<div id="computer-list">${links.button()}${idle}
+      <button class="connect" data-remote="connections" aria-haspopup="dialog">${icon("link", 17)}Manage connections</button></div>` : ""}
+      <button data-remote="computers" aria-expanded="${choosing}" title="${live.length} of ${computers.length} connected">
+        ${icon("desktop", 17)}Computers<span class="lights" role="img" aria-label="${live.length} of ${computers.length} connected">
+        ${computers.map((host) => `<b class="${host.live ? "live" : host.error ? "failed" : ""}"></b>`).join("")}</span></button>`;
+    return { html, top, active, closed: hidden, coverage, computers: shelf };
   }
 
   return {

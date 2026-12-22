@@ -20,6 +20,25 @@ export function includesChat(filter, state, activity) {
   }
 }
 
+// The top of the sidebar holds work in progress and what the user hasn't seen
+// yet. A chat that got there stays until the user has opened it and left again,
+// so reading an answer doesn't move it.
+const top = new WeakMap();
+export function topState(state, { activities = [], stopped = false, open = false }) {
+  const current = activities.filter(Boolean);
+  const waits = hasUnread(state) || current.some((activity) => activity !== "running");
+  if (waits || current.length) top.set(state, { seen: open });
+  else if (!top.has(state)) return null;
+  else if (open) top.set(state, { seen: true });
+  else if (!stopped || top.get(state).seen) {
+    top.delete(state);
+    return null;
+  }
+  if (waits) return "attention";
+  if (current.length) return "working";
+  return open ? "open" : "attention";
+}
+
 export function hasUnread(state) {
   return Boolean(state?.unread || state?.unseenMessages?.size);
 }

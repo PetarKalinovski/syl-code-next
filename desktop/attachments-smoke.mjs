@@ -7,6 +7,7 @@ import { attachAgents } from "./agent-ipc.mjs";
 import { headlessDesktop } from "./headless.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 import { attachmentFixture, example, photo } from "./attachment-fixture.mjs";
+import { openComputers } from "./remote-fixture.mjs";
 import { signInAnswer } from "./sign-in-fixture.mjs";
 
 async function install(bin, provider) {
@@ -284,7 +285,10 @@ async function exercise(width) {
       async function open(host) {
         await sidebar();
         const select = (action) => `[data-remote="${action}"][data-machine="${host.id}"]`;
-        if (await find(select("connect")).count()) await click(select("connect"));
+        if (!await find(select("open")).count()) {
+          await openComputers(page);
+          await click(select("connect"));
+        }
         await click(select("open") + '[data-chat="chat-1"]');
         await find("#remote-feed article").waitFor();
       }
