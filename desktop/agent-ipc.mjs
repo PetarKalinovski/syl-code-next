@@ -188,6 +188,7 @@ export function attachAgents({
     let scope;
     let fileError;
     let started = false;
+    let moved = false;
     let capture;
     const tools = [];
     const onProgress = (update) => {
@@ -244,24 +245,7 @@ export function attachAgents({
       const taskAccess = editable && validSessionId(taskKey)
         ? await taskTools?.grant({ parentKey: taskKey, chat: id }, AbortSignal.any([runSignal, ended.signal])) : undefined;
       signal.throwIfAborted();
-      // Someone can sign in to another account while all this is prepared, so
-      // ask last. After the answer only attached files are copied before the CLI starts.
-      const [who, saved] = await Promise.all([signedIn(provider, account, owner), options.remember ? previous(id) : undefined]);
-      runSignal.throwIfAborted();
-      // The conversation belongs to the account that wrote it, whatever model,
-      // access or session comes next.
-      if (expectedOwner !== undefined && who !== expectedOwner) {
-        return who === "" ? { error: `Syl couldn’t check who is signed in to ${provider}, so nothing was sent. Try again.` }
-          : { moved: true, error: `${provider} is signed in to another account now, so nothing was sent. Sign back in, or ` +
-            (brief === undefined ? "start a new chat from agent settings." : "save the coordinator again in agent settings to go on with this account.") };
-      }
-      const { bound, replaced, fits } = options.remember
-        ? checkSession(saved, { project: grant, provider, account, options, editable }, who) : {};
-      if (saved && !replaced && !fits) {
-        return { error: "The project or sign-in changed. Start a fresh session in agent settings." };
-      }
-      // Antigravity never says who it is. For the others this is a chat that could be anyone's.
-      const unverified = who === "" && provider !== "Antigravity";
+      let who, bound, unverified;
       const { answer, sessionId, usage } = await runAgent({
         provider, cwd, history: chatContext(history, options.context), text, editable,
         accountHome: account?.path, onProgress, files,
@@ -271,6 +255,29 @@ export function attachAgents({
         },
         signal: runSignal,
         projectGrant: grant, accountGrant: account, onFileEdit: capture?.report,
+        // Someone can sign in to another account while a message is prepared, so this comes last.
+        async chooseSession() {
+          let saved;
+          [who, saved] = await Promise.all([signedIn(provider, account, owner), options.remember ? previous(id) : undefined]);
+          runSignal.throwIfAborted();
+          // The conversation belongs to the account that wrote it, whatever model,
+          // access or session comes next.
+          if (expectedOwner !== undefined && who !== expectedOwner) {
+            if (who === "") throw new Error(`Syl couldn’t check who is signed in to ${provider}, so nothing was sent. Try again.`);
+            moved = true;
+            throw new Error(`${provider} is signed in to another account now, so nothing was sent. Sign back in, or ` +
+              (brief === undefined ? "start a new chat from agent settings." : "save the coordinator again in agent settings to go on with this account."));
+          }
+          const session = options.remember
+            ? checkSession(saved, { project: grant, provider, account, options, editable }, who) : {};
+          if (saved && !session.replaced && !session.fits)
+            throw new Error("The project or sign-in changed. Start a fresh session in agent settings.");
+          bound = session.bound;
+          // Antigravity never says who it is. For the others this is a chat that could be anyone's.
+          unverified = who === "" && provider !== "Antigravity";
+          // A session nobody can be matched to is never used again, so the CLI shouldn't store it.
+          return { persist: options.remember && !unverified, sessionId: session.fits ? saved.id : undefined };
+        },
         // Local and queued replies also become visible to linked devices.
         beforeStart(env) {
           hosting?.checkScope(id, current, link, env);
@@ -290,10 +297,8 @@ export function attachAgents({
           link?.started();
           onProgress({ action: "Working" });
         },
-        // A session nobody can be matched to is never used again, so the CLI shouldn't store it.
         // An effort the CLI may not have is left to its default. It still is the chat's setting and part of its scope.
-        model: options.model, effort: leaveEffort ? "" : options.effort, persist: options.remember && !unverified,
-        sessionId: fits ? saved.id : undefined, tools: taskAccess, brief,
+        model: options.model, effort: leaveEffort ? "" : options.effort, tools: taskAccess, brief,
       });
       signal.throwIfAborted();
       accounts.recordUsage?.(profile, usage);
@@ -308,7 +313,7 @@ export function attachAgents({
       const message = stopped || turn.abandoned ? "Stopped." : (fileError ?? error).message;
       return {
         error: message + (editable && started && !error.unopened ? " Check the project for edits before retrying." : ""),
-        interrupted: started,
+        interrupted: started, ...(moved && { moved }),
         ...(turn.abandoned ? { abandoned: true } : stopped && { stopped: true, scope }),
       };
     } finally {

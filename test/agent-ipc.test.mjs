@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -833,7 +833,7 @@ test("an account signed in while a message is being prepared gets neither the co
       assert.equal(who, "second@example.invalid");
       assert.equal(reply.answer, undefined, "Nothing may reach the other account");
       assert.match(reply.error, error);
-      assert.equal(reply.interrupted, undefined);
+      assert.ok(!reply.interrupted);
     }
   }
   assert.equal((await lines("calls")).length, 1, "Nothing is sent");
@@ -842,6 +842,41 @@ test("an account signed in while a message is being prepared gets neither the co
   granting = undefined;
   assert.equal((await during({ owner }, () => {})).answer, "Ready");
   assert.match((await lines("calls"))[1], new RegExp("--resume " + id));
+});
+
+test("an account signed in while files are copied gets nothing, and a refused message leaves no copy", async (t) => {
+  let saved, who = "first@example.invalid", temporary;
+  const actual = process.env, { TMPDIR } = actual;
+  const { root, send, select } = await fixture(t, () => saved, undefined, async () => {
+    temporary = (await readdir(root)).filter((name) => name.startsWith("syl-"));
+    return who;
+  });
+  actual.TMPDIR = root;
+  t.after(() => TMPDIR === undefined ? delete actual.TMPDIR : actual.TMPDIR = TMPDIR);
+  const calls = await installCodex(root);
+  const request = { options: { ...agentDefaults, remember: true } };
+  const { session, owner } = await send(request);
+  saved = session;
+  const { scope } = await select(request);
+  const attached = (change) => ({ ...request, expectedScope: scope, files: [{ name: "data.bin", type: "file",
+    mimeType: "application/octet-stream", sizeBytes: 3, get bytes() { change(); return Buffer.from([0, 1, 2]); } }] });
+  for (const [patch, error] of [[{ owner }, /another account now, so nothing was sent/], [{}, /sign-in changed.*fresh session/]]) {
+    who = "first@example.invalid";
+    const reply = await send({ ...attached(() => { who = "second@example.invalid"; }), ...patch });
+    assert.equal(who, "second@example.invalid");
+    assert.equal(reply.answer, undefined, "Nothing may reach the other account");
+    assert.match(reply.error, error);
+    assert.ok(!reply.interrupted);
+  }
+  assert.equal((await calls()).length, 1);
+  who = "first@example.invalid";
+  assert.equal((await send({ ...attached(() => {}), owner })).answer, "Ready");
+  assert.match((await calls())[1], new RegExp("resume.*" + session.id));
+  // The question comes once everything is in place, also for a chat's own folder.
+  assert.match(temporary.join(), /^syl-attachments-/);
+  assert.equal((await send({ project: null, editable: false })).answer, "Ready");
+  assert.match(temporary.join(), /^syl-chat-/);
+  assert.deepEqual((await readdir(root)).filter((name) => name.startsWith("syl-")), []);
 });
 
 test("an effort nobody could check is left out, and the chat's scope and session stay", async (t) => {

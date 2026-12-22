@@ -330,7 +330,7 @@ function execute(options, cwd, input, env) {
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
   accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart, preparePrompt,
-  tools, brief,
+  tools, brief, chooseSession,
 }) {
   if (!localProviders.includes(provider)) throw new Error("Choose Codex, Claude Code or Antigravity.");
   if (provider === "Antigravity" && (!editable || cwd === null))
@@ -355,7 +355,12 @@ export async function runAgent({
     accountHome, accountGrant, projectGrant, beforeStart, preparePrompt, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
   const env = environment(provider, accountHome);
   if (tools && provider !== "Antigravity") env[toolKey] = tools.token;
-  const input = prompt(sessionId ? [] : history, text, editable, brief);
+  // Copying files and making a folder takes a while. Which session goes on is
+  // decided after that, and nothing else waits between the answer and the CLI.
+  const input = async () => {
+    Object.assign(options, await chooseSession?.());
+    return prompt(options.sessionId ? [] : history, text, editable, brief);
+  };
   const run = (directory) => withAgentFiles(provider, files, input, signal, (stdin, imagePaths, streamInput) =>
     execute({ ...options, imagePaths, streamInput }, directory, stdin, env));
   if (cwd !== null) {
