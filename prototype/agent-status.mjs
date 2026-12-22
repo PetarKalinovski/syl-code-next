@@ -29,10 +29,10 @@ export function refreshStatus(agents, provider, account = "", age) {
   return request;
 }
 
-// Which levels Default has depends on the model the CLI picks. Before the CLI
-// has listed its models, nobody can say whether the chosen one is among them.
+// Which levels Default has depends on the model the CLI picks. Until the CLI
+// lists one, nobody can say whether the chosen level is among them.
 export const uncheckedEffort = (provider, { model, effort, account } = {}) =>
-  Boolean(effort) && !model && !statusOf(provider, account)?.models;
+  Boolean(effort) && !model && !statusOf(provider, account)?.models?.length;
 
 // The model and effort a message really goes to, with defaults filled in.
 export function effective(provider, { model, effort, account } = {}, editable) {

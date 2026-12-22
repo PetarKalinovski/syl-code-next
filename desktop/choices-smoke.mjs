@@ -478,6 +478,16 @@ async function exercise(width) {
       await picker.waitFor({ state: "detached" });
       assert.deepEqual([(await current()).history, (await current()).agent.effort], [[], "max"]);
       quick.rows[0].chat.model = "Codex";
+      // A CLI that lists no models can't say it either.
+      const empty = sampleStatus();
+      empty.codex["model/list"] = { data: [] };
+      await report(empty);
+      await quickly();
+      late.resolve();
+      await send("Nothing to choose from");
+      assert.doesNotMatch((await calls()).at(-1).args.join(), /model_reasoning_effort/);
+      assert.equal((await current()).agent.effort, "ultra");
+      await report(sampleStatus());
       const sends = await quickly();
       await find("#compose textarea").fill("Straight away");
       await click(".send");

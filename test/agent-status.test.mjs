@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { agentAccounts, ownerKey } from "../desktop/agent-accounts.mjs";
 import { agentStatus } from "../desktop/agent-status.mjs";
 import { installStatusClis, sampleStatus } from "../desktop/status-fixture.mjs";
-import { amountLeft, currentLimits, effective, refreshStatus, resetTime, statusOf, tightest, windowName } from "../prototype/agent-status.mjs";
+import { amountLeft, currentLimits, effective, refreshStatus, resetTime, statusOf, tightest, uncheckedEffort, windowName } from "../prototype/agent-status.mjs";
 import { effortLevels, fitEffort, validOptions, agentDefaults } from "../src/agent-options.mjs";
 import { NotInstalled, readOwner, readStatus } from "../src/agent-status.mjs";
 
@@ -345,6 +345,18 @@ test("right after a reload every label still has the newest numbers of its accou
   for (const account of ["", "Personal"]) await page.refreshStatus({ status: status.check }, "Codex", account);
   assert.deepEqual(["", "Personal"].map((account) => page.statusOf("Codex", account).limits[0].remaining), [20, 90]);
   assert.notEqual(page.statusOf("Codex", "").who, page.statusOf("Codex", "Personal").who);
+});
+
+test("an effort for Default stays unchecked while the CLI lists no model", async () => {
+  const agent = { model: "", effort: "ultra", account: "Empty" };
+  const report = (models) => refreshStatus({ status: async () => ({ profile: "a", models }) }, "Codex", "Empty");
+  assert.equal(uncheckedEffort("Codex", agent), true);
+  await report([]);
+  assert.equal(uncheckedEffort("Codex", agent), true);
+  assert.equal(effective("Codex", agent, true).effort, "");
+  await report([{ id: "test-small", name: "Test Small", efforts: ["low", "high"] }]);
+  assert.equal(uncheckedEffort("Codex", agent), false);
+  assert.equal(uncheckedEffort("Codex", { ...agent, model: "test-small" }), false);
 });
 
 test("a refused usage question keeps the last numbers of the same account only", async (t) => {
