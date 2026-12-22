@@ -100,7 +100,9 @@ test("tasks started at the same moment each get their own branch", async (t) => 
   assert.notEqual(tips[0], tips[1]);
   const results = await Promise.allSettled(Array.from({ length: 8 }, (_, i) => start(i % 2 ? { from: linked } : {})));
   const failed = results.filter((result) => result.status === "rejected");
-  console.log(failed.length ? "A task failed because others were starting" : "All eight tasks started together got their own branch");
+  // Print it last, so a long failure report can't push it out of saved evidence.
+  const outcome = failed.length ? "A task failed because others were starting" : "All eight tasks started together got their own branch";
+  process.on("exit", () => console.log(outcome));
   assert.deepEqual(failed.map((result) => result.reason.message), []);
   const folders = results.map((result) => result.value);
   assert.equal(new Set(folders.map((folder) => folder.path)).size, 8);
