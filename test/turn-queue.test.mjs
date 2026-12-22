@@ -429,6 +429,13 @@ test("unusual Claude events never lose, repeat or reorder what the agent wrote",
     check([begin(), part("Look", index), begin(), part("Look", index), part("ing first.", index), block(1, read)], ["Looking first."]);
     check([whole("a", "Looking first."), begin(), part("Something", index), begin(), part("Looking", index), begin("b"), block(0, read)], ["Looking first."]);
   }
+  // The same text twice in one message is two notes, in one report or several, streamed or not.
+  const again = ["Checking.", read, "Checking.", { ...read, id: "t2" }], live = again.flatMap((item, i) => typeof item === "string" ? [block(i, ""), part("Check", i), part("ing.", i)] : [block(i, item)]);
+  const cut = live.filter((_, i) => i !== 6);
+  for (const reports of [[whole("a", ...again)], [whole("a", ...again), whole("a", ...again)], again.map((item) => whole("a", item)), [whole("a", "Checking."), whole("a", ...again)]])
+    for (const events of [reports, [...reports, begin(), ...live], [...reports, begin(), ...cut], [begin(), ...live, ...reports], [begin(), ...cut, ...reports], [begin(), ...live.slice(0, 5), ...reports, ...live.slice(5)]])
+      check(events, ["Checking.", "Checking."], 2);
+  check([whole("a", "Checking."), whole("a", "Checking."), whole("a", read)], ["Checking."]);
   // Blank texts and content that isn't a list of blocks say nothing.
   check([begin(), block(0, "\n\n"), block(1, "Looking first."), block(2, " "), block(3, read), whole("a", "\n\n", "Looking first.", " ", read)], ["Looking first."]);
   for (const content of [undefined, "Text", {}, [], [null, 1, {}, { type: 1 }, { type: "text" }, { type: "text", text: 1 }]])
@@ -455,12 +462,16 @@ test("either report of a Claude turn can be late, first, cut or missing a part w
     const events = [], notes = [], late = [], messages = 1 + random(3), numbered = random(4) > 0;
     let steps = 0, answer;
     for (let m = 0; m < messages; m++) {
-      const last = m === messages - 1, content = [], live = [], unused = [...texts], ids = random(4), blocks = 1 + random(last ? 2 : 5);
+      let said;
+      const last = m === messages - 1, content = [], live = [], ids = random(4), blocks = 1 + random(last ? 2 : 5);
       for (let i = 0; i < blocks; i++) {
         const at = numbered && { index: i }, start = (part) => stream({ type: "content_block_start", ...at, content_block: part });
         const kind = last ? (i === blocks - 1 ? 0 : 5) : random(6), pieces = [];
         if (kind < 3) {
-          const [text] = unused.splice(random(unused.length), 1);
+          // A message can repeat itself, though not twice in a row.
+          let text = texts[random(texts.length)];
+          while (text === said) text = texts[random(texts.length)];
+          said = text;
           if (last) answer = text;
           else notes.push(text);
           content.push({ type: "text", text });
@@ -469,6 +480,7 @@ test("either report of a Claude turn can be late, first, cut or missing a part w
           if (random(4) === 0) parts.splice(numbered && !last && random(2) ? 1 : Math.max(1, parts.length - 1), 1);
           pieces.push(start({ type: "text", text: "" }), ...parts.map((text) => stream({ type: "content_block_delta", ...at, delta: { type: "text_delta", text } })));
         } else if (kind < 5) {
+          said = undefined;
           const call = { type: "tool_use", id: "t" + steps++, name: ["Read", "Bash"][random(2)] }, unnamed = { type: call.type, name: call.name };
           content.push(ids === 1 ? unnamed : call);
           pieces.push(start(ids === 0 ? unnamed : call));

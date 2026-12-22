@@ -224,18 +224,21 @@ export function claudeMessages({ progress, action }) {
       item.id && idOf(part) ? item.id === idOf(part) : item.name === part.name);
     const again = content.length > 1 && parts.length > 0 && told.length > 0 && same(told[0], parts[0]);
     let at = again ? 0 : told.length;
+    // What this report could be saying again. A lone block only repeats the last one.
+    const earlier = new Set(content.length > 1 ? told : told.slice(-1));
     for (const [i, part] of content.entries()) {
       const kind = kindOf(part), place = again ? i : message.reported++;
       if (kind === "other") continue;
       const known = told.findIndex((item, i) => i >= at && same(item, part));
       if (known >= 0) {
         told[known].id ??= idOf(part);
+        earlier.delete(told[known]);
         at = known + 1;
         continue;
       }
       if (idOf(part) && told.some(({ id }) => id === idOf(part))) continue;
       // The same text again is new only if the stream has another one like it.
-      if (kind === "text" && told.some((item) => same(item, part)) &&
+      if (kind === "text" && [...earlier].some((item) => same(item, part)) &&
         !merge(message).some((entry) => entry.kind === "text" && message.live.includes(entry) && entry.text && part.text.startsWith(entry.text))) continue;
       told.splice(at++, 0, { kind, id: idOf(part), name: part.name, text: kind === "text" ? part.text : "", place, arrived: clock++ });
     }
