@@ -203,8 +203,6 @@ async function exercise(width) {
       await shot("child");
       await click("[data-action=legacy-parent]");
       assert.match(await find("#feed").innerText(), /Which trail follows the coast/);
-      await click('header [data-action="terminal"]');
-      assert.match(await find(".notice").innerText(), /Choose a project/);
       await nav();
       await click("[data-action=closed]");
       const old = chat("Check the inlet");
@@ -245,6 +243,7 @@ async function exercise(width) {
       mkdirSync(chosen);
       await click("header [data-action=attach]");
       await click("#project-picker [data-view=open]");
+      await page.locator("#project-picker").waitFor({ state: "detached" });
       const selected = async () => {
         const saved = await snapshot();
         return saved.rows.find((row) => row.chat.id === saved.selected);
@@ -272,6 +271,7 @@ async function exercise(width) {
       assert.equal(shared.session, undefined);
       await open("Check the inlet");
       const originalCount = await find(".response").count();
+      assert.match(await find("#compose .notice").innerText(), /Imported from Syl Code\. Your message continues it with \S+/);
       await input.press("Enter");
       // The draft was restored by a restart, so personal controls asks for the sign-in first.
       await find("#agent-settings[open] .apply").filter({ hasText: "Verify sign-in" }).click();
@@ -286,19 +286,21 @@ async function exercise(width) {
       assert.equal(sent.edit, false);
       assert.ok(!sent.args.includes("resume"));
       assert.match(sent.input, /Look at tomorrow’s tides/);
-      for (const message of detached.chat.history) assert.ok(!sent.input.includes(message.text));
+      // The agent gets the imported messages, as the notice above the message said.
+      const texts = (input) => JSON.parse(input.split("\n")[1]).map((item) => item.text);
+      const imported = detached.chat.history.map(({ text }) => text);
+      assert.deepEqual(texts(sent.input), [...imported, "Look at tomorrow’s tides"]);
       assert.equal((await selected()).chat.id, detached.chat.id);
-      console.log(width, "First reply kept imported messages out of CLI input, with no edit grant, session or project.");
+      console.log(width, "First reply continued the imported chat, with no edit grant, session or project.");
       await restart();
       assert.equal((await selected()).chat.id, detached.chat.id);
       await input.fill("Follow up on the local reply");
       await input.press("Enter");
       await find(".response").nth(originalCount + 1).waitFor();
       const latest = JSON.parse(readFileSync(join(bin, "calls"), "utf8").trim().split("\n").at(-1));
-      const prompt = JSON.parse(latest.input.split("\n")[1]).map((item) => item.text);
-      assert.deepEqual(prompt, ["Look at tomorrow’s tides", "Read only", "Follow up on the local reply"]);
+      assert.deepEqual(texts(latest.input), [...imported, "Look at tomorrow’s tides", "Read only", "Follow up on the local reply"]);
       assert.equal((await selected()).chat.id, detached.chat.id);
-      console.log(width, "After restart the next prompt kept only the new local conversation.");
+      console.log(width, "After restart the next prompt had the whole conversation.");
 
       chosen = path;
       const changed = new DatabaseSync(path);

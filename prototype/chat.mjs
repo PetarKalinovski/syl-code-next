@@ -948,7 +948,9 @@ function notice(error) {
   status.textContent = (closed ? "Closed · " : "") + (error ?? message);
   if (current.legacy && !error && !work?.active && !work?.error) {
     if (status.textContent) status.append(" ");
-    status.append(current.legacy.importedMessages ? "Imported messages stay out of prompts." : "Imported copy · No message text");
+    const { importedMessages } = current.legacy;
+    status.append(!importedMessages ? "Imported copy · No message text" : current.history.length > importedMessages ? "Imported from Syl Code" :
+      `Imported from Syl Code. Your message continues it with ${signInName(receiverOf(current))}.`);
     if (current.legacy.parent) {
       const link = document.createElement("button");
       link.dataset.action = "legacy-parent";
@@ -1991,7 +1993,7 @@ async function runTurn(chat, { text, quoted, again = false }, expectedScope, lin
     const run = () => agents.run({
       ...target, ...(unchecked && { leaveEffort: true }), owner: chat.owner, turnId: turn.turnId, expectedScope, expectedEffort, linkTicket, files, taskKey: chat.taskKey, brief: chat.mission?.brief,
       quotes,
-      history: promptHistory((turn.again ? chat.history.slice(0, -2) : chat.history).slice(chat.legacy?.importedMessages ?? 0)), text,
+      history: promptHistory(turn.again ? chat.history.slice(0, -2) : chat.history), text,
     });
     response = await run();
     // The CLI no longer has the session and did nothing. The same message goes on from the chat itself.
