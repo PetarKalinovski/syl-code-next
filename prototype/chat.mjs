@@ -410,9 +410,16 @@ function toggleNav(visible) {
   $(visible ? "#new" : 'main:not([hidden]) [data-action="show"]')?.focus();
 }
 
+// The chat behind it is on screen again. Opening another one closes the sidebar before that one is there.
+function closeNav() {
+  toggleNav(false);
+  lookAgain();
+}
+
 compact.addEventListener("change", () => {
   $("#app").classList.remove("drawer");
   syncSidebar();
+  lookAgain();
 });
 syncSidebar();
 
@@ -1183,7 +1190,7 @@ async function startFromSidebar(project) {
     } catch (error) {
       if (navigation !== prior) return;
       if (remote?.active) openChat(current);
-      if (compact.matches) toggleNav(false);
+      if (compact.matches) closeNav();
       return notice(error.message);
     }
     if (navigation !== prior || $("dialog[open]")) return;
@@ -1291,7 +1298,7 @@ function chooseProject(action) {
   const locked = action === "attach";
   const fresh = !locked && (remote?.active || !current.unsent);
   if (!fresh && workByChat.get(current)?.files) {
-    if ($("#app").classList.contains("drawer")) toggleNav(false);
+    if ($("#app").classList.contains("drawer")) closeNav();
     return notice("Remove attachments before changing projects.");
   }
   if (!fresh && workByChat.get(current)?.items.length)
@@ -1882,7 +1889,7 @@ $("#app").addEventListener("click", (event) => {
       $("#review-linked").click();
       break;
     case "hide":
-      toggleNav(false);
+      closeNav();
       break;
     case "show":
       toggleNav(true);
@@ -2172,7 +2179,7 @@ document.addEventListener("keydown", (event) => {
       } else $("#chat-filter").value = "";
       sidebar();
       if (leavingList) focusChatRow();
-    } else if ($("#app").classList.contains("drawer")) toggleNav(false);
+    } else if ($("#app").classList.contains("drawer")) closeNav();
     else if (terminalOpen) toggleTerminal();
   } else if (key === "enter" && event.target.matches("#terminal input")) {
     runCommand(event.target.value);

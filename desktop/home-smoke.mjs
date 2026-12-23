@@ -412,6 +412,33 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
       await below("Prune the hedge").waitFor();
       await page.evaluate(() => sessionStorage.removeItem("behind"));
 
+      // Behind the narrow sidebar it can't be seen either. It is once the sidebar closes or the window gets wide enough for both.
+      if (compact) {
+        const { height } = page.viewportSize();
+        await open(below("Prune the hedge"));
+        for (const show of [hide, () => page.setViewportSize({ width: 1170, height })]) {
+          await hide();
+          await hold("Fail");
+          await send("Fail on purpose");
+          await nav();
+          await release("Fail");
+          await is("Prune the hedge", "attention");
+          await show();
+          await is("Prune the hedge", "open");
+          await page.setViewportSize({ width, height });
+        }
+        // The user's own mark stays.
+        await nav();
+        await mark(top("Prune the hedge"));
+        await hide();
+        await is("Prune the hedge", "attention");
+        await open(top("Prune the hedge"));
+        await is("Prune the hedge", "open");
+        await open(below("Dig a well"));
+        await nav();
+        await below("Prune the hedge").waitFor();
+      }
+
       // During a search a computer that can't be reached says so where it was chosen.
       await find("#search").fill("tide");
       remote.fedora.blockShell = 500;
@@ -674,6 +701,24 @@ async function elsewhere(width) {
       await away();
       await quietNow(shoreline);
       assert.deepEqual(remote.commands, [], "Nothing changed on its computer");
+
+      if (width < 680) {
+        // It stops behind another app. Back in Syl the narrow sidebar still covers it, until that closes.
+        works(shoreline, true);
+        await open(shoreline);
+        await text();
+        await nav();
+        await is(shoreline, "working");
+        await focus(false);
+        works(shoreline, false);
+        await is(shoreline, "attention");
+        await focus(true);
+        await is(shoreline, "attention");
+        await find("aside [data-action=hide]").click();
+        await is(shoreline, "open");
+        await away();
+        await quietNow(shoreline);
+      }
 
       // Names stay hidden while a search and Quiet mode are on, also when something changes.
       say(shoreline, "The path is dry again.");
