@@ -159,6 +159,29 @@ nav section:is(.now, .missions) { margin-bottom: 14px }
 #chat-options input {
   display: block; border: 1px solid #ffffff24; background: #1c1c21; border-radius: 8px; padding: 9px;
   color: var(--ink); font-size: 16px; width: 100%; margin-top: 7px;
+.option.danger, #chat-options .option.danger svg { color: #f3a5a0 }
+#chat-options footer + .option.danger { margin-top: 10px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px }
+.menu { width: min(270px, 94vw); padding: 6px; border-radius: 12px }
+:is(.menu, #chat-options)::backdrop { background: #09090f40 }
+.menu .option { height: auto; min-height: 40px; padding: 7px 10px; gap: 10px }
+.menu .option svg { margin-left: 0; color: var(--lilac) }
+.menu .option.danger svg { color: inherit }
+.menu .option small { display: block; margin: 0 }
+.menu .option:disabled { opacity: .5 }
+#confirm { width: min(420px, 94vw); padding: 20px }
+#confirm h2 { margin: 0; font-size: 17px; font-weight: 550; overflow-wrap: anywhere }
+#confirm p { margin-top: 10px; font-size: 14px; line-height: 1.5; color: #c9c7d3; overflow-wrap: anywhere }
+#confirm .check { display: flex; align-items: center; gap: 9px; margin-top: 14px; font-size: 14px }
+#confirm .check input { width: 16px; height: 16px; accent-color: var(--lilac) }
+#confirm footer { display: flex; justify-content: end; gap: 8px; margin-top: 20px }
+#confirm footer button { min-height: 40px; padding: 0 14px }
+#confirm [data-confirm] { background: #e58c86; color: #2b1514; font-weight: 560 }
+#confirm [data-confirm]:hover { background: #f09f99 }
+.group .row-action { width: 28px }
+@media (max-width: 680px), (hover: none), (any-pointer: coarse) { .group .row-action { width: 40px } }
+@media (min-width: 681px) and (hover: hover) and (not (any-pointer: coarse)) {
+  .group:not(:hover, :focus-within) .row-action { opacity: 0; width: 0 }
+}
 }
 #chat-options p { font-size: 12px; color: var(--dim); padding: 0 9px }
 #chat-options [role=alert] { color: #f2bc8a }

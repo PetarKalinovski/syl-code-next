@@ -71,7 +71,13 @@ Projects that list no chat share one row below the others, such as **3 more proj
 
 Click **Missions** or **Projects** to collapse or expand a section. Use the arrow beside an individual mission, project or computer to fold just that item. Your choices survive reload. Searching also finds chats inside collapsed groups. Clear the search to return to your previous view. Folding a group leaves chats open and computers connected.
 
-Use **…** beside a saved chat to rename it, pin it within its group or mark it unread. Open the chat to clear a manual mark. In a connected chat, the dot stays until you see each new or edited reply. Scroll up to read an edit to an earlier reply, or choose **Mark read** to clear the dot for the whole chat.
+Use **…** beside a chat, or right-click it, to rename it, pin it within its group, mark it unread, close it or delete it. Open the chat to clear a manual mark. In a connected chat, the dot stays until you see each new or edited reply. Scroll up to read an edit to an earlier reply, or choose **Mark read** to clear the dot for the whole chat.
+
+A row shows when its chat last got a message, and sending one moves the chat to the top of its group. **Closed**, search results and filters stay as they are while you open chats from them, with the open one highlighted. Leave them with **×**, **Esc** or **Active chats**. If the words you searched for are inside a chat, its row shows where.
+
+**Delete chat** removes a chat, mission or draft and its messages from this computer for good, after asking once. **Delete** on the keyboard does the same for the row you’re on. If its agent or tasks are still working, they stop. Files stay as they are, including the folders and branches of its tasks. To put a chat away and keep it, close it instead.
+
+Use **…** beside a project, or right-click it, to take it out of the list. Its folder stays on disk. Its chats move to **No project**, where agents can only read, and its missions become normal chats. Tick the box to delete the chats too.
 
 Use the filter button beside **Search chats** to show only pinned, unread or running chats. **Waiting** includes chats that need input or approval. Choose **Approval** to see only permission requests. Combine a filter with search. **Esc** closes the current dialog first, then clears the search and filter before hiding the compact sidebar.
 
@@ -189,7 +195,7 @@ Syl offers these tools to the CLI as an MCP server named `syl` on `127.0.0.1`. T
 
 A mission is a chat whose agent coordinates bigger work. Choose **New mission** beside **Projects**, or **+** beside **Missions** once you have one, name the mission, choose a project and write a brief with the goal, constraints and what done looks like (up to 16 KiB). Without a project, or to work in another folder, use **Choose a folder** or **Add a folder** under **Project** to pick, create or clone one on this computer. If you cancel the folder window or the folder can’t be used, you’re back in the mission with everything you entered. A new folder’s name and a clone’s repository stay in the chooser, so you can correct them. You can leave **Coordinator** closed to use the defaults or expand it to choose a provider, account, model and effort. **Start mission** opens the coordinator and sends “Start the mission.”
 
-The coordinator gets the brief with every message, including queued messages, messages from a linked device and resumed sessions. It plans the work, runs independent parts as tasks, follows them and merges their branches, and it can pick a cheaper model or lower effort for simple tasks. Its tasks appear beneath it in the sidebar. The start of the brief is shown at the top of the mission. **Edit brief** changes it for the next message. A mission stays on this computer, keeps a project and keeps Auto or Full access. Close and reopen it like any chat. If its first message fails, the mission stays in the sidebar until you send it again or choose **Discard**. Remove its queued messages and attachments before discarding it.
+The coordinator gets the brief with every message, including queued messages, messages from a linked device and resumed sessions. It plans the work, runs independent parts as tasks, follows them and merges their branches, and it can pick a cheaper model or lower effort for simple tasks. Its tasks appear beneath it in the sidebar. The start of the brief is shown at the top of the mission. **Edit brief** changes it for the next message. A mission stays on this computer, keeps a project and keeps Auto or Full access. Close and reopen it like any chat. If its first message fails, the mission stays in the sidebar until you send it again or choose **Delete**.
 
 Use the model menu under the message to change coordinators. During a local text reply, choose the coordinator control and **After this reply**, or **Stop and restart this message** to repeat the prompt once the previous attempt has stopped. Choose **Keep current** to cancel a pending change. Wait for replies with attachments or messages from a linked device to finish before switching.
 
@@ -374,6 +380,8 @@ Run `node desktop/memory-smoke.mjs` to check that a new project chat or mission 
 Run `node desktop/sidebar-folds-smoke.mjs` to collapse and expand sections, individual missions, imported and local projects, and connected computers across search and reload, with a working mission kept in view.
 
 Run `node desktop/home-smoke.mjs` to check that working, finished and failed chats move to the top of the sidebar and appear on a new chat, with Quiet mode and a connected computer. It also restarts with unread, working and closed chats on that computer, and reconnects an open one during a search. `SYL_WIDTHS=390` runs one width.
+
+Run `node desktop/delete-smoke.mjs` to open chats from the closed list and a search, and to delete chats, a draft, a mission that is still working with a task, and two projects, at desktop and phone widths.
 
 Run `node desktop/sidebar-smoke.mjs` to check sidebar filters, quiet mode, linked approval, focus, Close and Reopen with temporary profiles and simulated computers at desktop and narrow widths.
 

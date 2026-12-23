@@ -1,3 +1,4 @@
+import { placeMenu } from "./confirm.mjs";
 import { escape, icon } from "./icons.mjs";
 import { hasUnread, markRead, markUnread, validAlias } from "../src/sidebar.mjs";
 
@@ -71,8 +72,10 @@ export function menuButton(state, title, local = false) {
     title="Chat options" aria-label="Chat options for ${escape(title)}" aria-haspopup="dialog">${icon("more", 17)}</button>`;
 }
 
-export function editChat(key, refresh) {
+// extra: more rows, each { label, symbol, run, danger }. A row that can't be undone comes last.
+export function editChat(key, refresh, { anchor, extra = [] } = {}) {
   const { state, title, local } = entries.get(Number(key));
+  const row = (item) => `<button class="option${item.danger ? " danger" : ""}" data-run="${extra.indexOf(item)}">${icon(item.symbol, 16)}${escape(item.label)}</button>`;
   const next = { pinned: !state.pinned, unread: !hasUnread(state) };
   const dialog = document.createElement("dialog");
   dialog.id = "chat-options";
@@ -81,10 +84,12 @@ export function editChat(key, refresh) {
     <div class="heading">Chat options<button class="square" data-cancel aria-label="Cancel">${icon("close")}</button></div>
     <button class="option" data-flag="pinned">${icon("pin", 16)}${next.pinned ? "Pin" : "Unpin"} chat</button>
     <button class="option" data-flag="unread">${icon("chat", 16)}Mark ${next.unread ? "unread" : "read"}</button>
+    ${extra.filter((item) => !item.danger).map(row).join("")}
     <label>Rename chat<input maxlength="100" autocomplete="off" placeholder="Chat name"></label>
-    <p>${local ? "Only visible on this computer." : "Only for this session on this computer."}</p>
+    ${local ? "" : "<p>Only for this session on this computer.</p>"}
     <p role="alert"></p>
-    <footer>${state.alias ? "<button data-reset>Reset name</button>" : ""}<button data-save>Save name</button></footer>`;
+    <footer>${state.alias ? "<button data-reset>Reset name</button>" : ""}<button data-save>Save name</button></footer>
+    ${extra.filter((item) => item.danger).map(row).join("")}`;
   document.body.append(dialog);
   const input = dialog.querySelector("input");
   input.value = quietMode() ? "" : title;
@@ -108,10 +113,14 @@ export function editChat(key, refresh) {
     if (!event.repeat) rename();
   };
   dialog.onclick = (event) => {
+    if (event.target === dialog) return dialog.close();
     const button = event.target.closest("button");
     if (!button) return;
-    const { flag } = button.dataset;
-    if (flag) {
+    const { flag, run } = button.dataset;
+    if (run) {
+      dialog.close();
+      extra[run].run();
+    } else if (flag) {
       if (flag === "unread") {
         if (next.unread) markUnread(state);
         else markRead(state);

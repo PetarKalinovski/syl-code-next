@@ -258,6 +258,15 @@ export function taskList({ api, redraw, saveResult, save, parentFor, ready = () 
   }
   return {
     rows, open, deliverReady, has: (chat) => tasks(chat).length > 0, loaded: () => revision >= 0,
+    running: (chat) => tasks(chat).filter((task) => !finished(task)).length,
+    // Its chat was deleted. The main process stops the tasks and drops their results.
+    async forget(parentKey) {
+      list = list.filter((task) => task.parentKey !== parentKey);
+      const { error } = await api.command("forget", { parentKey }).catch((failure) => ({ error: failure.message }));
+      if (!error) return;
+      warning = "Couldn’t stop the tasks of the deleted chat. " + error;
+      report();
+    },
     parentChanged(key) { if (viewer && viewer.parentKey === key) viewer.syncParent(); },
     activities: (chat) => tasks(chat).map(taskActivity).filter(Boolean),
   };

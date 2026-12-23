@@ -16,6 +16,8 @@ function chatIndex(sidebar, ref) {
 export function createSession({ machines, chats, localMachineId }) {
   let sidebar = createSidebar(chats);
   const drafts = new Map();
+  // An agent that was stopped with its chat can still answer to the ID, so no other chat gets it.
+  const removed = new Set();
 
   function newId(machineId) {
     const ids = new Set(sidebar.map(({ chat }) => chat.id));
@@ -23,7 +25,7 @@ export function createSession({ machines, chats, localMachineId }) {
     let id;
     do {
       id = `chat-${++serial}`;
-    } while (ids.has(id) || drafts.has(draftKey({ machineId, id })));
+    } while (ids.has(id) || removed.has(id) || drafts.has(draftKey({ machineId, id })));
     return id;
   }
 
@@ -43,6 +45,14 @@ export function createSession({ machines, chats, localMachineId }) {
     },
     reopen(ref) {
       sidebar = reopenChat(sidebar, ref);
+    },
+    remove(ref) {
+      const index = chatIndex(sidebar, ref);
+      drafts.delete(draftKey(ref));
+      if (index < 0) return false;
+      sidebar = sidebar.toSpliced(index, 1);
+      removed.add(ref.id);
+      return true;
     },
     draft(ref) {
       return drafts.get(draftKey(ref)) ?? "";

@@ -135,6 +135,26 @@ test("parallel tasks inherit the parent, isolate real branches and keep the resu
   assert.equal(row.chat.history.length, 3);
 });
 
+test("the tasks of a deleted chat stop, leave no result and keep their folder", async (t) => {
+  const { chat, start, wait, runs, call, pending } = await setup(t);
+  const [first, second] = [await start("Finished task"), await start("Running task")];
+  await wait(first, "working");
+  const { folder } = await wait(second, "working");
+  const run = (text) => runs.find((entry) => entry.text === text);
+  run("Finished task").resolve({ answer: "Done" });
+  await wait(first, "complete");
+  assert.deepEqual(await call("forget", { parentKey: randomUUID() }), {});
+  assert.equal((await call("list")).tasks.length, 2);
+  assert.deepEqual(await call("forget", { parentKey: chat.taskKey }), {});
+  assert.ok(run("Running task").signal.aborted);
+  assert.deepEqual((await call("list")).tasks, []);
+  run("Running task").resolve({ answer: "Too late" });
+  await new Promise(setImmediate);
+  assert.deepEqual((await call("list")).tasks, []);
+  assert.deepEqual(pending.load(), []);
+  await access(folder.path);
+});
+
 test("tasks launch in the parent's Auto or Full access mode without approval", async (t) => {
   const { start, wait, runs, chat, store, snapshot } = await setup(t, true);
   for (const [mode, editable] of [["Auto", "auto"], ["Full access", "full"]]) {

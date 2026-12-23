@@ -79,6 +79,16 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
   let revision = 0;
   let warning = "";
 
+  // The tasks of a deleted chat stop, and nobody waits for their results. Their folders and branches stay.
+  function forget(parentKey) {
+    for (const job of [...jobs.values()].filter(({ record }) => record.parentKey === parentKey)) {
+      job.forgotten = true;
+      stop(job, "The chat was deleted.");
+      if (finished(job.record)) jobs.delete(job.record.id);
+    }
+    changedState();
+  }
+
   function restore() {
     if (ready) return;
     const records = store.load() ?? [];
@@ -102,7 +112,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
 
   function view() {
     return {
-      revision, warning, tasks: [...jobs.values()].map(({ record }) => record),
+      revision, warning, tasks: [...jobs.values()].filter((job) => !job.forgotten).map(({ record }) => record),
       // Available only to the local picker, never the task receipt or the coordinator's tools.
       selections: Object.fromEntries([...jobs.values()].filter((job) => job.choice)
         .map(({ record, choice, generation }) => [record.id, { choice, generation }])),
@@ -110,7 +120,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
   }
 
   function save(omit) {
-    store.save([...jobs.values()].map((job) => job.record).filter((record) => record !== omit));
+    store.save([...jobs.values()].filter((job) => !job.forgotten).map((job) => job.record).filter((record) => record !== omit));
     warning = "";
   }
 
@@ -258,7 +268,8 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
         record.stage = "canceled";
         record.answer = job.cancel;
       }
-      jobs.set(record.id, { record, identity: job.identity });
+      if (job.forgotten) jobs.delete(record.id);
+      else jobs.set(record.id, { record, identity: job.identity });
       changedState();
     }
   }
@@ -321,6 +332,10 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
       if (action === "start") {
         const { parent, parentKey, text, choice, expectedParent } = value;
         return { id: begin({ parent, parentKey, text, choice, expectedParent }).id };
+      }
+      if (action === "forget") {
+        forget(value?.parentKey);
+        return {};
       }
       const job = jobs.get(value?.id);
       if (!job) return { error: inactive };

@@ -3,6 +3,7 @@ import {
   displayName, editChat, entryId, filters, isVisibleChat, keepSidebarFocus,
   markers, menuButton, quietMode, resetMenus, sectionToggle, topLine,
 } from "./sidebar.mjs";
+import { confirmAction, openMenu } from "./confirm.mjs";
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { searchSaved } from "./saved-search.mjs";
 import { clearFiles, fileTray, readFiles } from "./attachments.mjs";
@@ -618,12 +619,16 @@ function importedProjects(active) {
 
 const inProject = (project) => (chat) => !chat.mission &&
   (project ? chat.project === project.path && chat.machineId === project.machineId : chat.project === null && !importedGroup(chat));
+        ${projectMenu(project, importedName(project))}
 
 // Projects that list no chat share one row, which opens them.
 let moreProjects = false;
 function projectGroups(chats) {
   const listed = [], more = [];
   projects.forEach((project, index) => (chats.some(inProject(project)) ? listed : more).push(group(project, index, chats)));
+const projectMenu = (project, name) => `<button class="square row-action" data-action="project-options" data-key="${escape(projectKey(project))}"
+  title="Project options" aria-label="Project options for ${escape(name)}" aria-haspopup="dialog">${icon("more", 17)}</button>`;
+
   if (chats.some(inProject(null))) listed.push(group(null, projects.length, chats));
   return listed.join("") + importedProjects(chats) + (more.length ? `<button class="more-projects" data-action="more-projects" aria-expanded="${moreProjects}">
     ${more.length} ${listed.length ? "more " : ""}${more.length === 1 ? "project" : "projects"}${icon(moreProjects ? "down" : "right", 13)}</button>${moreProjects ? more.join("") : ""}` : "");
@@ -653,6 +658,7 @@ function group(project, index, active) {
 
 function sidebar() {
   const restoreFocus = keepSidebarFocus();
+      ${local && project ? projectMenu(project, title) : ""}
   resetMenus();
   rows = [];
   const category = $("#chat-filter").value;
@@ -833,11 +839,11 @@ function preview(enlarged = false) {
   </figure>`;
 }
 
-function missionCard(chat, running) {
+function missionCard(chat) {
   if (!chat.mission || remote?.active) return "";
   return `<div class="mission-card"><div class="mission-heading"><b>Mission brief</b>
-    ${chat.unsent && !running ? '<button data-action="discard-mission">Discard</button>' : ""}
-    <button data-action="mission">Edit brief</button></div>
+    <button data-action="mission">Edit brief</button>
+    <button data-action="delete-mission">Delete</button></div>
     <p>${escape(chat.mission.brief)}</p></div>`;
 }
 
@@ -861,7 +867,7 @@ function feed() {
     home();
     return;
   }
-  $("#feed").innerHTML = `<article class="column">${missionCard(current, running)}${current.history
+  $("#feed").innerHTML = `<article class="column">${missionCard(current)}${current.history
     .map(({ role, text, provider, model, task, references }, i) => {
       const extra = results.get(current.history[i]);
       // Task answers refer to a separate checkout outside the parent project's grant.
@@ -1170,6 +1176,182 @@ async function continueHere(copy, project = null) {
 
 function openChat(chat, persist = true, read = true) {
   speech?.cancel();
+const allChats = () => [...new Set([current, ...drafts, ...session.snapshot().map((row) => row.chat)])];
+
+function setClosed(chat, closed) {
+  if (closed) {
+    workByChat.get(chat)?.pause();
+    session.settle(chat);
+    if (same(current, chat)) composer();
+  } else session.reopen(chat);
+  saveWorkspace();
+  sidebar();
+  if (same(current, chat)) {
+    header();
+    notice();
+  }
+}
+
+function chatOptions(key, anchor) {
+  const chat = allChats().find((item) => entryId(stateOf(item)) === Number(key));
+  const closed = chat && isClosed(chat);
+  editChat(key, (localChat) => {
+    sidebar();
+    if (localChat) {
+      header();
+      // Messages that quote the chat call it what the sidebar does.
+      referenceTray();
+      if ($("#feed .chat-chip")) feed();
+      saveWorkspace();
+    } else remote?.refreshTitles();
+  }, { anchor, extra: chat ? [
+    ...(chat.unsent ? [] : [{ label: closed ? "Reopen chat" : "Close chat", symbol: closed ? "reopen" : "archive", run: () => setClosed(chat, !closed) }]),
+    { label: "Delete " + kindOf(chat) + "…", symbol: "trash", danger: true, run: () => confirmDelete(chat) },
+  ] : [] });
+}
+
+const kindOf = (chat) => chat.mission ? "mission" : chat.unsent ? "draft" : "chat";
+
+async function confirmDelete(chat) {
+  const kind = kindOf(chat);
+  const running = tasks?.running(chat) ?? 0;
+  const name = displayName(stateOf(chat), chat.unsent && !chat.mission ? session.draft(chat).trim().slice(0, 72) || "New chat" : chat.title, chat.unsent);
+  const sure = await confirmAction({
+    title: `Delete this ${kind}?`, action: "Delete " + kind,
+    text: [`“${name}” and its messages are removed from this computer. You can’t undo this.`,
+      workByChat.get(chat)?.active && "It’s still working. Deleting it stops the agent.",
+      running && (running === 1 ? "Its running task stops too." : `Its ${running} running tasks stop too.`),
+      chat.taskKey && tasks?.has(chat) || chat.history.some((message) => message.task)
+        ? "Files stay as they are, also in the folders of its tasks." : chat.project && "Files in the project stay as they are."],
+  });
+  if (sure) deleteChats([chat]);
+}
+
+// What still works for the chats stops. Files stay as they are.
+function deleteChats(list) {
+  const gone = new Set(list.filter((chat) => allChats().includes(chat)));
+  // In a list, go on with the next chat in it.
+  const at = rows.findIndex((chat) => gone.has(chat));
+  const open = gone.has(current) && current;
+  const next = open && $("nav .results") && (rows.slice(at).find((chat) => !gone.has(chat)) ?? rows.slice(0, at).findLast((chat) => !gone.has(chat)));
+  const imports = new Set();
+  for (const chat of gone) {
+    const turn = workByChat.get(chat)?.active;
+    if (turn) {
+      // A reply that still ends has no chat to go to.
+      workFor(chat).active = null;
+      activeChats.delete(turn.turnId);
+      turn.fileStop?.reject(new Error("Stopped before sending."));
+      agents?.stop(chat.id, turn.turnId).catch(() => {});
+    }
+    if (chat.taskKey) tasks?.forget(chat.taskKey);
+    if (chat.legacy) imports.add(chat.legacy.key);
+    session.remove(chat);
+    drafts.delete(chat);
+    log.delete(chat);
+  }
+  for (const { legacy } of allChats()) if (imports.has(legacy?.parent)) legacy.parent = null;
+  if (next) openChat(next, true, true, true);
+  else if (open) start(open.machineId, open.project);
+  else {
+    // A chat that quotes a deleted one keeps the name without the link.
+    referenceTray();
+    if ($("#feed .chat-chip")) feed();
+    saveWorkspace();
+    sidebar();
+  }
+}
+
+// Each keeps its machine, history and settings. Access starts over with the folder.
+function moveChats(chats, project) {
+  for (const chat of chats) {
+    let next = chat;
+    if (chat.unsent) chat.project = project?.path ?? null;
+    else {
+      const result = session.changeProject(chat, project);
+      if (!result.ok) throw new Error(result.error);
+      next = result.chat;
+      preferences.set(next, stateOf(chat));
+      if (workByChat.has(chat)) workByChat.set(next, workFor(chat));
+      log.delete(chat);
+      if (current === chat) current = next;
+    }
+    resetProjectAccess(next);
+    // A mission runs tasks in its project. Without one it goes on as a chat.
+    if (!project) delete next.mission;
+  }
+}
+
+const chatCount = (count) => count === 1 ? "1 chat" : count + " chats";
+
+function projectOptions(key, anchor) {
+  const imported = [...legacyProjects.values()].find((project) => projectKey(project) === key);
+  if (imported) return openMenu({ label: "Project options", anchor, items: [
+    { label: "Choose a folder…", note: "Agents can then work on its chats", symbol: "folderOpen", run: () => attachImport(imported) },
+    { label: "Delete its chats…", symbol: "trash", danger: true, run: () => removeImport(imported) },
+  ] });
+  const project = projects.find((item) => projectKey(item) === key);
+  if (project) openMenu({ label: "Project options", anchor, items: [
+    { label: "New chat", symbol: "write", run: () => startFromSidebar(project) },
+    { label: "Remove project…", symbol: "trash", danger: true, run: () => removeProject(project) },
+  ] });
+}
+
+async function removeProject(project) {
+  const chats = allChats().filter((chat) => chat.project === project.path && chat.machineId === project.machineId);
+  const listed = chats.filter((chat) => !chat.unsent || drafts.has(chat));
+  const working = listed.filter((chat) => activitiesOf(chat).some(Boolean));
+  const missions = listed.filter((chat) => chat.mission).length;
+  const sure = await confirmAction({
+    title: `Remove ${project.name}?`, action: "Remove project",
+    text: ["The folder and its files stay on this computer. You can add it again at any time.",
+      listed.length && `Its ${listed.length === 1 ? "chat stays" : listed.length + " chats stay"} under No project, where agents can only read.`,
+      missions && (missions === 1 ? "The mission becomes a normal chat." : "The missions become normal chats.")],
+    check: listed.length && `Delete its ${chatCount(listed.length)} instead`,
+  });
+  if (!sure || !projects.includes(project)) return;
+  if (sure.checked) deleteChats(listed);
+  else if (working.length) return notice(`${chatCount(working.length)} in ${project.name} still ${working.length === 1 ? "works" : "work"}. Stop ${working.length === 1 ? "it" : "them"} first.`);
+  filesPanel?.close(false);
+  const rest = allChats().filter((chat) => chat.project === project.path && chat.machineId === project.machineId);
+  moveChats(rest, null);
+  projects.splice(projects.indexOf(project), 1);
+  folded.delete(projectKey(project));
+  choices.delete(project.path);
+  if (rest.length && !remote?.active && !current.project) return openChat(current);
+  sidebar();
+  saveWorkspace();
+}
+
+const importedChats = (project) => allChats().filter((chat) => importedGroup(chat) === project);
+
+function attachImport(imported) {
+  pickProject({
+    machines: session.machines(), projects, folders, local, machineId: "local", selected: null, locked: true, required: true,
+    accept(machineId, project, added, pending) {
+      const kept = keepProject(project, added, pending);
+      const chats = importedChats(imported);
+      if (chats.some((chat) => workByChat.get(chat)?.active)) return notice("Stop the reply in this project first.");
+      moveChats(chats, kept);
+      if (folded.delete(projectKey(imported))) folded.add(projectKey(kept));
+      folded.delete("projects");
+      if (chats.length && !remote?.active && current.project === kept.path) return openChat(current);
+      sidebar();
+      saveWorkspace();
+    },
+  });
+}
+
+async function removeImport(imported) {
+  const chats = importedChats(imported);
+  const closed = chats.filter(isClosed).length;
+  if (await confirmAction({
+    title: `Delete the ${chatCount(chats.length)} of ${importedName(imported)}?`, action: "Delete " + chatCount(chats.length),
+    text: [closed && (closed === chats.length ? "All of them are closed." : `${closed} of them ${closed === 1 ? "is" : "are"} closed.`),
+      "They are removed from this computer. You can’t undo this. The originals in Syl Code stay."],
+  })) deleteChats(chats);
+}
+
   filesPanel?.close(false);
   navigation++;
   remote?.leave();
@@ -2028,16 +2210,7 @@ $("#app").addEventListener("click", (event) => {
       saveWorkspace();
       break;
     case "chat-options":
-      editChat(target.dataset.entryId, (localChat) => {
-        sidebar();
-        if (localChat) {
-          header();
-          // Messages that quote the chat call it what the sidebar does.
-          referenceTray();
-          if ($("#feed .chat-chip")) feed();
-          saveWorkspace();
-        } else remote?.refreshTitles();
-      });
+      chatOptions(target.dataset.entryId, target);
       break;
     case "review-linked":
       $("#review-linked").click();
@@ -2104,17 +2277,7 @@ $("#app").addEventListener("click", (event) => {
     case "reopen": {
       const chat = rows[index];
       const keyboard = target.matches(":focus-visible");
-      if (action === "close") {
-        workByChat.get(chat)?.pause();
-        session.settle(chat);
-        if (same(current, chat)) composer();
-      } else session.reopen(chat);
-      saveWorkspace();
-      sidebar();
-      if (same(current, chat)) {
-        header();
-        notice();
-      }
+      setClosed(chat, action === "close");
       if (keyboard) {
         const position = rows.indexOf(chat);
         const next = position < 0 ? Math.min(index, rows.length - 1) : position;
@@ -2166,21 +2329,11 @@ $("#app").addEventListener("click", (event) => {
       } });
       break;
     }
-    case "discard-mission": {
-      const chat = current;
-      const work = workByChat.get(chat);
-      if (!chat.unsent || work?.active) return;
-      if (work?.items.length || work?.files)
-        return notice("Remove the queued messages and attachments before discarding the mission.");
-      if (holdsTasks(chat)) return notice("Send the mission again to keep its tasks’ results.");
-      // Drop the draft with its errors and settings, and continue in a fresh chat.
-      for (const key of ["mission", "model", "agent"]) delete chat[key];
-      session.setDraft(chat, "");
-      drafts.delete(chat);
-      workByChat.delete(chat);
-      preferences.delete(chat);
-      log.delete(chat);
-      start(chat.machineId, chat.project);
+    case "project-options":
+      projectOptions(target.dataset.key, target);
+      break;
+    case "delete-mission":
+      confirmDelete(current);
       break;
     }
     case "branch-review":
@@ -2220,7 +2373,6 @@ $("#app").addEventListener("click", (event) => {
       const input = $("#compose textarea");
       speech.start(input, () => chat === current && !remote?.active && !workByChat.get(chat)?.active);
       break;
-    }
     case "coordinator":
       configureAgent(current);
       break;
@@ -2309,6 +2461,20 @@ if (local) {
 }
 
 document.addEventListener("keydown", (event) => {
+// The same menu as behind the dots.
+$("aside").addEventListener("contextmenu", (event) => {
+  const options = event.target.closest(".row, .group")?.querySelector("[data-action=chat-options], [data-action=project-options]");
+  if (!options) return;
+  event.preventDefault();
+  if (options.dataset.action === "chat-options") chatOptions(options.dataset.entryId, { left: event.clientX, bottom: event.clientY });
+  else projectOptions(options.dataset.key, { left: event.clientX, bottom: event.clientY });
+});
+$("aside").addEventListener("keydown", (event) => {
+  if (!["Delete", "Backspace"].includes(event.key) || event.repeat || !event.target.matches(".row [data-action=open]")) return;
+  event.preventDefault();
+  confirmDelete(rows[event.target.dataset.index]);
+});
+
   if (event.defaultPrevented || event.isComposing || event.target.closest?.(".project-terminal")) return;
   const key = event.key.toLowerCase();
   if (key === "escape" && event.repeat) return event.preventDefault();
