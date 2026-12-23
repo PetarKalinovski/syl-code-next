@@ -968,6 +968,13 @@ test("no configured account can have the name of the CLI's own sign-in", async (
     await writeFile(file, JSON.stringify({ Codex: { [label]: path } }));
     await assert.rejects(accounts.list("Codex"), /distinct name/);
   }
+  // Repeated spaces look like one, so such names would hide which account is meant.
+  for (const labels of [["Current  CLI sign-in"], ["My  work", "My work"]]) {
+    await writeFile(file, JSON.stringify({ Codex: Object.fromEntries(labels.map((label) => [label, path])) }));
+    await assert.rejects(accounts.list("Codex"), /distinct name/);
+  }
+  await writeFile(file, JSON.stringify({ Codex: { "My  work": path } }));
+  assert.deepEqual(await accounts.list("Codex"), ["My  work"]);
   // One that was accepted before keeps working.
   await writeFile(file, JSON.stringify({ Codex: { "Current sign-in": path } }));
   assert.deepEqual(await accounts.list("Codex"), ["Current sign-in"]);
