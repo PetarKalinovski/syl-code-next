@@ -699,8 +699,7 @@ try {
         await select(owner, ".partial").filter({ hasText: "Reading the sample" }).waitFor();
         const input = select(owner, composer);
         await input.fill(local);
-        if (replace) await act("[data-action=replace]");
-        else {
+        if (!replace) {
           await input.press("Enter");
           await input.fill(draft);
           await owner.waitForFunction((draft) => {
@@ -724,7 +723,7 @@ try {
             return save(state);
           };
         }, failure);
-        if (replace) await act("#message-dialog [data-confirm]");
+        if (replace) await act("[data-action=replace]");
         else await rm(hold);
         await select(owner, "#saving").filter({ hasText: "Storage full" }).waitFor();
         if (replace) await rm(hold);
@@ -748,7 +747,7 @@ try {
       assert.equal(JSON.parse(requests.at(-1).input.split("\n")[1]).at(-1).text, local);
       assert.equal(await select(owner, ".queue-edit").count(), 0);
     }
-    console.log("Storage refusal at completion or the next launch revoked sharing and preserved the draft, queue and confirmed replacement. Each resumed exactly once.");
+    console.log("Storage refusal at completion or the next launch revoked sharing and preserved the draft, queue and replacement. Each resumed exactly once.");
   });
 } finally {
   process.env = env;

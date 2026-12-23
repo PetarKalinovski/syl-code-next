@@ -455,6 +455,8 @@ async function exercise(width) {
       await find("#compose textarea").fill("Then list them");
       await find("#compose textarea").press("Enter");
       await find("[data-action=queue-remove]").first().waitFor();
+      // Without Pause, the next message would go out right after Stop.
+      await click('[aria-label="Pause queue"]');
       await click("[data-action=stop]");
       await find(".byline.working").waitFor({ state: "detached" });
       await rm(join(bin, "hold"));

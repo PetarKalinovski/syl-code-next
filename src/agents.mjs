@@ -4,7 +4,7 @@ import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import { agentDefaults, claudeModels, editLevels, localProviders, validBrief, validOptions, validSessionId } from "./agent-options.mjs";
+import { agentDefaults, claudeModels, editLevels, localProviders, sinceAnswer, validBrief, validOptions, validSessionId } from "./agent-options.mjs";
 import { antigravityTurn, AntigravityError } from "./antigravity.mjs";
 import { withAgentFiles } from "./agent-files.mjs";
 import { agentOutput } from "./agent-output.mjs";
@@ -228,18 +228,19 @@ function execute(options, cwd, input, env) {
     let bytes = 0;
     let failure;
     let cancelSent = false;
+    let force;
     let exited = false;
     let exitFailed = false;
     let idle, settle;
-    function terminate() {
+    function terminate(how = "SIGKILL") {
       if (!child.pid) return false;
       // CLI launchers may leave a worker holding the output pipe open.
       try {
-        if (group) return process.kill(-child.pid, "SIGKILL");
+        if (group) return process.kill(-child.pid, how);
       } catch {
         // The process group may already be gone.
       }
-      return child.kill("SIGKILL");
+      return child.kill(how);
     }
     function stop(error) {
       if (failure) return;
@@ -248,7 +249,11 @@ function execute(options, cwd, input, env) {
       decided();
     }
     const abort = () => {
-      if (!failure) cancelSent = terminate();
+      if (!failure) {
+        // Asked to end, a CLI first stores the session, so that the next message can go on from there.
+        cancelSent = terminate(options.persist ? "SIGTERM" : "SIGKILL");
+        if (cancelSent && options.persist) force = setTimeout(terminate, 1_500);
+      }
       decided();
     };
     // Auto and Full access turns can run long jobs and wait for tasks. Stop ends them.
@@ -302,21 +307,25 @@ function execute(options, cwd, input, env) {
     child.once("exit", (code) => {
       exited = true;
       exitFailed = code !== 0;
+      // Whatever it had started ends with it.
+      if (force) {
+        clearTimeout(force);
+        terminate();
+      }
       options.onExit?.();
       // A worker that only holds this open has nothing to add.
       if (child.stderr) quiet = setTimeout(() => child.stderr.destroy(), 1_000);
       if (options.editable) idle = setTimeout(release, 5 * 60_000);
       decided();
     });
-    child.once("close", (code, exitSignal) => {
+    child.once("close", (code) => {
       clearTimeout(timeout);
       clearTimeout(idle);
       clearTimeout(settle);
       clearTimeout(quiet);
       signal?.removeEventListener("abort", abort);
-      // A signal request can succeed after a normal exit. Keep reading the
-      // original result until the child's status confirms termination.
-      if (cancelSent && code === null && exitSignal === "SIGKILL") return reject(signal.reason);
+      // A complete answer can win the race against Stop.
+      if (cancelSent && (failure || code !== 0)) return reject(signal.reason);
       // CLIs delete old sessions. One that says the saved one is missing ran nothing.
       if (!failure && code !== 0 && options.sessionId &&
           (output.lost?.() || complaint.includes("no rollout found for thread id " + options.sessionId)))
@@ -328,7 +337,7 @@ function execute(options, cwd, input, env) {
       } catch {
         // A truncated last line or UTF-8 sequence also invalidates the turn.
       }
-      reject(incomplete);
+      reject(cancelSent ? signal.reason : incomplete);
     });
     if (output.start) output.start();
     else child.stdin.end(input);
@@ -337,7 +346,7 @@ function execute(options, cwd, input, env) {
 
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
-  accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onSent, onExit, onFileEdit, projectGrant, accountGrant, beforeStart, preparePrompt,
+  accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onSent, onSession, onExit, onFileEdit, projectGrant, accountGrant, beforeStart, preparePrompt,
   tools, brief, quotes, chooseSession,
 }) {
   if (!localProviders.includes(provider)) throw new Error("Choose Codex, Claude Code or Antigravity.");
@@ -361,14 +370,14 @@ export async function runAgent({
   }
   if (quotes !== undefined && !validQuotes(quotes)) throw new Error("Remove the quoted chats, then add them again.");
   const options = { provider, editable, model, effort, persist, sessionId, signal, onTool, onProgress, tools,
-    accountHome, accountGrant, projectGrant, beforeStart, preparePrompt, onStart, onSent, onExit, onFileEdit: editable ? onFileEdit : undefined };
+    accountHome, accountGrant, projectGrant, beforeStart, preparePrompt, onStart, onSent, onSession, onExit, onFileEdit: editable ? onFileEdit : undefined };
   const env = environment(provider, accountHome);
   if (tools && provider !== "Antigravity") env[toolKey] = tools.token;
   // Copying files and making a folder takes a while. Which session goes on is
   // decided after that, and nothing else waits between the answer and the CLI.
   const input = async () => {
     Object.assign(options, await chooseSession?.());
-    return prompt(options.sessionId ? [] : history, text, editable, brief, quotes);
+    return prompt(options.sessionId ? sinceAnswer(history) : history, text, editable, brief, quotes);
   };
   const run = (directory) => withAgentFiles(provider, files, input, signal, (stdin, imagePaths, streamInput) =>
     execute({ ...options, imagePaths, streamInput }, directory, stdin, env));

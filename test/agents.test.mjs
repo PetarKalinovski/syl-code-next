@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { agentDefaults, effortLevels, validOptions, validSession } from "../src/agent-options.mjs";
+import { agentDefaults, effortLevels, promptHistory, sinceAnswer, validOptions, validSession } from "../src/agent-options.mjs";
 import { runAgent } from "../src/agents.mjs";
 import { quoteChats, referenceLimits } from "../src/chat-references.mjs";
 
@@ -50,6 +50,54 @@ const result = { type: "result", subtype: "success", is_error: false, result: "H
 
 function emit(...events) {
   return events.map((event) => `console.log(JSON.stringify(${JSON.stringify(event)}));`).join("\n");
+}
+
+test("a kept session also hears what it may have missed: messages whose reply was stopped or failed", async (t) => {
+  const { install, send, request } = fixture(t);
+  install("codex", emit({ type: "thread.started", thread_id: sessionId }, message, completed));
+  const done = [{ role: "user", text: "Older" }, { role: "assistant", text: "Known", provider: "Codex" }];
+  const pair = (text, ended) => [{ role: "user", text }, { role: "assistant", text: "Half of it", provider: "Codex", ended }];
+  const task = { role: "assistant", text: "Task result", provider: "Codex", task: { title: "Notes" } };
+  assert.deepEqual(sinceAnswer(done), []);
+  assert.deepEqual(sinceAnswer([...pair("Early", "Stopped"), ...done]), []);
+  assert.deepEqual(sinceAnswer([{ role: "assistant", text: "", provider: "Codex", ended: "Stopped" }]).length, 1, "The list can start in the middle");
+  const history = promptHistory([...done, ...pair("Look for the river", "Failed"), ...pair("Look again", "Stopped"), task]);
+  await send({ history, persist: true, sessionId, text: "Steer to the garden" });
+  assert.deepEqual(JSON.parse(request().stdin.split("\n")[1]).map(({ text }) => text), ["Look for the river",
+    "Half of it\n\n[This reply failed before it was finished.]", "Look again", "Half of it\n\n[The user stopped this reply.]", "Steer to the garden"]);
+});
+
+// The leader is the CLI. Its worker stays in the same process group.
+for (const [kind, onTerm] of [["ends by itself", "saved(); process.exit(143)"], ["doesn’t listen", "saved()"], ["says it’s fine", "saved(); process.exit(0)"]]) {
+  test("Stop lets a CLI that " + kind + " store its session, and leaves nothing running", async (t) => {
+    const { project, install, send } = fixture(t);
+    const at = (name) => join(project, name);
+    install("codex", `
+      const saved = () => fs.writeFileSync("saved", "");
+      process.on("SIGTERM", () => { ${onTerm} });
+      const worker = require("node:child_process").spawn(process.execPath,
+        ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); console.log('up')"], { stdio: ["ignore", "pipe", "ignore"] });
+      worker.stdout.once("data", () => {
+        fs.writeFileSync("worker", String(worker.pid));
+        ${emit({ type: "thread.started", thread_id: sessionId })}
+      });
+      setInterval(() => {}, 1000);
+    `);
+    const stop = new AbortController();
+    let known;
+    const began = performance.now();
+    await assert.rejects(send({ persist: true, editable: "auto", signal: stop.signal,
+      onSession(id) { known = id; stop.abort(); } }), (error) => error === stop.signal.reason);
+    assert.equal(known, sessionId);
+    assert.ok(fs.existsSync(at("saved")));
+    assert.ok(performance.now() - began < 10_000);
+    const pid = Number(fs.readFileSync(at("worker"), "utf8"));
+    for (let i = 0; i < 100; i++) {
+      try { process.kill(pid, 0); } catch { return; }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.fail("The CLI’s worker still runs");
+  });
 }
 
 test("Codex runs read-only in the chosen project, sends context only by stdin and returns the final answer", async (t) => {

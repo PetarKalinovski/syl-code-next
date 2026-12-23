@@ -465,7 +465,7 @@ for (const replace of [false, true]) {
     const turn = work.begin("Guest message", true);
     if (!replace) work.enqueue("Local next");
     work.enqueue("Later");
-    if (replace) assert.ok(work.stop(turn, "Local next"));
+    if (replace) assert.ok(work.stop(turn, { text: "Local next" }));
     const result = work.finish(turn, { scope: "approved", ...(replace ? { stopped: true } : { answer: "Done" }) },
       "Local draft");
     const restored = new TurnQueue();

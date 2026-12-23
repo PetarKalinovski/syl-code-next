@@ -80,6 +80,15 @@ export const promptHistory = (history) => history.map((message) => message.ended
   text: [message.text, message.ended === "Stopped" ? "[The user stopped this reply.]" : "[This reply failed before it was finished.]"]
     .filter(Boolean).join("\n\n") } : message);
 
+// What an agent that keeps its session may not know: messages whose reply was stopped or failed.
+// The CLI can have ended before it stored them.
+export function sinceAnswer(history) {
+  const messages = history.filter(({ task }) => !task);
+  let from = messages.length;
+  while (messages[from - 1]?.ended) from -= 2;
+  return messages.slice(Math.max(from, 0));
+}
+
 export function chatContext(history, context = "recent") {
   if (context === "none" || !contextLevels.includes(context)) return [];
   if (context === "last") return history.slice(-2);

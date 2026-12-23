@@ -156,27 +156,31 @@ export class TurnQueue {
     this.paused = this.items.length > 0;
   }
 
-  stop(turn, replacement, quoted) {
+  // The replacement goes out as soon as the reply has ended, before anything queued.
+  stop(turn, replacement) {
     if (this.active !== turn || !turn || turn.stopping) return false;
-    if (replacement !== undefined && !replacement.trim()) return false;
+    if (replacement && !replacement.text.trim()) return false;
     turn.stopping = true;
-    turn.replacement = replacement === undefined ? undefined : message({ text: replacement, quoted });
-    this.pause();
+    turn.replacement = replacement && message(replacement);
     return true;
   }
 
-  // kept: the agent had the message, so it stays in the chat with what was written so far.
-  // A stop request can race a successful reply. Only the original run can
-  // confirm cancellation. An IPC acknowledgement alone must never send text.
+  // Whether a message goes out once the running reply is stopped.
+  get steers() {
+    return Boolean(this.active?.stopping && (this.active.replacement || (this.items.length && !this.paused && !this.editing)));
+  }
+
+  // kept: the message stays in the chat with what the agent wrote so far.
+  // Only the original run can confirm that it was stopped. An IPC
+  // acknowledgement alone must never send text.
   finish(turn, response, draft) {
     if (!turn || this.active !== turn) return;
-    this.active = null;
     const { answer, stopped, declined, error, scope } = response;
-    if (turn.stopping || this.editing || !scope || !answer) this.pause();
-    if (turn.replacement && stopped && !answer && scope) {
-      this.items.unshift(turn.replacement);
-      return { draft, advance: true, scope };
-    }
+    // The next message follows an answer, or a reply the user stopped. Anything else needs a look first.
+    const advance = Boolean(answer ? scope && (turn.replacement || (this.items.length && !this.paused && !this.editing)) :
+      stopped && this.steers);
+    this.active = null;
+    if (!advance) this.pause();
     // An unsent message goes back to an empty composer with the chats it
     // quotes, or else to the front of the queue.
     const restore = (unsent) => {
@@ -188,8 +192,12 @@ export class TurnQueue {
       return free;
     };
     if (turn.replacement) {
-      restore(turn.replacement);
-      this.pause();
+      if (advance) this.items.unshift(turn.replacement);
+      else restore(turn.replacement);
+    }
+    if (advance) {
+      this.status = answer ? "Finished" : "";
+      return { draft, advance, scope };
     }
     if (!answer) {
       this.status = stopped ? "Stopped" : declined ? "Declined" : "Failed";
@@ -201,11 +209,7 @@ export class TurnQueue {
         this.pause();
         this.error += " Check the first queued message before resuming.";
       }
-    } else {
-      this.status = "Finished";
-      if (turn.replacement) this.error = "The reply finished first. Your replacement hasn’t been sent.";
-      if (this.items.length && !this.paused) return { draft, advance: true, scope };
-    }
+    } else this.status = "Finished";
     return { draft };
   }
 }

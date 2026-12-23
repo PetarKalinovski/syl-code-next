@@ -341,16 +341,15 @@ async function exercise(width) {
       assert.equal((await calls()).at(-2).quotes, null);
       assert.deepEqual(await sentChips(3).locator("bdi").allInnerTexts(), ["Colour choices"]);
 
-      // Stop & send names the receiver and takes the composer's chats.
+      // Stop & send takes the composer's chats. Their receiver is named above the message.
       await flag("hold");
       await input.fill("A long answer");
       await send.click();
       await find(".byline.working").waitFor();
       await reference("Garden plan");
       await input.fill("Only the hedge");
+      assert.match(await tray.innerText(), /Shared with Codex[^]*Garden plan/);
       await click("[data-action=replace]");
-      assert.match(await dialog.innerText(), /Shares these chats with Codex[^]*Garden plan/);
-      await dialog.locator("[data-confirm]").click();
       await find(".sent").filter({ hasText: "Only the hedge" }).locator("[data-action=open-reference]").waitFor();
       await flag("hold", false);
       // The stopped reply is the fourth.
@@ -509,24 +508,30 @@ async function exercise(width) {
       await refused.waitFor();
       assert.equal((await calls()).length, sentBefore, "Nothing is sent");
 
-      // And when the reply ends before Stop, so the message that was to replace it has to wait.
+      // And when the reply ends before Stop. What was to replace it goes to that same account.
       await begin("Once more");
-      await input.fill("Then that");
-      await click(".queue-send");
       await reference("Garden plan");
       await input.fill("Rather this");
+      const once = await find(".response").count();
       stop = () => {};
       await click("[data-action=replace]");
-      await dialog.locator("[data-confirm]").click();
-      await dialog.waitFor({ state: "detached" });
-      await click(".queue-edit");
-      await dialog.locator("[data-cancel]").click();
-      await dialog.waitFor({ state: "detached" });
       await flag("hold", false);
-      await find(".notice").filter({ hasText: "The reply finished first" }).waitFor();
+      await find(".response").nth(once + 1).waitFor();
       stop = (run) => run();
-      const late = (await current()).queue[0];
-      assert.deepEqual([late.text, late.quoted.to.owner], ["Rather this", third]);
+      const late = (await calls()).at(-1);
+      assert.deepEqual([late.messages.at(-1).text, late.quotes.map(({ quotedChat }) => quotedChat)], ["Rather this", ["Garden plan"]]);
+      assert.equal((await current()).chat.owner, third);
+      // One that still waits doesn't follow the next sign-in.
+      await begin("Once again");
+      await reference("Garden plan");
+      await input.fill("Later this");
+      await click(".queue-send");
+      await input.fill("Then that");
+      await click(".queue-send");
+      await click('[aria-label="Pause queue"]');
+      await flag("hold", false);
+      await find(".byline.working").waitFor({ state: "detached" });
+      assert.equal((await current()).queue[0].quoted.to.owner, third);
       await signIn("fourth@example.invalid");
       const sentByThen = (await calls()).length;
       await click("[data-action=queue-toggle]");
@@ -700,26 +705,18 @@ async function exercise(width) {
       await find("#message-dialog [data-cancel]").click();
       await reference("Slow river");
       await input.fill("Rather the river");
-      await click("[data-action=replace]");
-      const message = find("#message-dialog");
-      assert.ok((await message.innerText()).includes(`Shares these chats with ${spaced}.`));
-      assert.match(await message.innerText(), /Slow river\s+All 4 messages/);
       await flag("hold", "Wait here");
       await tray.filter({ hasText: "All 6 messages" }).waitFor();
-      assert.match(await message.innerText(), /Slow river\s+All 4 messages/);
-      await message.locator("[data-confirm]").click();
+      await click("[data-action=replace]");
       // The stopped message is part of what comes next, so nothing waits for it any more.
       await find(".ended").waitFor();
       await flag("hold", false);
-      await find(".response").nth(1).filter({ hasNot: page.locator(".working") }).waitFor();
-      await click("[data-action=queue-toggle]");
       await find(".response").nth(2).waitFor();
       const kept = (await calls()).slice(-2);
       assert.deepEqual(kept.map(({ messages }) => messages.at(-1).text), ["Rather the river", "Queued about the river"]);
-      for (const { quotes, input: prompt } of kept) {
-        assert.deepEqual([quotes[0].quotedChat, quotes[0].messages.length], ["Slow river", 4]);
-        assert.doesNotMatch(prompt, /delta/);
-      }
+      // Each has what was there when it was queued or sent.
+      assert.deepEqual(kept.map(({ quotes }) => [quotes[0].quotedChat, quotes[0].messages.length]), [["Slow river", 6], ["Slow river", 4]]);
+      assert.doesNotMatch(kept[1].input, /delta/);
 
       // Until a sign-in is checked again, nobody is named. A late answer to an earlier picker changes nothing.
       const checks = [];

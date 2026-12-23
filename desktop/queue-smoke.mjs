@@ -160,13 +160,9 @@ async function exercise(width) {
       const old = events.at(-1);
       await submit("Check indexing on startup");
       await input.fill("Focus on the query parser first");
-      await click("[data-action=replace]");
       await capture("stop-and-send");
-      await click("#message-dialog [data-cancel]");
-      assert.equal(await input.inputValue(), "Focus on the query parser first");
       assert.equal((await calls()).length, 7);
       await click("[data-action=replace]");
-      await confirm();
       await find(".sent").last().filter({ hasText: "Focus on the query parser first" }).waitFor();
       await streaming();
       assert.notEqual(events.at(-1).turnId, old.turnId);
@@ -174,15 +170,15 @@ async function exercise(width) {
         { ...old, reset: true, delta: "Stale update", action: "Waiting for approval" },
       ]), old);
       await status("Working");
-      await release();
-      await status("Paused");
       assert.deepEqual(await pending(), ["Check indexing on startup"]);
-      // The stopped message stays, with what the agent wrote until then.
-      assert.deepEqual((await sent()).slice(-2), ["Investigate the index", "Focus on the query parser first"]);
-      assert.match(await find(".response").nth(-2).innerText(), /Reading the sample[\s\S]*Stopped before it finished/);
+      await release();
+      await status("Finished");
+      assert.deepEqual(await pending(), []);
+      // The stopped message stays, with what the agent wrote until then. The queue goes on after its replacement.
+      assert.deepEqual((await sent()).slice(-3), ["Investigate the index", "Focus on the query parser first", "Check indexing on startup"]);
+      assert.match(await find(".response").nth(-3).innerText(), /Reading the sample[\s\S]*Stopped before it finished/);
       assert.equal(await find("[data-action=try-again]").count(), 0, "Only the last reply can be tried again");
-      assert.equal((await calls()).length, 8);
-      await click("[data-action=queue-remove]");
+      assert.equal((await calls()).length, 9);
 
       await hold();
       await submit("Handle errors in search");
@@ -201,13 +197,13 @@ async function exercise(width) {
       assert.deepEqual(await pending(), ["Double-check navigation"]);
       assert.equal((await sent()).at(-1), "Check the error message");
       assert.equal(await input.inputValue(), "Leave this text alone");
-      assert.equal((await calls()).length, 10);
+      assert.equal((await calls()).length, 11);
       assert.doesNotMatch(await find(".notice").innerText(), /Private/);
       await capture("queue-paused");
       await rm(join(bin, "fail"));
       await toggle();
       await status("Finished");
-      assert.equal((await calls()).length, 11);
+      assert.equal((await calls()).length, 12);
       assert.equal((await sent()).filter((text) => text === "Check the error message").length, 1);
       assert.equal(await input.inputValue(), "Leave this text alone");
 
@@ -224,7 +220,7 @@ async function exercise(width) {
       await release();
       await status("Paused");
       assert.deepEqual(await pending(), ["Pause on close"]);
-      assert.equal((await calls()).length, 12);
+      assert.equal((await calls()).length, 13);
       await click("[data-action=queue-remove]");
 
       await newChat();
@@ -320,19 +316,6 @@ async function exercise(width) {
       assert.equal((await calls()).length, count + 2);
 
       await hold();
-      await submit("Finish before confirmation");
-      await streaming();
-      await input.fill("Possibly replace this");
-      await click("[data-action=replace]");
-      await release();
-      await status("Finished");
-      await click("#message-dialog [data-confirm]");
-      await find("#message-dialog [data-finished]").waitFor();
-      await click("#message-dialog [data-cancel]");
-      assert.equal(await input.inputValue(), "Possibly replace this");
-      assert.equal((await calls()).length, count + 3);
-
-      await hold();
       await submit("A request to stop");
       await streaming();
       await submit("A queued question");
@@ -342,14 +325,15 @@ async function exercise(width) {
       await status("Working");
       if (width < 680) await click('button[data-action=hide]');
       await click('[data-action=stop]');
-      await status("Stopped");
+      await find(".ended").waitFor();
       await release();
+      await status("Finished");
       assert.equal(await search.inputValue(), "queued QUESTION");
-      assert.deepEqual(await pending(), ["A queued question"]);
-      assert.equal((await sent()).at(-1), "A request to stop");
+      assert.deepEqual(await pending(), []);
+      assert.deepEqual((await sent()).slice(-2), ["A request to stop", "A queued question"]);
       assert.equal(await input.inputValue(), "Keep typing");
       assert.equal((await calls()).length, count + 4);
-      console.log(width, "Concurrent projectless chats, draft promotion, search while advancing and stopping, ordered follow-ups with edit, remove, pause and resume, completion during edit, confirmed replacement, stale progress, failed retry, close/reopen, saved order, Auto edits without approval and session resume, paused reload, save refusal and stop races passed. Verified actual fixture CLI prompts and histories.");
+      console.log(width, "Concurrent projectless chats, draft promotion, search while advancing and stopping, ordered follow-ups with edit, remove, pause and resume, completion during edit, replacement, stale progress, failed retry, close/reopen, saved order, Auto edits without approval and session resume, paused reload, save refusal and a stop that sends the next message passed. Verified actual fixture CLI prompts and histories.");
     });
   } finally {
     for (const key of ["PATH", "HOME", "TMPDIR"]) {

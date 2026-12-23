@@ -58,6 +58,7 @@ test("what the agent wrote until it was stopped stays readable, and its message 
   work.progress({ delta: "The first note" });
   assert.equal(work.written(), "I’ll look first.\n\n \nThe first note");
   work.enqueue("Then sum them up");
+  work.pause();
   assert.equal(work.stop(turn), true);
   assert.deepEqual(work.finish(turn, { ...stopped, kept: true }, "Typed meanwhile"), { draft: "Typed meanwhile" });
   assert.equal(work.label, "Stopped");
@@ -71,12 +72,40 @@ test("what the agent wrote until it was stopped stays readable, and its message 
     assert.equal(failed.label, "Failed");
   }
 
-  // Stop & send goes on with the new message only.
-  const other = new TurnQueue();
-  const first = other.begin("A long answer");
-  other.stop(first, "Only the summary");
-  assert.deepEqual(other.finish(first, { ...stopped, kept: true }, ""), { draft: "", advance: true, scope: "verified" });
-  assert.deepEqual(other.snapshot().queue, ["Only the summary"]);
+});
+
+test("a message that waits goes out when the user stops the reply, and by itself in no other case", () => {
+  const start = () => {
+    const work = new TurnQueue();
+    const turn = work.begin("A long answer");
+    work.enqueue("Only the summary");
+    work.enqueue("Then the title");
+    return [work, turn];
+  };
+  const [work, turn] = start();
+  assert.equal(work.steers, false);
+  assert.ok(work.stop(turn));
+  assert.ok(work.steers);
+  assert.deepEqual(work.finish(turn, { ...stopped, kept: true }, "Typing"), { draft: "Typing", advance: true, scope: "verified" });
+  assert.deepEqual([work.snapshot().queue, work.paused], [["Only the summary", "Then the title"], false]);
+  // Stopped again, the one after it is next.
+  const next = work.begin(work.items.shift().text);
+  work.stop(next);
+  assert.equal(work.finish(next, { ...stopped, kept: true }, "").advance, true);
+  assert.deepEqual(work.snapshot().queue, ["Then the title"]);
+
+  // Paused, being edited, ended by something else or failed: it waits.
+  for (const [act, response] of [
+    [(work, turn) => { work.pause(); work.stop(turn); }, { ...stopped, kept: true }],
+    [(work, turn) => { work.stop(turn); work.editing = true; }, { ...stopped, kept: true }],
+    [() => {}, { ...stopped, kept: true }],
+    [(work, turn) => work.stop(turn), { error: "Offline", kept: true }],
+  ]) {
+    const [work, turn] = start();
+    act(work, turn);
+    assert.equal(work.finish(turn, response, "").advance, undefined);
+    assert.deepEqual([work.snapshot().queue, work.paused], [["Only the summary", "Then the title"], true]);
+  }
 });
 
 test("failed, declined and stopped messages stay separate from a new draft and cannot advance the queue", () => {
@@ -104,34 +133,39 @@ test("failed, declined and stopped messages stay separate from a new draft and c
   }
 });
 
-test("a replacement requires cancellation from the original turn and leaves follow-ups paused", () => {
-  const work = new TurnQueue();
-  const first = work.begin("Original");
-  work.enqueue("Later");
-  assert.ok(work.stop(first, "Replace"));
-  assert.equal(work.label, "Stopping");
-  assert.equal(work.stop(first, "Duplicate"), false);
-  assert.equal(work.enqueue("Too late"), false);
-  assert.deepEqual(work.snapshot(), { inFlight: "Original", queue: ["Replace", "Later"] });
-  assert.deepEqual(work.finish(first, stopped, "draft"), { draft: "draft", advance: true, scope: "verified" });
-  assert.equal(work.finish(first, stopped, ""), undefined);
-  assert.deepEqual(work.snapshot().queue, ["Replace", "Later"]);
-  const replacement = work.begin(work.items.shift().text);
-  assert.deepEqual(work.snapshot(), { inFlight: "Replace", queue: ["Later"] });
-  assert.deepEqual(work.finish(replacement, success, "draft"), { draft: "draft" });
-  assert.deepEqual(work.snapshot().queue, ["Later"]);
-  assert.equal(work.paused, true);
+test("a replacement goes out once the original turn has ended, before the queue, which goes on as it was", () => {
+  for (const paused of [false, true]) {
+    const work = new TurnQueue();
+    const first = work.begin("Original");
+    work.enqueue("Later");
+    if (paused) work.pause();
+    assert.equal(work.stop(first, { text: " " }), false);
+    assert.ok(work.stop(first, { text: "Replace" }));
+    assert.equal(work.label, "Stopping");
+    assert.equal(work.stop(first, { text: "Duplicate" }), false);
+    assert.equal(work.enqueue("Too late"), false);
+    assert.deepEqual(work.snapshot(), { inFlight: "Original", queue: ["Replace", "Later"] });
+    assert.deepEqual(work.finish(first, { ...stopped, kept: true }, "draft"), { draft: "draft", advance: true, scope: "verified" });
+    assert.equal(work.finish(first, stopped, ""), undefined);
+    assert.deepEqual(work.snapshot().queue, ["Replace", "Later"]);
+    const replacement = work.begin(work.items.shift().text);
+    assert.deepEqual(work.snapshot(), { inFlight: "Replace", queue: ["Later"] });
+    assert.deepEqual(work.finish(replacement, success, "draft"), paused ? { draft: "draft" } : { draft: "draft", advance: true, scope: "verified" });
+    assert.deepEqual(work.snapshot().queue, ["Later"]);
+    assert.equal(work.paused, paused);
+  }
 });
 
-test("an answer winning the stop race keeps the replacement unsent", () => {
+test("a replacement also follows an answer that came first, and waits after a failure", () => {
   const work = new TurnQueue();
   const first = work.begin("Original");
-  work.stop(first, "New direction");
-  assert.deepEqual(work.finish(first, success, ""), { draft: "New direction" });
-  assert.match(work.error, /finished first/);
+  work.stop(first, { text: "New direction" });
+  assert.deepEqual(work.finish(first, success, ""), { draft: "", advance: true, scope: "verified" });
+  assert.deepEqual([work.snapshot(), work.label], [{ queue: ["New direction"] }, "Finished"]);
+  work.items.shift();
   const second = work.begin("Original again");
-  work.stop(second, "Replacement");
-  assert.deepEqual(work.finish(second, { ...stopped, scope: undefined }, "typing"), { draft: "typing" });
+  work.stop(second, { text: "Replacement" });
+  assert.deepEqual(work.finish(second, { error: "Offline" }, "typing"), { draft: "typing" });
   assert.deepEqual(work.snapshot().queue, ["Original again", "Replacement"]);
   assert.ok(work.paused);
 });
@@ -216,7 +250,7 @@ test("reloading keeps each unsent text once, with no active send, approval or ac
   assert.equal(single.active, null);
   assert.deepEqual(single.snapshot(), { ended: { status: "Stopped", error: single.error } }, "Also after a second reload");
   work.enqueue("Queued");
-  work.stop(first, "Requested replacement");
+  work.stop(first, { text: "Requested replacement" });
   const copy = new TurnQueue();
   assert.equal(copy.restore({ ...work.snapshot(), draft: "Typing" }), "Typing");
   assert.equal(copy.active, null);
@@ -644,7 +678,7 @@ test("a replacement takes its own chats and leaves those of the stopped message 
     const work = new TurnQueue();
     const turn = work.begin("Ask", false, original);
     work.enqueue("Later");
-    assert.ok(work.stop(turn, "Ask better", better));
+    assert.ok(work.stop(turn, { text: "Ask better", quoted: better }));
     assert.deepEqual(work.snapshot().queue, [{ text: "Ask better", quoted: better }, "Later"]);
     return [work, turn];
   };
@@ -652,7 +686,7 @@ test("a replacement takes its own chats and leaves those of the stopped message 
   assert.equal(work.finish(turn, stopped, "").advance, true);
   assert.deepEqual(work.items[0], { text: "Ask better", quoted: better });
   const [late, finished] = start();
-  assert.deepEqual(late.finish(finished, success, ""), { draft: "" });
+  assert.equal(late.finish(finished, success, "").advance, true);
   assert.deepEqual(late.items, [{ text: "Ask better", quoted: better }, { text: "Later" }]);
 });
 

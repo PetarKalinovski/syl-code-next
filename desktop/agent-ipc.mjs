@@ -207,6 +207,9 @@ export function attachAgents({
     // Whether the agent has the message. Without it the message isn't part of the chat yet.
     let sent = false;
     let moved = false;
+    // The session of this turn, and whether the agent got anywhere in it.
+    let session, bound;
+    let progressed = false;
     let capture, who, unverified;
     const tools = [];
     const onProgress = (update) => {
@@ -214,6 +217,7 @@ export function attachAgents({
         contents.send("syl:progress", { id, turnId, ...update });
       }
     };
+    const saveable = () => validSession({ id: session, scope: bound }) ? { id: session, scope: bound } : undefined;
     try {
       const grant = project === null ? null : await verifyGrant(project.root, project.path);
       const cwd = grant?.path ?? null;
@@ -266,10 +270,14 @@ export function attachAgents({
       const taskAccess = editable && validSessionId(taskKey)
         ? await taskTools?.grant({ parentKey: taskKey, chat: id }, AbortSignal.any([runSignal, ended.signal])) : undefined;
       signal.throwIfAborted();
-      let bound;
-      const { answer, sessionId, usage } = await runAgent({
+      const { answer, usage } = await runAgent({
         provider, cwd, history: chatContext(history, options.context), text, editable,
-        accountHome: account?.path, onProgress, files,
+        accountHome: account?.path, files,
+        onProgress(update) {
+          progressed = true;
+          onProgress(update);
+        },
+        onSession(id) { session = id; },
         onTool(result) {
           if (tools.length >= 16) tools.shift();
           tools.push(result);
@@ -289,15 +297,15 @@ export function attachAgents({
             throw new Error(`${provider} is signed in to another account now, so nothing was sent. Sign back in, or ` +
               (brief === undefined ? "start a new chat from agent settings." : "save the coordinator again in agent settings to go on with this account."));
           }
-          const session = options.remember
+          const check = options.remember
             ? checkSession(saved, { project: grant, provider, account, options, editable }, who) : {};
-          if (saved && !session.replaced && !session.fits)
+          if (saved && !check.replaced && !check.fits)
             throw new Error("The project or sign-in changed. Start a fresh session in agent settings.");
-          bound = session.bound;
+          bound = check.bound;
           // Antigravity never says who it is. For the others this is a chat that could be anyone's.
           unverified = who === "" && provider !== "Antigravity";
           // A session nobody can be matched to is never used again, so the CLI shouldn't store it.
-          return { persist: options.remember && !unverified, sessionId: session.fits ? saved.id : undefined };
+          return { persist: options.remember && !unverified, sessionId: check.fits ? saved.id : undefined };
         },
         // Local and queued replies also become visible to linked devices.
         beforeStart(env) {
@@ -325,10 +333,9 @@ export function attachAgents({
       signal.throwIfAborted();
       accounts.recordUsage?.(profile, usage);
       status?.update(profile, usage?.limits, who);
-      const session = { id: sessionId, scope: bound };
       const review = await capture?.finish();
       signal.throwIfAborted();
-      return { answer, scope, ...(who && { owner: who }), ...(unverified && { unverified }), ...(tools.length && { tools }), session: validSession(session) ? session : undefined, review };
+      return { answer, scope, ...(who && { owner: who }), ...(unverified && { unverified }), ...(tools.length && { tools }), session: saveable(), review };
     } catch (error) {
       if (!scope) hosting?.checkScope(id, null);
       const stopped = runSignal.aborted && error === runSignal.reason;
@@ -337,7 +344,8 @@ export function attachAgents({
       const review = started && !signal.aborted ? await capture?.finish().catch(() => undefined) : undefined;
       return {
         error: message + (editable && sent && !error.unopened ? " Check the project for edits before retrying." : ""),
-        interrupted: sent, ...(error.unopened && { unopened: true }), ...(moved && { moved }), ...(review && { review }),
+        // The next message goes on from what the agent did. A failure without any progress can come from the session itself.
+        interrupted: sent, ...((stopped || progressed) && { session: saveable() }), ...(error.unopened && { unopened: true }), ...(moved && { moved }), ...(review && { review }),
         ...(started && { ...(who && { owner: who }), ...(unverified && { unverified }), ...(tools.length && { tools }) }),
         ...(turn.abandoned ? { abandoned: true } : stopped && { stopped: true, scope }),
       };

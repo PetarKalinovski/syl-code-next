@@ -1152,7 +1152,7 @@ function composer() {
   const controls = $("#compose .controls");
   controls.classList.toggle("running", Boolean(turn));
   controls.innerHTML = turn
-    ? runningControls(modelFor(current), accessFor(current), turn.stopping, current.mission && !turn.fromLink && !turn.withFiles
+    ? runningControls(work, modelFor(current), accessFor(current), current.mission && !turn.fromLink && !turn.withFiles
       ? agentTitle(true) : "")
     : idleControls();
   if (agents) {
@@ -2125,7 +2125,7 @@ async function runTurn(chat, { text, quoted, again = false }, expectedScope, lin
     if (withFiles && (response.answer || response.interrupted)) response.files = work.files.map(picked);
     if (quotes) response.references = quoted.chats.map(({ key, title }, i) => ({ key, title, ...quoteSummary(quotes[i]) }));
   } catch (error) {
-    response = turn.fileStop && turn.stopping
+    response = turn.stopping && !requested
       ? { stopped: true, error: "Stopped before sending." }
       : { error: error.message, interrupted: requested };
   } finally {
@@ -2134,12 +2134,16 @@ async function runTurn(chat, { text, quoted, again = false }, expectedScope, lin
   // A retiring renderer must not overwrite recovery data or start another turn.
   if (work.active !== turn || response.abandoned) return;
   const draft = session.draft(chat);
+  // An agent that never got the message still has the session it had.
   if (response.interrupted || response.unopened) delete chat.agentSession;
+  else if (!response.answer) response.session = chat.agentSession;
   if (response.moved) moved.add(chat);
   else if (response.answer) moved.delete(chat);
-  // Once the agent had the message, it stays in the chat with whatever the agent wrote. Only a
-  // coordinator that is replaced gets it again, and a linked sender keeps its own copy.
-  const kept = !response.answer && response.interrupted && !response.unopened && !linkTicket && !(turn.handoff?.restart && response.stopped);
+  // Once the agent had the message, it stays in the chat with whatever the agent wrote, and so does
+  // one that was stopped for the next. Only a coordinator that is replaced gets it again, and a
+  // linked sender keeps its own copy.
+  const kept = !response.answer && !linkTicket && !(turn.handoff?.restart && response.stopped) &&
+    ((response.interrupted && !response.unopened) || (response.stopped && work.steers));
   if (response.answer || kept) {
     response.model = turn.uses;
     const written = kept ? { answer: work.written(), ended: response.stopped ? "Stopped" : "Failed",
@@ -2178,6 +2182,7 @@ async function runTurn(chat, { text, quoted, again = false }, expectedScope, lin
     // Finish records any reply that won the race, or restores the unsent text.
     // A stop acknowledgement alone is never enough to resend it.
     result.advance = false;
+    work.pause();
     if (!applyCoordinator(chat, turn.handoff)) {
       work.error = "Couldn’t save the new coordinator. Your previous settings are still selected.";
     } else if (turn.handoff.restart && response.stopped && response.scope && !response.answer) {
@@ -2278,10 +2283,12 @@ function tryAgain(chat) {
   runTurn(chat, { text, quoted, again: !reply.text }, undefined, undefined, Boolean(message.files));
 }
 
-function stopTurn(chat, turn, replacement, quoted) {
+// taken: removes the replacement from where it was written.
+function stopTurn(chat, turn, replacement, taken) {
   const work = workFor(chat);
-  if (current !== chat || (quoted && missing(quoted.chats)) || !work.stop(turn, replacement, quoted)) return;
-  if (replacement) clearComposer(chat);
+  if (replacement?.quoted && missing(replacement.quoted.chats)) return notice("A quoted chat is no longer on this computer. Remove it from the message first.");
+  if (current !== chat || !work.stop(turn, replacement)) return;
+  taken?.();
   if (turn.fileStop) return turn.fileStop.reject(new Error("Stopped before sending."));
   refreshTurn(chat);
   saveWorkspace();
@@ -2303,18 +2310,17 @@ function queueAction(action, index) {
   const work = workFor(chat);
   const turn = work.active;
   if (action === "stop") return stopTurn(chat, turn);
-  if (turn?.handoff && ["replace", "queue-toggle"].includes(action))
+  if (turn?.handoff && ["replace", "queue-send", "queue-toggle"].includes(action))
     return notice("Wait for the coordinator change or choose Keep current.");
-  if (action === "replace") {
-    const text = session.draft(chat);
-    if (!turn || turn.stopping || !text.trim() || missing(work.references)) return;
-    // What this dialog shows is what goes along, also if a quoted chat gets a reply meanwhile.
-    const quoted = work.shown = quotedNow(chat);
-    return messageDialog(work, text, true, () => stopTurn(chat, turn, text, quoted), quoted && {
-      receiver: `Shares these chats with ${signInName(quoted.to)}.`, chips: pendingChips(quoted.chats),
-    });
-  }
+  if (action === "replace")
+    return stopTurn(chat, turn, { text: session.draft(chat), quoted: quotedNow(chat) }, () => clearComposer(chat));
   if (!work.items.length) return;
+  if (action === "queue-send") {
+    const take = () => work.items.splice(index, 1)[0];
+    if (turn) return stopTurn(chat, turn, work.items[index], take);
+    if (needsVerification(chat)) return configureAgent(chat);
+    return runTurn(chat, take());
+  }
   if (action === "queue-toggle") {
     if (turn?.stopping) return;
     if (work.paused) {
@@ -2330,7 +2336,7 @@ function queueAction(action, index) {
     // end behind it and show whose account that is.
     const shown = work.shown = { to };
     const elsewhere = quoted && !sameReceiver(quoted.to, to);
-    messageDialog(work, item.text, false, (value, keys) => {
+    messageDialog(work, item.text, (value, keys) => {
       if (value !== item.text || elsewhere || quoted?.chats.some(({ key }) => !keys.has(key))) work.changed(work.items.indexOf(item));
       item.text = value;
       const chats = quoted?.chats.filter(({ key }) => keys.has(key));
@@ -2604,6 +2610,7 @@ $("#app").addEventListener("click", (event) => {
     case "stop":
     case "replace":
     case "queue-edit":
+    case "queue-send":
     case "queue-remove":
     case "queue-toggle":
       queueAction(action, Number(index));

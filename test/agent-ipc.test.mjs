@@ -410,7 +410,7 @@ for (const provider of ["Codex", "Claude Code"]) {
       t.mock.method(ChildProcess.prototype, "spawn", function (options) {
         const result = spawn.call(this, options);
         this.once("spawn", () => this.once("close", () => {
-          work.stop(turn, "Replacement");
+          work.stop(turn, { text: "Replacement" });
           accepted = stop(turn.turnId);
         }));
         return result;
@@ -420,15 +420,16 @@ for (const provider of ["Codex", "Claude Code"]) {
       assert.equal(response.stopped, undefined);
       if (failure) assert.match(response.error, /couldn’t reply/);
       else assert.equal(response.answer, "Read only");
-      assert.deepEqual(work.finish(turn, response, ""), { draft: "Replacement" });
-      assert.deepEqual(work.snapshot(), failure ? { ended: { status: "Failed", error: work.error }, queue: [turn.text] } : {});
+      // It follows the answer. After a failure it waits for the user.
+      assert.deepEqual(work.finish(turn, response, ""), failure ? { draft: "Replacement" } : { draft: "", advance: true, scope: response.scope });
+      assert.deepEqual(work.snapshot(), failure ? { ended: { status: "Failed", error: work.error }, queue: [turn.text] } : { queue: ["Replacement"] });
     });
   }
 }
 
 for (const provider of ["Codex", "Claude Code"]) {
   for (const outcome of ["success", "failure", "cancellation"]) {
-    test(provider + " releases a replacement only on confirmed cancellation — " + outcome, async (t) => {
+    test(provider + " releases a replacement once the reply has ended — " + outcome, async (t) => {
       const { root, send, stop } = await fixture(t);
       const bin = await installEditFixture(root);
       process.env.PATH = bin;
@@ -442,7 +443,7 @@ for (const provider of ["Codex", "Claude Code"]) {
       t.mock.method(ChildProcess.prototype, "spawn", function (options) {
         const result = spawn.call(this, options);
         const replace = () => {
-          if (!work.stop(turn, "Replacement")) return;
+          if (!work.stop(turn, { text: "Replacement" })) return;
           accepted = stop(turn.turnId);
         };
         if (!cancelled) {
@@ -468,14 +469,11 @@ for (const provider of ["Codex", "Claude Code"]) {
         assert.equal(work.finish(turn, response, ""), undefined);
       } else {
         assert.deepEqual(exit, [outcome === "success" ? 0 : 3, null]);
-        assert.deepEqual(result, { draft: "Replacement" });
-        assert.equal(response.stopped, undefined);
-        if (outcome === "success") assert.equal(response.answer, "Read only");
-        else {
-          assert.match(response.error, /couldn’t reply/);
-          assert.deepEqual(work.snapshot().queue, [turn.text]);
-          assert.equal(work.paused, true);
-        }
+        assert.deepEqual(result, { draft: "", advance: true, scope: response.scope });
+        assert.deepEqual(work.snapshot().queue, ["Replacement"]);
+        assert.equal(response.answer, outcome === "success" ? "Read only" : undefined);
+        // Without an answer it counts as stopped, however the CLI ended.
+        assert.equal(response.stopped, outcome === "success" ? undefined : true);
       }
     });
   }
@@ -528,7 +526,7 @@ for (const provider of ["Codex", "Claude Code"]) {
         await setImmediate();
         assert.equal(closed, false);
         assert.match((await send(request)).error, /Wait/);
-        work.stop(turn, "Replacement");
+        work.stop(turn, { text: "Replacement" });
         assert.equal(stop(turn.turnId), false);
       } finally {
         await release();
@@ -539,11 +537,50 @@ for (const provider of ["Codex", "Claude Code"]) {
       assert.equal(response.stopped, undefined);
       if (failure) assert.match(response.error, /couldn’t reply/);
       else assert.equal(response.answer, "Read only");
-      assert.deepEqual(work.finish(turn, response, ""), { draft: "Replacement" });
-      assert.deepEqual(work.snapshot(), failure ? { ended: { status: "Failed", error: work.error }, queue: [turn.text] } : {});
+      // It follows the answer. After a failure it waits for the user.
+      assert.deepEqual(work.finish(turn, response, ""), failure ? { draft: "Replacement" } : { draft: "", advance: true, scope: response.scope });
+      assert.deepEqual(work.snapshot(), failure ? { ended: { status: "Failed", error: work.error }, queue: [turn.text] } : { queue: ["Replacement"] });
     });
   }
 }
+
+test("a stopped reply keeps its session, and a failed one only if the agent got somewhere", async (t) => {
+  let saved;
+  const { root, send, stop, contents } = await fixture(t, () => saved);
+  await signInCodex(root);
+  const id = randomUUID();
+  // It says who it is, works if there's a "work" file, and then fails or waits to be stopped.
+  await writeFile(join(root, "codex"), `#!/bin/sh
+while IFS= read -r line; do :; done
+printf '%s\\n' "$*" >> "$PATH/calls"
+echo '{"type":"thread.started","thread_id":"${id}"}'
+if [ -e "$PATH/work" ]; then echo '{"type":"item.started","item":{"type":"command_execution","id":"1"}}'; fi
+if [ -e "$PATH/fail" ]; then exit 3; fi
+/bin/sleep 30
+`, { mode: 0o700 });
+  const request = { options: { ...agentDefaults, remember: true } };
+  await writeFile(join(root, "work"), "");
+  const turnId = randomUUID();
+  const running = send({ ...request, turnId });
+  while ((await once(contents, "syl:progress"))[0].action !== "Running a command");
+  assert.equal(stop(turnId), true);
+  const stopped = await running;
+  assert.deepEqual([stopped.stopped, stopped.interrupted, stopped.session.id], [true, true, id]);
+
+  // The next message goes on in it.
+  saved = stopped.session;
+  await writeFile(join(root, "fail"), "");
+  const failed = await send(request);
+  assert.match(failed.error, /couldn’t reply/);
+  assert.deepEqual([failed.stopped, failed.session], [undefined, saved]);
+  const calls = (await readFile(join(root, "calls"), "utf8")).trim().split("\n");
+  assert.ok(!calls[0].includes("resume") && calls[1].includes("resume " + id));
+
+  // One that fails without doing anything may be broken, so the message after it starts anew.
+  await rm(join(root, "work"));
+  const broken = await send(request);
+  assert.deepEqual([broken.interrupted, broken.session], [true, undefined]);
+});
 
 for (const timing of ["before exit notification", "during file comparison"]) {
   test("a stop " + timing + " keeps the completed edit and its review", async (t) => {

@@ -126,7 +126,7 @@ A conversation belongs to the account that wrote it. When a sign-in is kept in a
 
 Antigravity can’t say who is signed in, so Syl never continues a session there. Each message starts fresh with the context you selected. If you switch accounts in Antigravity, its chats go on with the new one. Start a new chat if it shouldn’t get the old messages.
 
-Changing the model, effort, access, account or project starts a fresh session, and so does a stopped or failed reply. The next message then carries the context you selected. **Start fresh next time** and **Save settings** forget the current session. The chat remains in Syl and the old session remains with the CLI. CLIs delete old sessions. If this chat’s session is gone, your message continues from the recent messages instead.
+Stopping a reply keeps the session. The next message goes on in it, and the agent still knows what it read, ran and wrote until then. A reply that fails keeps it too, unless it failed before the agent did anything. Changing the model, effort, access, account or project starts a fresh session. The next message then carries the context you selected. **Start fresh next time** and **Save settings** forget the current session. The chat remains in Syl and the old session remains with the CLI. CLIs delete old sessions. If this chat’s session is gone, your message continues from the recent messages instead.
 
 You can switch chats as work progresses. The sidebar shows which chat is working, waiting for approval, finished or needs attention. Your messages and the replies join the saved history once a reply ends, also when you stopped it or it failed.
 
@@ -155,11 +155,13 @@ The desktop stores local workspace data as plain text in `workspace.json` in its
 
 ### Direct work during a reply
 
-Keep typing while a local agent works. **Enter** or **Queue** adds a follow-up to this chat. **Shift + Enter** adds a line break. Follow-ups run in order after the preceding reply finishes.
+Keep typing while a local agent works. **Enter** or **Queue** adds a follow-up to this chat. **Shift + Enter** adds a line break. Follow-ups run in order, each as soon as the reply before it has finished or you stop it.
 
 - Select a queued message to edit it, or use its **×** to remove it. **Pause** holds the queue while the current reply continues. If the reply finishes during an edit, the queue waits for you.
-- **Stop** cancels the current reply. To change direction, type a new message and choose **Stop & send**. The current CLI connections take one prompt at a time. Syl sends the replacement only after it confirms cancellation. Other follow-ups stay paused. If the original run finishes or fails first, the replacement stays unsent.
-- If a reply fails or you stop it, your message stays in the chat with what the agent wrote until then. **Try again** sends the message once more, with its files and referenced chats. Syl doesn’t save files, so after a restart it asks you to attach them again. Check the project first, because edits already made stay on disk. A message that never reached the agent returns to the message field, or to the front of the paused queue. **Resume** sends the queue in order and leaves the text in the composer alone.
+- To change direction, choose **Stop**. What the agent wrote stays in the chat, and the first queued message goes out right away. Choose **Send now** beside a queued message to send that one instead. **Stop & send** does the same with a message you’ve just typed. The rest of the queue follows. The agent goes on in the same session, so it knows what it has done.
+- To stop without sending anything, choose **Pause** first, or remove what’s queued. A paused queue stays paused.
+- The CLIs take one message at a time. Syl asks the CLI to end, which lets it store the session, and ends it after a second and a half if it’s still running. The next message goes out once it has ended. If the reply finishes first, the message follows it. If it fails, the queue waits for you.
+- If a reply fails or you stop it, your message stays in the chat with what the agent wrote until then. **Try again** sends the last message once more, with its files and referenced chats. Syl doesn’t save files, so after a restart it asks you to attach them again. Check the project first, because edits already made stay on disk. A message that never reached the agent returns to the message field, or to the front of the paused queue, unless you stopped it for the next one. **Resume** sends the queue in order and leaves the text in the composer alone.
 
 Closing a chat pauses queued follow-ups. Switching chats lets them continue. Restarting Syl restores unfinished messages locally with sending paused. Review the queue before resuming, especially if the agent may have finished work just before the interruption.
 
@@ -378,7 +380,7 @@ Run `node desktop/usage-smoke.mjs` to check named defaults, effort, model change
 
 Run `node desktop/choices-smoke.mjs` to check effort levels while a CLI is slow or silent, changing an effort back, levels that another access setting doesn’t have, which model a new chat or draft starts with after replies, a failed send, a close and a reload, a session setting that is turned off, conversations saved before Syl checked sign-ins, and chats whose account nobody could name.
 
-Run `node desktop/real-cli-check.mjs` with Claude Code and Codex installed. It starts both in temporary profiles against a model server on this computer, without an account or a real message. It compares the default Syl shows with the one each CLI uses, checks that reading the status starts no hook and sends nothing to the model, that Syl opens no sign-in file, and checks how each CLI reports a missing session. Run it again after a CLI update.
+Run `node desktop/real-cli-check.mjs` with Claude Code and Codex installed. It starts both in temporary profiles against a model server on this computer, without an account or a real message. It compares the default Syl shows with the one each CLI uses, checks that reading the status starts no hook and sends nothing to the model, that Syl opens no sign-in file, stops each CLI in the middle of a command and goes on in the same session, and checks how each CLI reports a missing session. Run it again after a CLI update.
 
 Run `node desktop/references-smoke.mjs` to quote open, closed, imported and long chats at 1170 and 375 pixels. It checks search, removing a chat, a failed send, reload, queued messages, **Stop & send**, a resumed session, another account, a mission’s new coordinator, a changed sign-in and an original that is gone. Stand-in CLIs record what each account receives.
 
@@ -389,6 +391,8 @@ Run `node desktop/sidebar-folds-smoke.mjs` to collapse and expand sections, indi
 Run `node desktop/home-smoke.mjs` to check that working, finished and failed chats move to the top of the sidebar and appear on a new chat, with Quiet mode and a connected computer. It also restarts with unread, working and closed chats on that computer, and reconnects an open one during a search. `SYL_WIDTHS=390` runs one width.
 
 Run `node desktop/delete-smoke.mjs` to open chats from the closed list and a search, and to delete chats, a draft, a mission that is still working with a task, and two projects, at desktop and phone widths.
+
+Run `node desktop/steer-smoke.mjs` to stop a working agent with messages queued, send one of them now and stop it for a new one, with both CLIs’ stand-ins at desktop and phone widths. It checks what stays in the chat, the order, and that each message reaches the same session.
 
 Run `node desktop/recovery-smoke.mjs` for what happens in the wrong moment: tasks that finish while a message is tried again, a restart before that, a reply that ends while a deletion is being confirmed, files whose destination changes and briefs that make odd names. `SYL_CASE` picks the cases whose name contains it. Run `node desktop/quit-smoke.mjs` to close the window and quit the real app while an agent works.
 

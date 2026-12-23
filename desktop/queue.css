@@ -39,7 +39,8 @@
 .queue-header, .follow-ups li { display: flex; align-items: center; gap: 5px }
 .queue-header { padding: 0 3px 0 11px; justify-content: space-between }
 .queue-header strong { font-weight: 500; font-size: 12px; color: var(--dim) }
-.queue-header button { padding: 0 9px; height: 30px; font-size: 12px; color: var(--lilac) }
+.queue-header small { flex: 1; min-width: 0; color: var(--dim); font-size: 12px }
+.queue-header button, .follow-ups .queue-now { flex: none; padding: 0 9px; height: 30px; font-size: 12px; color: var(--lilac) }
 .follow-ups ol { margin: 0; padding: 0; overflow-y: auto; max-height: min(18dvh, 144px); list-style: none }
 .follow-ups li { font-size: 13px; color: #dedde9 }
 .follow-ups li > span { color: var(--dim); width: 18px; flex: none; margin-left: 6px; text-align: center; font-size: 12px }
@@ -50,7 +51,7 @@
 #message-dialog { width: min(448px, 95vw); padding: 20px; font-size: 14px }
 #message-dialog h2 { margin: 0 0 14px; font-size: 17px; font-weight: 550; letter-spacing: -.02em }
 #message-dialog p { color: var(--dim); line-height: 1.5; overflow-wrap: anywhere }
-#message-dialog .replacement, #message-dialog textarea {
+#message-dialog textarea {
   margin-bottom: 12px; background: #19191f; padding: 12px; border-radius: 10px; font-size: 15px;
   color: var(--ink); white-space: pre-wrap; overflow: auto; max-height: 28dvh;
 }
@@ -59,11 +60,10 @@
 #message-dialog button { height: 40px; padding: 0 14px; color: var(--dim) }
 #message-dialog [data-confirm] { background: var(--lilac); color: #282238; font-weight: 550 }
 #message-dialog [data-confirm]:disabled { opacity: .5 }
-#message-dialog [data-finished] { color: #f2bc8a; margin-top: 10px }
 @media (max-width: 680px) {
   .controls.running { gap: 4px }
   .controls.running button, .controls.running .queue-send, .queue-header button { min-height: 40px }
-  .follow-ups .queue-edit, .follow-ups .square { height: 42px }
+  .follow-ups .queue-edit, .follow-ups .queue-now, .follow-ups .square { height: 42px }
   .follow-ups .square { width: 40px }
   .follow-ups ol { max-height: min(18dvh, 126px) }
   .follow-ups { margin-inline: 2px; padding-inline: 5px }

@@ -48,7 +48,7 @@ export function stepOnce() {
 }
 
 // Keep provider tool arguments, raw commands, stderr and thinking out of progress.
-export function agentOutput({ provider, persist, sessionId, onProgress, onFileEdit, onTool, signal }) {
+export function agentOutput({ provider, persist, sessionId, onSession, onProgress, onFileEdit, onTool, signal }) {
   const edits = new Map();
   const tools = new Map();
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -67,6 +67,7 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (!validSessionId(value) || (id && id !== value) || (sessionId && sessionId !== value)) {
       throw new Error("Unverified session.");
     }
+    if (!id) onSession?.(value);
     id = value;
   }
 

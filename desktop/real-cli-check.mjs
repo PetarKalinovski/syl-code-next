@@ -33,6 +33,9 @@ const sent = [];
 // Every request that sends something, also one without tools such as a side
 // question for a title. Codex fetches its list of models with a plain GET.
 const requests = [];
+// Each conversation the model gets, and a command it answers with instead of a text.
+const heard = [];
+let order;
 const server = createServer((request, response) => {
   let body = "";
   request.on("data", (chunk) => { body += chunk; }).on("end", () => {
@@ -44,7 +47,15 @@ const server = createServer((request, response) => {
       response.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
     };
     if (request.url.includes("/v1/messages") && !request.url.includes("count_tokens")) {
-      if (data.tools?.length) sent.push([data.model, data.output_config?.effort ?? ""]);
+      if (data.tools?.length) {
+        sent.push([data.model, data.output_config?.effort ?? ""]);
+        heard.push(JSON.stringify(data.messages));
+      }
+      if (order && data.tools?.length) return stream(
+        { type: "message_start", message: { id: "o", type: "message", role: "assistant", model: data.model, content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } },
+        { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_1", name: "Bash", input: {} } },
+        { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify({ command: order, description: "Wait" }) } },
+        { type: "content_block_stop", index: 0 }, { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 1 } }, { type: "message_stop" });
       return stream({ type: "message_start", message: { id: "m", type: "message", role: "assistant", model: data.model, content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } },
         { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
         { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Noted." } }, { type: "content_block_stop", index: 0 },
@@ -52,6 +63,14 @@ const server = createServer((request, response) => {
     }
     if (request.url.endsWith("/responses")) {
       sent.push([data.model, data.reasoning?.effort ?? ""]);
+      heard.push(JSON.stringify(data.input));
+      if (order) {
+        const names = (data.tools ?? []).map(({ name }) => name);
+        const [name, input] = names.includes("exec_command") ? ["exec_command", { cmd: order }] : ["shell_command", { command: order }];
+        return stream({ type: "response.created", response: { id: "r" } },
+          { type: "response.output_item.done", output_index: 0, item: { type: "function_call", id: "f", call_id: "c1", name, arguments: JSON.stringify(input) } },
+          { type: "response.completed", response: { id: "r", usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } });
+      }
       return stream({ type: "response.created", response: { id: "r" } },
         { type: "response.output_item.done", output_index: 0, item: { type: "message", id: "m", role: "assistant", content: [{ type: "output_text", text: "Noted." }] } },
         { type: "response.completed", response: { id: "r", usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } });
@@ -134,6 +153,28 @@ try {
   await fs.readFile(at("codex/auth.json"));
   assert.ok(opened.includes("auth.json"), "The record of opened files doesn’t work");
   console.log("Syl opened no sign-in file. Opening one on purpose was noticed.");
+
+  // Stopped in the middle of a command, the next message goes on in the same session and nothing keeps running.
+  for (const [provider, home] of [["Claude Code", "claude"], ["Codex", "codex"]]) {
+    const stop = new AbortController();
+    const started = at("started-" + home), pid = at("pid-" + home);
+    order = `echo $$ > ${pid}; echo river-notes; touch ${started}; sleep 45; true`;
+    let session;
+    const target = { provider, cwd: at("project"), accountHome: at(home), history: [], editable: "full", persist: true };
+    const running = runAgent({ ...target, text: "Look for the river", signal: stop.signal, onSession(id) { session = id; } });
+    running.catch(() => {});
+    for (let i = 0; i < 400 && !existsSync(started); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(existsSync(started), provider + " never ran the command");
+    stop.abort();
+    await assert.rejects(running, (error) => error === stop.signal.reason);
+    order = undefined;
+    const shell = Number(await fs.readFile(pid, "utf8"));
+    assert.throws(() => process.kill(shell, 0), { code: "ESRCH" }, "The command still runs");
+    const { sessionId } = await runAgent({ ...target, text: "Steer to the garden", sessionId: session });
+    assert.equal(sessionId, session);
+    for (const text of ["Look for the river", "river-notes", "Steer to the garden"]) assert.ok(heard.at(-1).includes(text), provider + " forgot: " + text);
+  }
+  console.log("Both CLIs were stopped in the middle of a command, went on in the same session with the next message, and left nothing running.");
 
   const gone = { persist: true, sessionId: "0199aaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee", editable: "auto" };
   for (const [provider, home] of [["Claude Code", "claude"], ["Codex", "codex"]]) {
