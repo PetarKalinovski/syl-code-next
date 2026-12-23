@@ -139,6 +139,39 @@ test("reloading keeps why a reply ended without an answer until the next one", (
   assert.deepEqual(queued.snapshot(), {});
 });
 
+test("changing the failed message answers its reason, and changing another one doesn't", () => {
+  const failed = () => {
+    const work = new TurnQueue();
+    const turn = work.begin("Try this");
+    work.enqueue("Then this");
+    work.finish(turn, { error: "Offline" }, "");
+    assert.deepEqual([work.label, work.items.length], ["Failed", 2]);
+    const reopened = new TurnQueue();
+    reopened.restore({ ...work.snapshot(), draft: "" });
+    return [work, reopened];
+  };
+  for (const work of failed()) {
+    work.changed(1);
+    assert.equal(work.label, "Failed");
+    work.changed(0);
+    assert.deepEqual([work.label, work.error, work.paused], ["Paused", "", true]);
+    assert.deepEqual(work.snapshot(), { queue: ["Try this", "Then this"] });
+  }
+  // The sender keeps a failed linked message, so none of the waiting ones is it.
+  const linked = new TurnQueue();
+  const turn = linked.begin("From a phone", true);
+  linked.enqueue("Mine");
+  linked.finish(turn, { error: "Offline" }, "");
+  const reopened = new TurnQueue();
+  reopened.restore({ ...linked.snapshot(), draft: "" });
+  for (const work of [linked, reopened]) {
+    work.changed(0);
+    assert.deepEqual([work.label, work.error], ["Failed", "Offline"]);
+    work.finish(work.begin("Mine"), { error: "Again" }, "");
+    assert.equal(work.linked, false);
+  }
+});
+
 test("reloading keeps each unsent text once, with no active send, approval or account scope", () => {
   const work = new TurnQueue();
   const first = work.begin("Never completed");

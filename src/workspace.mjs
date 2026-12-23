@@ -199,7 +199,8 @@ function validWorkspace(value) {
       !validChat(row.chat, projects) ||
       (row.inFlight !== undefined && !validPending(row.inFlight) &&
         (row.chat.unsent || !fields(row.inFlight, ["source"]) || row.inFlight.source !== "link")) ||
-      (row.ended !== undefined && (row.inFlight !== undefined || !fields(row.ended, ["status", "error"]) ||
+      (row.ended !== undefined && (row.inFlight !== undefined || !fields(row.ended, ["status", "error", "source"]) ||
+        (row.ended.source !== undefined && row.ended.source !== "link") ||
         !endings.has(row.ended.status) || !validPrompt(row.ended.error))) ||
       // A draft whose agent started tasks, or a mission's, stays until it is sent or discarded.
       (row.chat.unsent && (row.settled || (!row.draft && !row.references && !row.inFlight && !row.queue && !row.chat.taskKey &&

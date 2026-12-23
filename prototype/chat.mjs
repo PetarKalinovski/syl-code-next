@@ -1915,6 +1915,7 @@ function queueAction(action, index) {
     // Saving sends the quoted chats to whoever this dialog names.
     messageDialog(work, item.text, false, (value, keys) => {
       item.text = value;
+      work.changed(work.items.indexOf(item));
       const chats = quoted?.chats.filter(({ key }) => keys.has(key));
       if (chats?.length) item.quoted = { to, chats };
       else delete item.quoted;

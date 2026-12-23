@@ -32,13 +32,16 @@ export class TurnQueue {
   editing = false;
   status = "";
   error = "";
+  // The failed message came over a link, so none of the queued ones is it.
+  linked = false;
 
   restore({ inFlight, ended, queue, draft, references = [] }) {
     this.items = queue?.map(opened) ?? [];
     this.references = references;
+    this.linked = (inFlight ?? ended)?.source === "link";
     if (inFlight) {
       this.status = "Stopped";
-      if (inFlight.source === "link") {
+      if (this.linked) {
         this.error = "A linked reply was interrupted. Check for any edits before trying again.";
       } else {
         this.error = "The previous reply was interrupted. Check for any edits before retrying.";
@@ -60,10 +63,10 @@ export class TurnQueue {
   snapshot() {
     const queue = this.items.map(saved);
     if (this.active?.replacement) queue.unshift(saved(this.active.replacement));
-    const { status, error } = this;
+    const { status, error, linked } = this;
     return {
       ...(this.active ? { inFlight: this.active.fromLink ? { source: "link" } : saved(this.active) }
-        : endings.has(status) && error.trim() && { ended: { status, error } }),
+        : endings.has(status) && error.trim() && { ended: { status, error, ...(linked && { source: "link" }) } }),
       ...(queue.length && { queue }),
       ...(this.references.length && { references: this.references }),
     };
@@ -85,6 +88,7 @@ export class TurnQueue {
     if (this.active || !text.trim()) return;
     this.error = "";
     this.status = "";
+    this.linked = false;
     this.active = { turnId: crypto.randomUUID(), text, quoted, fromLink, action: "Starting", partial: "",
       notes: [], steps: 0, startedAt: Date.now() };
     return this.active;
@@ -129,12 +133,16 @@ export class TurnQueue {
     return true;
   }
 
+  // A failed message waits first. Changing it answers why it failed.
+  changed(index) {
+    if (index !== 0 || this.active || this.linked || !this.error) return;
+    this.status = "";
+    this.error = "";
+  }
+
   remove(index) {
     this.items.splice(index, 1);
-    if (index === 0 && !this.active && this.error) {
-      this.status = "";
-      this.error = "";
-    }
+    this.changed(index);
     if (!this.items.length) this.paused = false;
   }
 
@@ -179,6 +187,7 @@ export class TurnQueue {
     if (!answer) {
       this.status = stopped ? "Stopped" : declined ? "Declined" : "Failed";
       this.error = error || "No complete answer. Check the project before retrying.";
+      this.linked = turn.fromLink;
       // The sender keeps a failed linked message. A local retry would duplicate it.
       if (turn.fromLink) return { draft };
       if (!restore(turn)) {
