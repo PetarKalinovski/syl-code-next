@@ -177,8 +177,10 @@ async function exercise(width) {
       await release();
       await status("Paused");
       assert.deepEqual(await pending(), ["Check indexing on startup"]);
-      assert.ok(!(await sent()).includes("Investigate the index"));
-      assert.equal((await sent()).at(-1), "Focus on the query parser first");
+      // The stopped message stays, with what the agent wrote until then.
+      assert.deepEqual((await sent()).slice(-2), ["Investigate the index", "Focus on the query parser first"]);
+      assert.match(await find(".response").nth(-2).innerText(), /Reading the sample[\s\S]*Stopped before it finished/);
+      assert.equal(await find("[data-action=try-again]").count(), 0, "Only the last reply can be tried again");
       assert.equal((await calls()).length, 8);
       await click("[data-action=queue-remove]");
 
@@ -196,7 +198,8 @@ async function exercise(width) {
       await writeFile(join(bin, "fail"), "");
       await release();
       await status("Failed");
-      assert.deepEqual(await pending(), ["Check the error message", "Double-check navigation"]);
+      assert.deepEqual(await pending(), ["Double-check navigation"]);
+      assert.equal((await sent()).at(-1), "Check the error message");
       assert.equal(await input.inputValue(), "Leave this text alone");
       assert.equal((await calls()).length, 10);
       assert.doesNotMatch(await find(".notice").innerText(), /Private/);
@@ -204,7 +207,7 @@ async function exercise(width) {
       await rm(join(bin, "fail"));
       await toggle();
       await status("Finished");
-      assert.equal((await calls()).length, 12);
+      assert.equal((await calls()).length, 11);
       assert.equal((await sent()).filter((text) => text === "Check the error message").length, 1);
       assert.equal(await input.inputValue(), "Leave this text alone");
 
@@ -221,12 +224,13 @@ async function exercise(width) {
       await release();
       await status("Paused");
       assert.deepEqual(await pending(), ["Pause on close"]);
-      assert.equal((await calls()).length, 13);
+      assert.equal((await calls()).length, 12);
       await click("[data-action=queue-remove]");
 
       await newChat();
       await click("[data-action=projects]");
       await click("[data-view=open]");
+      await page.locator("#project-picker").waitFor({ state: "detached" });
       await click("[data-action=models]");
       await click('[data-provider="Claude Code"]');
       await click('[data-model=""]');
@@ -341,7 +345,8 @@ async function exercise(width) {
       await status("Stopped");
       await release();
       assert.equal(await search.inputValue(), "queued QUESTION");
-      assert.deepEqual(await pending(), ["A request to stop", "A queued question"]);
+      assert.deepEqual(await pending(), ["A queued question"]);
+      assert.equal((await sent()).at(-1), "A request to stop");
       assert.equal(await input.inputValue(), "Keep typing");
       assert.equal((await calls()).length, count + 4);
       console.log(width, "Concurrent projectless chats, draft promotion, search while advancing and stopping, ordered follow-ups with edit, remove, pause and resume, completion during edit, confirmed replacement, stale progress, failed retry, close/reopen, saved order, Auto edits without approval and session resume, paused reload, save refusal and stop races passed. Verified actual fixture CLI prompts and histories.");

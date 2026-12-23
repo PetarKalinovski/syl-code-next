@@ -22,7 +22,7 @@ import { rememberReview, reviewAction, openReview } from "./review.mjs";
 import { showComputers, updateExportAvailability } from "./computers.mjs";
 import { reviewCopy } from "./handoff.mjs";
 import { dictation } from "./dictation.mjs";
-import { localProviders, effortName, accessFor, accessModes, agentDefaults, editAccess, hasAgentHistory, newChatDefaults, sendOptions, settingsFor, taskAgent } from "../src/agent-options.mjs";
+import { localProviders, effortName, accessFor, accessModes, agentDefaults, editAccess, hasAgentHistory, newChatDefaults, promptHistory, sendOptions, settingsFor, taskAgent } from "../src/agent-options.mjs";
 import { editAgentSettings } from "./agent-settings.mjs";
 import { modelLabel, modelNames, restoreModelName } from "./agent-choice.mjs";
 import { amountLeft, describeModel, effective, level, refreshStatus, resetTime, statuses, statusOf, tightest, uncheckedEffort, usableEffort, windowName } from "./agent-status.mjs";
@@ -462,8 +462,7 @@ const recordedChips = (references) => references?.map((item) => {
 });
 
 // The chats a message takes along, fixed when the user presses Send.
-function quotedNow(chat) {
-  const { references } = workFor(chat);
+function quotedNow(chat, { references } = workFor(chat)) {
   if (!references.length) return;
   const chats = references.map((item) => ({ ...item, through: chatByKey(item.key).history.length }));
   const rooms = shareRoom(chats.map(({ key, title, through }) => ({ title, through, chat: chatByKey(key) })));
@@ -881,6 +880,9 @@ function showBrief(chat) {
   if (text) text.textContent = chat.mission.brief;
 }
 
+const endedLine = (ended, last) => `<div class="ended"><span>${ended === "Stopped" ? "Stopped before it finished" : "Failed before it finished"}</span>
+  ${last && agents && !isClosed(current) ? `<button data-action="try-again">${icon("reopen", 14)}Try again</button>` : ""}</div>`;
+
 function feed() {
   const running = workByChat.get(current)?.active;
   if (current.unsent && !running) {
@@ -895,8 +897,9 @@ function feed() {
     home();
     return;
   }
-  $("#feed").innerHTML = `<article class="column">${missionCard(current)}${current.history
-    .map(({ role, text, provider, model, task, references }, i) => {
+  const history = running?.again ? current.history.slice(0, -2) : current.history;
+  $("#feed").innerHTML = `<article class="column">${missionCard(current)}${history
+    .map(({ role, text, provider, model, task, references, ended }, i) => {
       const extra = results.get(current.history[i]);
       // Task answers refer to a separate checkout outside the parent project's grant.
       const root = agents && !task ? current.project : null;
@@ -906,7 +909,8 @@ function feed() {
       ${workLog(current.history[i], root)}${markdown(text, root)}${toolDetails(extra?.tools)}
       ${taskReceipt(task)}
       ${reviewAction(current, i, running)}
-      ${copyReply(i)}
+      ${ended ? endedLine(ended, i === history.length - 1 && !running) : ""}
+      ${text ? copyReply(i) : ""}
       ${same(current, chats[0]) && i === 1 ? preview() : ""}
     </div>`;
     })
@@ -1825,7 +1829,8 @@ function recordAnswer(chat, text, project, model, response) {
   if (response) {
     if (response.files) rememberResult(next.history.at(-1), { files: response.files });
     if (response.references) next.history.at(-1).references = response.references;
-    next.history.push({ role: "assistant", text: response.answer, provider: model, ...(response.model && { model: response.model }) });
+    next.history.push({ role: "assistant", text: response.answer, provider: model, ...(response.model && { model: response.model }),
+      ...(response.ended && { ended: response.ended }) });
     if (response.tools) rememberResult(next.history.at(-1), { tools: response.tools });
     rememberWork(next.history.at(-1), response.work);
     if (response.review) rememberReview(next, response.review);
@@ -1901,11 +1906,14 @@ function knowReceiver(chat) {
     if (quoted && sameReceiver(quoted.to, now)) quoted.to = now;
 }
 
-async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFiles = false) {
+// again: a reply that ended without a word is replaced, so its message isn't there twice.
+async function runTurn(chat, { text, quoted, again = false }, expectedScope, linkTicket, withFiles = false) {
   const work = workFor(chat);
   if (chat === current) speech?.cancel();
   const turn = work.begin(text, Boolean(linkTicket), quoted);
   if (!turn) return;
+  turn.again = again;
+  delete work.retry;
   turn.withFiles = withFiles;
   activeChats.set(turn.turnId, chat);
   const project = projectOf(chat);
@@ -1980,12 +1988,18 @@ async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFi
     }
     if (!chat.mission && chat.machineId === "local") turn.choice = { model, agent: reusable(chat.agent) };
     requested = true;
-    response = await agents.run({
+    const run = () => agents.run({
       ...target, ...(unchecked && { leaveEffort: true }), owner: chat.owner, turnId: turn.turnId, expectedScope, expectedEffort, linkTicket, files, taskKey: chat.taskKey, brief: chat.mission?.brief,
       quotes,
-      history: chat.legacy ? chat.history.slice(chat.legacy.importedMessages) : chat.history, text,
+      history: promptHistory((turn.again ? chat.history.slice(0, -2) : chat.history).slice(chat.legacy?.importedMessages ?? 0)), text,
     });
-    if (withFiles && response.answer) response.files = work.files.map(picked);
+    response = await run();
+    // The CLI no longer has the session and did nothing. The same message goes on from the chat itself.
+    if (response.unopened && !turn.stopping && !linkTicket) {
+      delete chat.agentSession;
+      if (saveWorkspace()) response = await run();
+    }
+    if (withFiles && (response.answer || response.interrupted)) response.files = work.files.map(picked);
     if (quotes) response.references = quoted.chats.map(({ key, title }, i) => ({ key, title, ...quoteSummary(quotes[i]) }));
   } catch (error) {
     response = turn.fileStop && turn.stopping
@@ -2000,21 +2014,29 @@ async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFi
   if (response.interrupted) delete chat.agentSession;
   if (response.moved) moved.add(chat);
   else if (response.answer) moved.delete(chat);
-  if (response.answer) {
-    response.work = work.record(response.answer);
+  // Once the agent had the message, it stays in the chat with whatever the agent wrote. Only a
+  // coordinator that is replaced gets it again, and a linked sender keeps its own copy.
+  const kept = !response.answer && response.interrupted && !linkTicket && !(turn.handoff?.restart && response.stopped);
+  if (response.answer || kept) {
     response.model = turn.uses;
-    const result = recordAnswer(chat, text, project, model, response);
+    const written = kept ? { answer: work.written(), ended: response.stopped ? "Stopped" : "Failed",
+      work: { ...work.record(""), notes: [] } } : { work: work.record(response.answer) };
+    if (turn.again) chat.history.splice(-2);
+    const result = recordAnswer(chat, text, project, model, { ...response, ...written });
     if (result.ok) {
       if (current === chat) current = result.chat;
       chat = result.chat;
       knowReceiver(chat);
-      incoming(chat);
+      if (kept) {
+        response.kept = true;
+        work.retry = { text, quoted, ...(withFiles && { files: work.files, fileTarget: work.fileTarget }) };
+      } else incoming(chat);
     } else {
       response = { error: result.error };
     }
   }
   if (withFiles) {
-    if (response.answer) clearFiles(work);
+    if (response.answer || response.kept) clearFiles(work);
     else work.unsentFiles = work.fileError = response.error || "The files weren’t sent.";
   }
   const result = work.finish(turn, response, draft);
@@ -2037,7 +2059,7 @@ async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFi
     }
   }
   // A draft that just became a chat can now take its task results.
-  if (response.answer) tasks?.deliverReady();
+  if (response.answer || response.kept) tasks?.deliverReady();
   // Whoever declines a request or stops a reply here has seen it end. A linked sender can also withdraw one.
   if (!response.answer && !result.advance && !response.declined && !(response.stopped && turn.stopping)) arrived(chat);
   if (linkTicket) {
@@ -2105,6 +2127,21 @@ function send() {
     else runTurn(chat, { text, quoted }, undefined, undefined, Boolean(work.files));
   }
   if (!terminalOpen) $("#compose textarea").focus();
+}
+
+function tryAgain(chat) {
+  const work = workFor(chat);
+  const [message, reply] = chat.history.slice(-2);
+  if (work.active || !reply?.ended || message?.role !== "user") return;
+  const { text, files, fileTarget } = work.retry ?? message;
+  if (files && work.files) return notice("Send or remove the attached files first.");
+  // After a restart the quoted chats go along as they are now.
+  const references = !work.retry && message.references;
+  if (references && missing(references)) return notice("A quoted chat is no longer on this computer. Write the message again.");
+  const quoted = references ? quotedNow(chat, { references: references.map(({ key, title }) => ({ key, title })) }) : work.retry?.quoted;
+  if (needsVerification(chat)) return configureAgent(chat);
+  if (files) Object.assign(work, { files, fileTarget: { ...fileTarget, key: fileKey(chat), scope: agents.fileScope(localTarget(chat)).catch(() => ({})) } });
+  runTurn(chat, { text, quoted, again: !reply.text }, undefined, undefined, Boolean(files));
 }
 
 function stopTurn(chat, turn, replacement, quoted) {
@@ -2436,6 +2473,9 @@ $("#app").addEventListener("click", (event) => {
       header();
       composer();
       $("#compose textarea").focus();
+      break;
+    case "try-again":
+      tryAgain(current);
       break;
     case "stop":
     case "replace":

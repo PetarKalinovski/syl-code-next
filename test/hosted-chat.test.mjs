@@ -39,6 +39,16 @@ function fixture(t, snapshot = saved()) {
   };
 }
 
+test("a linked device sees that a reply was stopped", async (t) => {
+  const snapshot = saved();
+  snapshot.rows[0].chat.history.push(
+    { role: "user", text: "And then?" }, { role: "assistant", text: "", provider: "Codex", ended: "Stopped" },
+    { role: "user", text: "Again" }, { role: "assistant", text: "Half of", provider: "Codex", ended: "Failed" });
+  const { join } = fixture(t, snapshot);
+  const { view } = await join();
+  assert.deepEqual(view.messages.slice(-4).map(({ text }) => text), ["And then?", "(Stopped)", "Again", "Half of\n\n(Failed)"]);
+});
+
 test("only an active local chat with its original folder grant qualifies", () => {
   for (const change of [{ machineId: "pi" }, { model: "Other" }, { unsent: true }, { project: "/unknown" }]) {
     const snapshot = saved();

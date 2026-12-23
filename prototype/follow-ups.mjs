@@ -49,7 +49,7 @@ export function messageDialog(work, text, replace, accept, quoted = { chips: [] 
   dialog.setAttribute("aria-labelledby", "message-heading");
   dialog.innerHTML = `
     <h2 id="message-heading">${replace ? "Stop this reply and send instead?" : "Edit follow-up"}</h2>
-    ${replace ? '<p class="replacement"></p><p>Syl will replace the running message and pause other follow-ups. Any file edits will stay.</p>' :
+    ${replace ? '<p class="replacement"></p><p>What the agent wrote so far stays in the chat, and so do its file edits. Other follow-ups are paused.</p>' :
       '<textarea rows="5" aria-label="Follow-up message" autofocus></textarea>'}
     ${quoted.chips.length ? `<div class="quoted"><p>${escape(quoted.receiver)}</p><div class="chat-chips">${stagedChips(quoted.chips)}</div></div>` : ""}
     <p data-finished hidden>The reply has already ended. Your message is still in the composer.</p>

@@ -138,15 +138,9 @@ async function exercise(width) {
       await send("And after a restart?", 3, "I remember");
       assert.equal((await last()).resume, id);
 
-      // The CLI can delete a session. Nothing ran, so the message comes back with the reason.
+      // The CLI can delete a session. Nothing ran, so the message goes on from the chat itself.
       await rm(sessions, { recursive: true });
       await submit("Still there?");
-      const notice = find(".notice").filter({ hasText: "no longer has this chat’s session" });
-      await notice.waitFor();
-      assert.doesNotMatch(await notice.innerText(), /sign-in|Check the project/);
-      assert.equal(await find("#compose textarea").inputValue(), "Still there?");
-      await capture("memory-gone");
-      await click(".send");
       await find(".response").nth(3).filter({ hasText: "I read" }).waitFor();
       assert.deepEqual((await last()).texts.filter((text) => !text.startsWith("I ")),
         ["Read the notes", "What was in them?", "And after a restart?", "Still there?"]);
@@ -156,8 +150,8 @@ async function exercise(width) {
       await submit("Anyone?");
       await find(".notice").filter({ hasText: "Check your CLI sign-in and connection" }).waitFor();
       await rm(join(bin, "offline"));
-      await click(".send");
-      await find(".response").nth(4).waitFor();
+      await click("[data-action=try-again]");
+      await find(".response").nth(4).filter({ hasText: /I (read|remember)/ }).waitFor();
 
       // Turned off, this chat keeps nothing. The next new chat starts with it on.
       await settings();
@@ -210,8 +204,6 @@ async function exercise(width) {
       assert.deepEqual((await last()).texts.filter((text) => !text.startsWith("I ")), ["Read with Claude", "Do you know them?", "Who is this?"]);
       await rm(sessions, { recursive: true });
       await submit("Are they still there?");
-      await notice.filter({ hasText: "Claude Code" }).waitFor();
-      await click(".send");
       await find(".response").nth(3).filter({ hasText: "I read" }).waitFor();
       // The other account gets a new chat, from the settings or the menu.
       await signIn("second@example.invalid");
@@ -298,7 +290,7 @@ async function exercise(width) {
       await restart();
       await send("And the shade?", 2, "I remember");
       assert.deepEqual([(await last()).resume, (await last()).texts], [plan.id, ["And the shade?"]]);
-      console.log(width, "New project chats and missions keep the agent’s session through follow-ups and a restart. A replaced sign-in gets neither the session nor the conversation, whatever the model. A chat without a known account leaves no session, and another model starts a new one. A deleted session is named and the next send carries the recent messages. Off stays off. No project keeps nothing.");
+      console.log(width, "New project chats and missions keep the agent’s session through follow-ups and a restart. A replaced sign-in gets neither the session nor the conversation, whatever the model. A chat without a known account leaves no session, and another model starts a new one. After a deleted session the same message goes on with the recent messages. Off stays off. No project keeps nothing.");
     });
   } finally {
     await server?.close();

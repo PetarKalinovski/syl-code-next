@@ -229,6 +229,8 @@ article p { white-space: pre-wrap }
 .byline { gap: 12px; margin-bottom: 6px }
 .byline i { color: var(--lilac); font-size: 23px; line-height: 1.35 }
 .receipt { display: block; margin: 6px 0 0 auto; width: fit-content }
+.ended { display: flex; align-items: center; gap: 12px; margin-top: 8px; font-size: 13px; color: var(--warm) }
+.ended button { min-height: 32px; padding: 0 10px; gap: 6px; color: var(--ink); background: var(--hover) }
 figure { margin: 22px 0 2px; border-radius: 15px; background: #25252c; border: 1px solid #ffffff15; overflow: hidden; container-type: inline-size }
 .tools { height: 52px; padding: 0 10px 0 17px; gap: 12px; justify-content: space-between }
 .tools span { display: flex; align-items: center; gap: 7px; font: 12px ui-monospace,monospace; color: #cfcedc; margin-right: auto }

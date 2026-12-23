@@ -620,6 +620,8 @@ test("stopping a running edit warns about possible changes and holds the chat un
   assert.equal(result.interrupted, true);
   assert.equal(result.stopped, true);
   assert.match(result.error, /Stopped.*edits before retrying/);
+  // The chat keeps the stopped message, so it also has to know whose account got it.
+  assert.equal(result.unverified, true);
   assert.equal(events.length, 1);
   await rm(join(bin, "hold"));
   const reply = await send({ expectedScope: result.scope });
@@ -728,6 +730,15 @@ test("saved sessions require the same sign-in and verified project, including on
   assert.deepEqual(reply.session, { scope, id });
   assert.equal(reply.scope, scope);
   assert.ok((await calls())[0].includes("resume " + id));
+  // A session the CLI deleted ran nothing, so the page can send the message once more without it.
+  await writeFile(join(root, "codex"), `#!/bin/sh
+while IFS= read -r line; do :; done
+printf '%s\\n' 'no rollout found for thread id ${id}' >&2
+exit 1
+`, { mode: 0o700 });
+  assert.equal((await send(request)).unopened, true);
+  await writeFile(join(root, "codex"), "#!/bin/sh\nwhile IFS= read -r line; do :; done\nexit 1\n", { mode: 0o700 });
+  assert.equal((await send(request)).unopened, undefined);
 });
 
 for (const [label, legacy] of [["Ask to edit", true], ["the read-only default", false]]) {

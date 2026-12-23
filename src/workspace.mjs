@@ -25,7 +25,10 @@ function decimal(value) {
 
 function validMessage(message, parent) {
   return (
-    fields(message, ["role", "text", "provider", "model", "task", "references"]) &&
+    fields(message, ["role", "text", "provider", "model", "task", "references", "ended"]) &&
+    // A reply that was stopped or failed keeps what it had, which can be nothing.
+    (message.ended === undefined || (["Stopped", "Failed"].includes(message.ended) && message.role === "assistant" &&
+      message.provider !== undefined && message.task === undefined)) &&
     (message.references === undefined || (message.role === "user" && validSentReferences(message.references))) &&
     (message.task === undefined || validTaskMessage(message, parent)) &&
     (message.provider === undefined || localProviders.includes(message.provider)) &&

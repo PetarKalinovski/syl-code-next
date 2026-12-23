@@ -39,7 +39,8 @@ function recent(history) {
   const messages = [];
   let remaining = 192 * 1024;
   for (let i = history.length - 1; i >= 0 && messages.length < 60; i--) {
-    const { role, text } = history[i];
+    const { role, ended } = history[i];
+    const text = ended ? [history[i].text, `(${ended})`].filter(Boolean).join("\n\n") : history[i].text;
     if (text.length > remaining && messages.length) break;
     messages.push({ role, text: text.length > remaining ? "…" + text.slice(-remaining) : text });
     remaining -= text.length;

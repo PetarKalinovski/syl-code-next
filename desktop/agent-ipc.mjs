@@ -202,7 +202,7 @@ export function attachAgents({
     let fileError;
     let started = false;
     let moved = false;
-    let capture;
+    let capture, who, unverified;
     const tools = [];
     const onProgress = (update) => {
       if (turns.get(id) === turn && !signal.aborted && !turn.agent?.signal.aborted) {
@@ -261,7 +261,7 @@ export function attachAgents({
       const taskAccess = editable && validSessionId(taskKey)
         ? await taskTools?.grant({ parentKey: taskKey, chat: id }, AbortSignal.any([runSignal, ended.signal])) : undefined;
       signal.throwIfAborted();
-      let who, bound, unverified;
+      let bound;
       const { answer, sessionId, usage } = await runAgent({
         provider, cwd, history: chatContext(history, options.context), text, editable,
         accountHome: account?.path, onProgress, files,
@@ -327,9 +327,12 @@ export function attachAgents({
       if (!scope) hosting?.checkScope(id, null);
       const stopped = runSignal.aborted && error === runSignal.reason;
       const message = stopped || turn.abandoned ? "Stopped." : (fileError ?? error).message;
+      // The changes it made until then can be reviewed as well.
+      const review = started && !signal.aborted ? await capture?.finish().catch(() => undefined) : undefined;
       return {
         error: message + (editable && started && !error.unopened ? " Check the project for edits before retrying." : ""),
-        interrupted: started, ...(moved && { moved }),
+        interrupted: started, ...(error.unopened && { unopened: true }), ...(moved && { moved }), ...(review && { review }),
+        ...(started && { ...(who && { owner: who }), ...(unverified && { unverified }), ...(tools.length && { tools }) }),
         ...(turn.abandoned ? { abandoned: true } : stopped && { stopped: true, scope }),
       };
     } finally {

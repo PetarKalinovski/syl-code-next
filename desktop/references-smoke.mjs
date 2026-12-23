@@ -223,27 +223,31 @@ async function exercise(width) {
       assert.deepEqual([await chips(), await input.inputValue()], [["Colour choices", "Palette for the client", "Long log"], "Which palette fits the log?"]);
       console.log(width, "Search found open, closed, imported and other-account chats by title, project and text. Adding, removing and reloading kept the draft.");
 
-      // A failed send gives back the text and its chats, and sends nothing twice.
+      // A message that failed stays with its chats, and sends nothing twice.
       const before = (await calls()).length;
       await flag("fail");
       await send.click();
       await find(".notice").filter({ hasText: /\S/ }).waitFor();
       await find(".byline.working").waitFor({ state: "detached" });
-      assert.deepEqual([await chips(), await input.inputValue()], [["Colour choices", "Palette for the client", "Long log"], "Which palette fits the log?"]);
+      assert.deepEqual([await chips(), await input.inputValue()], [[], ""]);
+      assert.deepEqual(await sentChips(0).locator("bdi").allInnerTexts(), ["Colour choices", "Palette for the client", "Long log"]);
       assert.equal((await calls()).length, before + 1);
       await restart();
-      assert.equal((await chips()).length, 3);
+      assert.equal(await sentChips(0).count(), 3);
       await capture("references-failed");
       // Like new text, another choice of chats answers the failure.
       const failed = find("nav .row").filter({ hasText: "Which palette fits" }).filter({ hasText: "Failed" });
       const reason = find("#compose .notice").filter({ hasText: /\S/ });
       assert.deepEqual([await failed.count(), await reason.count()], [1, 1]);
-      await tray.getByRole("button", { name: "Remove Long log" }).click();
-      assert.deepEqual([await failed.count(), await reason.count()], [0, 0]);
       await reference("Long log");
+      assert.deepEqual([await failed.count(), await reason.count()], [0, 0]);
       await flag("fail", false);
-      await send.click();
-      await find(".response").waitFor();
+      await click("[data-action=try-again]");
+      await find(".response").filter({ hasNot: page.locator(".ended") }).waitFor();
+      // What is in the message field meanwhile stays there.
+      assert.deepEqual(await chips(), ["Long log"]);
+      await tray.getByRole("button", { name: "Remove Long log" }).click();
+      assert.equal(await find(".sent").count(), 1);
       const first = await last();
       assert.equal(first.home, undefined, "The message goes to the account that was shown");
       assert.deepEqual(first.messages, [{ role: "user", text: "Which palette fits the log?" }]);
@@ -273,7 +277,7 @@ async function exercise(width) {
       await find(".response").filter({ hasText: "Cobalt suits it." }).waitFor();
       assert.equal((await current()).settled, true, "Opening a closed original leaves it closed");
       await open("Which palette fits");
-      console.log(width, "A failed send kept the text and chats. The retry sent them to the account shown, marked apart from the message, and the reloaded message opened the closed original.");
+      console.log(width, "A failed message kept its text and chats, also through a restart. Trying again sent them to the account shown, marked apart from the message, and the reloaded message opened the closed original.");
 
       // The next message carries nothing, whether or not the CLI kept the conversation.
       await submit("And without them?", 2);
@@ -349,7 +353,8 @@ async function exercise(width) {
       await dialog.locator("[data-confirm]").click();
       await find(".sent").filter({ hasText: "Only the hedge" }).locator("[data-action=open-reference]").waitFor();
       await flag("hold", false);
-      await find(".response").nth(4).waitFor();
+      // The stopped reply is the fourth.
+      await find(".response").nth(5).waitFor();
       assert.deepEqual((await last()).quotes.map(({ quotedChat }) => quotedChat), ["Garden plan"]);
       console.log(width, "Chats went along when a session resumed, in the queue, after a restart and with Stop & send, each with its own message only.");
 
@@ -401,7 +406,7 @@ async function exercise(width) {
       await capture("references-coordinator");
       await dialog.locator("[data-confirm]").click();
       await click("[data-action=queue-toggle]");
-      await find(".response").nth(6).waitFor();
+      await find(".response").nth(7).waitFor();
       const [handed, after] = (await calls()).slice(total);
       assert.deepEqual([handed.home, handed.quotes[0].quotedChat, /<brief>\nPlan the garden/.test(handed.input)], [join(dir, "work"), "Garden plan", true]);
       assert.deepEqual([after.messages.at(-1).text, after.quotes], ["Then finish", null]);
@@ -413,7 +418,7 @@ async function exercise(width) {
       assert.deepEqual([await chips(), await input.inputValue()], [["Garden plan"], "Hand this over"]);
       assert.match(await tray.innerText(), /^Shared with Claude Code · Work when you send/);
       await send.click();
-      await find(".response").nth(7).waitFor();
+      await find(".response").nth(8).waitFor();
       assert.equal((await last()).quotes[0].quotedChat, "Garden plan");
 
       // The first reply can show whose account it is while a waiting message is being edited.
@@ -702,10 +707,12 @@ async function exercise(width) {
       await tray.filter({ hasText: "All 6 messages" }).waitFor();
       assert.match(await message.innerText(), /Slow river\s+All 4 messages/);
       await message.locator("[data-confirm]").click();
-      await find(".response").first().waitFor();
-      await click("[data-action=queue-toggle]");
-      await find(".response").nth(1).waitFor();
+      // The stopped message is part of what comes next, so nothing waits for it any more.
+      await find(".ended").waitFor();
       await flag("hold", false);
+      await find(".response").nth(1).filter({ hasNot: page.locator(".working") }).waitFor();
+      await click("[data-action=queue-toggle]");
+      await find(".response").nth(2).waitFor();
       const kept = (await calls()).slice(-2);
       assert.deepEqual(kept.map(({ messages }) => messages.at(-1).text), ["Rather the river", "Queued about the river"]);
       for (const { quotes, input: prompt } of kept) {
@@ -802,15 +809,13 @@ async function exercise(width) {
       await find(".byline.working").waitFor();
       await input.fill("Typed meanwhile");
       await flag("hold", false);
-      await find(".outbox").filter({ hasText: "1 queued · Paused" }).waitFor();
+      await find(".ended").waitFor();
       await flag("fail", false);
-      const attempt = await current();
-      assert.match(attempt.queue[0].quoted.to.profile, /^[a-f0-9]{64}$/);
-      assert.equal(attempt.queue[0].quoted.to.profile, attempt.chat.agent.profile);
-      await click("[data-action=queue-remove]");
+      assert.match((await current()).chat.agent.profile, /^[a-f0-9]{64}$/);
+      assert.equal(await input.inputValue(), "Typed meanwhile");
       await input.fill("");
 
-      // With a file attached, the reason also stands beside the file. A problem with a file itself stays.
+      // A file goes along again as well. A problem with a file itself stays while the chats change.
       const attach = async (name, text) => {
         const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Attach files" }).click()]);
         await chooser.setFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
@@ -823,20 +828,23 @@ async function exercise(width) {
       await input.fill("Read all of it");
       await flag("fail");
       await send.click();
-      await fileError.filter({ hasText: "Retry send" }).waitFor();
-      await tray.getByRole("button", { name: "Remove Second log" }).click();
-      assert.deepEqual([await fileError.count(), await find("#compose .file-row").count()], [0, 1]);
-      await send.click();
-      await fileError.filter({ hasText: "Retry send" }).waitFor();
-      await input.fill("Read all of it, please");
-      await tray.getByRole("button", { name: "Remove Extra Three" }).click();
-      assert.equal(await fileError.count(), 0, "Also when the text changed first");
+      await find(".ended").waitFor();
+      assert.deepEqual([await fileError.count(), await find("#compose .file-row").count(), await chips()], [0, 0, []]);
+      await flag("fail", false);
+      await click("[data-action=try-again]");
+      await find(".response").filter({ hasNot: page.locator(".ended") }).waitFor();
+      const again = await last();
+      assert.deepEqual([again.quotes.map(({ quotedChat }) => quotedChat), again.files],
+        [["Extra One", "Extra Two", "Extra Three", "Second log"], [{ name: "garden.txt", contents: "Roses" }]]);
+      await newChat();
+      await pickAgent("Codex");
+      await reference("Extra One", "Extra Two");
+      await attach("garden.txt", "Roses");
       await attach("empty.txt", "");
       await fileError.waitFor();
       await tray.getByRole("button", { name: "Remove Extra Two" }).click();
       assert.equal(await fileError.count(), 1);
       await fileError.getByRole("button", { name: "Dismiss" }).click();
-      await flag("fail", false);
       await submit("Read all of it", 1);
       const both = await last();
       assert.deepEqual([both.quotes.map(({ quotedChat }) => quotedChat), both.files], [["Extra One"], [{ name: "garden.txt", contents: "Roses" }]]);
@@ -861,35 +869,26 @@ async function exercise(width) {
       assert.equal(await amount(), shown);
       await dialog.locator("[data-cancel]").click();
 
-      // The message before it fails and waits first. Without its chat it is another message, still paused.
+      // The message before it fails and stays in the chat, so the next one waits.
       await flag("fail");
       await flag("hold", false);
       await reason.waitFor();
-      await find(".outbox").filter({ hasText: "2 queued · Paused" }).waitFor();
+      await find(".outbox").filter({ hasText: "1 queued · Paused" }).waitFor();
       const inNow = find("nav .row").filter({ hasText: "Start of the comparison" }).filter({ hasText: "Failed" });
       assert.equal(await inNow.count(), 1);
-      for (const [index, text] of [[0], [1, "Compare the two logs"]]) {
-        await find(".queue-edit").nth(index).click();
-        if (text) await dialog.locator("textarea").fill(text);
-        await dialog.locator("[data-confirm]").click();
-        await dialog.waitFor({ state: "detached" });
-        assert.deepEqual([await inNow.count(), await reason.count()], [1, 1], "Neither the same message nor another one answers it");
-      }
       await find(".queue-edit").first().click();
-      await dialog.getByRole("button", { name: "Remove Extra One" }).click();
+      await dialog.locator("textarea").fill("Compare the two logs");
       await dialog.locator("[data-confirm]").click();
       await dialog.waitFor({ state: "detached" });
-      assert.deepEqual([await inNow.count(), await reason.count()], [0, 0]);
-      await find(".outbox").filter({ hasText: "2 queued · Paused" }).waitFor();
-      assert.equal((await current()).ended, undefined);
+      await find(".outbox").filter({ hasText: "1 queued · Paused" }).waitFor();
       await flag("fail", false);
       await restart();
       await click("[data-action=queue-toggle]");
       await find(".response").nth(2).waitFor();
-      const compared = (await calls()).slice(-2);
-      assert.deepEqual([compared[0].messages.at(-1).text, compared[0].quotes], ["Ask the gardener", null]);
-      assert.deepEqual(compared[1].quotes.map(({ quotedChat, messages }) => [quotedChat, String(messages.length)]), [["Second log", shown]]);
-      console.log(width, "A reply behind the picker joined the choice. An unknown, replaced or unchecked sign-in was named as such. A waiting or confirmed message sent no more than its editor showed, and changing a failed one cleared its reason.");
+      const compared = await last();
+      assert.equal(compared.messages.at(-1).text, "Compare the two logs");
+      assert.deepEqual(compared.quotes.map(({ quotedChat, messages }) => [quotedChat, String(messages.length)]), [["Second log", shown]]);
+      console.log(width, "A reply behind the picker joined the choice. An unknown, replaced or unchecked sign-in was named as such. A waiting or confirmed message sent no more than its editor showed. Failed messages kept their chats and files for another try.");
       console.log(width, "A changed sign-in sent nothing. A gone original stayed readable and blocked only a message that still needed it. Private names, quiet mode and the limit held.");
     });
   } finally {

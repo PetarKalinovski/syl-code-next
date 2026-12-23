@@ -86,6 +86,7 @@ async function exercise(width) {
       await click(width > 680 ? "#new" : "header [data-action=new]");
       await click("[data-action=projects]");
       await click("[data-view=open]");
+      await page.locator("#project-picker").waitFor({ state: "detached" });
       await configure("test-model");
       assert.match(await page.locator("[data-action=mode]").innerText(), /Auto/);
       await writeFile(hold, "");
@@ -143,6 +144,9 @@ async function exercise(width) {
       await click("[data-action=models]");
       await click('[data-provider="Claude Code"]');
       await click('[data-model=""]');
+      // The other provider gets the chat so far only if the user leaves it attached.
+      await click(".references [data-action=drop-reference]");
+      assert.ok(await page.locator(".references").isHidden());
       assert.match(await page.locator("[data-action=mode]").innerText(), /Auto/);
       await configure("sonnet");
       await access("Full access");
@@ -152,16 +156,23 @@ async function exercise(width) {
       await click('[aria-label="Stop"]');
       await alert(/Stopped.*edits before retrying/);
       assert.equal(await readFile(sample, "utf8"), "Codex edit");
-      assert.equal(await draft.inputValue(), "Try the other agent");
+      assert.equal(await draft.inputValue(), "");
+      assert.match(await page.locator(".response").innerText(), /Reading the sample[\s\S]*Stopped before it finished/);
       await rm(hold);
       await writeFile(fail, "");
-      await send();
+      const again = () => click("[data-action=try-again]");
+      await again();
       await alert(/sign-in|connection|failed|couldn’t reply/i);
       assert.doesNotMatch(await page.locator(".notice").innerText(), /Private/);
       await rm(fail);
-      await send();
-      await waitReply(1);
-      assert.equal(await page.locator(".sent").count(), 1);
+      // Each reply that had something stays. Only the last one can be tried again.
+      assert.equal(await page.locator(".sent").count(), 2);
+      assert.equal(await page.locator("[data-action=try-again]").count(), 1);
+      await again();
+      await waitReply(3);
+      assert.equal(await page.locator(".ended").count(), 2);
+      assert.equal(await page.locator(".sent").count(), 3);
+      assert.equal(await page.locator("[data-action=try-again]").count(), 0);
       assert.equal(await readFile(sample, "utf8"), "Claude edit");
       const other = (await calls()).at(-1);
       assert.equal(other.account, profile);
@@ -170,7 +181,7 @@ async function exercise(width) {
       assert.equal(other.args[other.args.indexOf("--permission-mode") + 1], "bypassPermissions");
       await restart();
       await send("After restart");
-      await waitReply(2);
+      await waitReply(4);
       assert.ok((await calls()).at(-1).args.includes("3e547b76-6c60-45ad-90bc-61198c636001"));
       assert.equal(await readFile(join(project, "notes"), "utf8"), "Uncommitted work");
       const count = (await calls()).length;

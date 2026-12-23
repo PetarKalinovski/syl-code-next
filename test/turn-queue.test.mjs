@@ -47,6 +47,38 @@ test("declining an edit restores the draft and clears the decline on retry", () 
   assert.equal(work.label, "Finished");
 });
 
+test("what the agent wrote until it was stopped stays readable, and its message isn't returned as well", () => {
+  const work = new TurnQueue();
+  const turn = work.begin("Read the notes");
+  assert.equal(work.written(), "");
+  work.progress({ delta: "I’ll look first." });
+  work.progress({ reset: true });
+  work.progress({ delta: " \n" });
+  assert.equal(work.written(), "I’ll look first.");
+  work.progress({ delta: "The first note" });
+  assert.equal(work.written(), "I’ll look first.\n\n \nThe first note");
+  work.enqueue("Then sum them up");
+  assert.equal(work.stop(turn), true);
+  assert.deepEqual(work.finish(turn, { ...stopped, kept: true }, "Typed meanwhile"), { draft: "Typed meanwhile" });
+  assert.equal(work.label, "Stopped");
+  assert.ok(work.paused);
+  assert.deepEqual(work.snapshot(), { ended: { status: "Stopped", error: "Stopped." }, queue: ["Then sum them up"] });
+
+  // Nothing comes back to an empty message field either. Without the agent's hands on it, it does.
+  for (const [kept, draft] of [[true, ""], [false, "Try this"]]) {
+    const failed = new TurnQueue();
+    assert.deepEqual(failed.finish(failed.begin("Try this"), { error: "Offline", kept }, ""), { draft });
+    assert.equal(failed.label, "Failed");
+  }
+
+  // Stop & send goes on with the new message only.
+  const other = new TurnQueue();
+  const first = other.begin("A long answer");
+  other.stop(first, "Only the summary");
+  assert.deepEqual(other.finish(first, { ...stopped, kept: true }, ""), { draft: "", advance: true, scope: "verified" });
+  assert.deepEqual(other.snapshot().queue, ["Only the summary"]);
+});
+
 test("failed, declined and stopped messages stay separate from a new draft and cannot advance the queue", () => {
   for (const [response, label] of [
     [stopped, "Stopped"],

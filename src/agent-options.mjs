@@ -75,6 +75,11 @@ export function hasAgentHistory(chat) {
 
 const contextLevels = ["none", "last", "recent"];
 
+// The agent should know that a reply didn't get to its end, also when it said nothing.
+export const promptHistory = (history) => history.map((message) => message.ended ? { ...message,
+  text: [message.text, message.ended === "Stopped" ? "[The user stopped this reply.]" : "[This reply failed before it was finished.]"]
+    .filter(Boolean).join("\n\n") } : message);
+
 export function chatContext(history, context = "recent") {
   if (context === "none" || !contextLevels.includes(context)) return [];
   if (context === "last") return history.slice(-2);

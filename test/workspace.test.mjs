@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { describeModel } from "../prototype/agent-status.mjs";
-import { agentDefaults, effortLevels } from "../src/agent-options.mjs";
+import { agentDefaults, effortLevels, promptHistory } from "../src/agent-options.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 
 function fixture(t) {
@@ -316,6 +316,26 @@ test("a reply from the longest model ID at any effort can be saved, and nothing 
   }
   data.rows[0].chat.history[1].model = "m".repeat(161);
   assert.throws(() => store.save(data), /invalid workspace/);
+});
+
+test("a stopped or failed reply is saved with what it had, also when that is nothing", (t) => {
+  const { store } = fixture(t);
+  const data = workspace();
+  const { history } = data.rows[0].chat;
+  for (const ended of ["Stopped", "Failed"]) for (const text of ["", "The first half"]) {
+    history[1] = { role: "assistant", text, provider: "Codex", ended };
+    store.save(data);
+    assert.deepEqual(store.load(), data);
+  }
+  assert.deepEqual(promptHistory(history).map(({ text }) => text).slice(0, 2),
+    [history[0].text, "The first half\n\n[This reply failed before it was finished.]"]);
+  assert.equal(promptHistory([{ ...history[1], text: "", ended: "Stopped" }])[0].text, "[The user stopped this reply.]");
+  for (const wrong of [{ ended: "Finished" }, { ended: true }, { provider: undefined }, { role: "user" }]) {
+    const bad = structuredClone(data);
+    Object.assign(bad.rows[0].chat.history[1], wrong);
+    if (wrong.provider === undefined && "provider" in wrong) delete bad.rows[0].chat.history[1].provider;
+    assert.throws(() => store.save(bad), /invalid workspace/);
+  }
 });
 
 test("a chat keeps its account and its session setting, with or without a project", (t) => {

@@ -47,12 +47,18 @@ try {
     "Codex in No project <strong>text</strong>",
   );
   assert.equal(await page.locator(".response strong").count(), 0);
+  // Another provider gets a new chat. What was typed and the chat so far come along.
+  await draft.fill("Follow up");
   await click("[data-action=models]");
   await click('[data-provider="Claude Code"]');
   await click('[data-model=""]');
-  await send("Follow up");
+  await page.locator(".references .chat-chip").waitFor();
+  assert.match(await page.locator(".references p").innerText(), /Shared with Claude Code/);
+  assert.equal(await page.locator(".response").count(), 0);
+  assert.equal(await draft.inputValue(), "Follow up");
+  await click(".send");
   await page.locator(".response").waitFor();
-  assert.equal(await page.locator(".response p").innerText(), "Claude in No project <strong>text</strong>");
+  assert.equal(await page.locator(".response p").innerText(), "Claude in No project with history <strong>text</strong>");
   await page.reload();
   assert.deepEqual(await page.locator(".byline small").allInnerTexts(), ["Claude Code"]);
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(390, 760));
@@ -68,15 +74,19 @@ try {
   await send("Simulate failure");
   await page.locator("#compose .notice:not(:empty)").waitFor();
   assert.doesNotMatch(await page.locator("#compose .notice").innerText(), /Hidden provider error/);
-  assert.equal(await draft.inputValue(), "Simulate failure");
-  assert.equal(await page.locator(".response").count(), 1);
+  // A message the agent had stays in the chat, also when the reply fails or is stopped.
+  assert.equal(await draft.inputValue(), "");
+  assert.equal(await page.locator(".sent").last().innerText(), "Simulate failure");
+  assert.match(await page.locator(".response").last().innerText(), /Failed before it finished/);
   await waitForProvider("Wait for stop", "waiting");
   await click('[aria-label="Stop"]');
   await page
     .locator("#compose .notice")
     .getByText(/Stopped/)
     .waitFor();
-  assert.equal(await draft.inputValue(), "Wait for stop");
+  assert.equal(await draft.inputValue(), "");
+  assert.equal(await page.locator(".sent").last().innerText(), "Wait for stop");
+  assert.equal(await page.locator(".response").count(), 3);
   await waitForProvider("Wait for stop on reload", "waiting");
   await click("header .host");
   await page
@@ -89,11 +99,11 @@ try {
   await draft.waitFor();
   assert.equal(await draft.inputValue(), "Wait for stop on reload");
   assert.equal(await page.locator(".working").count(), 0);
-  assert.equal(await page.locator(".response").count(), 1);
+  assert.equal(await page.locator(".response").count(), 3);
   assert.ok(await draft.isEnabled());
   console.log("Reload interrupted a pending request and restored the draft without resubmitting.");
   console.log(
-    "Codex and Claude fixtures received text via stdin with separate chat histories, the reply rendered as text and reloaded. Failed and cancelled requests kept the draft.",
+    "Codex and Claude fixtures received text via stdin with separate chat histories, the reply rendered as text and reloaded. Failed and stopped requests stayed in the chat.",
   );
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1170, 778));
@@ -104,6 +114,7 @@ try {
   }, project);
   await click("[data-action=projects]");
   await click("[data-view=open]");
+  await page.locator("#project-picker").waitFor({ state: "detached" });
   assert.match(await page.locator("[data-action=models]").innerText(), /Claude Code/, "A new chat keeps the last provider");
   await click("[data-action=models]");
   await click('[data-provider="Codex"]');

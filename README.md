@@ -119,7 +119,7 @@ A conversation belongs to the account that wrote it. When a sign-in is kept in a
 
 Antigravity can’t say who is signed in, so Syl never continues a session there. Each message starts fresh with the context you selected. If you switch accounts in Antigravity, its chats go on with the new one. Start a new chat if it shouldn’t get the old messages.
 
-Changing the model, effort, access, account or project starts a fresh session, and so does a stopped or failed reply. The next message then carries the context you selected. **Start fresh next time** and **Save settings** forget the current session. The chat remains in Syl and the old session remains with the CLI. CLIs delete old sessions. If this chat’s session is gone, Syl says so and puts your message back. Send it again to continue from the recent messages.
+Changing the model, effort, access, account or project starts a fresh session, and so does a stopped or failed reply. The next message then carries the context you selected. **Start fresh next time** and **Save settings** forget the current session. The chat remains in Syl and the old session remains with the CLI. CLIs delete old sessions. If this chat’s session is gone, your message continues from the recent messages instead.
 
 You can switch chats as work progresses. The sidebar shows which chat is working, waiting for approval, finished or needs attention. Only completed replies and their prompts join the saved history.
 
@@ -152,7 +152,7 @@ Keep typing while a local agent works. **Enter** or **Queue** adds a follow-up t
 
 - Select a queued message to edit it, or use its **×** to remove it. **Pause** holds the queue while the current reply continues. If the reply finishes during an edit, the queue waits for you.
 - **Stop** cancels the current reply. To change direction, type a new message and choose **Stop & send**. The current CLI connections take one prompt at a time. Syl sends the replacement only after it confirms cancellation. Other follow-ups stay paused. If the original run finishes or fails first, the replacement stays unsent.
-- If an edit is declined, a run fails or you stop it, look for the unfinished prompt in the composer or at the front of the paused queue. Check the files before retrying. Edits already made stay on disk. **Resume** sends the queue in order and leaves the text in the composer alone.
+- If a reply fails or you stop it, your message stays in the chat with what the agent wrote until then. **Try again** sends the message once more, with its files and referenced chats. Check the project first, because edits already made stay on disk. A message that never reached the agent returns to the message field, or to the front of the paused queue. **Resume** sends the queue in order and leaves the text in the composer alone.
 
 Closing a chat pauses queued follow-ups. Switching chats lets them continue. Restarting Syl restores unfinished messages locally with sending paused. Review the queue before resuming, especially if the agent may have finished work just before the interruption.
 
@@ -165,7 +165,7 @@ This is the one way a conversation reaches another account or provider, and only
 - The agent gets the title, cut after 100 characters, and the saved messages, marked as quoted context and kept apart from your words and this chat’s history. The newest messages go first, up to 65,536 characters shared by all quoted chats and their titles. A note such as **Newest 44 of 120 messages, the oldest shortened** says what was left out. Attachments, drafts, tool details and your own label for the chat stay behind.
 - The text is taken when you press **Send** or **Queue**, or choose **Stop & send**. Later messages in the quoted chat don’t join it. Select a queued message to see its chats and who receives them, or to remove a chat. The other chats keep the amounts shown. Editing a failed message clears the reason it failed, and the queue stays paused until you choose **Resume**.
 - The quoted text goes with that one message. An agent that keeps its session remembers it. Without a session, reference the chat again when a later message needs it.
-- If the message fails or is stopped, it comes back with its chats. If another coordinator took over a mission or the sign-in changed in the meantime, Syl sends nothing. Check who receives the chats, then send again, or save the queued message.
+- If the message fails or is stopped, it stays in the chat, and **Try again** sends it with its chats. After a restart they go along as they are by then. If another coordinator took over a mission or the sign-in changed in the meantime, Syl sends nothing. Check who receives the chats, then send again, or save the queued message.
 
 The sent message keeps the names of the quoted chats. Click one to open the original. If you undo the import of a quoted chat, its name stays and the link goes. A message you haven’t sent yet waits until you remove it.
 
@@ -189,7 +189,7 @@ When Syl can’t verify that the task uses the shared chat’s sign-in, sharing 
 
 In a project with Auto or Full access, the agent can start, list, wait for, redirect and cancel tasks from the first message. Each task starts on a new branch and in a separate folder at the last commit. It inherits the chat’s sign-in and access limits. The agent can select a model or effort for a task. Only you can assign a different provider or account. Results return to the agent and appear in the chat. A chat can have eight unfinished tasks. A child cannot create other Syl tasks.
 
-Syl offers these tools to the CLI as an MCP server named `syl` on `127.0.0.1`. The key is valid for that chat’s tasks until the reply ends. Codex and Claude Code receive it through the environment. Antigravity receives it in its session setup over standard input. If a new chat started tasks and its reply failed or was stopped, the draft stays in the sidebar with its tasks, even when empty. Their results arrive once you send it again. Choosing another agent or account for it starts a separate chat. An agent replying in a closed chat can start tasks too.
+Syl offers these tools to the CLI as an MCP server named `syl` on `127.0.0.1`. The key is valid for that chat’s tasks until the reply ends. Codex and Claude Code receive it through the environment. Antigravity receives it in its session setup over standard input. If the reply that started tasks fails or is stopped, the chat keeps them and gets their results. An agent replying in a closed chat can start tasks too.
 
 ### Missions
 

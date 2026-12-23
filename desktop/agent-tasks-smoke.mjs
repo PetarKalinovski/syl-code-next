@@ -58,6 +58,7 @@ async function exercise(width) {
       const chooseProject = async () => {
         await click("[data-action=projects]");
         await click("[data-view=open]");
+        await page.locator("#project-picker").waitFor({ state: "detached" });
       };
       const newChat = () => click(width > 680 ? "#new" : "header [data-action=new]");
 
@@ -146,50 +147,31 @@ async function exercise(width) {
         await page.waitForTimeout(25);
       }
       await click("[data-action=stop]");
-      await page.waitForFunction(() => document.querySelector("#compose textarea").value === "Start: omega");
-      await nav();
-      const omega = page.locator("nav .child-row").filter({ hasText: "Write omega" });
-      await omega.filter({ hasText: "Waiting for first reply" }).waitFor();
-      // Its result waits for the chat's first reply.
-      await omega.click();
-      await page.locator(".task-panel small").filter({ hasText: "saved once the chat has its first reply" }).waitFor();
-      assert.equal(await page.locator(".task-panel [data-retry]").isVisible(), false);
-      await click(".task-panel [data-close]");
-      await hide();
-      await page.locator("#compose textarea").fill("");
+      // The message stays with the stopped reply, so the task has a chat to report to.
+      await page.locator(".ended").waitFor();
+      assert.equal(await page.locator("#compose textarea").inputValue(), "");
+      await reply("Wrote omega.txt").waitFor();
       await restart();
-      const draftRow = (await snapshot()).rows.find((row) => row.chat.unsent && row.chat.taskKey);
-      assert.ok(draftRow, "The draft with a task was kept");
-      await nav();
-      await omega.waitFor();
-      await hide();
+      await reply("Wrote omega.txt").waitFor();
+      const stopped = await snapshot();
+      const omegaRow = stopped.rows.find((row) => row.chat.id === stopped.selected);
+      assert.deepEqual(omegaRow.chat.history.map((m) => m.ended ?? m.task?.parent ?? m.text), ["Start: omega", "Stopped", omegaRow.chat.id]);
       // Another provider starts a separate chat instead of taking the task.
       await click("[data-action=models]");
       await click('[data-provider="Claude Code"]');
       await click('[data-model=""]');
       const switched = await snapshot();
-      assert.notEqual(switched.selected, draftRow.chat.id);
+      assert.notEqual(switched.selected, omegaRow.chat.id);
       assert.equal(switched.rows.find((row) => row.chat.id === switched.selected).chat.taskKey, undefined);
-      const original = switched.rows.find((row) => row.chat.id === draftRow.chat.id).chat;
-      assert.deepEqual([original.taskKey, original.model ?? "Codex"], [draftRow.chat.taskKey, "Codex"]);
-      await nav();
-      // A chat's tasks are listed right after its row.
-      await omega.locator("xpath=preceding-sibling::div[contains(@class, 'row')][1]").locator("[data-action=open]").click();
-      await hide();
-      await send("Peek");
-      await reply("Listed").waitFor();
-      await reply("Wrote omega.txt").waitFor();
-      const delivered = await snapshot();
-      const omegaChat = delivered.rows.find((row) => row.chat.taskKey === draftRow.chat.taskKey).chat;
-      assert.match(omegaChat.id, /^chat-\d+$/);
-      assert.deepEqual(omegaChat.history.filter((m) => m.task).map((m) => [m.text, m.task.parent]), [["Wrote omega.txt", omegaChat.id]]);
+      const original = switched.rows.find((row) => row.chat.id === omegaRow.chat.id).chat;
+      assert.deepEqual([original.taskKey, original.model ?? "Codex"], [omegaRow.chat.taskKey, "Codex"]);
 
       // No save ever recorded a prompt as both answered and still in flight.
       for (const data of persisted) for (const row of data.rows) {
         const asked = row.chat.history.findLast((message) => message.role === "user")?.text;
         assert.ok(!row.inFlight || row.inFlight !== asked, "Saved " + JSON.stringify(row.inFlight) + " as answered and in flight");
       }
-      console.log(width, "A reloaded empty chat opened. A new chat's agent started two tasks, waited for both and saw their results in the saved chat. Each ended turn's key was refused and a later turn listed the tasks, for Codex and Claude Code. Read only got no tools. A stopped first reply kept its task through a reload and a provider switch, held the result until the chat's first reply, then delivered it. No save recorded a prompt as answered and in flight.");
+      console.log(width, "A reloaded empty chat opened. A new chat's agent started two tasks, waited for both and saw their results in the saved chat. Each ended turn's key was refused and a later turn listed the tasks, for Codex and Claude Code. Read only got no tools. A stopped first reply kept its message and its task's result through a reload and a provider switch. No save recorded a prompt as answered and in flight.");
     });
   } finally {
     await server?.close();

@@ -94,6 +94,12 @@ export class TurnQueue {
     return this.active;
   }
 
+  // What the agent wrote before it was stopped or failed.
+  written() {
+    const { notes, partial } = this.active;
+    return [...notes, partial].filter((text) => text.trim()).join("\n\n");
+  }
+
   // An agent often writes a few short messages before its answer. Keep them
   // readable while it works. Only the final answer joins the saved history.
   // A correction replaces some of them, and the text being written.
@@ -159,6 +165,7 @@ export class TurnQueue {
     return true;
   }
 
+  // kept: the agent had the message, so it stays in the chat with what was written so far.
   // A stop request can race a successful reply. Only the original run can
   // confirm cancellation. An IPC acknowledgement alone must never send text.
   finish(turn, response, draft) {
@@ -189,7 +196,7 @@ export class TurnQueue {
       this.error = error || "No complete answer. Check the project before retrying.";
       this.linked = turn.fromLink;
       // The sender keeps a failed linked message. A local retry would duplicate it.
-      if (turn.fromLink) return { draft };
+      if (turn.fromLink || response.kept) return { draft };
       if (!restore(turn)) {
         this.pause();
         this.error += " Check the first queued message before resuming.";
