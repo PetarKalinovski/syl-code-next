@@ -83,6 +83,7 @@ async function exercise(width) {
         folder = path;
         await click("[data-action=projects]");
         await click("[data-view=open]");
+        await page.locator("#project-picker").waitFor({ state: "detached" });
       };
 
       // The default has a name. It differs once the CLI may use its own settings.
@@ -155,6 +156,10 @@ async function exercise(width) {
       await row("Sonnet 5.6").click();
       await shows("Claude Code · Work · Sonnet 5.6 · High");
       assert.notEqual((await current()).id, first.id);
+      // The other account sees the first chat only if it stays attached.
+      assert.match(await find(".references").innerText(), /Shared with Claude Code · Work[\s\S]*Name three herbs/);
+      await fits();
+      await click(".references [data-action=drop-reference]");
       await send("Plan the beds", 1);
       const work = (await lines("calls")).at(-1);
       assert.equal(work.home, join(dir, "work"));
@@ -165,6 +170,9 @@ async function exercise(width) {
       // New chats start with what was last used, and prefer their own project.
       await page.keyboard.press("ControlOrMeta+Shift+o");
       await shows("Claude Code · Work · Sonnet 5.6 · High");
+      assert.equal((await current()).project, first.project, "A new chat stays in the open project");
+      await click("[data-action=projects]");
+      await click('#project-picker [data-project=""]');
       assert.equal((await current()).project, null);
       const hint = page.getByText("Choose a project to let them edit.");
       assert.equal(await hint.count(), 1);

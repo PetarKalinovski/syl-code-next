@@ -110,6 +110,7 @@ async function exercise(width) {
 
       await click("[data-action=projects]");
       await click("[data-view=open]");
+      await page.locator("#project-picker").waitFor({ state: "detached" });
       await settings();
       await account.selectOption("Work");
       await remember.check();
@@ -130,17 +131,20 @@ async function exercise(width) {
       await settings();
       assert.match(await usage.innerText(), /1,234 input · 53 output tokens/);
       assert.match(await usage.innerText(), /5 hours · 75% left · resets/);
-      assert.ok(await apply.isDisabled());
+      assert.ok(await apply.isEnabled(), "A queued message doesn’t lock the settings");
       await shot("work-usage");
       await account.selectOption("Personal");
       await usage.waitFor({ state: "hidden" });
       assert.ok(await remember.isChecked(), "The new chat keeps a session of its own");
       assert.equal(await apply.innerText(), "Start new chat");
-      assert.match(await find("#agent-settings .separate").innerText(), /new chat starts in Auto/);
+      assert.match(await find("#agent-settings .separate").innerText(), /new chat with what you typed[^]*It starts in Auto/);
       await shot("separate-chat");
       await apply.click();
-      assert.equal(await draft.inputValue(), "");
+      // What was typed comes along. The work chat is attached and leaves nothing behind once it is taken off.
+      assert.equal(await draft.inputValue(), "Keep my work draft");
       assert.equal(await find(".response,.follow-ups").count(), 0);
+      assert.match(await find(".references").innerText(), /Shared with Codex · Personal when you send[^]*Check the release notes/);
+      await click(".references [data-action=drop-reference]");
       await send("Plan a weekend walk");
       await reply(1);
       const next = await selected();
@@ -175,7 +179,7 @@ async function exercise(width) {
       await page.keyboard.press("Escape");
       await restart();
       await open("Check the release notes");
-      assert.equal(await draft.inputValue(), "Keep my work draft");
+      assert.equal(await draft.inputValue(), "");
       assert.equal(await find(".queue-edit .clip").innerText(), "Work only follow-up");
       await click("[data-action=queue-toggle]");
       await reply(3);
@@ -300,7 +304,8 @@ async function exercise(width) {
       await usage.waitFor({ state: "hidden" });
       assert.equal(await apply.innerText(), "Start new chat");
       await apply.click();
-      assert.equal(await draft.inputValue(), "");
+      assert.equal(await draft.inputValue(), "I typed instead");
+      await click(".references [data-action=drop-reference]");
       assert.equal((await calls()).length, 6);
 
       // Another model or effort of the same account carries on in this chat,

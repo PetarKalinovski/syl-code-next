@@ -121,6 +121,7 @@ async function exercise(width) {
       await page.keyboard.press("ControlOrMeta+Shift+o");
       await click("[data-action=projects]");
       await click("[data-view=open]");
+      await page.locator("#project-picker").waitFor({ state: "detached" });
       await settings();
       assert.ok(await keep.isChecked());
       await capture("memory-settings");
@@ -216,6 +217,9 @@ async function exercise(width) {
         await find(".notice").filter({ hasText: "is signed in to another account now" }).waitFor();
         await choose();
         assert.deepEqual([(await current()).history, (await current()).owner], [[], undefined]);
+        // What was typed is there. The chat so far goes to this account only if it stays attached.
+        assert.equal(await find("#compose textarea").inputValue(), "And now?");
+        await click(".references [data-action=drop-reference]");
         await send("Hello from the other one", 1, "I read");
         assert.deepEqual([(await last()).texts, (await last()).resume], [["Hello from the other one"], ""]);
         assert.notEqual((await current()).owner, whole.owner);
@@ -234,6 +238,7 @@ async function exercise(width) {
       await click('#model-picker [data-provider="Codex"]');
       await find("#model-picker [name=account]").selectOption("Work");
       await click('#model-picker [data-model=""]:enabled');
+      await click(".references [data-action=drop-reference]");
       await send("Read at work", 1, "I read");
       assert.deepEqual([(await last()).home, (await last()).resume, (await last()).kept, (await last()).texts],
         [work, "", true, ["Read at work"]]);
@@ -263,11 +268,13 @@ async function exercise(width) {
       }]) {
         await choose();
         assert.deepEqual((await current()).history, []);
+        await click(".references [data-action=drop-reference]");
         await send("Hello from the second", 1, "I read");
         assert.deepEqual((await last()).texts, ["Hello from the second"]);
         await nav();
         await find(".row").filter({ hasText: "Whose is this?" }).locator("[data-action=open]").click();
-        assert.deepEqual(await current(), unknown);
+        const { linkKey, ...same } = await current();
+        assert.deepEqual(same, unknown);
       }
       // Once a reply names the account, the model can change in the chat again.
       await signIn("first@example.invalid");

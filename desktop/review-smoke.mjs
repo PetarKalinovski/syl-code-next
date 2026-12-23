@@ -197,7 +197,9 @@ for (const width of [1170, 390]) {
       await click("[data-action=models]");
       await click('[data-provider="Claude Code"]');
       await click('[data-model=""]');
-      assert.equal(await draft.inputValue(), "");
+      // What was typed comes along to the new chat, with the chat so far attached.
+      assert.equal(await draft.inputValue(), explained);
+      await click(".references [data-action=drop-reference]");
       await click("[data-action=mode]");
       await click('[data-value="Read only"]');
       await send("Read this first");
@@ -212,7 +214,7 @@ for (const width of [1170, 390]) {
         await page.locator(".row").filter({ hasText: title }).locator("[data-action=open]").click();
       };
       await selectChat("Give blank notes");
-      assert.equal(await draft.inputValue(), explained);
+      assert.equal(await draft.inputValue(), "");
       await links.first().click();
       await undone();
       assert.match(await panel.innerText(), /legacy.txt/);

@@ -81,10 +81,11 @@ export function editAgentSettings({ agents, provider, chat, hasContent, moved, u
         (queued ? "Queued messages will pause. " : "") + "Other tasks keep their settings."
       : "";
     dialog.querySelector(".separate").textContent = branch
-      ? "Your history, drafts and queue stay in the original chat. The new chat starts in " +
+      ? "This starts a new chat with what you typed" + (choice.provider === "Antigravity" ? "" : " and this chat as a reference you can remove") +
+        (queued ? ". Queued messages stay here. It starts in " : ". It starts in ") +
         (accessFor(chat) === "Read only" ? "Read only" : "Auto") + " on this computer."
       : verify ? "Check the CLI sign-in for this chat. Verifying keeps your draft and queue here without sending messages or starting a task."
-      : details || (queued ? "Finish or remove queued messages before changing this chat’s settings." : "");
+      : details || (queued ? "Queued messages use the new settings." : "");
     dialog.querySelector(".context-hint").textContent = context.value === "none"
       ? "Syl leaves out earlier messages. The agent still has its selected project access."
       : "Only this chat’s messages are included, up to 32,768 characters.";
@@ -97,7 +98,7 @@ export function editAgentSettings({ agents, provider, chat, hasContent, moved, u
         : "The agent still knows the files it read and the commands it ran. The CLI stores this on your computer.";
     }
     if (fresh) fresh.hidden = separate() || limited || !remember.checked;
-    apply.disabled = !choice?.profile || (!mission && queued && !branch && !verify);
+    apply.disabled = !choice?.profile;
     apply.textContent = branch ? "Start new chat" : verify ? "Verify sign-in" :
       restart ? "Stop & restart" : running ? "Apply after reply" : "Save settings";
   }

@@ -1777,9 +1777,19 @@ function chooseModel(chat, anchor) {
   });
 }
 
+// Another provider or account can't continue the conversation itself. What was typed
+// comes along, with the chat so far as a reference the user can take off again.
 function startAgentChat(chat, provider, options) {
   const mode = chat.project && !editAccess(chat) ? "Read only" : undefined;
+  const text = session.draft(chat);
+  const { references } = workFor(chat);
+  clearComposer(chat);
+  trackDraft(chat);
   start(chat.machineId, chat.project, provider, options, mode);
+  session.setDraft(current, text);
+  const known = !quotable(chat) || provider === "Antigravity" || references.length >= referenceLimits.chats ||
+    references.some(({ key }) => key === chat.linkKey);
+  changeReferences(workFor(current), known ? references : [referenceTo(chat), ...references]);
 }
 
 function configureAgent(chat, verify = needsVerification(chat), selected) {

@@ -96,7 +96,7 @@ export function modelPicker({ anchor, agents, initial, editable, mission, separa
       !matches.length ? "No matching models." : !options.length ? "Model list unavailable. Use the default or enter a model ID in More settings." : "");
     message.textContent = mission ? "Changing models starts a fresh session in this mission. Queued messages will pause." :
       separate && provider && (provider !== initial.provider || account !== initial.account || !initial.profile)
-        ? "Picking one starts a new chat, so this conversation isn’t sent to another account." : "";
+        ? "Picking one starts a new chat with what you typed." + (provider === "Antigravity" ? "" : " This chat comes along as a reference you can remove.") : "";
     footer.disabled = !state;
     renderEffort();
     renderLimit();
