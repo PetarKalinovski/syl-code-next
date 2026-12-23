@@ -465,3 +465,19 @@ for (const replace of [false, true]) {
     assert.equal(restored.active, null);
   });
 }
+
+test("linked devices never see which chats were quoted or what they said", async (t) => {
+  const snapshot = saved();
+  const [row] = snapshot.rows;
+  const key = randomUUID();
+  row.chat.linkKey = randomUUID();
+  row.chat.history[0].references = [{ key, title: "Private plans", messages: 3, total: 9 }];
+  row.references = [{ key, title: "Private plans" }];
+  row.queue = [{ text: "secret", quoted: { to: { provider: "Codex", account: "" }, chats: [{ key, title: "Private plans", through: 9, room: 400 }] } }];
+  const { join } = fixture(t, snapshot);
+  const { view } = await join();
+  assert.equal(view.busy, true);
+  assert.deepEqual(view.messages, [{ role: "user", text: "Will it rain?" }, { role: "assistant", text: "Yes." }]);
+  assert.doesNotMatch(JSON.stringify(view), /Private plans|secret|references|linkKey/);
+  assert.ok(!JSON.stringify(view).includes(key));
+});

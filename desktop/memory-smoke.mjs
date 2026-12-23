@@ -282,6 +282,7 @@ async function exercise(width) {
       await signIn("first@example.invalid");
       await send("It is mine", 2, "I read");
       assert.deepEqual([(await current()).owner, (await current()).unverified, (await last()).kept], [whole.owner, undefined, true]);
+      assert.deepEqual([(await current()).partly, whole.partly], [true, undefined], "Nobody knows who wrote the first reply");
       await pickModel("opus");
       assert.deepEqual([(await current()).id, (await current()).history.length], [unknown.id, 4]);
 

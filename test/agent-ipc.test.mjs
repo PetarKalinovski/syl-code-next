@@ -968,9 +968,13 @@ test("no configured account can have the name of the CLI's own sign-in", async (
     await writeFile(file, JSON.stringify({ Codex: { [label]: path } }));
     await assert.rejects(accounts.list("Codex"), /distinct name/);
   }
-  // One that was accepted before keeps working.
-  await writeFile(file, JSON.stringify({ Codex: { "Current sign-in": path } }));
-  assert.deepEqual(await accounts.list("Codex"), ["Current sign-in"]);
+  // Those that were accepted before keep working, also beside a name that looks the same.
+  const before = ["Current sign-in", "Work", "My work", "My  work"];
+  const homes = Object.fromEntries(before.map((label, index) => [label, index ? path + "-" + index : path]));
+  for (const home of Object.values(homes).slice(1)) await mkdir(home);
+  await writeFile(file, JSON.stringify({ Codex: homes }));
+  assert.deepEqual(await accounts.list("Codex"), before);
+  for (const label of before) assert.equal((await accounts.resolve("Codex", label)).path, homes[label]);
 });
 
 test("an Auto or Full access turn gets task tools for its own chat until the turn ends", async (t) => {
@@ -1054,4 +1058,62 @@ test("a mission's brief reaches its CLI, and an invalid one launches nothing", a
     assert.match((await send(patch)).error, /A mission needs Auto or Full access/, JSON.stringify(patch).slice(0, 60));
   }
   assert.equal((await calls()).length, 1);
+});
+
+test("quoted chats reach the CLI with their own message only, and an invalid quote launches nothing", async (t) => {
+  const { send, root, path } = await fixture(t);
+  const bin = await installEditFixture(root);
+  process.env.PATH = bin;
+  await writeFile(join(path, ".fixture"), bin);
+  const calls = async () => (await readFile(join(bin, "calls"), "utf8")).trim().split("\n").map(JSON.parse);
+  const quote = { title: "Colours", writers: ["Claude Code"], total: 1, shortened: false, messages: [{ role: "user", text: "Pick blue" }] };
+  assert.equal((await send({ quotes: [quote] })).answer, "Updated sample.txt");
+  assert.match((await calls()).at(-1).input, /"quotedChat":"Colours".*Pick blue/);
+  assert.equal((await send({})).answer, "Updated sample.txt");
+  assert.doesNotMatch((await calls()).at(-1).input, /Pick blue/);
+  assert.match((await send({ quotes: [{ ...quote, title: "" }] })).error, /Remove the quoted chats/);
+  assert.equal((await calls()).length, 2);
+});
+
+test("the page can compare a sign-in with a chat's account without learning who it is", async (t) => {
+  let who = "first@example.invalid";
+  const { root, handlers, trusted, send } = await fixture(t, undefined, undefined, async (provider, home) => {
+    if (who instanceof Error) throw who;
+    return home ? "work@example.invalid" : who;
+  });
+  await mkdir(join(root, "work"));
+  await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ "Claude Code": { Work: join(root, "work") } }));
+  await writeFile(join(root, "claude"), `#!/bin/sh
+while IFS= read -r line; do :; done
+printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"Ready"}'
+`, { mode: 0o700 });
+  const owner = (label, provider = "Claude Code", sender = trusted) => handlers["syl:owner"](sender, provider, label);
+  const reply = await send({ provider: "Claude Code", editable: false });
+  assert.match(reply.owner, /^[a-f0-9]{64}$/);
+  assert.deepEqual(await owner(""), { owner: reply.owner });
+  const work = await owner("Work");
+  assert.match(work.owner, /^[a-f0-9]{64}$/);
+  assert.notEqual(work.owner, reply.owner);
+  who = "second@example.invalid";
+  assert.notEqual((await owner("")).owner, reply.owner);
+  assert.deepEqual(await owner("", "Claude Code", {}), {}, "Another window learns nothing");
+  assert.deepEqual([await owner("", "Other"), await owner("Missing"), await owner(1)], [{}, {}, {}]);
+  for (who of ["", new Error("PRIVATE")]) assert.deepEqual(await owner(""), { owner: undefined });
+  // Claude Code says the same about every API key, so the profile counts as well.
+  who = "ANTHROPIC_API_KEY";
+  const keyed = await send({ provider: "Claude Code", editable: false });
+  assert.notEqual(keyed.owner, reply.owner);
+  assert.deepEqual([await owner(""), await owner("Work")],
+    [{ owner: keyed.owner, profile: (await handlers["syl:accounts"](trusted, "Claude Code", "")).profile }, work]);
+  // Antigravity never says who it is. Codex keeps its sign-in in a file, which tells accounts apart.
+  who = "";
+  assert.deepEqual(await owner("", "Antigravity"), { owner: undefined });
+  const home = join(root, ".codex");
+  await mkdir(home, { recursive: true });
+  await writeFile(join(home, "auth.json"), "First");
+  const { profile, ...rest } = await owner("", "Codex");
+  assert.deepEqual([profile === (await handlers["syl:accounts"](trusted, "Codex", "")).profile, rest], [true, {}]);
+  await rm(join(home, "auth.json"));
+  await writeFile(join(home, "auth.json"), "Second");
+  assert.notEqual((await owner("", "Codex")).profile, profile);
 });

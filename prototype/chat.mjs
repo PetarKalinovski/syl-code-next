@@ -6,9 +6,11 @@ import {
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { searchSaved } from "./saved-search.mjs";
 import { clearFiles, fileTray, readFiles } from "./attachments.mjs";
+import { pickReferences, sentChips, signInName, stagedChips } from "./chat-references.mjs";
 import { copyReply, fileNames, markdown, messageActions, toolDetails } from "./messages.mjs";
 import { rememberWork, workLog } from "./work-log.mjs";
 import { picked } from "../src/attachments.mjs";
+import { describeQuote, quotable, quoteChats, quoteSummary, referenceLimits, referenceTo, sameReceiver, shareRoom } from "../src/chat-references.mjs";
 import { deliverTask, isTaskParent } from "../src/task-data.mjs";
 import { editMission } from "./missions.mjs";
 import { taskList, taskReceipt } from "./tasks.mjs";
@@ -102,6 +104,8 @@ function lookAgain() {
 function incoming(chat) {
   if (!chat.unsent) session.reopen(chat);
   arrived(chat);
+  // The composer can quote this chat, and says how much of it goes along.
+  referenceTray();
 }
 
 const activeChats = new Map();
@@ -125,7 +129,8 @@ function holdsTasks(chat) {
 function trackDraft(chat) {
   if (!chat.unsent) return;
   const work = workByChat.get(chat);
-  if (session.draft(chat) || work?.active || work?.items.length || work?.files || holdsTasks(chat) || chat.mission) drafts.add(chat);
+  if (session.draft(chat) || work?.references.length || work?.active || work?.items.length || work?.files || holdsTasks(chat) ||
+      chat.mission) drafts.add(chat);
   else drafts.delete(chat);
 }
 
@@ -210,7 +215,7 @@ for (const row of restored) {
   if (row.inFlight) delete chat.agentSession;
   const work = workFor(chat);
   // Unsent words alone don't tie a draft to settings nobody chose for it.
-  if (row.inFlight || row.queue?.length || (row.draft && !chat.inherited)) recoveredWork.add(work);
+  if (row.inFlight || row.queue?.length || ((row.draft || row.references) && !chat.inherited)) recoveredWork.add(work);
   session.setDraft(chat, work.restore(row));
   // It was interrupted when Syl closed, so nobody saw it stop.
   if (row.inFlight) markUnread(stateOf(chat), true);
@@ -347,8 +352,8 @@ function saveWorkspace(incoming = null, switchKey) {
   if (current.unsent && !incoming) unsent.add(current);
   for (const chat of unsent) {
     const work = workByChat.get(chat);
-    if ((chat !== current || incoming) && !session.draft(chat) && !work?.active && !work?.items.length && !holdsTasks(chat) &&
-        !chat.mission)
+    if ((chat !== current || incoming) && !session.draft(chat) && !work?.references.length && !work?.active && !work?.items.length &&
+        !holdsTasks(chat) && !chat.mission)
       unsent.delete(chat);
   }
   const snapshot = {
@@ -423,6 +428,83 @@ compact.addEventListener("change", () => {
 });
 syncSidebar();
 
+const chatByKey = (key) => session.snapshot().find(({ chat }) => chat.linkKey === key)?.chat;
+const receiverOf = (chat) => ({ provider: modelFor(chat), account: chat.agent?.account ?? "",
+  ...(chat.owner && { owner: chat.owner }), ...(chat.agent?.profile && { profile: chat.agent.profile }) });
+const missing = (references) => references.some(({ key }) => !chatByKey(key));
+
+// How the chats stand now, or stood when the user pressed Send.
+const quotesOf = (references) =>
+  quoteChats(references.map(({ key, title, through, room }) => ({ title, through, room, chat: chatByKey(key) })));
+
+function referenceChip({ key, title }, note) {
+  const chat = chatByKey(key);
+  return { key, note, gone: !chat, name: chat ? displayName(stateOf(chat), title) : quietMode() ? "Quoted chat" : title };
+}
+
+function pendingChips(references) {
+  const found = references.filter(({ key }) => chatByKey(key));
+  const quotes = quotesOf(found);
+  return references.map((item) => referenceChip(item, found.includes(item)
+    ? describeQuote(quoteSummary(quotes[found.indexOf(item)])) : "No longer on this computer. Remove it to send."));
+}
+
+const recordedChips = (references) => references?.map((item) => {
+  const chip = referenceChip(item, describeQuote(item));
+  return chip.gone ? { ...chip, note: chip.note + ". No longer on this computer" } : chip;
+});
+
+// The chats a message takes along, fixed when the user presses Send.
+function quotedNow(chat) {
+  const { references } = workFor(chat);
+  if (!references.length) return;
+  const chats = references.map((item) => ({ ...item, through: chatByKey(item.key).history.length }));
+  const rooms = shareRoom(chats.map(({ key, title, through }) => ({ title, through, chat: chatByKey(key) })));
+  return { to: receiverOf(chat), chats: chats.map((item, i) => ({ ...item, room: rooms[i] })) };
+}
+
+let refreshPicker;
+function referenceTray() {
+  refreshPicker?.();
+  const tray = $("#compose .references");
+  if (!tray) return;
+  const { references } = workFor(current);
+  tray.hidden = !references.length;
+  tray.innerHTML = references.length ? `<p>Shared with ${escape(signInName(receiverOf(current)))} when you send</p>
+    <div class="chat-chips">${stagedChips(pendingChips(references))}</div>` : "";
+}
+
+const projectName = (chat) => importedName(importedGroup(chat)) || folderLabel(chat.project) || "No project";
+// What a search for a chat looks through, besides its messages.
+const chatFields = (chat) => [chat.title, stateOf(chat).alias, displayName(stateOf(chat), "", chat.unsent),
+  importedName(importedGroup(chat)), chat.project || "No project", machine(chat).name];
+
+function chooseReferences() {
+  const work = workFor(current);
+  const key = (other) => other.linkKey ? work.references.findIndex((item) => item.key === other.linkKey) : -1;
+  refreshPicker = pickReferences({
+    agents, receiver: () => receiverOf(current),
+    chats() {
+      const { active, settled } = session.list();
+      const closed = new Set(settled);
+      return [...active, ...settled].filter((other) => !same(other, current) && quotable(other)).map((other) => ({
+        chat: other, provider: modelFor(other), name: displayName(stateOf(other), other.title), fields: chatFields(other),
+        place: [projectName(other), closed.has(other) && "Closed"].filter(Boolean).join(" · "),
+      }));
+    },
+    chosen: (other) => key(other) >= 0,
+    toggle(other) {
+      const index = key(other);
+      if (index < 0 && work.references.length >= referenceLimits.chats) return false;
+      changeReferences(work, index < 0 ? [...work.references, referenceTo(other)] : work.references.toSpliced(index, 1));
+    },
+    closed() {
+      refreshPicker = undefined;
+      $("#compose textarea").focus();
+    },
+  });
+}
+
 const taskParent = (task) => [...session.snapshot().map((row) => row.chat), ...drafts, current]
   .find((chat) => isTaskParent(chat, task));
 tasks = window.sylTasks && taskList({
@@ -496,7 +578,7 @@ function row(chat, closed = false, mission = false, top) {
       <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>${top ? topLine(topStatus(chat), placeOf(chat)) : (summary
         ? `<small class="mission-status">${escape(modelFor(chat))} · No active tasks</small>`
         : `<small>${escape(subtitle)}</small>`) + badge}</span>
-      ${top || badge ? "" : session.draft(chat) || work?.files ? "<em>Draft</em>" : chat.age ? `<time>${chat.age}</time>` : ""}
+      ${top || badge ? "" : session.draft(chat) || work?.files || work?.references.length ? "<em>Draft</em>" : chat.age ? `<time>${chat.age}</time>` : ""}
     </button>
     ${top ? fold : ""}
     ${
@@ -594,9 +676,8 @@ function sidebar() {
       const work = workByChat.get(chat);
       const state = stateOf(chat);
       if (!activitiesOf(chat).some((activity) => includesChat(category, state, activity))) return false;
-      return !filter || matchesChat(words, [chat.title, state.alias, displayName(state, "", chat.unsent),
-        importedName(importedGroup(chat)), chat.project || "No project", machine(chat).name,
-        session.draft(chat), work?.active?.text], work?.items.length ? [...work.items, ...chat.history] : chat.history);
+      return !filter || matchesChat(words, [...chatFields(chat), session.draft(chat), work?.active?.text],
+        work?.items.length ? [...work.items, ...chat.history] : chat.history);
     });
     const closed = new Set(settled);
     $("nav").innerHTML = `<div class="results">
@@ -781,11 +862,11 @@ function feed() {
     return;
   }
   $("#feed").innerHTML = `<article class="column">${missionCard(current, running)}${current.history
-    .map(({ role, text, provider, model, task }, i) => {
+    .map(({ role, text, provider, model, task, references }, i) => {
       const extra = results.get(current.history[i]);
       // Task answers refer to a separate checkout outside the parent project's grant.
       const root = agents && !task ? current.project : null;
-      if (role === "user") return `<div class="sent">${markdown(text, root)}${fileNames(extra?.files)}</div>`;
+      if (role === "user") return `<div class="sent">${markdown(text, root)}${fileNames(extra?.files)}${sentChips(recordedChips(references))}</div>`;
       return `<div class="response">
       <div class="byline"><i>Syl</i>${local ? "<small>" + escape([provider ?? "Assistant", model].filter(Boolean).join(" · ")) + "</small>" : `<time>${current.age} ago</time>`}</div>
       ${workLog(current.history[i], root)}${markdown(text, root)}${toolDetails(extra?.tools)}
@@ -796,7 +877,7 @@ function feed() {
     </div>`;
     })
     .join("")}
-  ${running ? `<div class="sent">${running.fromLink && quietMode() ? "Linked message" : markdown(running.text, agents ? current.project : null)}</div><div class="byline working" role="status"><i>Syl</i><small>${modelFor(current)} · ${escape(running.stopping ? "Stopping" : running.action)}</small>
+  ${running ? `<div class="sent">${running.fromLink && quietMode() ? "Linked message" : markdown(running.text, agents ? current.project : null)}${running.quoted ? sentChips(pendingChips(running.quoted.chats)) : ""}</div><div class="byline working" role="status"><i>Syl</i><small>${modelFor(current)} · ${escape(running.stopping ? "Stopping" : running.action)}</small>
     <span class="elapsed" aria-hidden="true"></span></div>
     <div class="work-notes" data-count="${running.notes.length}">${running.notes.map((note) => markdown(note, current.project)).join("")}</div>
     <div class="partial">${running.partial ? markdown(running.partial, current.project) : ""}</div>` : !local && current.history.at(-1).role === "user" ? '<small class="receipt">Demo · Saved in this tab only</small>' : ""}
@@ -811,7 +892,7 @@ function resizeComposer() {
   if (input.scrollHeight) input.style.height = input.scrollHeight + "px";
   const turn = workByChat.get(current)?.active;
   const send = $(".send");
-  send.disabled = Boolean(tray?.render() || turn?.stopping || turn?.withFiles) || !input.value.trim();
+  send.disabled = Boolean(tray?.render() || turn?.stopping || turn?.withFiles || missing(workFor(current).references)) || !input.value.trim();
   if (turn) {
     $('#compose [data-action="replace"]').hidden = send.disabled || Boolean(turn.handoff);
     $(".run-agent").hidden = !send.disabled && !current.mission;
@@ -918,6 +999,7 @@ function composer() {
     <div class="notice" role="status"></div>
     <div class="outbox"></div>
     <div class="composer">
+      <div class="references" role="group" aria-label="Quoted chats" hidden></div>
       <textarea rows="1" aria-label="Message Syl"></textarea>
       <div class="controls"></div>
     </div>`;
@@ -951,6 +1033,11 @@ function composer() {
     ? runningControls(modelFor(current), accessFor(current), turn.stopping, current.mission && !turn.fromLink && !turn.withFiles
       ? agentTitle(true) : "")
     : idleControls();
+  if (agents) {
+    controls.insertAdjacentHTML("afterbegin", button("reference", "Reference a chat", "chat", 17));
+    controls.firstChild.disabled = Boolean(turn?.withFiles);
+  }
+  referenceTray();
   const input = $("#compose textarea");
   input.readOnly = Boolean(turn?.withFiles);
   input.placeholder = turn?.withFiles ? "Sending files…" : turn ? "Write a follow-up…" : "Message Syl…";
@@ -1485,7 +1572,7 @@ function hasContent(chat) {
   const work = workByChat.get(chat);
   // A new, never-sent draft can follow the user's model choice. A restored
   // draft or a failed turn stays with the chat and account it came from.
-  return Boolean((!chat.unsent && hasAgentHistory(chat)) || (session.draft(chat) && recoveredWork.has(work)) ||
+  return Boolean((!chat.unsent && hasAgentHistory(chat)) || (work?.composing(session.draft(chat)) && recoveredWork.has(work)) ||
     work?.items.length || holdsTasks(chat));
 }
 
@@ -1520,6 +1607,7 @@ function recordAnswer(chat, text, project, model, response) {
   const next = result.chat;
   if (response) {
     if (response.files) rememberResult(next.history.at(-1), { files: response.files });
+    if (response.references) next.history.at(-1).references = response.references;
     next.history.push({ role: "assistant", text: response.answer, provider: model, ...(response.model && { model: response.model }) });
     if (response.tools) rememberResult(next.history.at(-1), { tools: response.tools });
     rememberWork(next.history.at(-1), response.work);
@@ -1527,6 +1615,7 @@ function recordAnswer(chat, text, project, model, response) {
     next.agent = chat.agent;
     next.agentSession = response.session;
     if (response.owner) {
+      if (!chat.owner && !chat.mission && chat.history.some(({ provider, task }) => provider && !task)) next.partly = true;
       next.owner = response.owner;
       delete next.unverified;
     } else if (response.unverified) next.unverified = true;
@@ -1566,7 +1655,7 @@ window.sylHost?.onMessage(({ id, length, ticket, text }) => {
   if (!chat || configuring || needsVerification(chat) || chat.history.length !== length ||
       workFor(chat).active || workFor(chat).items.length || workFor(chat).files)
     return window.sylHost.finish(ticket, "declined");
-  runTurn(chat, text, undefined, ticket);
+  runTurn(chat, { text }, undefined, ticket);
 });
 
 function localTarget(chat) {
@@ -1585,10 +1674,20 @@ function fileKey(chat) {
   return JSON.stringify({ ...target, options });
 }
 
-async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false) {
+// A new chat learns its sign-in at Send and its account with the first reply.
+// Every message meant for it until then is for that account: the one being sent,
+// one that replaces it, the queued ones and the one a dialog shows.
+function knowReceiver(chat) {
+  const { active, items, shown } = workFor(chat);
+  const now = receiverOf(chat);
+  for (const quoted of [active?.quoted, active?.replacement?.quoted, shown, ...items.map((item) => item.quoted)])
+    if (quoted && sameReceiver(quoted.to, now)) quoted.to = now;
+}
+
+async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFiles = false) {
   const work = workFor(chat);
   if (chat === current) speech?.cancel();
-  const turn = work.begin(text, Boolean(linkTicket));
+  const turn = work.begin(text, Boolean(linkTicket), quoted);
   if (!turn) return;
   turn.withFiles = withFiles;
   activeChats.set(turn.turnId, chat);
@@ -1605,6 +1704,13 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   const prepare = (task) => turn.fileStop ? Promise.race([task, turn.fileStop.promise]) : task;
   try {
     if (chat.project && !project) throw new Error("Choose this project again.");
+    // A message can wait in the queue while another coordinator takes over.
+    if (quoted && !sameReceiver(quoted.to, receiverOf(chat)))
+      throw new Error("This message quotes chats for another account. Check who receives them, then send it again.");
+    knowReceiver(chat);
+    if (quoted && missing(quoted.chats))
+      throw new Error("A quoted chat is no longer on this computer. Remove it from the message, then send it again.");
+    const quotes = quoted && quotesOf(quoted.chats);
     if (!saveWorkspace()) throw new Error("Restore saving before sending.");
     await prepare(knowDefault(model, settingsFor(chat)));
     if (turn.stopping || work.active !== turn) throw new Error("Stopped before sending.");
@@ -1626,6 +1732,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
       if (!profile) throw new Error(error || "Check your CLI account.");
       if (turn.stopping || work.active !== turn) throw new Error("Stopped before sending.");
       chat.agent = { ...options, profile };
+      knowReceiver(chat);
       if (!saveWorkspace()) throw new Error("Restore saving before sending.");
     }
     let files;
@@ -1658,9 +1765,11 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
     requested = true;
     response = await agents.run({
       ...target, ...(unchecked && { leaveEffort: true }), owner: chat.owner, turnId: turn.turnId, expectedScope, expectedEffort, linkTicket, files, taskKey: chat.taskKey, brief: chat.mission?.brief,
+      quotes,
       history: chat.legacy ? chat.history.slice(chat.legacy.importedMessages) : chat.history, text,
     });
     if (withFiles && response.answer) response.files = work.files.map(picked);
+    if (quotes) response.references = quoted.chats.map(({ key, title }, i) => ({ key, title, ...quoteSummary(quotes[i]) }));
   } catch (error) {
     response = turn.fileStop && turn.stopping
       ? { stopped: true, error: "Stopped before sending." }
@@ -1681,6 +1790,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
     if (result.ok) {
       if (current === chat) current = result.chat;
       chat = result.chat;
+      knowReceiver(chat);
       incoming(chat);
     } else {
       response = { error: result.error };
@@ -1688,7 +1798,7 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   }
   if (withFiles) {
     if (response.answer) clearFiles(work);
-    else work.fileError = response.error || "The files weren’t sent.";
+    else work.unsentFiles = work.fileError = response.error || "The files weren’t sent.";
   }
   const result = work.finish(turn, response, draft);
   if (result.draft || work.items.length) recoveredWork.add(work);
@@ -1702,9 +1812,9 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
       work.error = "Couldn’t save the new coordinator. Your previous settings are still selected.";
     } else if (turn.handoff.restart && response.stopped && response.scope && !response.answer) {
       if (work.items.length) work.items.shift();
-      else session.setDraft(chat, "");
+      else clearComposer(chat);
       work.pause();
-      return runTurn(chat, turn.text);
+      return runTurn(chat, turn);
     } else if (turn.handoff.restart && response.answer) {
       work.error = "The reply finished before Stop. The new coordinator will handle the next message.";
     }
@@ -1725,9 +1835,26 @@ async function runTurn(chat, text, expectedScope, linkTicket, withFiles = false)
   }
   // A linked receipt saves the finished turn. Keep the follow-up in that snapshot
   // until it moves directly into the next turn’s in-flight save.
-  if (result.advance) return runTurn(chat, work.items.shift().text, result.scope);
+  if (result.advance) return runTurn(chat, work.items.shift(), result.scope);
   refreshTurn(chat);
   if (!linkTicket) saveWorkspace();
+}
+
+// Why a message failed matters until its text or the chats it quotes change.
+function clearStatus(work) {
+  if (work.active || work.paused || !(work.error || work.status)) return false;
+  work.error = "";
+  work.status = "";
+  notice();
+  return true;
+}
+
+function changeReferences(work, references) {
+  work.references = references;
+  clearStatus(work);
+  // The files say why they weren't sent as well. A problem with a file itself stays.
+  if (work.fileError === work.unsentFiles) delete work.fileError;
+  updateQueue();
 }
 
 function updateQueue() {
@@ -1737,10 +1864,15 @@ function updateQueue() {
   saveWorkspace();
 }
 
+function clearComposer(chat) {
+  session.setDraft(chat, "");
+  workFor(chat).references = [];
+}
+
 function send() {
   const chat = current;
   const text = session.draft(chat);
-  if (!text.trim() || tray?.render()) return;
+  if (!text.trim() || tray?.render() || missing(workFor(chat).references)) return;
   if (!agents) {
     const result = recordAnswer(chat, text, projectOf(chat), modelFor(chat));
     if (!result.ok) return notice(result.error);
@@ -1748,19 +1880,20 @@ function send() {
   } else {
     const work = workFor(chat);
     if (!work.active && needsVerification(chat)) return configureAgent(chat);
-    if (work.active && (work.files || !work.enqueue(text))) return;
+    const quoted = quotedNow(chat);
+    if (work.active && (work.files || !work.enqueue(text, quoted))) return;
     if (work.active?.handoff) work.pause();
-    session.setDraft(chat, "");
+    clearComposer(chat);
     if (work.active) updateQueue();
-    else runTurn(chat, text, undefined, undefined, Boolean(work.files));
+    else runTurn(chat, { text, quoted }, undefined, undefined, Boolean(work.files));
   }
   if (!terminalOpen) $("#compose textarea").focus();
 }
 
-function stopTurn(chat, turn, replacement) {
+function stopTurn(chat, turn, replacement, quoted) {
   const work = workFor(chat);
-  if (current !== chat || !work.stop(turn, replacement)) return;
-  if (replacement) session.setDraft(chat, "");
+  if (current !== chat || (quoted && missing(quoted.chats)) || !work.stop(turn, replacement, quoted)) return;
+  if (replacement) clearComposer(chat);
   if (turn.fileStop) return turn.fileStop.reject(new Error("Stopped before sending."));
   refreshTurn(chat);
   saveWorkspace();
@@ -1768,7 +1901,7 @@ function stopTurn(chat, turn, replacement) {
     if (work.active !== turn) return;
     turn.stopping = false;
     if (turn.handoff?.restart) delete turn.handoff;
-    if (turn.replacement) work.items.unshift({ text: turn.replacement });
+    if (turn.replacement) work.items.unshift(turn.replacement);
     delete turn.replacement;
     work.pause();
     work.error = "Couldn’t confirm Stop. Check the current reply before trying again.";
@@ -1786,8 +1919,12 @@ function queueAction(action, index) {
     return notice("Wait for the coordinator change or choose Keep current.");
   if (action === "replace") {
     const text = session.draft(chat);
-    if (!turn || turn.stopping || !text.trim()) return;
-    return messageDialog(work, text, true, () => stopTurn(chat, turn, text));
+    if (!turn || turn.stopping || !text.trim() || missing(work.references)) return;
+    // What this dialog shows is what goes along, also if a quoted chat gets a reply meanwhile.
+    const quoted = work.shown = quotedNow(chat);
+    return messageDialog(work, text, true, () => stopTurn(chat, turn, text, quoted), quoted && {
+      receiver: `Shares these chats with ${signInName(quoted.to)}.`, chips: pendingChips(quoted.chats),
+    });
   }
   if (!work.items.length) return;
   if (action === "queue-toggle") {
@@ -1795,14 +1932,28 @@ function queueAction(action, index) {
     if (work.paused) {
       if (!turn && needsVerification(chat)) return configureAgent(chat);
       work.paused = false;
-      if (!turn) return runTurn(chat, work.items.shift().text);
+      if (!turn) return runTurn(chat, work.items.shift());
     } else work.pause();
     updateQueue();
   } else if (action === "queue-edit") {
     const item = work.items[index];
-    messageDialog(work, item.text, false, (value) => {
+    const { quoted } = item, to = receiverOf(chat);
+    // Saving sends the quoted chats to whoever this dialog names. A reply can
+    // end behind it and show whose account that is.
+    const shown = work.shown = { to };
+    const elsewhere = quoted && !sameReceiver(quoted.to, to);
+    messageDialog(work, item.text, false, (value, keys) => {
+      if (value !== item.text || elsewhere || quoted?.chats.some(({ key }) => !keys.has(key))) work.changed(work.items.indexOf(item));
       item.text = value;
+      const chats = quoted?.chats.filter(({ key }) => keys.has(key));
+      if (chats?.length) item.quoted = { to: shown.to, chats };
+      else delete item.quoted;
       updateQueue();
+    }, quoted && {
+      receiver: `Shares these chats with ${signInName(to)}.` + (!elsewhere ? "" :
+        quoted.to.provider === to.provider && quoted.to.account === to.account ? " They were meant for the account signed in before." :
+          ` They were meant for ${signInName(quoted.to)}.`),
+      chips: pendingChips(quoted.chats),
     });
   } else if (action === "queue-remove") {
     work.remove(index);
@@ -1872,7 +2023,7 @@ $("#app").addEventListener("click", (event) => {
       sidebar();
       header();
       composer();
-      if (workByChat.get(current)?.active?.fromLink) feed();
+      if (workByChat.get(current)?.active?.fromLink || $("#feed .chat-chip")) feed();
       remote?.refreshTitles();
       saveWorkspace();
       break;
@@ -1881,6 +2032,9 @@ $("#app").addEventListener("click", (event) => {
         sidebar();
         if (localChat) {
           header();
+          // Messages that quote the chat call it what the sidebar does.
+          referenceTray();
+          if ($("#feed .chat-chip")) feed();
           saveWorkspace();
         } else remote?.refreshTitles();
       });
@@ -2044,6 +2198,20 @@ $("#app").addEventListener("click", (event) => {
     case "usage":
       showUsage(agents);
       break;
+    case "reference":
+      chooseReferences();
+      break;
+    case "drop-reference": {
+      const work = workFor(current);
+      changeReferences(work, work.references.filter(({ key }) => key !== target.dataset.key));
+      $("#compose textarea").focus();
+      break;
+    }
+    case "open-reference": {
+      const chat = chatByKey(target.dataset.key);
+      if (chat) openChat(chat);
+      break;
+    }
     case "computers":
       showComputers(() => current, continueHere, remote?.fromSaved, remote?.manage, remote?.connections, projects);
       break;
@@ -2114,18 +2282,13 @@ $("#app").addEventListener("input", (event) => {
   }
   if (input.matches("#compose textarea")) {
     const work = workByChat.get(current);
-    const clearStatus = work && !work.active && !work.paused && (work.error || work.status);
-    if (clearStatus) {
-      work.error = "";
-      work.status = "";
-      notice();
-    }
+    const cleared = work && clearStatus(work);
     const prior = session.draft(current);
     session.setDraft(current, input.value);
     if (workspace) saveSoon();
     trackDraft(current);
     if (
-      clearStatus ||
+      cleared ||
       Boolean(prior) !== Boolean(input.value) ||
       query ||
       (current.unsent && !work?.active && prior.slice(0, 72) !== input.value.slice(0, 72))

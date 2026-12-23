@@ -139,6 +139,39 @@ test("reloading keeps why a reply ended without an answer until the next one", (
   assert.deepEqual(queued.snapshot(), {});
 });
 
+test("changing the failed message answers its reason, and changing another one doesn't", () => {
+  const failed = () => {
+    const work = new TurnQueue();
+    const turn = work.begin("Try this");
+    work.enqueue("Then this");
+    work.finish(turn, { error: "Offline" }, "");
+    assert.deepEqual([work.label, work.items.length], ["Failed", 2]);
+    const reopened = new TurnQueue();
+    reopened.restore({ ...work.snapshot(), draft: "" });
+    return [work, reopened];
+  };
+  for (const work of failed()) {
+    work.changed(1);
+    assert.equal(work.label, "Failed");
+    work.changed(0);
+    assert.deepEqual([work.label, work.error, work.paused], ["Paused", "", true]);
+    assert.deepEqual(work.snapshot(), { queue: ["Try this", "Then this"] });
+  }
+  // The sender keeps a failed linked message, so none of the waiting ones is it.
+  const linked = new TurnQueue();
+  const turn = linked.begin("From a phone", true);
+  linked.enqueue("Mine");
+  linked.finish(turn, { error: "Offline" }, "");
+  const reopened = new TurnQueue();
+  reopened.restore({ ...linked.snapshot(), draft: "" });
+  for (const work of [linked, reopened]) {
+    work.changed(0);
+    assert.deepEqual([work.label, work.error], ["Failed", "Offline"]);
+    work.finish(work.begin("Mine"), { error: "Again" }, "");
+    assert.equal(work.linked, false);
+  }
+});
+
 test("reloading keeps each unsent text once, with no active send, approval or account scope", () => {
   const work = new TurnQueue();
   const first = work.begin("Never completed");
@@ -529,4 +562,79 @@ test("either report of a Claude turn can be late, first, cut or missing a part w
     const result = replay("Claude Code", events);
     assert.deepEqual([result.notes, result.steps], [notes, steps], JSON.stringify(events));
   }
+});
+
+const quoted = (title, through = 2) =>
+  ({ to: { provider: "Codex", account: "" }, chats: [{ key: crypto.randomUUID(), title, through, room: 40 }] });
+const reference = ({ chats: [{ key, title }] }) => ({ key, title });
+
+test("each message keeps the chats it quotes while it runs, waits and moves on", () => {
+  const work = new TurnQueue();
+  const first = quoted("First"), second = quoted("Second");
+  const turn = work.begin("One", false, first);
+  work.enqueue("Two", second);
+  work.enqueue("Three");
+  assert.deepEqual(work.snapshot(), { inFlight: { text: "One", quoted: first }, queue: [{ text: "Two", quoted: second }, "Three"] });
+  assert.equal(work.finish(turn, success, "").advance, true);
+  const item = work.items.shift();
+  const next = work.begin(item.text, false, item.quoted);
+  assert.deepEqual(work.snapshot(), { inFlight: { text: "Two", quoted: second }, queue: ["Three"] });
+  work.finish(next, success, "");
+  assert.deepEqual(work.references, []);
+});
+
+test("a failed message returns to the composer with its chats, or keeps them at the front of the queue", () => {
+  const sent = quoted("Notes");
+  const work = new TurnQueue();
+  assert.deepEqual(work.finish(work.begin("Ask", false, sent), { error: "Offline" }, ""), { draft: "Ask" });
+  assert.deepEqual(work.references, [reference(sent)]);
+  assert.deepEqual(work.snapshot(), { ended: { status: "Failed", error: "Offline" }, references: [reference(sent)] });
+  const reopened = new TurnQueue();
+  assert.equal(reopened.restore({ ...work.snapshot(), draft: "Ask" }), "Ask");
+  assert.deepEqual([reopened.label, reopened.error, reopened.references], ["Failed", "Offline", [reference(sent)]]);
+
+  // A chat picked for the next message must not join the failed one.
+  for (const draft of ["", "Next thought"]) {
+    const busy = new TurnQueue();
+    const turn = busy.begin("Ask", false, sent);
+    const next = [reference(quoted("Another"))];
+    busy.references = draft ? [] : next;
+    assert.deepEqual(busy.finish(turn, { error: "Offline" }, draft), { draft });
+    assert.deepEqual(busy.items, [{ text: "Ask", quoted: sent }]);
+    assert.deepEqual(busy.references, draft ? [] : next);
+    assert.equal(busy.paused, true);
+  }
+});
+
+test("a replacement takes its own chats and leaves those of the stopped message with it", () => {
+  const original = quoted("Original"), better = quoted("Better");
+  const start = () => {
+    const work = new TurnQueue();
+    const turn = work.begin("Ask", false, original);
+    work.enqueue("Later");
+    assert.ok(work.stop(turn, "Ask better", better));
+    assert.deepEqual(work.snapshot().queue, [{ text: "Ask better", quoted: better }, "Later"]);
+    return [work, turn];
+  };
+  const [work, turn] = start();
+  assert.equal(work.finish(turn, stopped, "").advance, true);
+  assert.deepEqual(work.items[0], { text: "Ask better", quoted: better });
+  const [late, finished] = start();
+  assert.deepEqual(late.finish(finished, success, ""), { draft: "" });
+  assert.deepEqual(late.items, [{ text: "Ask better", quoted: better }, { text: "Later" }]);
+});
+
+test("a reload brings back quoted chats and never sends them", () => {
+  const sent = quoted("Notes"), waiting = quoted("Waiting");
+  const work = new TurnQueue();
+  assert.equal(work.restore({ inFlight: { text: "Ask", quoted: sent }, draft: "" }), "Ask");
+  assert.deepEqual([work.references, work.items, work.active], [[reference(sent)], [], null]);
+
+  const full = new TurnQueue();
+  const picked = [reference(quoted("Picked"))];
+  const row = { inFlight: { text: "Ask", quoted: sent }, queue: [{ text: "Then", quoted: waiting }, "Last"], references: picked };
+  assert.equal(full.restore({ ...row, draft: "" }), "");
+  assert.deepEqual(full.references, picked);
+  assert.deepEqual(full.snapshot().queue, [{ text: "Ask", quoted: sent }, { text: "Then", quoted: waiting }, "Last"]);
+  assert.equal(full.paused, true);
 });

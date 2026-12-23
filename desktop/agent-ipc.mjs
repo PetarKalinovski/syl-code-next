@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { linkedProfile, ownerKey, profileKey } from "./agent-accounts.mjs";
 import { attachReviews } from "./change-review.mjs";
 import { modelSuggestions, runAgent } from "../src/agents.mjs";
-import { NotInstalled, readOwner } from "../src/agent-status.mjs";
+import { NotInstalled, anyKey, readOwner } from "../src/agent-status.mjs";
 import { localProviders, agentDefaults, chatContext, editLevels, validBrief, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
 
 function identifyTurn(project, provider, account, options, editable) {
@@ -130,6 +130,21 @@ export function attachAgents({
       return { error: error.message };
     }
   });
+  // Which account a sign-in leads to, written the way chats record theirs, so
+  // the page can say whose chat it is about to quote. Where the CLI keeps its
+  // sign-in in a file, or uses an API key, the profile tells accounts apart.
+  // Antigravity has neither.
+  ipcMain.handle("syl:owner", async (event, provider, label) => {
+    if (!trusted(event) || !localProviders.includes(provider) || !validOptions({ ...agentDefaults, account: label })) return {};
+    try {
+      const account = await accounts.resolve(provider, label);
+      const who = await signedIn(provider, account, owner);
+      const profile = who === undefined || who === ownerKey(provider, anyKey) ? profileKey(provider, label, account) : undefined;
+      return { ...(who !== undefined && { owner: who || undefined }), ...(profile && { profile }) };
+    } catch {
+      return {};
+    }
+  });
   ipcMain.handle("syl:project-file", async (event, project, ref) => {
     const blocked = { error: "Choose a UTF-8 file up to 256 KiB inside the current project. Links and private files are skipped." };
     if (!trusted(event) || typeof ref?.path !== "string" || !Number.isSafeInteger(ref.line)) return blocked;
@@ -161,7 +176,7 @@ export function attachAgents({
     if (!trusted(event) || !localChat(request)) {
       return { error: "Choose a chat on this computer." };
     }
-    const { id, turnId, expectedScope, expectedEffort, provider, project, history, text, files, taskKey, brief, leaveEffort, owner: expectedOwner,
+    const { id, turnId, expectedScope, expectedEffort, provider, project, history, text, files, taskKey, brief, quotes, leaveEffort, owner: expectedOwner,
       options = agentDefaults, editable = false } = request;
     if (!validSessionId(turnId)) return { error: "Start a new turn and try again." };
     if (!localProviders.includes(provider) || !validOptions(options) ||
@@ -299,7 +314,7 @@ export function attachAgents({
           onProgress({ action: "Working" });
         },
         // An effort the CLI may not have is left to its default. It still is the chat's setting and part of its scope.
-        model: options.model, effort: leaveEffort ? "" : options.effort, tools: taskAccess, brief,
+        model: options.model, effort: leaveEffort ? "" : options.effort, tools: taskAccess, brief, quotes,
       });
       signal.throwIfAborted();
       accounts.recordUsage?.(profile, usage);

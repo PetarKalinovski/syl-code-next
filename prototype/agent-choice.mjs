@@ -48,7 +48,7 @@ export function optionalAgent(title, editable = true) {
 }
 
 // agent-accounts.json refuses this name, so no other account can look like it.
-const cliSignIn = "Current CLI sign-in";
+export const cliSignIn = "Current CLI sign-in";
 export const accountField = `<label>Account<select name="account" disabled>
   <option value="">${cliSignIn}</option></select></label>`;
 
