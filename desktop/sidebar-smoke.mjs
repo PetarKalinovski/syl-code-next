@@ -124,6 +124,17 @@ async function exercise(width) {
       assert.equal(await chat(second).locator(".unread").count(), 0);
       assert.deepEqual(await titles(), [second, first]);
       if (!compact) {
+        // The keyboard goes down and up the list. A new chat stays in the open project.
+        const shown = async () => { const data = await snapshot(); return data.rows.find(({ chat }) => chat.id === data.selected).chat; };
+        const key = process.platform === "darwin" ? "Meta" : "Control";
+        await page.keyboard.press(key + "+Shift+BracketRight");
+        assert.equal((await shown()).title, first);
+        await page.keyboard.press(key + "+Shift+BracketLeft");
+        assert.equal((await shown()).title, second);
+        const { project } = await shown();
+        await page.keyboard.press(key + "+n");
+        assert.deepEqual([(await shown()).history, (await shown()).project], [[], project]);
+        await open(second);
         const long = first + " on the northern loop before the spring survey begins";
         await menu(chat(first));
         await click("#chat-options [data-rename]");
