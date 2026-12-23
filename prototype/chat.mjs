@@ -493,6 +493,7 @@ function chooseReferences() {
       if (index >= 0) work.references = work.references.toSpliced(index, 1);
       else if (work.references.length >= referenceLimits.chats) return false;
       else work.references = [...work.references, referenceTo(other)];
+      clearStatus(work);
       updateQueue();
     },
     closed: () => $("#compose textarea").focus(),
@@ -1822,6 +1823,15 @@ async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFi
   if (!linkTicket) saveWorkspace();
 }
 
+// Why a message failed matters until its text or the chats it quotes change.
+function clearStatus(work) {
+  if (work.active || work.paused || !(work.error || work.status)) return false;
+  work.error = "";
+  work.status = "";
+  notice();
+  return true;
+}
+
 function updateQueue() {
   trackDraft(current);
   composer();
@@ -2164,6 +2174,7 @@ $("#app").addEventListener("click", (event) => {
     case "drop-reference": {
       const work = workFor(current);
       work.references = work.references.filter(({ key }) => key !== target.dataset.key);
+      clearStatus(work);
       updateQueue();
       $("#compose textarea").focus();
       break;
@@ -2243,18 +2254,13 @@ $("#app").addEventListener("input", (event) => {
   }
   if (input.matches("#compose textarea")) {
     const work = workByChat.get(current);
-    const clearStatus = work && !work.active && !work.paused && (work.error || work.status);
-    if (clearStatus) {
-      work.error = "";
-      work.status = "";
-      notice();
-    }
+    const cleared = work && clearStatus(work);
     const prior = session.draft(current);
     session.setDraft(current, input.value);
     if (workspace) saveSoon();
     trackDraft(current);
     if (
-      clearStatus ||
+      cleared ||
       Boolean(prior) !== Boolean(input.value) ||
       query ||
       (current.unsent && !work?.active && prior.slice(0, 72) !== input.value.slice(0, 72))

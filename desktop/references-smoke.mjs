@@ -145,6 +145,7 @@ async function exercise(width) {
           { chat: { ...place, id: "chat-13", title: "Long log", model: "Codex",
             history: Array.from({ length: 60 }, (_, i) => talk(`Entry ${i} `.padEnd(3000, "."), `Noted ${i}`, "Codex")).flat() }, settled: false },
           { chat: { ...place, id: "chat-14", title: "Copied notes", legacy: { key, importedMessages: 2, project: key }, history: talk("Old question", "Old answer") }, settled: false },
+          { chat: { ...place, id: "chat-16", title: "Nobody checked", model: "Codex", unverified: true, history: talk("Whose is this?", "Hard to say.", "Codex") }, settled: false },
           { chat: { ...place, id: "chat-15", title: "Untouched diary", model: "Codex", history: talk("PRIVATE DIARY", "Kept.", "Codex") }, settled: false },
         ].map((row) => ({ ...row, draft: "" })));
       });
@@ -162,12 +163,13 @@ async function exercise(width) {
       await pickAgent("Claude Code", "");
       await openPicker();
       assert.match(await picker.innerText(), /shared with Claude Code · Current sign-in when you send/);
-      assert.deepEqual((await names()).toSorted(), ["Colour choices", "Copied notes", "Garden plan", "Long log", "Palette for the client", "Untouched diary"]);
+      assert.deepEqual((await names()).toSorted(), ["Colour choices", "Copied notes", "Garden plan", "Long log", "Nobody checked", "Palette for the client", "Untouched diary"]);
       await choice("Palette").filter({ hasText: "By Claude Code · Work" }).waitFor();
       assert.match(await choice("Palette").innerText(), /Other account/);
       assert.match(await choice("Garden plan").innerText(), /By Codex · Current sign-in · Notes/);
       assert.match(await choice("Colour choices").innerText(), /No project · Closed/);
       assert.match(await choice("Copied notes").innerText(), /Imported from Syl Code · Orchard/);
+      assert.match(await choice("Nobody checked").innerText(), /By Codex · Account not known · No project/);
       await fits();
       await capture("references-picker");
       for (const [words, found] of [["GARDEN plan", ["Garden plan"]], ["cobalt", ["Colour choices"]], ["north wall", ["Garden plan"]], ["hedge north", []],
@@ -207,6 +209,13 @@ async function exercise(width) {
       await restart();
       assert.equal((await chips()).length, 3);
       await capture("references-failed");
+      // Like new text, another choice of chats answers the failure.
+      const failed = find("nav .row").filter({ hasText: "Which palette fits" }).filter({ hasText: "Failed" });
+      const reason = find("#compose .notice").filter({ hasText: /\S/ });
+      assert.deepEqual([await failed.count(), await reason.count()], [1, 1]);
+      await tray.getByRole("button", { name: "Remove Long log" }).click();
+      assert.deepEqual([await failed.count(), await reason.count()], [0, 0]);
+      await reference("Long log");
       await flag("fail", false);
       await send.click();
       await find(".response").waitFor();

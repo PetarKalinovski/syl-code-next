@@ -28,10 +28,12 @@ function accountOf(chat, provider) {
 function describeWriter(chat, provider, receiver) {
   const names = writersOf(chat);
   if (!names.length) return { text: chat.legacy ? "Imported from Syl Code" : "Copied, writer not recorded" };
+  const elsewhere = names.some((name) => name !== receiver.provider);
+  // Nobody could say who was signed in when it was written.
+  if (chat.unverified) return { other: elsewhere, text: "By " + names.join(" and ") + " · Account not known" };
   const account = accountOf(chat, provider);
   const to = receiver.owner ?? accounts.get(receiver.provider)?.get(receiver.account);
-  const other = names.some((name) => name !== receiver.provider) ||
-    (chat.owner && to ? chat.owner !== to : account !== receiver.account);
+  const other = elsewhere || (chat.owner && to ? chat.owner !== to : account !== receiver.account);
   return { other, text: "By " + names.map((name) => name === provider ? signInName({ provider, account }) : name).join(" and ") };
 }
 
