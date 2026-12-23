@@ -7,6 +7,12 @@ import { createWorkspaceStore } from "../src/workspace.mjs";
 import { projectAccess } from "./projects.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 
+// Projects that list no chat open from one row below the others.
+export async function openProjects(page) {
+  const row = page.locator("nav [data-action=more-projects]");
+  if (await row.getAttribute("aria-expanded") !== "true") await row.click();
+}
+
 // Load the same renderer and preload in a windowless, offline browser. Only the
 // Electron transport, synchronous workspace handoff and native chooser are simulated.
 export async function headlessDesktop({
@@ -61,6 +67,7 @@ export async function headlessDesktop({
       verifyGrant: (root, path) => access.verifyGrant(root, path),
     };
     attachFolders(bridge);
+    bridge.ipcMain.handle("syl:updates", () => null);
     let destroyed = false;
     contents.isDestroyed = () => destroyed;
     contents.on("destroyed", () => { destroyed = true; });
@@ -74,10 +81,12 @@ export async function headlessDesktop({
       ? { revision: 0, tasks: [], warning: "" }
       : { error: "Tasks unavailable in this fixture." });
     setup?.(bridge);
-    if (bridge.saved) await page.exposeFunction("persist", (snapshot) => {
+    if (bridge.saved || bridge.saving) await page.exposeFunction("persist", (snapshot, switchKey) => {
       const data = { ...snapshot, version: 1, grants: access.remember(snapshot.projects) };
+      const switched = bridge.saving?.(data, switchKey);
       store.save(data);
-      bridge.saved(data);
+      switched?.();
+      bridge.saved?.(data);
     });
     await page.exposeFunction("invoke", (name, ...args) => callbacks.get(name)(event, ...args));
     const preload = await readFile(join(resources, "desktop/preload.cjs"), "utf8");
@@ -99,11 +108,11 @@ export async function headlessDesktop({
           listeners.get(name).add(handler);
         },
         removeListener(name, handler) { listeners.get(name)?.delete(handler); },
-        sendSync(channel, action, value) {
+        sendSync(channel, action, value, switchKey) {
           if (channel !== "syl:workspace") throw Error(channel);
           if (action === "load") return { value: JSON.parse(sessionStorage.getItem(channel)) };
           sessionStorage.setItem(channel, JSON.stringify(value));
-          if (window.persist) saved = window.persist(value);
+          if (window.persist) saved = window.persist(value, switchKey);
           return {};
         },
       };
@@ -116,11 +125,11 @@ export async function headlessDesktop({
     const restart = async () => {
       const saved = await snapshot();
       store.save({ ...saved, version: 1, grants: access.remember(saved.projects) });
-      const { grants, rows, selected, projects, legacyProjects, quiet } = store.load();
+      const { grants, rows, selected, projects, legacyProjects, quiet, folded, choices, elsewhere } = store.load();
       access = projectAccess(grants);
       contents.emit("did-start-navigation", { isMainFrame: true });
       await page.evaluate((data) => sessionStorage.setItem("syl:workspace", JSON.stringify(data)),
-        { rows, selected, projects, legacyProjects, quiet });
+        { rows, selected, projects, legacyProjects, quiet, folded, choices, elsewhere });
       await page.reload();
       await page.locator("#compose textarea").waitFor();
     };

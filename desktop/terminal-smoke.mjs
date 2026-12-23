@@ -204,6 +204,18 @@ for (const width of [1170, 390]) {
       for (const path of [target, target + "-original"]) {
         await assert.rejects(readFile(join(path, "should-not-exist")), { code: "ENOENT" });
       }
+      // Choosing the replaced folder for a mission rechecks the open shell too.
+      await rename(target, target + "-second");
+      await mkdir(target);
+      if (width < 680) await click("main [data-action=show]");
+      await click("[data-action=new-mission]");
+      await click("#mission-brief .add-folder");
+      await click("[data-view=open]");
+      await click("#project-picker .confirm");
+      await page.locator("#project-picker").waitFor({ state: "detached" });
+      await click("#mission-brief footer [data-dismiss]");
+      if (width < 680) await click("aside [data-action=hide]");
+      await warning.filter({ hasText: /changed/ }).waitFor();
       await hide();
       await restart();
       assert.ok(await panel.isHidden());

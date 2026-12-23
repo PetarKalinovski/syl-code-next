@@ -1,4 +1,4 @@
-import { agentDefaults, effortLevels, validOptions, validSessionId } from "./agent-options.mjs";
+import { localProviders, agentDefaults, effortLevels, validOptions, validSessionId } from "./agent-options.mjs";
 
 export const stages = new Map([
   ["starting", "Preparing"], ["approval", "Needs approval"], ["confirming", "Confirming access"],
@@ -24,7 +24,7 @@ export function validTask(task) {
   return task && typeof task === "object" &&
     Object.keys(task).every((key) => ["id", "parent", "parentKey", "provider", "model", "effort", "instruction", "stage", "folder", "answer"].includes(key)) &&
     validSessionId(task.id) && (task.parent === undefined || (typeof task.parent === "string" && /^chat-[1-9]\d*$/.test(task.parent))) &&
-    validSessionId(task.parentKey) && ["Codex", "Claude Code"].includes(task.provider) &&
+    validSessionId(task.parentKey) && localProviders.includes(task.provider) &&
     (task.model === undefined || validOptions({ ...agentDefaults, model: task.model }) && task.model !== "") &&
     (task.effort === undefined || effortLevels.includes(task.effort)) &&
     typeof task.instruction === "string" && task.instruction.trim().length > 0 && stages.has(task.stage) &&

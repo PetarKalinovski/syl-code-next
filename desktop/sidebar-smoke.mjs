@@ -8,7 +8,7 @@ import { attachAgents } from "./agent-ipc.mjs";
 import { installEditFixture } from "./edit-fixture.mjs";
 import { headlessDesktop } from "./headless.mjs";
 import { attachHosting } from "./hosting.mjs";
-import { remoteFixture } from "./remote-fixture.mjs";
+import { openComputers, remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 
 async function exercise(width) {
@@ -91,7 +91,7 @@ async function exercise(width) {
       }, top);
       const esc = () => page.keyboard.press("Escape");
       const focused = (el) => el.evaluate((node) => node === document.activeElement);
-      const titles = () => find("nav .row [data-action=open] .clip").allTextContents();
+      const titles = () => find("nav .row [data-action=open] .row-name .clip").allTextContents();
       const check = async (name) => {
         const overflow = await page.evaluate(() => [...document.querySelectorAll(
           "#app, aside, nav, .chat-filters, main, header, .row, .composer, dialog[open]",
@@ -123,6 +123,49 @@ async function exercise(width) {
       await nav();
       assert.equal(await chat(second).locator(".unread").count(), 0);
       assert.deepEqual(await titles(), [second, first]);
+      if (!compact) {
+        const long = first + " on the northern loop before the spring survey begins";
+        await menu(chat(first));
+        await find("#chat-options input").fill(long);
+        await find("#chat-options input").press("Enter");
+        await find("#chat-options").waitFor({ state: "detached" });
+        const target = chat(long);
+        const room = async () => target.evaluate((node) => {
+          const edge = node.getBoundingClientRect().right;
+          return { title: node.querySelector(".clip").clientWidth,
+            actions: [...node.querySelectorAll(".row-action")].map((e) => getComputedStyle(e).opacity === "1" && e.getBoundingClientRect().right <= edge) };
+        });
+        const rest = async () => { await page.mouse.move(800, 300); await input.focus(); return room(); };
+        const idle = await rest();
+        assert.deepEqual(idle.actions, [false, false]);
+        await target.locator("[data-action=open]").focus();
+        const active = await room();
+        console.log(width, "Long title width in pixels with actions hidden, then with the row focused:", idle.title, active.title);
+        assert.deepEqual(active.actions, [true, true]);
+        assert.ok(idle.title >= active.title + 20, "Hidden actions still take space from the title");
+        for (const action of ["close", "chat-options"]) {
+          await page.keyboard.press("Tab");
+          assert.ok(await focused(target.locator(`[data-action=${action}]`)), action);
+          assert.deepEqual(await room(), active);
+        }
+        await page.keyboard.press("Enter");
+        await find("#chat-options").waitFor();
+        await esc();
+        await find("#chat-options").waitFor({ state: "detached" });
+        assert.deepEqual(await rest(), idle);
+        await target.locator("[data-action=open]").focus();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Enter");
+        await target.waitFor({ state: "detached" });
+        await click("[data-action=closed]");
+        await target.locator("[data-action=reopen]").focus();
+        await page.keyboard.press("Enter");
+        await click("[data-action=closed]");
+        await target.locator("[data-action=close]").waitFor({ state: "attached" });
+        await open(second);
+        assert.deepEqual(await rest(), idle);
+        console.log(width, "The keyboard reached both row actions, opened the options, closed the chat and reopened it. The title got its width back each time.");
+      }
       await menu(chat(first));
       await find("#chat-options input").fill("   ");
       await click("#chat-options [data-save]");
@@ -191,7 +234,8 @@ async function exercise(width) {
       await check("incoming");
       await menu(chat(alias));
       await click("[data-flag=pinned]");
-      assert.deepEqual(await titles(), [second, alias]);
+      assert.equal(await chat(alias).locator(".pinned").count(), 0);
+      assert.deepEqual(await titles(), [alias, second], "An unread reply keeps its chat at the top");
       await menu(chat(alias));
       await click("#chat-options [data-reset]");
       await open(first);
@@ -245,7 +289,8 @@ async function exercise(width) {
       console.log(width, "Local rename, pin, unread, filters, restart, Esc, preserved draft and caret, and an Auto edit without approval in quiet mode passed.");
 
       await nav();
-      await click('nav [data-remote=links]');
+      await openComputers(page);
+      await click('#shelf [data-remote=links]');
       await click("#chat-links [data-invite]");
       await find(".link-result").filter({ hasText: "Copied" }).waitFor();
       await click("#chat-links [data-close]");
@@ -272,10 +317,11 @@ async function exercise(width) {
       await click("[data-action=quiet]");
       assert.deepEqual(await titles(), [first, second]);
 
-      const on = (host, action, id = "chat-1") => find(`nav [data-machine="${host.id}"][data-remote="${action}"]` +
+      const on = (host, action, id = "chat-1") => find(`aside [data-machine="${host.id}"][data-remote="${action}"]` +
         (["open", "close", "reopen"].includes(action) ? `[data-chat="${id}"]` : ""));
       const remote = (host) => on(host, "open").locator("..");
       for (const host of [fedora, mac]) {
+        await openComputers(page);
         await on(host, "connect").click();
         await on(host, "open").waitFor();
       }
@@ -316,7 +362,8 @@ async function exercise(width) {
       const manager = find("#connections");
       const toggle = manager.locator('[data-host="' + fedora.id + '"] [data-connect]');
       const reconnectBehindManager = async (offline) => {
-        await click("nav [data-remote=connections]");
+        await openComputers(page);
+        await click("#shelf [data-remote=connections]");
         await manager.getByText(/Gateway reachable/).waitFor();
         await toggle.click();
         await toggle.filter({ hasText: "Reconnect" }).waitFor();
@@ -1160,13 +1207,15 @@ async function exercise(width) {
       await nav();
       await on(fedora, "disconnect").click();
       fedora.environment.environmentId = "replacement";
+      await openComputers(page);
       await on(fedora, "connect").click();
       await remote(fedora).filter({ hasText: "Changed title" }).waitFor();
       assert.equal(await remote(fedora).locator(".pinned").count(), 0);
       assert.deepEqual(fixture.errors, []);
       console.log(width, "Matching IDs on Fedora, Mac and here remained separate. A replacement approval marked only its chat unread. Only explicit user actions changed the host.");
 
-      await click('nav [data-remote=links]');
+      await openComputers(page);
+      await click('#shelf [data-remote=links]');
       await find("#chat-links input[type=password]").fill("test");
       await click("#chat-links [data-join]");
       const linkInput = find(".linked-chat textarea");
@@ -1200,6 +1249,34 @@ async function exercise(width) {
       assert.equal(await scroll.evaluate((node) => node.scrollTop), 70);
       await nav();
       assert.equal(await linked.locator(".unread").count(), 1, "Offscreen linked reply");
+      // Coming back to the window isn't enough while the reply is below the fold.
+      await hide();
+      const focus = (value) => page.evaluate((value) => {
+        document.hasFocus = () => value;
+        if (value) window.dispatchEvent(new Event("focus"));
+      }, value);
+      await focus(true);
+      assert.equal(await linked.locator(".unread").count(), 1);
+      await scroll.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+      await linked.locator(".unread").waitFor({ state: "detached" });
+      // It works, then stops without a reply behind another app.
+      const history = [...view.messages, { role: "assistant", text: "Updated on Lab" }, { role: "assistant", text: "Reply below the fold" }];
+      let lastRead = deliverUpdate;
+      const deliver = async (update) => {
+        while (readLink === lastRead) await page.waitForTimeout(20);
+        lastRead = readLink;
+        lastRead({ view: { ...view, messages: history, ...update } });
+      };
+      await deliver({ revision: 4, busy: true });
+      await find('.linked-row[data-top=working]').waitFor({ state: "attached" });
+      await focus(false);
+      await deliver({ revision: 5, busy: false });
+      await find('.linked-row[data-top=attention]').waitFor({ state: "attached" });
+      assert.equal(await linked.locator(".unread").count(), 1);
+      await focus(true);
+      await find('.linked-row[data-top=open]').waitFor({ state: "attached" });
+      assert.equal(await linked.locator(".unread").count(), 0);
+      await nav();
       await click("[data-remote=linked]");
       await nav();
       await click("[data-action=quiet]");
@@ -1219,4 +1296,4 @@ async function exercise(width) {
     await rm(profile, { recursive: true, force: true });
   }
 }
-for (const width of [1170, 390]) await exercise(width);
+for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number)) await exercise(width);

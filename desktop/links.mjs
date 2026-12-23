@@ -1,5 +1,5 @@
-import { includesChat, pinnedFirst } from "../src/sidebar.mjs";
-import { displayName, entryId, isVisibleChat, markers, menuButton, quietMode } from "../prototype/sidebar.mjs";
+import { cameBack, includesChat, markUnread, pinnedFirst, topState } from "../src/sidebar.mjs";
+import { displayName, entryId, isInFront, isVisibleChat, markers, menuButton, quietMode, topLine } from "../prototype/sidebar.mjs";
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { escape, icon } from "../prototype/icons.mjs";
 import { accessFor } from "../src/agent-options.mjs";
@@ -141,6 +141,12 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
     sidebar();
   });
 
+  function lookAgain() {
+    if (!current || !isVisibleChat()) return;
+    const { scrollTop, clientHeight, scrollHeight } = current.panel.querySelector(".link-scroll");
+    if (scrollTop + clientHeight >= scrollHeight - 60 && cameBack(current.state)) sidebar();
+  }
+
   function hide() {
     current?.panel.remove();
     current = null;
@@ -172,7 +178,9 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
         onView(view, messagesChanged, following) {
           if (messagesChanged || (view.receipt?.status === "approval" && target.view.receipt?.status !== "approval")) {
             target.closed = false;
-            if (current !== target || !isVisibleChat() || (messagesChanged && !following)) target.state.unread = true;
+            if (current !== target || !isVisibleChat() || (messagesChanged && !following)) markUnread(target.state, true);
+          } else if (target.view.busy && !view.busy && !target.closed && (current !== target || !isInFront())) {
+            markUnread(target.state, true);
           }
           target.view = view;
           if (current === target) refreshTitle();
@@ -189,6 +197,7 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
           else sidebar();
         },
       });
+      target.panel.querySelector(".link-scroll").addEventListener("scroll", lookAgain);
     }
     refreshTitle();
     const scroll = target.panel.querySelector(".link-scroll");
@@ -347,40 +356,41 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
     if (!chat && !sharing) input.focus();
   }
 
+  const button = () => current && !sharing ? "" : `<button class="connect link-action" data-remote="links" aria-haspopup="dialog">
+    ${icon("link", 17)}${sharing ? "Manage sharing" : "Link a chat"}
+    <small>${sharing ? sharing.devices + " linked" : "Share or join"}</small></button>`;
+
   function list(filter, closed, category) {
-    let html = "";
+    let html = "", top = "";
     const results = filter || closed || category;
-    if (!results && (!current || sharing)) {
-      html += `<button class="connect link-action" data-remote="links" aria-haspopup="dialog">
-        ${icon("link", 17)}${sharing ? "Manage sharing" : "Link a chat"}
-        <small>${sharing ? sharing.devices + " linked" : "Share or join"}</small></button>`;
-    }
     for (const entry of pinnedFirst([...connections.values()], (target) => target.state)) {
       const { id, label, view, badge, state, online } = entry;
       const activity = !online ? null : view.receipt?.status === "approval" ? "approval" :
         view.busy ? "running" : null;
-      if (!includesChat(category, state, activity)) continue;
       const title = displayName(state, view.title);
-      if (filter ? !matchesChat(terms(filter), [label, view.title, title, state.alias, view.project], view.messages)
-        : closed !== entry.closed) continue;
       const action = entry.closed ? "reopen" : "close";
       const hint = activity === "approval" ? "Approval" : badge;
-      html += `<div class="row remote-row linked-row" data-key="${entryId(state)}">
+      const row = (place) => `<div class="row remote-row linked-row" data-key="${entryId(state)}" ${place ? `data-top="${place}"` : ""}>
         <button data-remote="linked" data-entry="${escape(id)}" aria-current="${current?.id === id}">
           <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>
-          <small class="clip">${escape(label)} · ${escape(view.project)}${entry.closed ? " · Closed" : ""}</small></span>
-          ${hint ? `<em>${hint}</em>` : ""}
+          ${place ? topLine(hint ? `<em class="turn-status" data-state="${hint}">${hint}</em>` : "", label + " · " + view.project)
+            : `<small class="clip">${escape(label)} · ${escape(view.project)}${entry.closed ? " · Closed" : ""}</small>`}</span>
+          ${hint && !place ? `<em>${hint}</em>` : ""}
         </button>
         <button class="row-action" data-remote="linked-${action}" data-entry="${escape(id)}"
           aria-label="${entry.closed ? "Reopen" : "Close"} ${escape(title)} here" title="Only on this computer">
           ${icon(action, 17)}</button>${menuButton(state, title)}
       </div>`;
+      const place = !entry.closed && topState(state, { activities: [activity], open: current?.id === id });
+      if (place) top += row(place);
+      if ((place && !results) || !includesChat(category, state, activity)) continue;
+      if (filter ? matchesChat(terms(filter), [label, view.title, title, state.alias, view.project], view.messages)
+        : closed === entry.closed) html += row();
     }
-    if (!results && connections.size) html += '<div class="connect-label">Syl Connect</div>';
-    return html;
+    return { html, top };
   }
   return {
-    list, hide, manage, select, refreshTitle,
+    list, button, hide, manage, select, refreshTitle, lookAgain,
     setClosed(id, closed) {
       const target = connections.get(id);
       if (!target) return;

@@ -1,0 +1,35 @@
+.meter { appearance: none; display: block; width: 100%; height: 5px; border: 0; border-radius: 3px; background: #ffffff14; overflow: hidden }
+.meter::-webkit-progress-bar { background: transparent }
+.meter::-webkit-progress-value { border-radius: 3px; background: #a99be0 }
+.meter[data-level=low]::-webkit-progress-value { background: #e3b26d }
+.meter[data-level=out]::-webkit-progress-value { background: #e58079 }
+#shelf [data-action=usage] .meter { flex: none; width: 44px; margin-left: auto }
+#shelf [data-action=usage] .left { margin-left: 0; padding: 0; background: none; font-variant-numeric: tabular-nums }
+#usage {
+  width: min(520px, calc(100vw - 24px)); max-height: min(720px, calc(100dvh - 32px)); padding: 16px 18px 14px;
+  border-radius: 16px; background: #24242c; overflow-y: auto;
+}
+#usage .heading { gap: 2px; padding: 0; margin: 0 0 6px }
+#usage h2 { margin: 0 auto 0 0; font-size: 16px; font-weight: 550; color: var(--ink) }
+#usage section { padding: 13px 0; border-top: 1px solid var(--line) }
+#usage h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 7px; font-size: 14px; font-weight: 550 }
+#usage h3 span { color: var(--dim); font-weight: 450 }
+#usage h3 small { margin-left: auto }
+#usage .limit { display: grid; grid-template-columns: 148px minmax(40px, 1fr) 68px 122px; align-items: center; gap: 12px; min-height: 26px; font-size: 13px }
+#usage .limit > span:first-child { color: #c9c7d5; overflow: hidden; text-overflow: ellipsis }
+#usage .limit strong { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums }
+#usage .limit small { text-align: right }
+#usage p { margin: 5px 0 0; font-size: 12.5px; color: var(--dim) }
+#usage > small { display: block; padding-top: 10px; border-top: 1px solid var(--line) }
+@media (max-width: 480px) {
+  #usage .limit { grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; padding: 5px 0 }
+  #usage .limit .meter { grid-column: 1 / -1; grid-row: 2 }
+  #usage .limit small { grid-column: 1 / -1; text-align: left }
+}
+/* A short window keeps its height for the chats. Both share a row if they fit. */
+@media (max-height: 560px) {
+  #shelf { display: flex; flex-wrap: wrap; gap: 0 6px }
+  #shelf button { flex: 1 1 auto; width: auto }
+  #shelf [data-action=usage] .meter { display: none }
+  #shelf [data-action=usage] .left { margin-left: auto }
+}

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { headlessDesktop } from "./headless.mjs";
-import { remoteFixture } from "./remote-fixture.mjs";
+import { openComputers, remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 
 async function exercise(width) {
@@ -30,10 +30,11 @@ async function exercise(width) {
       const sidebar = async () => {
         if (mobile && !await find("aside").isVisible()) await find("main:visible [data-action=show]").click();
       };
-      const on = (host, action, chatId) => find(`nav [data-machine="${host.id}"][data-remote="${action}"]` +
+      const on = (host, action, chatId) => find(`aside [data-machine="${host.id}"][data-remote="${action}"]` +
         (chatId === undefined ? "" : `[data-chat="${chatId}"]`));
       async function connect(host) {
         await sidebar();
+        await openComputers(page);
         await on(host, "connect").click();
         await on(host, "new").waitFor();
       }
@@ -177,7 +178,7 @@ async function exercise(width) {
       assert.equal(fedora.histories.get("chat-1").thread.settledOverride, "settled");
       assert.equal(mac.histories.get("chat-1").thread.settledOverride, null);
       await find('[data-action="back"]').click();
-      await find("#shelf button").click();
+      await find("#shelf [data-action=closed]").click();
       await check("closed");
       await open(fedora);
       await find("#remote-chat .notice").filter({ hasText: "Closed" }).waitFor();
@@ -274,6 +275,7 @@ async function exercise(width) {
       await field.fill("Keep on the original host");
       await sidebar();
       await on(fedora, "disconnect").click();
+      await openComputers(page);
       await on(fedora, "connect").waitFor();
       fedora.environment.environmentId = "replacement";
       await connect(fedora);

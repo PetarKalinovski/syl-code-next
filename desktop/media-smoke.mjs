@@ -9,6 +9,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { mediaChunk } from "../src/media-range.mjs";
+import { openComputers } from "./remote-fixture.mjs";
 import { checkFeedback, checkRepeatedAdd } from "./feedback-smoke.mjs";
 import { headlessDesktop } from "./headless.mjs";
 import { attachmentFixture } from "./attachment-fixture.mjs";
@@ -146,6 +147,7 @@ async function exercise(width) {
       await capture("media-" + name);
     };
     if (width < 680) await one("main:visible [data-action=show]").click();
+    await openComputers(page);
     await one('[data-machine="fedora-1"][data-remote="connect"]').click();
     await one('[data-machine="fedora-1"][data-chat="chat-1"][data-remote="open"]').click();
     await one("[data-media-message]").first().waitFor();

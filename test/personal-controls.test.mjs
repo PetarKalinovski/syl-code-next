@@ -10,7 +10,7 @@ import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { attachDictation } from "../desktop/dictation-permission.mjs";
 import { installEditFixture } from "../desktop/edit-fixture.mjs";
 import { chatToHost, hostedChat } from "../src/hosted-chat.mjs";
-import { agentDefaults, chatContext, hasAgentHistory, settingsFor, validOptions } from "../src/agent-options.mjs";
+import { agentDefaults, chatContext, hasAgentHistory, keepsSession, newChatDefaults, sendOptions, settingsFor, validOptions } from "../src/agent-options.mjs";
 import { agentOutput } from "../src/agent-output.mjs";
 
 test("context limits stay independent of permissions and cannot resume a larger CLI history", () => {
@@ -19,6 +19,16 @@ test("context limits stay independent of permissions and cannot resume a larger 
   assert.deepEqual(chatContext(prior, "last"), prior.slice(-2));
   assert.deepEqual(chatContext(prior), prior.slice(-20));
   assert.equal(settingsFor({}), agentDefaults);
+  // A draft saved before sessions were kept says nothing, so it stays off.
+  assert.equal(settingsFor({ unsent: true, project: "/work" }), agentDefaults);
+  const keeps = (changes, provider = "Codex", project = "/work") => keepsSession({ ...newChatDefaults, ...changes }, provider, project);
+  assert.deepEqual([keeps(), keeps({}, "Claude Code"), keeps({ remember: false }), keeps({ context: "last" }), keeps({}, "Codex", null),
+    keeps({}, "Antigravity")], [true, true, false, false, false, false]);
+  // The setting itself stays with the chat.
+  const chat = { project: null, agent: { ...newChatDefaults } };
+  assert.deepEqual([sendOptions(chat, "Codex").remember, chat.agent.remember], [false, true]);
+  assert.equal(sendOptions({ ...chat, project: "/work" }, "Codex").remember, true);
+  assert.equal(sendOptions({ project: "/work" }, "Codex").remember, false);
   for (const context of ["none", "last", "recent"]) {
     assert.ok(validOptions({ ...agentDefaults, context }));
     assert.equal(validOptions({ ...agentDefaults, context, remember: true }), context === "recent");

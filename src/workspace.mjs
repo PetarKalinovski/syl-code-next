@@ -1,6 +1,7 @@
 import { validTask, validTaskMessage } from "./task-data.mjs";
 import { validAlias } from "./sidebar.mjs";
-import { validMission, validOptions, validSession, validSessionId } from "./agent-options.mjs";
+import { endings } from "./turn-queue.mjs";
+import { localProviders, replyLabelLimit, validMission, validOptions, validSession, validSessionId } from "./agent-options.mjs";
 import { computers, connectionName } from "./connection-options.mjs";
 import { isUtf8 } from "node:buffer";
 import { randomUUID } from "node:crypto";
@@ -23,9 +24,11 @@ function decimal(value) {
 
 function validMessage(message, parent) {
   return (
-    fields(message, ["role", "text", "provider", "task"]) &&
+    fields(message, ["role", "text", "provider", "model", "task"]) &&
     (message.task === undefined || validTaskMessage(message, parent)) &&
-    (message.provider === undefined || ["Codex", "Claude Code"].includes(message.provider)) &&
+    (message.provider === undefined || localProviders.includes(message.provider)) &&
+    (message.model === undefined || (message.provider !== undefined && typeof message.model === "string" &&
+      message.model.length > 0 && message.model.length <= replyLabelLimit)) &&
     typeof message.text === "string" &&
     (message.role === "user" || message.role === "assistant")
   );
@@ -33,14 +36,19 @@ function validMessage(message, parent) {
 
 function validChat(chat, projects) {
   if (
-    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "taskKey", "legacy", "mission"]) ||
+    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "owner", "taskKey", "legacy", "mission", "inherited", "unverified"]) ||
     chat.machineId !== "local" ||
     typeof chat.id !== "string" ||
     typeof chat.title !== "string" ||
     (chat.project !== null && !projects.has(chat.project)) ||
     (chat.model !== undefined && typeof chat.model !== "string") ||
     (chat.mode !== undefined && typeof chat.mode !== "string") ||
-    (chat.agent !== undefined && (!validOptions(chat.agent) || (chat.agent.remember && !chat.project))) ||
+    (chat.agent !== undefined && !validOptions(chat.agent)) ||
+    (chat.owner !== undefined && (chat.unsent || typeof chat.owner !== "string" || !/^[a-f0-9]{64}$/.test(chat.owner))) ||
+    // Nobody could say which account wrote it, so it has no owner.
+    (chat.unverified !== undefined && (chat.unverified !== true || chat.unsent || chat.owner !== undefined)) ||
+    // Only a draft can still have a model nobody chose for it.
+    (chat.inherited !== undefined && (chat.inherited !== true || !chat.unsent)) ||
     (chat.taskKey !== undefined && !validSessionId(chat.taskKey)) ||
     // A mission runs tasks, so it needs a project and write access.
     (chat.mission !== undefined && (!validMission(chat.mission) || chat.project === null || chat.mode === "Read only")) ||
@@ -92,15 +100,39 @@ function validImports(value) {
 }
 
 function validSidebar(state) {
-  return fields(state, ["alias", "pinned", "unread"]) &&
+  return fields(state, ["alias", "pinned", "unread", "collapsed"]) &&
+    (state.collapsed === undefined || state.collapsed === true) &&
     (state.alias === undefined || validAlias(state.alias)) &&
     (state.pinned === undefined || state.pinned === true) &&
-    (state.unread === undefined || state.unread === true);
+    validUnread(state.unread);
+}
+
+// Made by the user, or because nobody was looking.
+const validUnread = (mark) => mark === undefined || mark === true || mark === "automatic";
+
+// Chats on other computers that work or need a look, by [computer, environment, chat].
+function validElsewhere(chats) {
+  const known = new Set(computers.map(([id]) => id));
+  const validId = (id) => typeof id === "string" && id.length > 0 && id.length <= 512;
+  return fields(chats, Object.keys(chats ?? {})) && Object.entries(chats).every(([key, marks]) => {
+    try {
+      const ids = JSON.parse(key);
+      return Array.isArray(ids) && ids.length === 3 && known.has(ids[0]) && ids.every(validId) && JSON.stringify(ids) === key &&
+        fields(marks, ["known", "unseen", "blank", "loaded", "unread", "approval", "surfaced", "run"]) && validUnread(marks.unread) &&
+        [marks.known, marks.unseen, marks.blank].every((ids) => ids === undefined || (Array.isArray(ids) && ids.length > 0 &&
+          ids.every(validId) && new Set(ids).size === ids.length)) &&
+        [marks.loaded, marks.surfaced].every((mark) => mark === undefined || mark === true) &&
+        (marks.approval === undefined || validId(marks.approval)) && [undefined, "read", "unread"].includes(marks.run);
+    } catch {
+      return false;
+    }
+  });
 }
 
 function validWorkspace(value) {
   if (
-    !fields(value, ["version", "projects", "rows", "selected", "grants", "legacyProjects", "quiet"]) ||
+    !fields(value, ["version", "projects", "rows", "selected", "grants", "legacyProjects", "quiet", "folded", "choices", "elsewhere"]) ||
+    (value.elsewhere !== undefined && !validElsewhere(value.elsewhere)) ||
     (value.quiet !== undefined && typeof value.quiet !== "boolean") ||
     value.version !== 1 ||
     !Array.isArray(value.projects) ||
@@ -116,6 +148,19 @@ function validWorkspace(value) {
     if (!directory(root) || !directory(path) || projects.has(path)) return false;
     if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) return false;
     projects.set(path, root);
+  }
+
+  // What was last used in each project, and without one.
+  if (value.choices !== undefined) {
+    const chosen = new Set();
+    if (!Array.isArray(value.choices)) return false;
+    for (const choice of value.choices) {
+      if (!fields(choice, ["project", "model", "agent"]) || chosen.has(choice.project) ||
+          (choice.project !== null && !projects.has(choice.project)) || !localProviders.includes(choice.model) ||
+          !fields(choice.agent, ["model", "effort", "account", "profile", "context"]) ||
+          !validOptions({ ...choice.agent, remember: false })) return false;
+      chosen.add(choice.project);
+    }
   }
 
   const granted = new Set();
@@ -136,7 +181,7 @@ function validWorkspace(value) {
   const keys = new Set();
   for (const row of value.rows) {
     if (
-      !fields(row, ["chat", "settled", "draft", "inFlight", "queue", "sidebar"]) ||
+      !fields(row, ["chat", "settled", "draft", "inFlight", "ended", "queue", "sidebar"]) ||
       (row.sidebar !== undefined && !validSidebar(row.sidebar)) ||
       (row.queue !== undefined && (!Array.isArray(row.queue) || !row.queue.length || !row.queue.every(validPrompt))) ||
       typeof row.settled !== "boolean" ||
@@ -144,6 +189,8 @@ function validWorkspace(value) {
       !validChat(row.chat, projects) ||
       (row.inFlight !== undefined && !validPrompt(row.inFlight) &&
         (row.chat.unsent || !fields(row.inFlight, ["source"]) || row.inFlight.source !== "link")) ||
+      (row.ended !== undefined && (row.inFlight !== undefined || !fields(row.ended, ["status", "error"]) ||
+        !endings.has(row.ended.status) || !validPrompt(row.ended.error))) ||
       // A draft whose agent started tasks, or a mission's, stays until it is sent or discarded.
       (row.chat.unsent && (row.settled || (!row.draft && !row.inFlight && !row.queue && !row.chat.taskKey &&
         !row.chat.mission && row.chat.id !== value.selected))) ||
@@ -153,7 +200,12 @@ function validWorkspace(value) {
     ids.add(row.chat.id);
     if (row.chat.taskKey) keys.add(row.chat.taskKey);
   }
-  return ids.has(value.selected) && validImports(value);
+  if (!ids.has(value.selected) || !validImports(value)) return false;
+  if (value.folded === undefined) return true;
+  const choices = new Set(["missions", "projects", "computers", "unassigned", ...projects.keys(),
+    ...computers.map(([id]) => "computer:" + id),
+    ...(value.legacyProjects ?? []).map((p) => "import:" + p.key)]);
+  return Array.isArray(value.folded) && value.folded.every((key) => choices.delete(key));
 }
 
 export function createWorkspaceStore(profileDirectory) {

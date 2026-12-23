@@ -1,4 +1,5 @@
-"""Bounded working-tree snapshots and guarded, single-file undo."""
+"""Project browsing, bounded working-tree snapshots and guarded, single-file undo."""
+import base64
 from contextlib import contextmanager
 import ctypes
 from itertools import islice
@@ -100,8 +101,8 @@ def folder(grant, names):
         os.close(fd)
 
 
-def read_text(parent, name, info):
-    check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= MAX_FILE and
+def read_bytes(parent, name, info, limit):
+    check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit and
           not info.st_mode & 0o7000 and info.st_uid == os.geteuid() and
           info.st_dev == os.fstat(parent).st_dev)
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
@@ -110,10 +111,59 @@ def read_text(parent, name, info):
         data = os.read(fd, info.st_size + 1)
         check(len(data) == info.st_size and version(os.fstat(fd)) == version(info))
         check(version(os.stat(name, dir_fd=parent, follow_symlinks=False)) == version(info))
-        check(not re.search(rb"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", data))
-        return data.decode("utf-8")
+        return data
     finally:
         os.close(fd)
+
+
+def read_text(parent, name, info):
+    data = read_bytes(parent, name, info, MAX_FILE)
+    check(not re.search(rb"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", data))
+    return data.decode("utf-8")
+
+
+def list_folder(fd, device):
+    entries = []
+    with os.scandir(fd) as scan:
+        for item in islice(scan, MAX_ENTRIES):
+            try:
+                if not allowed(item.name):
+                    continue
+                info = item.stat(follow_symlinks=False)
+                directory = stat.S_ISDIR(info.st_mode)
+                if str(info.st_dev) != device or not (directory or (
+                        stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid())):
+                    continue
+                entries.append({"name": item.name, "directory": directory, "size": info.st_size})
+            except SKIP:
+                continue
+        partial = next(scan, None) is not None
+    entries.sort(key=lambda entry: (not entry["directory"], key(entry["name"])))
+    return {"entries": entries, "partial": partial}
+
+
+def view_file(fd, name):
+    info = lookup(fd, name)
+    check(info and stat.S_ISREG(info.st_mode))
+    ext = os.path.splitext(name)[1].lower()
+    images = {".png": ("png", b"\x89PNG\r\n\x1a\n"), ".jpg": ("jpeg", b"\xff\xd8\xff"),
+              ".jpeg": ("jpeg", b"\xff\xd8\xff"), ".gif": ("gif", b"GIF8"), ".webp": ("webp", b"RIFF")}
+    if ext in images:
+        mime, signature = images[ext]
+        data = read_bytes(fd, name, info, 4 * 1024 * 1024)
+        check(data.startswith(signature) and (mime != "webp" or data[8:12] == b"WEBP"))
+        return {"image": "data:image/" + mime + ";base64," + base64.b64encode(data).decode("ascii")}
+    return {"contents": read_text(fd, name, info)}
+
+
+def browse(grant, path, directory):
+    parts = [] if directory and path == "" else components(path)
+    names = parts if directory else parts[:-1]
+    with folder(grant, names) as (fd, parents):
+        result = list_folder(fd, grant["device"]) if directory else view_file(fd, parts[-1])
+        with folder(grant, names) as (_, current):
+            check(parents == current)
+        return result
 
 
 class Snapshot:
@@ -307,6 +357,8 @@ def main():
     action = sys.argv[1]
     request = json.loads(sys.stdin.buffer.readline())
     grant = request["grant"]
+    if action == "browse":
+        return browse(grant, request["path"], request["directory"])
     if action == "preview":
         parts = components(request["path"])
         with folder(grant, parts[:-1]) as (fd, parents):

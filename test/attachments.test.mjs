@@ -27,7 +27,7 @@ test("file selections have finite bounds and carry no arbitrary metadata into hi
 
 test("Codex uses a private temporary copy even if the turn fails. Claude streams the same bytes on stdin", async () => {
   let path;
-  await assert.rejects(withAgentFiles("Codex", [image, text], "Read", null, async (input, paths) => {
+  await assert.rejects(withAgentFiles("Codex", [image, text], () => "Read", null, async (input, paths) => {
     [path] = paths;
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     assert.deepEqual(await readFile(path), photo);
@@ -36,14 +36,14 @@ test("Codex uses a private temporary copy even if the turn fails. Claude streams
     throw new Error("test failure");
   }), /test failure/);
   await assert.rejects(stat(path), { code: "ENOENT" });
-  await withAgentFiles("Claude Code", [image], "Read", null, async (input, paths, stream) => {
+  await withAgentFiles("Claude Code", [image], () => "Read", null, async (input, paths, stream) => {
     assert.ok(stream);
     assert.deepEqual(paths, []);
     const content = JSON.parse(input).message.content;
     assert.equal(content[1].source.data, photo.toString("base64"));
   });
   await assert.rejects(withAgentFiles("Claude Code", [{ ...text, bytes: Buffer.from([0, 1, 2]) }],
-    "Read", null, assert.fail), /UTF-8 files/);
+    () => "Read", null, assert.fail), /UTF-8 files/);
 });
 
 test("phone recovery restores text and a missing-file warning without file names, IDs, bytes or URLs", () => {
@@ -211,7 +211,7 @@ test("project previews reject private paths, stale watches, forged hosts and roo
 
 test("cleanup never removes an unrelated directory at a replaced temporary path", async (t) => {
   let path;
-  await assert.rejects(withAgentFiles("Codex", [image], "Read", null, async (_, [copy]) => {
+  await assert.rejects(withAgentFiles("Codex", [image], () => "Read", null, async (_, [copy]) => {
     path = copy;
     const folder = dirname(copy);
     await rename(folder, folder + ".moved");

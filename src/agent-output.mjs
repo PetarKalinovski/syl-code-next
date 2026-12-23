@@ -1,6 +1,7 @@
 import { toolOutput } from "./tools.mjs";
 import { readUsage, readLimit } from "./agent-usage.mjs";
 import { validSessionId } from "./agent-options.mjs";
+import { claudeMessages } from "./claude-messages.mjs";
 
 const claudeActions = {
   Read: "Reading files", Glob: "Reading files", Grep: "Reading files",
@@ -13,6 +14,38 @@ const taskActions = {
   redirect_task: "Redirecting a task", cancel_task: "Canceling a task",
 };
 for (const [tool, action] of Object.entries(taskActions)) claudeActions["mcp__syl__" + tool] = action;
+const codexActions = { command_execution: "Running a command", file_change: "Editing files", web_search: "Searching the web" };
+
+// Every tool call is a step. One without its own wording, such as a tool the
+// user configured, still counts, and its name stays out of progress.
+function codexAction(item) {
+  if (typeof item?.type !== "string") return;
+  if (Object.hasOwn(codexActions, item.type)) return codexActions[item.type];
+  if (item.server === "syl" && Object.hasOwn(taskActions, item.tool)) return taskActions[item.tool];
+  if (item.type.endsWith("tool_call")) return "Using tools";
+}
+
+// A tool call can be reported when it starts, when it finishes or both, and
+// either report can lack the id. Whatever arrives, it is one step.
+export function stepOnce() {
+  const ids = new Set(), open = new Map();
+  return (kind, value, finished) => {
+    const id = typeof value === "string" && value ? value : undefined;
+    const waiting = open.get(kind) ?? [];
+    open.set(kind, waiting);
+    const known = id !== undefined && ids.has(id);
+    if (id !== undefined) ids.add(id);
+    if (!finished) {
+      if (!known) waiting.push(id);
+      return !known;
+    }
+    // Its own start, else one without an id. A finish without an id can end any of them.
+    let start = waiting.indexOf(id);
+    if (start < 0 && !known) start = id === undefined ? waiting.length - 1 : waiting.indexOf(undefined);
+    if (start >= 0) waiting.splice(start, 1);
+    return !known && start < 0;
+  };
+}
 
 // Keep provider tool arguments, raw commands, stderr and thinking out of progress.
 export function agentOutput({ provider, persist, sessionId, onProgress, onFileEdit, onTool, signal }) {
@@ -21,11 +54,13 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let pending = "";
   let id;
+  let lost = false;
   let answer;
   let complete = false;
   let limit;
   let usage;
-  let reset = true;
+  const step = stepOnce();
+  const messages = claudeMessages({ progress, action: (name) => Object.hasOwn(claudeActions, name) ? claudeActions[name] : "Using tools" });
 
   function identify(value) {
     if (!persist) return;
@@ -39,23 +74,14 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (!signal?.aborted && (!sessionId || id)) onProgress?.(update);
   }
 
-  function text(delta) {
-    if (typeof delta !== "string" || !delta) return;
-    progress(reset ? { reset: true, delta } : { delta });
-    reset = false;
-  }
-
   function codex(event) {
     const { type, item } = event;
     if (event.thread_id !== undefined) identify(event.thread_id);
     if (type === "turn.failed") throw new Error("Failed turn.");
     if (type === "turn.completed") complete = true;
-    if (type === "item.started") {
-      if (item?.type === "command_execution") progress({ action: "Running a command" });
-      if (item?.type === "file_change") progress({ action: "Editing files" });
-      if (item?.type === "web_search") progress({ action: "Searching the web" });
-      if (item?.type === "mcp_tool_call" && item.server === "syl" && Object.hasOwn(taskActions, item.tool))
-        progress({ action: taskActions[item.tool] });
+    if (type === "item.started" || type === "item.completed") {
+      const action = codexAction(item);
+      if (action && step(item.type, item.id, type === "item.completed")) progress({ action });
     }
     if (type === "item.completed" && item?.type === "command_execution" && typeof item.id === "string") {
       const status = Number.isSafeInteger(item.exit_code) ? " · exit " + item.exit_code : "";
@@ -70,8 +96,7 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (type !== "item.completed" || item?.type !== "agent_message") return;
     if (item.phase === "final_answer" || item.phase == null) answer = item.text;
     else if (item.phase !== "commentary") return;
-    reset = true;
-    text(item.text);
+    if (typeof item.text === "string" && item.text) progress({ reset: true, delta: item.text });
   }
 
   function claude(event) {
@@ -102,16 +127,12 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
     if (event.type === "result") {
       complete = true;
       if (event.subtype === "success" && event.is_error === false) answer = event.result;
+      lost = event.startup_failure_reason === "resume_target_not_found" ||
+        (Array.isArray(event.errors) && event.errors.some((error) => String(error).startsWith("No conversation found with session ID")));
       return;
     }
-    if (event.type !== "stream_event") return;
-    const { type, content_block: block, delta } = event.event;
-    if (type === "message_start") reset = true;
-    if (type === "content_block_delta" && delta?.type === "text_delta") text(delta.text);
-    if (type === "content_block_start") {
-      if (block?.type === "text") text(block.text);
-      if (block?.type === "tool_use") progress({ action: Object.hasOwn(claudeActions, block.name) ? claudeActions[block.name] : "Using tools" });
-    }
+    if (event.type === "assistant" && event.message) messages.whole(event.message);
+    if (event.type === "stream_event") messages.stream(event.event);
   }
 
   function line(value) {
@@ -126,6 +147,8 @@ export function agentOutput({ provider, persist, sessionId, onProgress, onFileEd
   }
 
   return {
+    // The CLI no longer has the session it was asked for.
+    lost: () => lost,
     // The CLI has reported the end of its turn.
     done: () => complete,
     write(chunk) {

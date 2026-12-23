@@ -10,6 +10,9 @@ const actions = [
   ["clone", "Clone from Git", "branch"],
 ];
 
+// With leave, cancelling the computer's own folder window or choosing a folder
+// that's refused closes the picker and hands over the reason, instead of staying.
+// A new folder's name and a clone's repository are kept here to be corrected.
 export function pickProject({
   machines,
   projects,
@@ -22,6 +25,7 @@ export function pickProject({
   importChats,
   reconnect,
   accept,
+  leave,
 }) {
   const dialog = document.createElement("dialog");
   dialog.id = "project-picker";
@@ -321,9 +325,9 @@ export function pickProject({
     alert.scrollIntoView({ block: "nearest" });
   }
 
-  async function withLocalAccess(work, operation = "folder") {
+  async function withLocalAccess(work, { cloning = false, stay = !leave } = {}) {
     if (busy) return;
-    busy = operation;
+    busy = cloning ? "clone" : "folder";
     const focused = document.activeElement;
     const controls = dialog.querySelectorAll(
       busy === "clone" ? "input, button:enabled:not([data-cancel])" : "input, button:enabled",
@@ -337,7 +341,9 @@ export function pickProject({
     try {
       await work();
     } catch (error) {
-      showError(error.message || "Could not access this folder.");
+      const message = error.message || "Could not access this folder.";
+      if (stay) showError(message);
+      else quit(message);
     } finally {
       busy = false;
       dialog.removeAttribute("aria-busy");
@@ -348,6 +354,7 @@ export function pickProject({
   }
 
   function browseLocal(nextView, target) {
+    const stay = !leave || nextView === "destination";
     return withLocalAccess(async () => {
       let location = root;
       let next = target;
@@ -362,7 +369,10 @@ export function pickProject({
       }
       if (!next) {
         location = await local.choose();
-        if (!location) return;
+        if (!location) {
+          if (!stay) quit("");
+          return;
+        }
         next = location;
         children = await local.list(location, next);
         pending.length = 0;
@@ -372,13 +382,14 @@ export function pickProject({
       path = next;
       folders = children.map((child) => ({ machineId: host.id, path: child, name: folderLabel(child) }));
       render();
-    });
+    }, { stay });
   }
 
   function useLocalFolder(target, create = false) {
+    const cloning = view === "checkout";
     return withLocalAccess(async () => {
       let selectedPath;
-      if (view === "checkout") {
+      if (cloning) {
         selectedPath = await local.clone(root, path, repository.trim(), folderLabel(target));
       } else if (create) {
         const names = [folderLabel(target)];
@@ -402,7 +413,12 @@ export function pickProject({
         },
         !existing,
       );
-    }, view === "checkout" ? "clone" : "folder");
+    }, { cloning, stay: !leave || cloning || create });
+  }
+
+  function quit(reason) {
+    dialog.close();
+    leave(reason);
   }
 
   function choose(project, added = false) {

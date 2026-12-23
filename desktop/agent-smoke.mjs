@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { mkdir, mkdtemp, realpath, rename, rm, writeFile, watch } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron } from "playwright";
+import { launchApp } from "./hidden-app.mjs";
 import { offlineEnv } from "./fixture.mjs";
 
-const require = createRequire(import.meta.url);
 const dir = await realpath(await mkdtemp(join(tmpdir(), "syl-agents-")));
 const profile = join(dir, "profile");
 const project = join(dir, "Studio");
@@ -16,12 +14,7 @@ let app;
 try {
   await mkdir(project);
   await writeFile(join(project, "test-marker"), "fixture");
-  app = await electron.launch({
-    executablePath: require("electron"),
-    args: ["--user-data-dir=" + profile, join(import.meta.dirname, "main.mjs")],
-    env: await offlineEnv(dir),
-    timeout: 15000,
-  });
+  app = await launchApp(profile, await offlineEnv(dir));
   const page = await app.firstWindow();
   page.setDefaultTimeout(6000);
   page.on("pageerror", (e) => errors.push(e.message));
@@ -55,7 +48,8 @@ try {
   );
   assert.equal(await page.locator(".response strong").count(), 0);
   await click("[data-action=models]");
-  await click('[data-value="Claude Code"]');
+  await click('[data-provider="Claude Code"]');
+  await click('[data-model=""]');
   await send("Follow up");
   await page.locator(".response").waitFor();
   assert.equal(await page.locator(".response p").innerText(), "Claude in No project <strong>text</strong>");
@@ -111,6 +105,10 @@ try {
   await click("[data-action=projects]");
   await click("[data-view=open]");
   await click("#project-picker .confirm");
+  assert.match(await page.locator("[data-action=models]").innerText(), /Claude Code/, "A new chat keeps the last provider");
+  await click("[data-action=models]");
+  await click('[data-provider="Codex"]');
+  await click('[data-model=""]:enabled');
   await send("Inspect the selected project");
   await page.locator(".response").waitFor();
   assert.match(await page.locator(".response p").innerText(), /Codex in Project/);

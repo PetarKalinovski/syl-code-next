@@ -1,3 +1,4 @@
+import { openComputers } from "./remote-fixture.mjs";
 import assert from "node:assert/strict";
 
 // Start and finish with the image viewer open in the loopback media fixture.
@@ -262,6 +263,7 @@ export async function checkFeedback({ page, capture, width, fixture, video, imag
   await viewer.getByLabel("Close preview").click();
   if (width >= 680) {
     const row = (machine) => page.locator('[data-remote=open][data-chat=chat-1][data-machine="' + machine + '"]');
+    await openComputers(page);
     await page.locator('[data-remote=connect][data-machine="petars-macbook-pro"]').click();
     await row("petars-macbook-pro").waitFor();
     await delayedAdd();
@@ -312,6 +314,7 @@ export async function checkFeedback({ page, capture, width, fixture, video, imag
 export async function checkRepeatedAdd(page, fixture, width) {
   const touch = width < 680;
   if (touch) await page.locator("main:visible [data-action=show]").click();
+  await openComputers(page);
   await page.locator('[data-machine="fedora-1"][data-remote="connect"]').click();
   await page.locator('[data-machine="fedora-1"][data-chat="chat-1"][data-remote="open"]').click();
   const message = page.locator("#remote-chat textarea");

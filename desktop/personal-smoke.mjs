@@ -7,6 +7,7 @@ import { attachAgents } from "./agent-ipc.mjs";
 import { attachDictation } from "./dictation-permission.mjs";
 import { installEditFixture } from "./edit-fixture.mjs";
 import { headlessDesktop } from "./headless.mjs";
+import { listsModels } from "./status-fixture.mjs";
 
 function syntheticSpeech() {
   const runs = window.runs = [];
@@ -62,7 +63,9 @@ async function exercise(width) {
     await headlessDesktop({
       profile: root, width, choose: () => project,
       setup(bridge) {
-        attachAgents({ ...bridge, accounts: agentAccounts(root), approve: () => assert.fail("A local turn asked for approval") });
+        const accounts = agentAccounts(root);
+        attachAgents({ ...bridge, accounts, status: listsModels(accounts, { Codex: { "other-model": "Other Model" } }),
+          approve: () => assert.fail("A local turn asked for approval") });
         Object.assign(bridge.contents, {
           mainFrame: { url: pageUrl }, isFocused: () => true,
           session: { setPermissionCheckHandler() {}, setPermissionRequestHandler(check) {
@@ -85,7 +88,7 @@ async function exercise(width) {
       const settings = async () => {
         await click("[data-action=models]");
         await click("[data-action=agent-settings]");
-        await usage.filter({ hasText: /input|unknown/ }).waitFor();
+        await usage.filter({ hasText: /input|unknown/ }).waitFor({ state: "attached" });
       };
       const send = async (message) => { await draft.fill(message); await draft.press("Enter"); };
       const reply = (number) => find(".response").nth(number - 1).waitFor();
@@ -127,12 +130,12 @@ async function exercise(width) {
       assert.deepEqual(first.queue, ["Work only follow-up"]);
       await settings();
       assert.match(await usage.innerText(), /1,234 input · 53 output tokens/);
-      assert.match(await usage.innerText(), /5h · 75% left/);
+      assert.match(await usage.innerText(), /5 hours · 75% left · resets/);
       assert.ok(await apply.isDisabled());
       await shot("work-usage");
       await account.selectOption("Personal");
-      await usage.filter({ hasText: "Remaining limit unknown" }).waitFor();
-      assert.ok(!await remember.isChecked());
+      await usage.waitFor({ state: "hidden" });
+      assert.ok(await remember.isChecked(), "The new chat keeps a session of its own");
       assert.equal(await apply.innerText(), "Start new chat");
       assert.match(await find("#agent-settings .separate").innerText(), /new chat starts in Auto/);
       await shot("separate-chat");
@@ -295,40 +298,46 @@ async function exercise(width) {
       await find("#compose .notice").filter({ hasText: /sign-in changed/ }).waitFor();
       assert.equal(await draft.inputValue(), "I typed instead");
       await settings();
-      assert.match(await usage.innerText(), /Token usage unknown/);
+      await usage.waitFor({ state: "hidden" });
       assert.equal(await apply.innerText(), "Start new chat");
       await apply.click();
       assert.equal(await draft.inputValue(), "");
       assert.equal((await calls()).length, 6);
 
-      // Changing either setting starts with a new prompt and no CLI session.
-      await send("Private model context");
+      // Another model or effort of the same account carries on in this chat,
+      // with the context it was set to send and a fresh CLI session.
+      const said = ["Plan the herb bed"];
+      await send(said[0]);
       await reply(1);
       for (const [field, value] of [["model", "other-model"], ["effort", "high"]]) {
         const previous = (await selected()).chat;
         await settings();
         const control = find("#agent-settings[open] [name=" + field + "]");
-        if (field === "model") await control.fill(value);
+        if (field === "model") {
+          await control.selectOption("@");
+          await find("#agent-settings [name=custom]").fill(value);
+        }
         else await control.selectOption(value);
-        assert.equal(await apply.innerText(), "Start new chat");
+        assert.equal(await apply.innerText(), "Save settings");
+        assert.equal(await find("#agent-settings .separate").innerText(), "");
         await apply.click();
-        assert.equal(await draft.inputValue(), "");
-        assert.equal(await find(".response").count(), 0);
-        const next = "New " + field + " only";
+        const next = "New " + field;
         await send(next);
-        await reply(1);
+        said.push(next);
+        await reply(said.length);
         const active = (await selected()).chat;
-        assert.notEqual(active.id, previous.id);
+        assert.equal(active.id, previous.id);
+        assert.deepEqual(active.history.slice(0, previous.history.length), previous.history);
         assert.equal(active.project, previous.project);
         assert.equal(active.machineId, previous.machineId);
         assert.equal(active.agent[field], value);
         const last = (await calls()).at(-1);
         assert.equal(last.account, work);
-        assert.deepEqual(JSON.parse(last.input.split("\n")[1]), [{ role: "user", text: next }]);
+        assert.deepEqual(JSON.parse(last.input.split("\n")[1]).filter(({ role }) => role === "user").map(({ text }) => text), said.slice(-2),
+          "This chat sends its last two messages");
         assert.ok(!last.args.includes("resume"));
-        assert.deepEqual((await snapshot()).rows.find((row) => row.chat.id === previous.id).chat, previous);
       }
-      console.log(width, "Model and effort switches each sent only the new prompt and kept the original conversation.");
+      console.log(width, "Model and effort switches stayed in one chat, on one account, with its chosen context and no resumed session.");
 
 
       const before = (await calls()).length;

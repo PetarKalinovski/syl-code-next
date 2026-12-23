@@ -14,10 +14,8 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRequire } from "node:module";
-import { _electron as electron } from "playwright";
+import { launchApp } from "./hidden-app.mjs";
 
-const require = createRequire(import.meta.url);
 const dir = await realpath(await mkdtemp(join(tmpdir(), "syl-desktop-")));
 const root = join(dir, "Projects");
 const outside = join(dir, "Elsewhere");
@@ -32,12 +30,7 @@ try {
   await writeFile(join(root, "notes"), "unchanged");
   if (shots) await mkdir(shots, { recursive: true });
   const env = await offlineEnv(dir);
-  app = await electron.launch({
-    executablePath: require("electron"),
-    args: ["--user-data-dir=" + join(dir, "profile"), join(import.meta.dirname, "main.mjs")],
-    env,
-    timeout: 15000,
-  });
+  app = await launchApp(join(dir, "profile"), env);
   const page = await app.firstWindow();
   const errors = [];
   page.setDefaultTimeout(4000);

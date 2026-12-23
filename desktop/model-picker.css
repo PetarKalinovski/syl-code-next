@@ -1,0 +1,67 @@
+#model-picker {
+  --width: min(386px, calc(100vw - 24px));
+  position: fixed;
+  inset: auto auto min(var(--anchor-bottom), 24dvh) clamp(12px, var(--anchor-x), calc(100vw - var(--width) - 12px));
+  margin: 0;
+  width: var(--width);
+  max-height: calc(100dvh - min(var(--anchor-bottom), 24dvh) - 12px);
+  padding: 13px;
+  border-radius: 16px;
+  background: #24242c;
+  box-shadow: 0 12px 38px #0005, 0 1px 4px #0003;
+}
+#model-picker[open] { display: flex; flex-direction: column; gap: 10px }
+#model-picker::backdrop { background: #09090f40 }
+#model-picker [hidden], #model-picker small:empty, :is(#mission-brief, .task-panel) .agent-choice label[hidden] { display: none }
+#model-picker .heading { padding: 0 0 0 4px; margin: 0 }
+#model-picker h2 { margin: 0; font-weight: 550; font-size: 15px; color: var(--ink) }
+#model-picker .providers { display: flex; gap: 3px; border-radius: 11px; background: #1b1b21; padding: 3px }
+#model-picker .providers button { flex: 1; height: 34px; font-size: 13px; justify-content: center; color: #bcbac8; border-radius: 8px }
+#model-picker .providers [aria-pressed=true] { background: #413a54; color: #e5dbff; font-weight: 550 }
+#model-picker button:disabled { color: #908f9c; cursor: default }
+#model-picker .account label, #model-picker .model-search { display: flex; align-items: center; gap: 9px; font-size: 13px; color: #c6c4d2 }
+#model-picker .account label { padding-left: 5px }
+#model-picker .account select { margin-left: auto; max-width: 75%; padding: 7px 9px; color: var(--ink); background: #1b1b21; border: 1px solid #ffffff15; border-radius: 8px; font: inherit }
+#model-picker .model-search { background: #1b1b21; border-radius: 9px; padding: 0 12px; min-height: 37px }
+#model-picker .model-search:focus-within { outline: 1px solid #c8bafa90 }
+#model-picker .model-search input { min-width: 0; width: 100%; color: var(--ink); font-size: 14px; outline: none }
+#model-picker .model-search small { white-space: nowrap }
+#model-picker .model-list { overflow-y: auto; max-height: 310px; min-height: 42px; overscroll-behavior: contain }
+#model-picker .model-list button { width: 100%; padding: 8px 12px; min-height: 38px; text-align: left; font-size: 14px; overflow-wrap: anywhere }
+#model-picker .model-list button[aria-pressed=true] { color: #e0d6ff; background: #b692ff15 }
+#model-picker .model-list svg { margin-left: auto; color: var(--lilac) }
+#model-picker .model-list button:focus-visible { outline-offset: -2px }
+#model-picker small, .agent-choice .catalog-state:not(:empty) { display: block; margin: 0 4px; color: #c1becf; font-size: 12px; line-height: 1.45 }
+.agent-choice .catalog-state:not(:empty) { margin-top: 6px }
+#model-picker .consequence { color: #e7d2b6 }
+#model-picker [data-action=agent-settings] { flex: none; min-height: 38px; padding: 0 10px; width: 100%; color: var(--lilac); font-size: 13px; gap: 9px }
+#model-picker [data-action=agent-settings] svg:last-child { margin-left: auto }
+@media (max-width: 680px) {
+  #model-picker { inset: auto 0 max(12px,env(safe-area-inset-bottom)); margin: 0 auto; max-height: 90dvh }
+  #model-picker .providers button { height: 40px; font-size: 12px }
+  #model-picker .model-list button { min-height: 44px }
+  #model-picker .model-search input { font-size: 16px }
+}
+#model-picker .model-list button { justify-content: space-between }
+#model-picker .model-list button span { min-width: 0 }
+#model-picker .model-list small { margin: 1px 0 0; color: var(--faint); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#model-picker .model-list h3 { margin: 10px 12px 3px; font-size: 12px; font-weight: 500; color: var(--faint) }
+#model-picker .efforts:not([hidden]) { display: flex; align-items: center; gap: 10px; padding-left: 4px; font-size: 13px; color: #c6c4d2 }
+#model-picker .efforts div { display: flex; flex: 1; gap: 1px; padding: 3px; border-radius: 9px; background: #1b1b21 }
+#model-picker .efforts button { flex: 1 1 auto; justify-content: center; min-height: 28px; padding: 0 5px; border-radius: 7px; font-size: 12px; color: #bcbac8 }
+#model-picker .efforts [aria-pressed=true] { background: #413a54; color: #e5dbff }
+#model-picker .more { display: flex; align-items: center; gap: 4px; margin: 0 -3px -4px }
+#model-picker .more button { flex: none; min-height: 34px; width: auto; padding: 0 8px; font-size: 12.5px; gap: 7px; color: var(--dim) }
+#model-picker .more [data-action=agent-settings] { margin-left: auto; padding: 0 8px; width: auto; min-height: 34px; font-size: 12.5px; gap: 5px }
+.limit[data-level=low] { color: #e9c28c !important }
+.limit[data-level=out] { color: #f0a19a !important }
+#compose .controls .limit { font-size: 12.5px; padding: 0 8px; white-space: nowrap }
+#options .option:has(span small) { height: auto; min-height: 52px; padding-block: 7px }
+#options .option span small { display: block; margin: 1px 0 0; font-weight: 400 }
+@media (max-width: 680px) {
+  #model-picker .efforts button { min-height: 36px }
+  #model-picker .efforts:not([hidden]) { display: block; padding-left: 0 }
+  #model-picker .efforts > span { display: block; margin: 0 5px 5px }
+  #compose .controls :is(.provider, .limit) { display: none }
+  #model-picker .more button { min-height: 44px }
+}

@@ -40,6 +40,8 @@ export function phoneDrafts(storage, warn) {
   const drafts = new Map();
   let previous = null;
   let conflict = false, damaged = false;
+  const changed = "Drafts changed in another tab. Copy unsaved text before reloading.";
+  const unreadable = "Couldn’t recover phone drafts. Remove the damaged copy under Drafts.";
   const failed = () => warn("Couldn’t save changes to this browser. Keep this tab open. A previous draft may remain.");
   try {
     previous = storage?.getItem(slot) ?? null;
@@ -49,8 +51,11 @@ export function phoneDrafts(storage, warn) {
     }
   } catch {
     damaged = previous !== null;
-    if (damaged) warn("Couldn’t recover phone drafts. Remove the damaged copy under Drafts.");
+    if (damaged) warn(unreadable);
   }
+
+  const serialized = () => JSON.stringify([...drafts].filter(([, draft]) => draft.text).map(([id, draft]) =>
+    record(...JSON.parse(id), draft)));
 
   function write(enabled) {
     try {
@@ -58,11 +63,10 @@ export function phoneDrafts(storage, warn) {
       // A stale tab must not resurrect cleared drafts or erase another edit.
       if (storage.getItem(slot) !== previous) {
         conflict = true;
-        warn("Drafts changed in another tab. Copy unsaved text before reloading.");
+        warn(changed);
         return false;
       }
-      const data = enabled ? JSON.stringify([...drafts].filter(([, draft]) => draft.text).map(([id, draft]) =>
-        record(...JSON.parse(id), draft))) : null;
+      const data = enabled ? serialized() : null;
       if (enabled) storage.setItem(slot, data);
       else storage.removeItem(slot);
       previous = data;
@@ -78,6 +82,20 @@ export function phoneDrafts(storage, warn) {
   return {
     get enabled() { return previous !== null; },
     get size() { return drafts.size; },
+    get reloadWarning() {
+      if (conflict) return changed;
+      if (damaged) return unreadable;
+      for (const draft of drafts.values()) {
+        if (draft.attempt) return "Check pending delivery in the original chat before reloading.";
+        if (draft.files?.length) return "Send or remove attachments before reloading. Recovery saves text only.";
+      }
+      if (previous === null) return drafts.size ? "Enable recovery in Drafts or finish sending before reloading." : "";
+      try {
+        if (storage.getItem(slot) !== previous) return changed;
+        if (serialized() === previous) return "";
+      } catch {}
+      return "Couldn’t verify your latest drafts. Keep this tab open and copy your unsaved text.";
+    },
     entries() {
       return [...drafts].map(([id, draft]) => {
         const [machine, chat] = JSON.parse(id);

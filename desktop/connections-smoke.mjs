@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fedoraConnection } from "../src/fedora.mjs";
 import { headlessDesktop } from "./headless.mjs";
-import { remoteFixture } from "./remote-fixture.mjs";
+import { openComputers, remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 
 async function exercise(width) {
@@ -48,7 +48,8 @@ async function exercise(width) {
       };
       const manage = async () => {
         await sidebar();
-        await find("nav [data-remote=connections]").click();
+        await openComputers(page);
+        await find("#shelf [data-remote=connections]").click();
         await manager.locator(".gateway small").filter({ hasText: "Gateway reachable" }).waitFor();
       };
       const close = () => manager.locator("[data-close]").click();
@@ -177,11 +178,12 @@ async function exercise(width) {
       profile, width, setup: (bridge) => attachRemotes({ ...bridge, ...fixture, profile }),
     }, async ({ page }) => {
       if (!await page.locator("aside").isVisible()) await page.locator("main:visible [data-action=show]").click();
-      const fedoraButton = page.locator('nav [data-machine="fedora-1"][data-remote=connect]');
+      await openComputers(page);
+      const fedoraButton = page.locator('#shelf [data-machine="fedora-1"][data-remote=connect]');
       assert.equal(await page.evaluate(() => localStorage.length), 0);
       assert.match(await fedoraButton.innerText(), /Fedora · Studio/);
       assert.equal(calls.length, count);
-      await page.locator("nav [data-remote=connections]").click();
+      await page.locator("#shelf [data-remote=connections]").click();
       const row = page.locator('#connections [data-host="fedora-1"]');
       await row.locator("[data-rename]").click();
       const editor = page.locator(".change-access input");

@@ -8,7 +8,7 @@ import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { installEditFixture } from "./edit-fixture.mjs";
 import { headlessDesktop } from "./headless.mjs";
-import { remoteFixture } from "./remote-fixture.mjs";
+import { openComputers, remoteFixture } from "./remote-fixture.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
 
 // Run node phone/build.mjs first so both clients use this checkout.
@@ -47,7 +47,8 @@ try {
     const followUp = "Where can we stop for lunch?";
     const answer = "The lighthouse is halfway along the path.";
 
-    await page.locator('nav [data-machine="fedora-1"][data-remote=connect]').click();
+    await openComputers(page);
+    await page.locator('#shelf [data-machine="fedora-1"][data-remote=connect]').click();
     await row.click();
     await remote.getByText(/Fedora has the latest route/).waitFor();
     const project = page.locator("#remote-chat .project-link");

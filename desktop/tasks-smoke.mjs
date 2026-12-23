@@ -187,9 +187,8 @@ async function exercise(width) {
       await task("Improve the map").waitFor({ state: "detached" });
       await find("#feed").getByText("Added map notes", { exact: true }).waitFor();
       await nav();
-      // The narrow sidebar covered the chat when the first delivery saved the result.
-      assert.equal(await trail.locator(".unread").count(), compact ? 1 : 0,
-        compact ? "A result delivered behind the sidebar stays unread" : "A result shown in the open chat is already read");
+      // The narrow sidebar covered the chat when the first delivery saved the result. Closing it showed the chat.
+      assert.equal(await trail.locator(".unread").count(), 0, "A result shown in the open chat is already read");
       await trail.click();
       await hide();
       const child = find("#feed .response").filter({ hasText: "Added map notes" });
@@ -206,7 +205,7 @@ async function exercise(width) {
       await child.waitFor();
       assert.equal(await child.locator("[data-file]").count(), 0);
       const parent = find("#feed .response").filter({ hasText: "Reply to Review the trail" });
-      await parent.getByRole("button", { name: "Open notes.txt:1" }).click();
+      await parent.getByRole("button", { name: "Open notes.txt" }).click();
       await find(".file-preview mark").filter({ hasText: "Private unsaved work" }).waitFor();
       await click(".file-preview button");
       await find(".task-receipt summary").last().click();

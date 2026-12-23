@@ -87,9 +87,10 @@ function newChat({ list, projectId }, draft, locked, label) {
     '<option value="">No project</option>' +
     list.projects.map((p) => `<option value="${escape(p.id)}" ${!changed && p.id === projectId ? "selected" : ""}>
       ${escape(p.title)} · ${escape(p.workspaceRoot)}</option>`).join("");
-  return `<div class="empty"><i>What’s on your mind?</i>
+  return `<div class="backdrop" aria-hidden="true"></div><div class="empty"><i>What’s on your mind?</i>
     <div class="choose">${picker("project", "Remote project", "folder", project, options, locked)}</div>
-    <small>${escape(draft.workspaceRoot || "A new workspace")} on ${label} · Created on send</small></div>`;
+    <small>${escape(draft.workspaceRoot || "A new workspace")} on ${label} · Created on send</small>
+    <div class="home-chats"></div></div>`;
 }
 
 function transcript(view, label, unavailable, root) {
@@ -142,7 +143,7 @@ export function feedbackAttachment(event, current, stage) {
   };
 }
 
-export function remotePanel(app, { change, edit, send, api, reconnect, annotate, changed, viewportChanged }) {
+export function remotePanel(app, { change, edit, send, api, reconnect, annotate, changed, viewportChanged, home }) {
   let shown, dismissPreview;
   function closePreview() {
     dismissPreview?.();
@@ -328,6 +329,7 @@ export function remotePanel(app, { change, edit, send, api, reconnect, annotate,
     if (previous !== target || !root || lastRoot !== root) closePreview();
     if (fresh || previous !== target || lastView !== view || wasUnavailable !== unavailable || lastRoot !== root)
       update(feed, fresh ? newChat(state, draft, fixed || !current, label) : transcript(view, label, unavailable, root));
+    if (fresh) home();
     const agent = chat ?? original;
     const access = fresh ? "approval-required" : agent.runtimeMode;
     const labelForModel = !fresh && list.models.find((m) =>

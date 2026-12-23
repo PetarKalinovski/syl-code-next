@@ -3,7 +3,7 @@ import { EventEmitter, once } from "node:events";
 import { isDeepStrictEqual } from "node:util";
 import { runAgent } from "../src/agents.mjs";
 import { profileKey } from "./agent-accounts.mjs";
-import { agentDefaults, editAccess, effortLevels, validOptions } from "../src/agent-options.mjs";
+import { localProviders, agentDefaults, editAccess, effortLevels, taskAgent, validOptions, validTaskAgent } from "../src/agent-options.mjs";
 import { finished, isTaskParent, sameTask, taskLimit } from "../src/task-data.mjs";
 import { checkTaskFolder, taskFolder } from "../src/task-folder.mjs";
 import { createTaskStore } from "../src/workspace.mjs";
@@ -28,7 +28,7 @@ function delivered(snapshot, record) {
 function destination(snapshot, key) {
   const chat = parentRow(snapshot, key)?.chat;
   const project = snapshot?.projects.find((p) => p.path === chat?.project);
-  if (!chat || !project || (chat.model && !["Codex", "Claude Code"].includes(chat.model))) {
+  if (!chat || !project || (chat.model && !localProviders.includes(chat.model))) {
     throw new Error("Choose a local chat in a Git project first.");
   }
   if (!chat.agent?.profile)
@@ -36,7 +36,27 @@ function destination(snapshot, key) {
   return {
     parentKey: chat.taskKey, project, editable: editAccess(chat),
     provider: chat.model || "Codex", options: chat.agent,
+    mission: Boolean(chat.mission),
   };
+}
+
+function checkCoordinator(origin, expected) {
+  if (!isDeepStrictEqual(expected, taskAgent(origin.provider, origin.options)))
+    throw new Error("The coordinator changed. Check the task agent before continuing.");
+}
+
+function assign(job, choice) {
+  if (!validTaskAgent(choice)) throw new Error("Verify the task provider, model and sign-in first.");
+  if (!job.origin.editable && choice.provider === "Antigravity")
+    throw new Error("Antigravity requires a project with Auto or Full access.");
+  job.choice = choice;
+  job.generation = randomUUID();
+  job.account = undefined;
+  job.record.provider = choice.provider;
+  for (const key of ["model", "effort"]) {
+    if (choice[key]) job.record[key] = choice[key];
+    else delete job.record[key];
+  }
 }
 
 // What an agent sees of a task. Delivered results live only in the parent chat.
@@ -83,6 +103,9 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
   function view() {
     return {
       revision, warning, tasks: [...jobs.values()].map(({ record }) => record),
+      // Available only to the local picker, never the task receipt or the coordinator's tools.
+      selections: Object.fromEntries([...jobs.values()].filter((job) => job.choice)
+        .map(({ record, choice, generation }) => [record.id, { choice, generation }])),
     };
   }
 
@@ -140,28 +163,43 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
 
   function sameSignIn(job, env) {
     const { provider, options } = job.origin;
-    return accountProfile(provider, options.account, job.account, env) === options.profile;
+    const child = job.choice;
+    return accountProfile(provider, options.account, job.parentAccount) === options.profile &&
+      accountProfile(child.provider, child.account, job.account, env) === child.profile;
+  }
+
+  async function resolveParent(job, signal) {
+    // A coordinator switch leaves a running child's own sign-in pinned.
+    // If it happens during startup, check the newly saved parent too.
+    let parent;
+    do {
+      parent = job.origin;
+      const account = await accounts.resolve(parent.provider, parent.options.account, job.parentAccount);
+      signal.throwIfAborted();
+      if (parent === job.origin) job.parentAccount = account;
+    } while (parent !== job.origin);
   }
 
   async function check(job, signal) {
     signal.throwIfAborted();
-    const { project, provider, options } = job.origin;
+    const { project } = job.origin;
     checkParent(job);
     const grant = await verifyGrant(project.root, project.path);
     if (job.grant && !isDeepStrictEqual(grant, job.grant)) throw new Error(changed);
     job.grant = grant;
-    job.account = await accounts.resolve(provider, options.account, job.account);
+    job.account = await accounts.resolve(job.choice.provider, job.choice.account, job.account);
     signal.throwIfAborted();
     if (job.folder) job.head = await checkTaskFolder(job.folder, job.head);
     signal.throwIfAborted();
+    await resolveParent(job, signal);
     checkParent(job);
     if (!sameSignIn(job))
       throw new Error("The account sign-in changed. Switch back to this chat’s sign-in or start a new chat.");
   }
 
   async function execute(job) {
-    const { record, origin } = job;
-    const { provider, editable, options } = origin;
+    const { record } = job;
+    const { editable } = job.origin;
     try {
       job.attempt = new AbortController();
       const signal = job.attempt.signal;
@@ -182,22 +220,27 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
           changedState();
           // An agent may commit its changes. Pin the next attempt's tip on redirect.
           job.head = undefined;
+          const choice = job.choice;
           const result = await run({
-            provider, cwd: job.folder.path, projectGrant: job.folder,
+            provider: choice.provider, cwd: job.folder.path, projectGrant: job.folder,
             history: [], text: record.instruction, editable,
-            model: record.model ?? options.model, effort: record.effort ?? options.effort,
+            model: choice.model, effort: choice.effort,
             accountHome: job.account?.path, accountGrant: job.account, signal,
+            preparePrompt: () => resolveParent(job, signal),
             beforeStart(env) {
+              if (signal.aborted || job.choice !== choice) return false;
               const parent = checkParent(job);
               if (!sameSignIn(job, env)) return false;
-              job.identity = hosting?.taskStarted(parent.id, job.grant, job.account, origin, env);
+              const same = choice.profile === job.origin.options.profile;
+              job.identity = hosting?.taskStarted(parent.id, job.grant, job.account,
+                same ? job.origin : { provider: choice.provider, editable, options: { ...choice, remember: false } }, env);
               return true;
             },
             onExit() { if (job.attempt.signal === signal) job.exited = true; },
           });
           if (signal.aborted) continue;
           if (!result?.answer) throw new Error("The agent didn’t return a result.");
-          accounts.recordUsage?.(options.profile, result.usage);
+          accounts.recordUsage?.(choice.profile, result.usage);
           record.answer = result.answer;
           record.stage = "complete";
           return;
@@ -220,12 +263,13 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
     }
   }
 
-  function begin({ parentKey, parent, text, model, effort, agent = false }) {
+  function begin({ parentKey, parent, text, model, effort, choice, expectedParent, agent = false }) {
     if (!instruction(text)) throw new Error("Enter instructions up to 128 KiB.");
     if (!validOptions({ ...agentDefaults, model: model ?? "", effort: effort ?? "" }))
       throw new Error("Choose a model name and an effort of " + effortLevels.join(", ") + ".");
     const snapshot = load();
     const origin = destination(snapshot, parentKey);
+    if (choice !== undefined) checkCoordinator(origin, expectedParent);
     const row = parentRow(snapshot, parentKey);
     if (row.chat.id !== parent) throw new Error(changed);
     // A reply reopens a closed chat when it finishes. Its agent can start tasks before then.
@@ -234,9 +278,11 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
     if (open.length >= taskLimit)
       throw new Error(`This chat already has ${taskLimit} unfinished tasks. Wait for one to finish or cancel one.`);
     const id = randomUUID();
-    const record = { id, parentKey, instruction: text, provider: origin.provider,
-      ...(model && { model }), ...(effort && { effort }), stage: "starting" };
+    const record = { id, parentKey, instruction: text, stage: "starting" };
     const job = { record, origin };
+    assign(job, choice === undefined ? taskAgent(origin.provider, {
+      ...origin.options, model: model || origin.options.model, effort: effort || origin.options.effort,
+    }) : choice);
     jobs.set(id, job);
     try { save(); } catch (error) {
       jobs.delete(id);
@@ -247,12 +293,14 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
     return record;
   }
 
-  function change(job, action, text) {
+  function change(job, action, text, choice) {
     const { record } = job;
     if (!canStop(job)) throw new Error(inactive);
     if (action === "cancel") {
       stop(job, "Task canceled. Any changes remain in its working folder.");
     } else if (action === "redirect" && record.stage === "working" && instruction(text)) {
+      if (choice !== undefined) assign(job, choice);
+      else job.generation = randomUUID();
       record.instruction = text;
       record.stage = "redirecting";
       interrupt(job);
@@ -271,8 +319,8 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
       }
       if (!listening) return { error: inactive };
       if (action === "start") {
-        const { parent, parentKey, text } = value;
-        return { id: begin({ parent, parentKey, text }).id };
+        const { parent, parentKey, text, choice, expectedParent } = value;
+        return { id: begin({ parent, parentKey, text, choice, expectedParent }).id };
       }
       const job = jobs.get(value?.id);
       if (!job) return { error: inactive };
@@ -285,7 +333,17 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
         publish();
         return {};
       }
-      change(job, action, value.text);
+      if (action === "redirect" && value.choice !== undefined) {
+        const { choice, generation } = value;
+        if (!generation || generation !== job.generation || !validTaskAgent(choice)) throw new Error(inactive);
+        const account = await accounts.resolve(choice.provider, choice.account);
+        if (accountProfile(choice.provider, choice.account, account) !== choice.profile)
+          throw new Error("The selected sign-in changed. Open the task again.");
+        if (generation !== job.generation || !listening) throw new Error(inactive);
+        checkParent(job);
+        checkCoordinator(job.origin, value.expectedParent);
+      }
+      change(job, action, value.text, value.choice);
       return {};
     } catch (error) {
       return { error: error.message };
@@ -323,6 +381,8 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
       if (!instruction(text)) throw new Error("Enter instructions up to 128 KiB.");
       const job = this.find(parentKey, id);
       if (job.record.stage !== "working") throw new Error("Only a working task can be redirected. Check its stage.");
+      if (job.choice.profile !== job.origin.options.profile)
+        throw new Error("The user assigned another sign-in. Only the user can redirect this task.");
       change(job, "redirect", text);
       return summary(job.record);
     },
@@ -352,11 +412,29 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
   };
 
   return {
-    saving(snapshot) {
+    saving(snapshot, switchKey) {
+      const transfers = [];
       for (const job of jobs.values()) {
         if (!canStop(job)) continue;
-        try { checkParent(job, snapshot); } catch { stop(job, changed); }
+        try {
+          if (switchKey === job.record.parentKey && job.origin.mission) {
+            const next = destination(snapshot, switchKey);
+            if (next.mission && next.editable === job.origin.editable && isDeepStrictEqual(next.project, job.origin.project)) {
+              transfers.push([job, next]);
+              continue;
+            }
+          }
+          checkParent(job, snapshot);
+        } catch { stop(job, changed); }
       }
+      // Revocations take effect before the write. A new parent identity only
+      // becomes authoritative after the workspace has really been saved.
+      return () => {
+        for (const [job, next] of transfers) {
+          job.origin = next;
+          job.parentAccount = undefined;
+        }
+      };
     },
     saved(snapshot) {
       if (!hosting) return;

@@ -8,7 +8,13 @@ async function invoke(...args) {
 
 contextBridge.exposeInMainWorld("sylWorkspace", {
   load: () => ipcRenderer.sendSync("syl:workspace", "load"),
-  save: (snapshot) => ipcRenderer.sendSync("syl:workspace", "save", snapshot),
+  save: (snapshot, switchKey) => ipcRenderer.sendSync("syl:workspace", "save", snapshot, switchKey),
+});
+
+contextBridge.exposeInMainWorld("sylUpdates", {
+  command: (action, token) => ipcRenderer.invoke("syl:updates", action, token),
+  onCheck: (check) => { ipcRenderer.on("syl:check-updates", () => check()); },
+  onChange: (receive) => { ipcRenderer.on("syl:update-state", (_, state) => receive(state)); },
 });
 
 contextBridge.exposeInMainWorld("sylTasks", {
@@ -96,6 +102,8 @@ contextBridge.exposeInMainWorld("sylAgents", {
   dictation: (id, enabled) => enabled && !navigator.userActivation?.isActive
     ? Promise.resolve(false) : ipcRenderer.invoke("syl:dictation", id, enabled),
   accounts: (provider, label) => ipcRenderer.invoke("syl:accounts", provider, label),
+  status: (provider, label, age) => ipcRenderer.invoke("syl:status", provider, label, age),
+  models: (provider, label, profile) => ipcRenderer.invoke("syl:models", provider, label, profile),
   review: (token, index, project) => ipcRenderer.invoke("syl:review", "read", token, index, project),
   undo: (token, index, project) => ipcRenderer.invoke("syl:review", "undo", token, index, project),
   onProgress: (receive) => {
@@ -138,16 +146,29 @@ contextBridge.exposeInMainWorld("sylFolders", {
   clone: (root, parent, repository, name) => invoke("clone", root, parent, { repository, name }),
   cancelClone: () => invoke("cancelClone"),
   list: (root, path) => invoke("list", root, path),
+  browse: (root, path, relative, directory) => invoke("browse", root, path, { relative, directory }),
   verify: (root, path) => invoke("verify", root, path),
   open: (root, path) => invoke("open", root, path),
   create: (root, parent, names) => invoke("create", root, parent, names),
 });
 
-let piButton;
+// These actions need the user's own click on their button. A recent click elsewhere isn't enough.
+let piButton, webUrl;
 window.addEventListener("click", (event) => {
-  piButton = event.isTrusted && event.target.closest?.("#computer button")?.dataset.pi;
+  const target = event.isTrusted ? event.target : null;
+  piButton = target?.closest?.("#computer button")?.dataset.pi;
+  webUrl = target?.closest?.(".web-link")?.dataset.url;
 }, true);
-window.addEventListener("click", () => { piButton = null; });
+window.addEventListener("click", () => { piButton = webUrl = null; });
+
+contextBridge.exposeInMainWorld("sylWeb", {
+  open(url) {
+    if (!webUrl || webUrl !== url) return Promise.resolve(false);
+    webUrl = null;
+    return ipcRenderer.invoke("syl:open-link", url);
+  },
+});
+
 function piAction(action, id, key, data) {
   if (piButton !== action) return Promise.resolve({ error: "Use the Pi screen controls." });
   piButton = null;

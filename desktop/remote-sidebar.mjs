@@ -1,5 +1,7 @@
-import { hideHere, includesChat, observeRemote, observeTranscript, pinnedFirst, readVisible } from "../src/sidebar.mjs";
-import { displayName, entryId, isVisibleChat, markers, menuButton } from "../prototype/sidebar.mjs";
+import {
+  cameBack, hideHere, includesChat, observeRemote, observeTranscript, pinnedFirst, readVisible, rememberRemote, restoreRemote, topState,
+} from "../src/sidebar.mjs";
+import { displayName, entryId, isInFront, isVisibleChat, markers, menuButton, topLine } from "../prototype/sidebar.mjs";
 import { forgetRemoved, matchesChat, rememberLiveText, terms } from "../src/saved-search.mjs";
 import { machineSource } from "../src/phone-labels.mjs";
 import { clearFiles, readFiles, uploadProgress } from "../prototype/attachments.mjs";
@@ -21,6 +23,7 @@ const button = (host, name, label, image) => `<button class="square" data-machin
 
 export function mountRemotes({
   app, api, sidebar, notice, enter, back, localName, newChatShortcut, showChats, shareable, names, copyHere, annotate,
+  folded, toggleFold, home, unseen, keepUnseen,
 }) {
   const computers = hosts.map(([machineId, label, image]) =>
     ({ machineId, label, image, nickname: names[machineId] ?? "" }));
@@ -36,12 +39,38 @@ export function mountRemotes({
     return chats.get(chatId);
   }
 
+  // Remember which chats work or still need a look, so a restart doesn't lose them. Only IDs are kept.
+  const restored = new Map(Object.entries(unseen));
+  function rememberUnseen(soon = false) {
+    const live = computers.filter((host) => host.live);
+    // A reinstalled computer has the same name, but its chats are others.
+    const chats = Object.fromEntries(Object.entries(unseen).filter(([id]) => {
+      const [machineId, environmentId] = JSON.parse(id);
+      return !live.some((host) => host.machineId === machineId && host.environmentId === environmentId);
+    }));
+    for (const host of live) {
+      for (const chat of host.catalog.chats) {
+        const marks = rememberRemote(stateOf(host, chat.id), chat);
+        if (marks) chats[key(ref(host, chat.id))] = marks;
+      }
+    }
+    // The order follows the latest activity and isn't worth saving again.
+    const ids = Object.keys(chats);
+    if (ids.length === Object.keys(unseen).length && ids.every((id) => JSON.stringify(chats[id]) === JSON.stringify(unseen[id]))) return;
+    unseen = chats;
+    keepUnseen(chats, soon);
+  }
+
   function receiveCatalog(host, catalog) {
     host.catalog = catalog;
     function observe(chat) {
-      const visible = selected?.host === host && selected.ref.connectionId === host.connectionId &&
-        selected.ref.chatId === chat.id && !selected.error && selected.view && isVisibleChat();
-      observeRemote(stateOf(host, chat.id), chat, visible);
+      const loaded = selected?.host === host && selected.ref.connectionId === host.connectionId &&
+        selected.ref.chatId === chat.id && !selected.error && Boolean(selected.view);
+      const inFront = loaded && isInFront(), visible = loaded && isVisibleChat();
+      const state = stateOf(host, chat.id), id = key(ref(host, chat.id));
+      if (restored.has(id)) restoreRemote(state, restored.get(id));
+      restored.delete(id);
+      observeRemote(state, chat, visible, inFront);
     }
     // The list is sorted by recency. Apply the snapshot before any newer
     // events in the same delivery advance this computer's shared sequence.
@@ -50,19 +79,32 @@ export function mountRemotes({
   }
 
   const panel = remotePanel(app, {
-    change, edit, send, api, annotate, changed: redraw, viewportChanged,
+    change, edit, send, api, annotate, changed: redraw, viewportChanged, home,
     reconnect(target) {
       if (target !== selected) return;
-      return target.host.live ? select(target.host, target.ref.chatId) : connect(target.host, target.host.minutes);
+      return target.host.live ? select(target.host, target.ref.chatId, { stay: true }) : connect(target.host, target.host.minutes);
     },
   });
   let selected;
+  let choosing = false;
   let refreshConnections;
   const links = chatLinks({ app, sidebar: refreshSidebar, notice, enter, back, shareable, leave, copyHere });
 
   function viewportChanged() {
-    if (selected?.view && selected.state.pendingRows?.size && isVisibleChat() && readVisible(selected.state, panel.inView))
-      sidebar();
+    if (!selected?.view || !selected.state.pendingRows?.size || !isVisibleChat()) return;
+    const before = selected.state.pendingRows.size;
+    if (readVisible(selected.state, panel.inView)) sidebar();
+    // The dot stays for the rest, but these were seen.
+    else if (selected.state.pendingRows.size < before) rememberUnseen(true);
+  }
+
+  function lookAgain() {
+    if (links.active) return links.lookAgain();
+    if (!selected?.view || selected.error || !isVisibleChat()) return;
+    const back = cameBack(selected.state, selected);
+    selected.opening = false;
+    if (readVisible(selected.state, panel.inView) || back) sidebar();
+    else rememberUnseen(true);
   }
 
   function connections() {
@@ -102,18 +144,21 @@ export function mountRemotes({
     const first = !target.view;
     target.view = view;
     panel.render(target);
+    const visible = isVisibleChat();
     const visibilityChanged = observeTranscript(target.state, view.messages, {
-      visible: isVisibleChat(), inView: panel.inView, through: view.through,
-      opening: first && !target.restore, unreadVersion: target.unreadVersion,
+      visible, inView: panel.inView, through: view.through, opening: target.opening, unreadVersion: target.unreadVersion,
     });
+    // It can load behind another app. Then it is opened once the user is back.
+    if (visible) target.opening = false;
     const index = target.host.recentText;
     if (index && target.ref.connectionId === target.host.connectionId) {
       rememberLiveText(index, target.ref.chatId, view.messages);
     }
     if (first || confirmed || visibilityChanged || target.searchChanged?.()) sidebar();
+    else rememberUnseen(true);
   }
 
-  async function select(host, chatId, { restore = false } = {}) {
+  async function select(host, chatId, { restore = false, stay = restore } = {}) {
     if (!host.live) return;
     const { catalog } = host;
     const original = catalog.chats.find((row) => row.id === chatId);
@@ -132,11 +177,12 @@ export function mountRemotes({
     if (original && !draft.text && !draft.files && !draft.attempt && !draft.pending)
       draft.destination = replyRoute(catalog, chatId);
     const state = stateOf(host, chatId);
-    const target = { host, ref: address, catalog, original, draft, state, restore, unreadVersion: state.unreadVersion };
+    // A reconnect shows the chat again, but the user didn't ask for that. Their own mark stays.
+    const target = { host, ref: address, catalog, original, draft, state, opening: true, unreadVersion: restore ? null : state.unreadVersion };
     selected = target;
-    host.folded = false;
     if (catalog.chats.indexOf(original) >= 6) host.expanded = true;
-    enter();
+    // Its page is already open. Leave a search or the sidebar over it alone.
+    if (!stay) enter();
     redraw();
     if (!original) return;
     const result = await api.open(address);
@@ -181,7 +227,7 @@ export function mountRemotes({
     if (host.connectionId !== connectionId) return;
     if (result.error) return disconnected(host, result.error);
     Object.assign(host, {
-      live: true, connecting: false, folded: false, recentText: new Map(), fullLabel: result.fullLabel,
+      live: true, connecting: false, recentText: new Map(), fullLabel: result.fullLabel,
       environmentId: result.environmentId, expiresAt: result.expiresAt,
     });
     receiveCatalog(host, result.catalog);
@@ -331,9 +377,13 @@ export function mountRemotes({
     }
   }
 
+  // Connecting, or having failed to, keeps a computer in the list above.
+  const listed = (host) => host.live || host.connecting || Boolean(host.error);
+
   function reveal(host) {
+    if (!listed(host)) choosing = true;
     showChats();
-    const row = document.querySelector(`nav [data-machine="${host.machineId}"]`);
+    const row = document.querySelector(`aside [data-machine="${host.machineId}"]`);
     row?.scrollIntoView({ block: "nearest" });
   }
 
@@ -347,7 +397,7 @@ export function mountRemotes({
       throw new Error("This saved chat is missing from Fedora’s live list. You can still copy it here.");
     dialog.close();
     if (chatId) return select(host, chatId);
-    host.folded = false;
+    if (folded.has("computer:" + host.machineId)) toggleFold("computer:" + host.machineId);
     sidebar();
     reveal(host);
   }
@@ -357,6 +407,9 @@ export function mountRemotes({
     const host = machine ? computers.find((h) => h.machineId === machine) : selected?.host;
     const chatId = chat === undefined ? selected?.ref.chatId : chat || null;
     switch (remote) {
+      case "computers":
+        choosing = !choosing;
+        return sidebar();
       case "connections": return connections();
       case "links": return links.manage();
       case "linked": return links.select(el.dataset.entry);
@@ -373,12 +426,18 @@ export function mountRemotes({
       }
       case "home": return back();
       case "machines": return reveal(host);
-      case "connect": return connect(host, host.minutes);
+      case "connect": {
+        // It moves to the list above, so the one it came from can close. Search results have no such list.
+        choosing = Boolean(document.querySelector("nav .results"));
+        const connected = connect(host, host.minutes);
+        document.querySelector(`nav [data-machine="${host.machineId}"]`)?.scrollIntoView({ block: "nearest" });
+        return connected;
+      }
       case "disconnect": return disconnect(host);
       case "new": return select(host, null);
-      case "open":
-      case "reload": return select(host, chatId);
-      case "fold": host.folded = !host.folded; return sidebar();
+      case "open": return select(host, chatId);
+      case "reload": return select(host, chatId, { stay: true });
+      case "fold": return toggleFold("computer:" + host.machineId);
       case "more": host.expanded = !host.expanded; return sidebar();
       case "close":
       case "reopen": return setClosed(host, chatId, remote === "close", el.matches(":focus-visible"));
@@ -419,26 +478,29 @@ export function mountRemotes({
     const brand = app.querySelector(".brand small");
     const markup = links.sharing
       ? '<button data-remote="links" aria-label="Manage sharing">Sharing</button>'
-      : count ? count + " live" : links.active ? "Offline" : "Local";
+      : count ? count + " live" : links.active ? "Offline" : "";
     if (brand.innerHTML !== markup) brand.innerHTML = markup;
     let active = links.count - links.closed, hidden = links.closed;
-    let html = results ? "" : `<div class="projects-line computers-title">Computers
-      <button data-remote="connections" aria-label="Manage connections" aria-haspopup="dialog">Manage</button>
-      ${selected || links.active ? `<button data-remote="home">${icon("back", 14)}<span class="clip">${escape(localName)}</span></button>` : ""}
-      </div>`;
-    html += links.list(filter, closed, category);
+    const linked = links.list(filter, closed, category);
+    let html = linked.html, top = linked.top, idle = "";
     for (const host of computers) {
       const { label, machineId, catalog } = host;
+      const collapsed = folded.has("computer:" + machineId);
       const name = escape(label + (host.nickname ? " · " + host.nickname : ""));
       const problem = host.error ? `<small class="connection-error" role="alert">${escape(host.error)}</small>` : "";
       if (!host.live) {
         const action = host.connecting ? "Cancel" : host.disconnected || host.error ? "Reconnect" : "Connect";
-        if (!results) html += `<div><button data-remote="${host.connecting ? "disconnect" : "connect"}"
+        const row = `<div><button data-remote="${host.connecting ? "disconnect" : "connect"}"
           class="connect" data-machine="${machineId}" aria-label="${action}${host.connecting ? "" : " to"} ${name}">
           ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><small>${action}</small>
           </button>${problem}</div>`;
+        if (results || !listed(host)) idle += row;
+        else html += row;
         continue;
       }
+      // Results have no list of computers, so the one just chosen stays where it was.
+      if (results) idle += `<div><button data-remote="machines" class="connect" data-machine="${machineId}" title="Show its chats">
+        ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><small>Connected</small></button></div>`;
       const rows = [];
       const fresh = drafts.get(key(ref(host, null)));
       const entries = fresh?.text || fresh?.files ? [{ id: null, title: fresh.text.slice(0, 72) || "New chat", projectId: fresh.projectId },
@@ -452,12 +514,43 @@ export function mountRemotes({
           active++;
           total++;
         }
-        if (!includesChat(category, state, chat.activity)) continue;
         const draft = drafts.get(key(ref(host, chat.id)));
         const project = projectName(catalog, chat.projectId);
         const title = displayName(state, chat.title, chat.id === null);
         const current = selected?.host === host && selected.ref.connectionId === host.connectionId &&
           selected.ref.chatId === chat.id;
+        const place = !settled && topState(state, { activities: [chat.activity], open: current });
+        const listing = (place) => {
+          const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;
+          const toggle = settled ? "Reopen" : "Close";
+          const destination = state.surfaced ? "here" : "on " + label;
+          const status = statuses[chat.activity];
+          const activity = chat.activity === "approval" ? "Approval on " + label :
+            chat.activity === "waiting" ? "Waiting for input" : status;
+          const subtitle = [results && label, project, filter && settled && "Closed"]
+            .filter(Boolean).join(" · ");
+          const statusLine = activity ? `<em class="turn-status" data-state="${status}">${escape(activity)}</em>` : "";
+          return `<div class="row remote-row" data-key="${entryId(state)}" ${place ? `data-top="${place}"` : ""}>
+            <button data-remote="open" ${attrs} aria-current="${current}" title="${escape(title)} · ${label}">
+              <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>
+                ${place ? topLine(statusLine, [label, project].filter(Boolean).join(" · ")) : `<small class="clip">${escape(subtitle)}</small>`}
+                ${state.surfaced ? '<small class="clip">Closed on host</small>' : ""}
+                ${place ? "" : statusLine}</span>
+              ${draft?.text || draft?.files ? `<em>${draft.pending ? "Sending" : "Draft"}</em>` : ""}
+            </button>
+            ${chat.id === null ? "" : `<button class="row-action" data-remote="${toggle.toLowerCase()}" ${attrs}
+              ${host.closing ? "disabled" : ""} title="${state.surfaced ? "Hide here" : toggle + " chat"}" aria-label="${toggle} ${escape(title)} ${destination}">
+              ${icon(toggle.toLowerCase(), 17)}</button>${menuButton(state, title)}`}
+          </div>`;
+        };
+        if (place) {
+          top += listing(place);
+          if (!results) {
+            total--;
+            continue;
+          }
+        }
+        if (!includesChat(category, state, chat.activity)) continue;
         if (filter) {
           const matches = () => matchesChat(words, [machineId, label, host.nickname, host.fullLabel, chat.title, title, state.alias, project, draft?.text],
             host.recentText.get(chat.id));
@@ -468,46 +561,38 @@ export function mountRemotes({
           }
           if (!matched) continue;
         } else if (settled !== closed) continue;
-        if (!results && (host.folded || (!host.expanded && rows.length >= 6))) continue;
-        const attrs = `data-machine="${machineId}" data-chat="${escape(chat.id ?? "")}"`;
-        const toggle = settled ? "Reopen" : "Close";
-        const destination = state.surfaced ? "here" : "on " + label;
-        const status = statuses[chat.activity];
-        const activity = chat.activity === "approval" ? "Approval on " + label :
-          chat.activity === "waiting" ? "Waiting for input" : status;
-        const subtitle = [results && label, project, filter && settled && "Closed"]
-          .filter(Boolean).join(" · ");
-        rows.push(`<div class="row remote-row" data-key="${entryId(state)}">
-          <button data-remote="open" ${attrs} aria-current="${current}" title="${escape(title)} · ${label}">
-            <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span><small class="clip">${escape(subtitle)}</small>
-              ${state.surfaced ? '<small class="clip">Closed on host</small>' : ""}
-              ${activity ? `<em class="turn-status" data-state="${status}">${escape(activity)}</em>` : ""}</span>
-            ${draft?.text || draft?.files ? `<em>${draft.pending ? "Sending" : "Draft"}</em>` : ""}
-          </button>
-          ${chat.id === null ? "" : `<button class="row-action" data-remote="${toggle.toLowerCase()}" ${attrs}
-            ${host.closing ? "disabled" : ""} title="${state.surfaced ? "Hide here" : toggle + " chat"}" aria-label="${toggle} ${escape(title)} ${destination}">
-            ${icon(toggle.toLowerCase(), 17)}</button>${menuButton(state, title)}`}
-        </div>`);
+        if (!results && (collapsed || (!host.expanded && rows.length >= 6))) continue;
+        rows.push(listing());
       }
       if (results) {
         html += rows.join("") + problem;
         continue;
       }
       html += `<section class="computer">
-        <div class="group tone1">
-          <button data-remote="fold" data-machine="${machineId}" aria-expanded="${!host.folded}">
-            ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><b class="dot"></b>${icon(host.folded ? "right" : "down", 13)}
+        <div class="group">
+          <button data-remote="fold" data-machine="${machineId}" aria-expanded="${!collapsed}">
+            ${icon(host.image, 17)}<span class="clip" title="${name}">${name}</span><b class="dot"></b>${icon(collapsed ? "right" : "down", 13)}
           </button>
           ${button(host, "disconnect", "Disconnect " + label, "power")}
           ${button(host, "new", "New chat on " + label, "plus")}
         </div>${problem}
-        ${host.folded ? "" : `<div class="tree">${rows.join("") || "<small>No active chats</small>"}
+        ${collapsed || !rows.length ? "" : `<div class="tree">${rows.join("")}
           ${total > 6 ? `<button class="more" data-remote="more" data-machine="${machineId}">
             ${host.expanded ? "Show fewer" : "Show all " + total}</button>` : ""}
         </div>`}
       </section>`;
     }
-    return { html, active, closed: hidden, coverage };
+    // The way back sits with the other computers' chats while one of them is open.
+    if (!results && (html || selected || links.active)) html = `<div class="projects-line computers-title">
+      <span>Other computers</span>${selected || links.active
+        ? `<button data-remote="home">${icon("back", 14)}<span class="clip">${escape(localName)}</span></button>` : ""}</div>` + html;
+    const shelf = `${choosing ? `<div id="computer-list">${links.button()}${idle}
+      <button class="connect" data-remote="connections" aria-haspopup="dialog">${icon("link", 17)}Manage connections</button></div>` : ""}
+      <button data-remote="computers" aria-expanded="${choosing}" title="${live.length} of ${computers.length} connected">
+        ${icon("desktop", 17)}Computers<span class="lights" role="img" aria-label="${live.length} of ${computers.length} connected">
+        ${computers.map((host) => `<b class="${host.live ? "live" : host.error ? "failed" : ""}"></b>`).join("")}</span></button>`;
+    rememberUnseen();
+    return { html, top, active, closed: hidden, coverage, computers: shelf };
   }
 
   return {
@@ -516,6 +601,7 @@ export function mountRemotes({
       if (selected) panel.render(selected);
       links.refreshTitle();
     },
+    lookAgain,
     get active() { return Boolean(selected) || links.active; },
   };
 }

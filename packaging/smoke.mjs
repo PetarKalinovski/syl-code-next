@@ -5,11 +5,12 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { headlessDesktop } from "../desktop/headless.mjs";
-import { config, digest, id, name, root } from "./stage.mjs";
+import { config, id, name, root } from "./stage.mjs";
+import { digest, fedoraInstaller, macInstaller } from "../src/releases.mjs";
 
 const run = (program, args, options = {}) => execFileSync(program, args, { encoding: "utf8", ...options }).trim();
 
-async function dependencies(resources) {
+export async function dependencies(resources) {
   const base = join(resources, "node_modules");
   const files = [];
   for (const entry of await readdir(base, { recursive: true, withFileTypes: true })) {
@@ -25,7 +26,12 @@ async function dependencies(resources) {
     "@xterm/addon-fit/LICENSE", "@xterm/addon-fit/lib/addon-fit.mjs",
     "@xterm/xterm/LICENSE", "@xterm/xterm/lib/xterm.mjs", "@xterm/xterm/css/xterm.css",
     "diff/LICENSE", "diff/package.json",
+    "markdown-it/LICENSE", "markdown-it/dist/browser/markdown-it.esm.min.mjs",
+    "markdown-it/licenses/entities/LICENSE", "markdown-it/licenses/linkify-it/LICENSE", "markdown-it/licenses/mdurl/LICENSE",
+    "markdown-it/licenses/punycode.js/LICENSE-MIT.txt", "markdown-it/licenses/uc.micro/LICENSE.txt",
   ].sort());
+  const { markdown } = await import(pathToFileURL(join(resources, "prototype/messages.mjs")));
+  assert.match(markdown("A **bold** word"), /<strong>bold<\/strong>/);
   const { lineChanges } = await import(pathToFileURL(join(resources, "src/change-diff.mjs")));
   assert.deepEqual(lineChanges("old\n", "new\n").rows.map((row) => row.kind), ["remove", "add"]);
 }
@@ -41,18 +47,35 @@ async function renderer(resources, revision, temp, target) {
     "desktop/agent-accounts.mjs", "desktop/task-ipc.mjs", "desktop/remote-files.mjs", "prototype/attachments.mjs",
     "desktop/feedback.mjs", "desktop/media-viewer.mjs", "desktop/computer-screen.mjs",
     "desktop/computer-ipc.mjs", "desktop/computer-view.mjs", "src/computer.mjs",
+    "desktop/updates.css", "desktop/updates.mjs", "desktop/release-download.mjs", "src/update-key.mjs",
     "node_modules/diff/libesm/index.js", "phone/join.html",
+    "node_modules/markdown-it/dist/browser/markdown-it.esm.min.mjs", "node_modules/markdown-it/licenses/entities/LICENSE",
   ]) await access(join(resources, asset));
   for (const absent of ["test", ".git", "dist", "desktop/headless.mjs", "desktop/agent-smoke.mjs", "node_modules/playwright"]) {
     await assert.rejects(access(join(resources, absent)), { code: "ENOENT" });
   }
   await dependencies(resources);
   const platform = target === "mac" ? "darwin" : "linux";
+  const { attachUpdates } = await import(pathToFileURL(join(resources, "desktop/update-ipc.mjs")));
   for (const width of [1170, 681, 390]) {
     const profile = join(temp, target + "-" + width);
     await mkdir(profile);
-    await headlessDesktop({ resources, profile, width, platform }, async ({ page, restart, capture }) => {
+    let check;
+    const setup = (bridge) => {
+      check = attachUpdates({
+        ...bridge, platform, arch: target === "mac" ? "arm64" : "x64", packaged: true,
+        version: metadata.version, revision, fetch: async () => new Response(null, { status: 404 }),
+      });
+    };
+    await headlessDesktop({ resources, profile, width, platform, setup }, async ({ page, restart, capture }) => {
       assert.equal(await page.locator("header .host").innerText(), target === "mac" ? "This Mac" : "This computer");
+      const dialog = page.locator("#update-dialog");
+      await dialog.waitFor({ state: "attached" });
+      check();
+      await dialog.getByText("You’re running Syl Code Next " + config.version + ".").waitFor();
+      await dialog.getByText("Close", { exact: true }).click();
+      assert.equal(await page.locator("#check-updates, .update-tip:visible").count(), 0);
+      console.log("Checked the packaged", target, "update command at", width, "against an empty offline feed.");
       const draft = page.locator("#compose textarea");
       await draft.fill("Keep this draft after reopening");
       await restart();
@@ -89,7 +112,7 @@ async function renderer(resources, revision, temp, target) {
 export async function inspect(out, revision) {
   const temp = await mkdtemp(join(tmpdir(), "syl-installer-"));
   try {
-    const mac = "Syl-Code-Next-mac-arm64.pkg", linux = "syl-code-next-fedora-x64.tar.gz";
+    const mac = macInstaller, linux = fedoraInstaller;
     const sums = await readFile(join(out, "SHA256SUMS"), "utf8");
     for (const file of [mac, linux]) assert.ok(sums.includes(await digest(join(out, file)) + "  " + file + "\n"));
     const expanded = join(temp, "expanded");

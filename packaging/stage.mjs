@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { build } from "esbuild";
 import { chromium } from "playwright";
+import { markdownLicenses } from "./licenses.mjs";
 
 export const root = resolve(import.meta.dirname, "..");
 export const name = "Syl Code Next";
@@ -25,13 +24,8 @@ const vendors = {
   "@xterm/xterm": ["LICENSE"],
   "@xterm/addon-fit": ["LICENSE"],
   diff: ["LICENSE", "package.json"],
+  "markdown-it": [],
 };
-
-export async function digest(path) {
-  const sha = createHash("sha256");
-  for await (const chunk of createReadStream(path)) sha.update(chunk);
-  return sha.digest("hex");
-}
 
 // Use the module graph as an allowlist while keeping import.meta.url and the
 // on-disk locations that Python helpers and linked-chat assets depend on.
@@ -66,6 +60,8 @@ export async function stage(dir, revision) {
     if (version !== manifest.devDependencies[vendor]) throw new Error("Install the locked version of " + vendor);
     for (const file of files) await cp(join(root, base, file), join(dir, base, file));
   }
+  for (const { name, file, path } of await markdownLicenses())
+    await cp(path, join(dir, "node_modules/markdown-it", name === "markdown-it" ? "" : "licenses/" + name, file));
   await writeFile(join(dir, "package.json"), JSON.stringify({ ...config, revision }, null, 2) + "\n");
   return [...paths];
 }

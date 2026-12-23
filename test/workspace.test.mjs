@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { describeModel } from "../prototype/agent-status.mjs";
+import { agentDefaults, effortLevels } from "../src/agent-options.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 
 function fixture(t) {
@@ -44,6 +47,25 @@ function workspace() {
     selected: draft.id,
   };
 }
+
+test("sidebar sections, computers, local folders and mission tasks collapse independently of their labels", (t) => {
+  const { store, profile } = fixture(t);
+  const data = workspace();
+  const key = "c".repeat(64);
+  data.legacyProjects = [{ key, name: "Notes" }];
+  data.rows[0].chat.mission = { brief: "Plan" };
+  data.rows[0].sidebar = { collapsed: true, pinned: true };
+  data.folded = ["missions", "projects", "computers", "unassigned", "computer:pi", "/work/  ", "import:" + key];
+  store.save(data);
+  assert.deepEqual(createWorkspaceStore(profile).load(), data);
+  for (const folded of [["computer:unknown"], ["projects", "projects"], ["Notes"], ["/unknown"], "missions"])
+    assert.throws(() => store.save({ ...data, folded }), /invalid workspace/);
+  assert.deepEqual(store.load(), data);
+  delete data.folded;
+  delete data.rows[0].sidebar.collapsed;
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+});
 
 test("starts empty and restores private local chat history, drafts and grants on a new store", (t) => {
   const { profile, file, store } = fixture(t);
@@ -115,12 +137,17 @@ test("recovers running prompts, follow-ups and composer text independently witho
   assert.deepEqual(createWorkspaceStore(profile).load(), data);
   delete data.rows[1].inFlight;
   data.rows[1].queue = ["Still here"];
+  data.rows[1].ended = { status: "Failed", error: "The agent failed." };
+  data.rows[1].sidebar = { unread: "automatic" };
   store.save(data);
+  assert.deepEqual(createWorkspaceStore(profile).load(), data);
   for (const patch of [
     { queue: [] }, { queue: "text" }, { queue: [null] }, { queue: ["  "] },
     { queue: [{ text: "one", approved: true }] }, { inFlight: false }, { inFlight: "" },
     { inFlight: { source: "link" } }, { inFlight: { source: "link", text: "unsolicited" } },
-    { turnId: "untrusted" }, { autoSend: true },
+    { turnId: "untrusted" }, { autoSend: true }, { ended: "Failed" }, { ended: { status: "Finished", error: "Why" } },
+    { ended: { status: "Failed", error: "" } }, { ended: { status: "Failed", error: "Why", text: "Prompt" } }, { inFlight: "Still working" },
+    { sidebar: { unread: "seen" } },
   ]) {
     const invalid = structuredClone(data);
     Object.assign(invalid.rows[1], patch);
@@ -275,4 +302,91 @@ test("a mission's draft is kept without text until it is sent or discarded", (t)
   assert.deepEqual(store.load(), value);
   delete value.rows[1].chat.mission;
   assert.throws(() => store.save(value), /invalid workspace/);
+});
+
+test("a reply from the longest model ID at any effort can be saved, and nothing longer", (t) => {
+  const { store } = fixture(t);
+  const data = workspace();
+  const id = "m".repeat(128);
+  data.rows[0].chat.agent = { ...agentDefaults, model: id, effort: "xhigh" };
+  for (const effort of effortLevels) {
+    data.rows[0].chat.history[1] = { role: "assistant", text: "Two", provider: "Codex", model: describeModel({ name: id, effort }) };
+    store.save(data);
+    assert.deepEqual(store.load(), data);
+  }
+  data.rows[0].chat.history[1].model = "m".repeat(161);
+  assert.throws(() => store.save(data), /invalid workspace/);
+});
+
+test("a chat keeps its account and its session setting, with or without a project", (t) => {
+  const { store } = fixture(t);
+  const data = workspace();
+  const { chat } = data.rows[0];
+  Object.assign(chat, { owner: "a".repeat(64), project: null, agent: { ...agentDefaults, remember: true } });
+  delete chat.agentSession;
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+  for (const change of [{ owner: "me@example.invalid" }, { owner: "" }, { agentSession: { id: randomUUID(), scope: "b".repeat(64) } }]) {
+    const wrong = structuredClone(data);
+    Object.assign(wrong.rows[0].chat, change);
+    assert.throws(() => store.save(wrong), /invalid workspace/, JSON.stringify(change));
+  }
+  // A chat has a known owner, an unknown one, or a sign-in that needs neither.
+  chat.unverified = true;
+  assert.throws(() => store.save(data), /invalid workspace/);
+  delete chat.owner;
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+  chat.unverified = false;
+  assert.throws(() => store.save(data), /invalid workspace/);
+});
+
+test("only a draft can say that nobody chose its model", (t) => {
+  const { store } = fixture(t);
+  const data = workspace();
+  const draft = { chat: { id: "draft-1", machineId: "local", project: null, title: "New chat", history: [], unsent: true,
+    agent: { ...agentDefaults, account: "Work", profile: "a".repeat(64) } }, settled: false, draft: "Unsent words" };
+  data.rows.unshift(draft);
+  // One saved before this was recorded still opens.
+  for (const inherited of [undefined, true]) {
+    if (inherited) draft.chat.inherited = inherited;
+    store.save(data);
+    assert.deepEqual(store.load(), data);
+  }
+  for (const [row, inherited] of [[0, false], [0, "yes"], [1, true]]) {
+    const wrong = structuredClone(data);
+    wrong.rows[row].chat.inherited = inherited;
+    assert.throws(() => store.save(wrong), /invalid workspace/);
+  }
+});
+
+test("the choice last used in each project is saved once per known project", (t) => {
+  const { store } = fixture(t);
+  const agent = { model: "sonnet", effort: "low", account: "Work", profile: "a".repeat(64) };
+  const data = { ...workspace(), choices: [{ project: "/other", model: "Claude Code", agent }, { project: null, model: "Codex", agent: { model: "", effort: "", account: "" } }] };
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+  const [choice] = data.choices;
+  for (const choices of [[choice, choice], [{ ...choice, project: "/unknown" }], [{ ...choice, model: "Pi" }], [{ ...choice, agent: { ...agent, remember: true } }],
+    [{ ...choice, agent: { ...agent, effort: "endless" } }], [{ ...choice, extra: 1 }], {}])
+    assert.throws(() => store.save({ ...data, choices }), /invalid workspace/);
+});
+
+test("chats on other computers that work or need a look are saved by ID", (t) => {
+  const { store } = fixture(t);
+  const key = (...ids) => JSON.stringify(ids);
+  const first = key("fedora-1", "lab", "chat-1");
+  const data = { ...workspace(), elsewhere: {
+    [first]: { known: ["message-1"], unseen: ["message-2", "message-3"], blank: ["message-3"], loaded: true, unread: true, surfaced: true }, [key("pi", "lab", "chat-1")]: {},
+    [key("pi", "lab", "chat-2")]: { known: ["message-1", "message-2"], approval: "ask", run: "read" }, [key("pi", "lab", "chat-3")]: { unread: "automatic", run: "unread" },
+  } };
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+  for (const id of [key("unknown", "lab", "chat-1"), key("pi", "lab"), key("pi", "", "chat-1"), key("pi", "lab", 1), first + " ", "pi", key("pi", "lab", "x".repeat(513))])
+    assert.throws(() => store.save({ ...data, elsewhere: { [id]: {} } }), /invalid workspace/, id);
+  for (const marks of [null, [], true, { unread: false }, { unread: "seen" }, { surfaced: 1 }, { loaded: false }, { known: "a" }, { blank: [null] }, { approval: true },
+    { unseen: [] }, { unseen: ["a", "a"] }, { unseen: ["a", ""] }, { unseen: "a" }, { run: true }, { title: "Private" }])
+    assert.throws(() => store.save({ ...data, elsewhere: { [first]: marks } }), /invalid workspace/);
+  for (const elsewhere of [[], [first], null, "pi"])
+    assert.throws(() => store.save({ ...data, elsewhere }), /invalid workspace/);
 });

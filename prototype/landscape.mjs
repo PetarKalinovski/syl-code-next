@@ -1,4 +1,4 @@
-// A local, interactive example of a design artifact returned in a chat.
+// The painted view behind a new chat, also used in the demo as a design returned in a chat.
 const palettes = {
   Morning: [
     "#7dbde0",
@@ -34,6 +34,11 @@ const palettes = {
     "#0f1329",
   ],
 };
+
+export function periodAt(date) {
+  const hour = date.getHours();
+  return hour >= 6 && hour < 17 ? "Morning" : hour >= 17 && hour < 21 ? "Evening" : "Night";
+}
 
 export function paint(canvas, period) {
   const ctx = canvas.getContext("2d");

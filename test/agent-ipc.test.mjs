@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -12,9 +12,10 @@ import { attachAgents } from "../desktop/agent-ipc.mjs";
 import { installEditFixture } from "../desktop/edit-fixture.mjs";
 import { TurnQueue } from "../src/turn-queue.mjs";
 import { projectAccess } from "../desktop/projects.mjs";
+import { accountField } from "../prototype/agent-choice.mjs";
 import { agentDefaults } from "../src/agent-options.mjs";
 
-async function fixture(t, previous = () => { throw new Error("Unexpected resume"); }, taskTools) {
+async function fixture(t, previous = () => { throw new Error("Unexpected resume"); }, taskTools, owner = async () => "", status) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "syl-grants-")));
   const environment = process.env;
   process.env = { HOME: root, PATH: root, TMPDIR: root };
@@ -40,7 +41,7 @@ async function fixture(t, previous = () => { throw new Error("Unexpected resume"
   let checks = 0;
   let pause;
   attachAgents({
-    contents, accounts, taskTools,
+    contents, accounts, taskTools, owner, status,
     trusted: (event) => event === trusted,
     ipcMain: { handle: (name, method) => { handlers[name] = method; } },
     async verifyGrant(...args) {
@@ -77,6 +78,12 @@ async function fixture(t, previous = () => { throw new Error("Unexpected resume"
     reopen: () => access.perform("open", root, path), grant: () => access.verifyGrant(root, path) };
 }
 
+// A sign-in kept in a file. Its metadata is part of every scope, so the CLI isn't asked.
+async function signInCodex(root) {
+  await mkdir(join(root, ".codex"), { recursive: true });
+  await writeFile(join(root, ".codex/auth.json"), "synthetic");
+}
+
 async function installCodex(root, sessionId = randomUUID()) {
   const record = join(root, "calls");
   await writeFile(join(root, "codex"), `#!/bin/sh
@@ -88,7 +95,41 @@ printf '%s\\n' '{"type":"thread.started","thread_id":"${sessionId}"}' \
   return async () => (await readFile(record, "utf8")).trim().split("\n");
 }
 
+async function installClaude(root, id) {
+  await writeFile(join(root, "claude"), `#!/bin/sh
+while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line" >> "$PATH/inputs"; done
+printf '%s\\n' "$*" >> "$PATH/calls"
+printf '%s\\n' '{"type":"system","subtype":"init","session_id":"${id}"}' '{"type":"result","subtype":"success","is_error":false,"result":"Ready","session_id":"${id}"}'
+`, { mode: 0o700 });
+  return async (name) => (await readFile(join(root, name), "utf8")).trim().split("\n");
+}
+
 const files = [{ name: "note.txt", type: "file", mimeType: "text/plain", sizeBytes: 3, bytes: Buffer.from("abc") }];
+
+test("model names belong to the saved profile even if a named sign-in moves during lookup", async (t) => {
+  const { root, handlers, trusted, accounts } = await fixture(t);
+  const work = join(root, "work");
+  await mkdir(work);
+  await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ Codex: { Work: work } }));
+  await writeFile(join(work, "models_cache.json"), JSON.stringify({
+    models: [{ slug: "coder", display_name: "Work Coder", visibility: "list" }],
+  }));
+  const { profile } = await handlers["syl:accounts"](trusted, "Codex", "Work");
+  const models = (key, sender = trusted) => handlers["syl:models"](sender, "Codex", "Work", key);
+  assert.deepEqual(await models(profile, {}), []);
+  assert.deepEqual(await models(undefined), []);
+  assert.deepEqual(await models(profile), [{ id: "coder", name: "Work Coder" }]);
+  const resolve = accounts.resolve;
+  accounts.resolve = async (provider, label, previous) => {
+    if (previous) await writeFile(join(work, "config.toml"), "# changed");
+    return resolve(provider, label, previous);
+  };
+  assert.deepEqual(await models(profile), []);
+  accounts.resolve = resolve;
+  assert.deepEqual(await models(profile), []);
+  const updated = await handlers["syl:accounts"](trusted, "Codex", "Work");
+  assert.deepEqual(await models(updated.profile), [{ id: "coder", name: "Work Coder" }]);
+});
 
 test("staged files require a trusted local chat or draft and its own selection scope", async (t) => {
   const { select, send, root, approvals } = await fixture(t);
@@ -116,6 +157,7 @@ test("staged files require a trusted local chat or draft and its own selection s
 test("staged files cannot use or replace the normal saved session scope", async (t) => {
   let prior;
   const { select, send, root } = await fixture(t, () => prior);
+  await signInCodex(root);
   process.env.PATH = await installEditFixture(root);
   const target = { editable: false, options: { ...agentDefaults, remember: true } };
   const first = await send(target);
@@ -379,7 +421,7 @@ for (const provider of ["Codex", "Claude Code"]) {
       if (failure) assert.match(response.error, /couldn’t reply/);
       else assert.equal(response.answer, "Read only");
       assert.deepEqual(work.finish(turn, response, ""), { draft: "Replacement" });
-      assert.deepEqual(work.snapshot(), failure ? { queue: [turn.text] } : {});
+      assert.deepEqual(work.snapshot(), failure ? { ended: { status: "Failed", error: work.error }, queue: [turn.text] } : {});
     });
   }
 }
@@ -498,7 +540,7 @@ for (const provider of ["Codex", "Claude Code"]) {
       if (failure) assert.match(response.error, /couldn’t reply/);
       else assert.equal(response.answer, "Read only");
       assert.deepEqual(work.finish(turn, response, ""), { draft: "Replacement" });
-      assert.deepEqual(work.snapshot(), failure ? { queue: [turn.text] } : {});
+      assert.deepEqual(work.snapshot(), failure ? { ended: { status: "Failed", error: work.error }, queue: [turn.text] } : {});
     });
   }
 }
@@ -656,11 +698,22 @@ test("queued requests must keep the same provider, project, permissions and agen
   }
   assert.equal(approvals.length, 0);
   assert.equal((await calls()).length, 1);
+  // Syl can correct an effort in between. Everything else still has to be the same.
+  const corrected = { editable: false, expectedScope: scope, expectedEffort: "", options: { ...agentDefaults, effort: "high" } };
+  for (const change of [
+    { project: null }, { editable: "auto" }, { expectedEffort: "low" }, { expectedEffort: undefined },
+    { options: { ...agentDefaults, effort: "high", model: "other" } },
+  ]) assert.match((await send({ ...corrected, ...change })).error, /changed/, JSON.stringify(change));
+  assert.equal((await calls()).length, 1);
+  const next = await send(corrected);
+  assert.equal(next.answer, "Ready");
+  assert.notEqual(next.scope, scope);
 });
 
 test("saved sessions require the same sign-in and verified project, including on upgrade", async (t) => {
   const id = randomUUID();
   const { root, path, send, grant } = await fixture(t, () => ({ scope, id }));
+  await signInCodex(root);
   const { device, inode } = await grant();
   const fields = [path, device, inode, "Codex", null, "", "", "", false];
   let scope = createHash("sha256").update(JSON.stringify(fields)).digest("hex");
@@ -682,6 +735,7 @@ for (const [label, legacy] of [["Ask to edit", true], ["the read-only default", 
     let saved;
     const { root, send, grant } = await fixture(t, () => saved);
     const id = randomUUID();
+    await signInCodex(root);
     const calls = await installCodex(root, id);
     const { sessionScope } = await import("../desktop/agent-ipc.mjs");
     const project = await grant();
@@ -698,6 +752,197 @@ for (const [label, legacy] of [["Ask to edit", true], ["the read-only default", 
   });
 }
 
+test("a session never continues under a replaced sign-in that leaves no trace in the profile", async (t) => {
+  let saved, who = "first@example.invalid", asked = 0;
+  const { root, send } = await fixture(t, () => saved, undefined, async (provider, home) => {
+    assert.deepEqual([provider, home], ["Claude Code", undefined]);
+    asked++;
+    if (who instanceof Error) throw who;
+    return who;
+  });
+  const id = randomUUID();
+  const lines = await installClaude(root, id);
+  const request = { provider: "Claude Code", options: { ...agentDefaults, remember: true }, history: [{ role: "user", text: "Earlier question" }] };
+  const first = await send(request);
+  assert.deepEqual([first.answer, first.unverified], ["Ready", undefined]);
+  assert.doesNotMatch((await lines("calls"))[0], /--no-session-persistence/);
+  assert.notEqual(first.session.scope, first.scope);
+  assert.doesNotMatch(JSON.stringify(first), /example/);
+  saved = first.session;
+  assert.equal((await send(request)).answer, "Ready");
+  assert.match((await lines("calls"))[1], new RegExp("--resume " + id));
+  // Same folder, same settings file, another account in the keychain.
+  who = "second@example.invalid";
+  const replaced = await send(request);
+  assert.match(replaced.error, /sign-in changed.*fresh session/);
+  assert.equal((await lines("calls")).length, 2, "Nothing is sent");
+  // The conversation is as private as its session. A new model, effort or
+  // access starts a new session but not a new conversation.
+  assert.match(first.owner, /^[a-f0-9]{64}$/);
+  for (const change of [{ options: { ...request.options, model: "sonnet" } }, { options: { ...request.options, effort: "low" } },
+    { editable: "full" }, { options: agentDefaults }, { project: null, editable: false, options: agentDefaults }]) {
+    const reply = await send({ ...request, ...change, owner: first.owner });
+    assert.deepEqual([reply.moved, /another account now, so nothing was sent/.test(reply.error)], [true, true], JSON.stringify(change));
+  }
+  who = "";
+  const unsure = await send({ ...request, owner: first.owner });
+  assert.deepEqual([unsure.moved, /couldn’t check who is signed in.*nothing was sent/.test(unsure.error)], [undefined, true]);
+  assert.equal((await lines("calls")).length, 2, "Nothing is sent");
+  who = "first@example.invalid";
+  assert.equal((await send({ ...request, options: { ...request.options, model: "sonnet" }, previous: undefined, owner: first.owner })).error,
+    "The project or sign-in changed. Start a fresh session in agent settings.");
+  // Nobody can say whose it is: carry on without it and don't save another.
+  for (const unknown of ["", new Error("PRIVATE")]) {
+    who = unknown;
+    const reply = await send(request);
+    assert.deepEqual([reply.answer, reply.session], ["Ready", undefined]);
+    assert.doesNotMatch((await lines("calls")).at(-1), /--resume/);
+    // The CLI stores no session nobody will use, and the chat can tell it has no known owner.
+    assert.match((await lines("calls")).at(-1), /--no-session-persistence/);
+    assert.deepEqual([reply.owner, reply.unverified], [undefined, true]);
+    assert.match((await lines("inputs")).at(-1), /Earlier question/);
+  }
+  // A session saved before accounts were checked starts over once.
+  who = "first@example.invalid";
+  saved = { id, scope: first.scope };
+  const renewed = await send(request);
+  assert.deepEqual([renewed.answer, renewed.session], ["Ready", first.session]);
+  assert.doesNotMatch((await lines("calls")).at(-1), /--resume/);
+  // Without a session too, the answer names the account the next message may go to.
+  asked = 0;
+  const plain = await send({ ...request, options: agentDefaults, owner: first.owner });
+  assert.deepEqual([plain.answer, plain.owner, asked], ["Ready", first.owner, 1]);
+  assert.deepEqual([(await send({ ...request, provider: "Antigravity" })).error, asked], ["Antigravity can’t keep a session.", 1]);
+});
+
+test("an account signed in while a message is being prepared gets neither the conversation nor its session", async (t) => {
+  let saved, who = "first@example.invalid", granting;
+  const taskTools = { async grant() { granting?.(); } };
+  const { root, send, hold } = await fixture(t, () => saved, taskTools, async () => who);
+  const id = randomUUID();
+  const lines = await installClaude(root, id);
+  const request = { provider: "Claude Code", options: { ...agentDefaults, remember: true }, taskKey: randomUUID(),
+    history: [{ role: "user", text: "Earlier question" }] };
+  const { session, owner } = await send(request);
+  saved = session;
+  // The other account is signed in during the last project check, or even later.
+  const during = async (patch, change) => {
+    const held = hold();
+    const reply = send({ ...request, ...patch });
+    await held.reached;
+    change();
+    held.release();
+    return reply;
+  };
+  const replaced = () => { who = "second@example.invalid"; };
+  for (const change of [replaced, () => { granting = replaced; }]) {
+    for (const [patch, error] of [[{ owner }, /another account now, so nothing was sent/], [{}, /sign-in changed.*fresh session/]]) {
+      who = "first@example.invalid";
+      granting = undefined;
+      const reply = await during(patch, change);
+      assert.equal(who, "second@example.invalid");
+      assert.equal(reply.answer, undefined, "Nothing may reach the other account");
+      assert.match(reply.error, error);
+      assert.ok(!reply.interrupted);
+    }
+  }
+  assert.equal((await lines("calls")).length, 1, "Nothing is sent");
+  // The same account goes on with its session.
+  who = "first@example.invalid";
+  granting = undefined;
+  assert.equal((await during({ owner }, () => {})).answer, "Ready");
+  assert.match((await lines("calls"))[1], new RegExp("--resume " + id));
+});
+
+test("an account signed in while files are copied gets nothing, and a refused message leaves no copy", async (t) => {
+  let saved, who = "first@example.invalid", temporary;
+  const actual = process.env, { TMPDIR } = actual;
+  const { root, send, select } = await fixture(t, () => saved, undefined, async () => {
+    temporary = (await readdir(root)).filter((name) => name.startsWith("syl-"));
+    return who;
+  });
+  actual.TMPDIR = root;
+  t.after(() => TMPDIR === undefined ? delete actual.TMPDIR : actual.TMPDIR = TMPDIR);
+  const calls = await installCodex(root);
+  const request = { options: { ...agentDefaults, remember: true } };
+  const { session, owner } = await send(request);
+  saved = session;
+  const { scope } = await select(request);
+  const attached = (change) => ({ ...request, expectedScope: scope, files: [{ name: "data.bin", type: "file",
+    mimeType: "application/octet-stream", sizeBytes: 3, get bytes() { change(); return Buffer.from([0, 1, 2]); } }] });
+  for (const [patch, error] of [[{ owner }, /another account now, so nothing was sent/], [{}, /sign-in changed.*fresh session/]]) {
+    who = "first@example.invalid";
+    const reply = await send({ ...attached(() => { who = "second@example.invalid"; }), ...patch });
+    assert.equal(who, "second@example.invalid");
+    assert.equal(reply.answer, undefined, "Nothing may reach the other account");
+    assert.match(reply.error, error);
+    assert.ok(!reply.interrupted);
+  }
+  assert.equal((await calls()).length, 1);
+  who = "first@example.invalid";
+  assert.equal((await send({ ...attached(() => {}), owner })).answer, "Ready");
+  assert.match((await calls())[1], new RegExp("resume.*" + session.id));
+  // The question comes once everything is in place, also for a chat's own folder.
+  assert.match(temporary.join(), /^syl-attachments-/);
+  assert.equal((await send({ project: null, editable: false })).answer, "Ready");
+  assert.match(temporary.join(), /^syl-chat-/);
+  assert.deepEqual((await readdir(root)).filter((name) => name.startsWith("syl-")), []);
+});
+
+test("a reply's limits come with the account that wrote it", async (t) => {
+  const updates = [];
+  let who = "first@example.invalid";
+  const { root, send } = await fixture(t, undefined, undefined, async () => who, { update: (...args) => updates.push(args) });
+  await installClaude(root, randomUUID());
+  const first = await send({ provider: "Claude Code" });
+  who = "second@example.invalid";
+  const second = await send({ provider: "Claude Code" });
+  assert.deepEqual(updates.map(([, , owner]) => owner), [first.owner, second.owner]);
+  assert.notEqual(first.owner, second.owner);
+  // A sign-in kept in a file has a profile of its own.
+  await signInCodex(root);
+  await installCodex(root);
+  await send({});
+  assert.equal(updates[2][2], undefined);
+  assert.notEqual(updates[2][0], updates[1][0]);
+});
+
+test("an effort nobody could check is left out, and the chat's scope and session stay", async (t) => {
+  let saved;
+  const { root, send } = await fixture(t, () => saved);
+  await signInCodex(root);
+  const id = randomUUID();
+  const calls = await installCodex(root, id);
+  const request = { options: { ...agentDefaults, effort: "ultra", remember: true } };
+  const first = await send({ ...request, leaveEffort: true });
+  assert.equal(first.answer, "Ready");
+  assert.doesNotMatch((await calls())[0], /model_reasoning_effort/);
+  // Once it is known to fit, the next message in the queue sends it in the same session.
+  saved = first.session;
+  const next = await send({ ...request, expectedScope: first.scope });
+  assert.deepEqual([next.answer, next.scope], ["Ready", first.scope]);
+  const call = (await calls())[1];
+  assert.match(call, /model_reasoning_effort="ultra"/);
+  assert.match(call, new RegExp("resume.*" + id));
+});
+
+test("a message can be stopped while the CLI is asked who is signed in", async (t) => {
+  const asking = Promise.withResolvers(), answer = Promise.withResolvers();
+  const { root, send, stop } = await fixture(t, () => undefined, undefined, () => {
+    asking.resolve();
+    return answer.promise;
+  });
+  const lines = await installClaude(root, randomUUID());
+  const turnId = randomUUID();
+  const reply = send({ provider: "Claude Code", turnId });
+  await asking.promise;
+  assert.equal(await stop(turnId), true);
+  answer.resolve("first@example.invalid");
+  const { error, stopped, interrupted } = await reply;
+  assert.deepEqual([error, stopped, interrupted], ["Stopped.", true, false]);
+  await assert.rejects(lines("calls"), { code: "ENOENT" });
+});
+
 test("local profiles stay provider-specific and unavailable paths never become default sign-ins", async (t) => {
   const { accounts, root, path, handlers, trusted } = await fixture(t);
   const file = join(root, "agent-accounts.json");
@@ -713,6 +958,19 @@ test("local profiles stay provider-specific and unavailable paths never become d
   await assert.rejects(accounts.list("Codex"), /absolute/);
   await writeFile(file, "private invalid config");
   await assert.rejects(accounts.list("Codex"), (error) => !error.message.includes("private"));
+});
+
+test("no configured account can have the name of the CLI's own sign-in", async (t) => {
+  const { accounts, root, path } = await fixture(t);
+  const file = join(root, "agent-accounts.json");
+  const [, name] = /<option value="">([^<]+)</.exec(accountField);
+  for (const label of [name, name.toLowerCase()]) {
+    await writeFile(file, JSON.stringify({ Codex: { [label]: path } }));
+    await assert.rejects(accounts.list("Codex"), /distinct name/);
+  }
+  // One that was accepted before keeps working.
+  await writeFile(file, JSON.stringify({ Codex: { "Current sign-in": path } }));
+  assert.deepEqual(await accounts.list("Codex"), ["Current sign-in"]);
 });
 
 test("an Auto or Full access turn gets task tools for its own chat until the turn ends", async (t) => {

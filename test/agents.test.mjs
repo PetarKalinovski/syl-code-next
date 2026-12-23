@@ -118,7 +118,7 @@ test("refuses unavailable or unrecognized providers and relative projects withou
   process.env.PATH = ".:" + process.env.PATH;
   await assert.rejects(send(), /codex.*PATH/);
   assert.deepEqual(await send({ provider: "Claude Code" }), { answer: "Hello!" });
-  await assert.rejects(send({ provider: "claude" }), /Choose Codex or Claude Code/);
+  await assert.rejects(send({ provider: "claude" }), /Choose Codex, Claude Code or Antigravity/);
   await assert.rejects(send({ cwd: "." }), /project folder/);
 });
 
@@ -341,6 +341,37 @@ test("saved turns reject missing, invalid or conflicting identities and withhold
   await assert.rejects(send({ persist: true }), /no complete answer/);
 });
 
+test("a session the CLI no longer has is named, and other failures aren't mistaken for it", async (t) => {
+  const { install, send } = fixture(t);
+  const lost = /no longer has this chat’s session\. Send again to continue from its recent messages\./;
+  const quit = (code = 1, error = "PRIVATE") => `process.stdin.resume().on('end', () => { console.error(${JSON.stringify(error)}); process.exit(${code}); });`;
+  const missing = { type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, session_id: sessionId };
+  const say = (event) => `process.stdout.write(${JSON.stringify(JSON.stringify(event) + "\n")});`;
+  const named = (error) => lost.test(error.message) && error.unopened === true;
+  const ordinary = (error) => /Check your CLI sign-in/.test(error.message) && !error.unopened && !/PRIVATE/.test(error.message);
+  const other = "f" + sessionId.slice(1);
+  // What Codex 0.177.1, Claude Code 2.1.354 and an earlier Claude Code print.
+  const rollout = (id) => `Error: thread/resume: thread/resume failed: no rollout found for thread id ${id} (code -32600)`;
+  for (const [provider, binary, script] of [
+    ["Codex", "codex", quit(1, rollout(sessionId))],
+    ["Claude Code", "claude", say({ ...missing, startup_failure_reason: "resume_target_not_found" }) + quit()],
+    ["Claude Code", "claude", say({ ...missing, errors: ["No conversation found with session ID: " + sessionId] }) + quit()],
+  ]) {
+    install(binary, script);
+    await assert.rejects(send({ provider, persist: true, sessionId }), named);
+  }
+  install("codex", quit(1, rollout(other)));
+  await assert.rejects(send({ persist: true, sessionId }), ordinary);
+  for (const [provider, binary, opened] of [["Codex", "codex", thread], ["Claude Code", "claude", init]]) {
+    // Quitting early without saying why is not a missing session.
+    for (const script of [quit(1), quit(2, "Error: Model provider not found"), say(opened) + quit(), ...(binary === "claude" ? [say(missing) + quit()] : [])]) {
+      install(binary, script);
+      await assert.rejects(send({ provider, persist: true, sessionId }), ordinary);
+      await assert.rejects(send({ provider, persist: true }), ordinary);
+    }
+  }
+});
+
 test("Codex progress replaces commentary and never forwards raw commands or reasoning", async (t) => {
   const { install, send } = fixture(t);
   install("codex", emit(
@@ -398,7 +429,7 @@ test("Claude streams visible UTF-8 before finishing, omitting thinking, tools an
     });
     assert.deepEqual(reply, { answer: "Hello!", sessionId });
     assert.deepEqual(progress, [
-      { action: "Reading files" }, { reset: true, delta: "Checking" }, { delta: " 📝" },
+      { action: "Reading files" }, { reset: true, delta: "Checking" }, { delta: " 📝" }, { reset: true },
       { reset: true, delta: "Hello" }, { delta: "!" },
     ]);
   });
@@ -497,14 +528,16 @@ test("Auto and Full access turns run past five minutes while Read only stops", a
   }
 });
 
-test("progress names Next's task tools and nothing else under that server name", async (t) => {
+test("progress names Next's task tools and counts every other tool without naming it", async (t) => {
   const { install, send } = fixture(t);
   const call = (server, tool) => ({ type: "item.started", item: { type: "mcp_tool_call", server, tool, arguments: { instruction: "PRIVATE" } } });
   install("codex", emit(thread, call("syl", "start_task"), call("syl", "wait_for_tasks"), call("other", "start_task"),
     call("syl", "constructor"), message, completed));
   const progress = [];
   await send({ onProgress: (event) => progress.push(event) });
-  assert.deepEqual(progress.map(({ action }) => action).filter(Boolean), ["Starting a task", "Waiting for tasks"]);
+  assert.deepEqual(progress.map(({ action }) => action).filter(Boolean),
+    ["Starting a task", "Waiting for tasks", "Using tools", "Using tools"]);
+  assert.doesNotMatch(JSON.stringify(progress), /other|constructor|PRIVATE/);
 
   const tool = (name) => stream({ type: "content_block_start", content_block: { type: "tool_use", name, input: {} } });
   const names = ["mcp__syl__start_task", "mcp__syl__wait_for_tasks", "mcp__syl__list_tasks", "mcp__syl__redirect_task",

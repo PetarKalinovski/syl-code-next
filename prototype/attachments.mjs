@@ -159,7 +159,7 @@ export function fileTray({ box, state, changed, retry, phone = false }) {
       </div>`).join("");
     const destination = list ? draft.fileTarget.label.map((item) => "<bdi>" + escape(item) + "</bdi>").join(" · ") : "";
     const maximum = `Up to ${limits.files} files · ${limits.totalMiB} MiB total · ${limits.imageMiB} MiB per image` +
-      (localProvider === "Claude Code" ? ` · ${limits.textKiB} KiB of UTF-8 text in total` : "");
+      (localProvider === "Claude Code" || localProvider === "Antigravity" ? ` · ${limits.textKiB} KiB of UTF-8 text in total` : "");
     const markup = (list ? '<div class="file-target">On send · ' + destination + '</div>' : "") +
       (error ? `<div class="file-error" role="alert">${escape(error)}
         ${draft.fileError && !draft.invalidSelection && list && !mismatch && allow ? '<button data-retry-file ' + disabled + '>Retry send</button>' : ""}

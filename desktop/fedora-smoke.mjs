@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _electron as electron } from "playwright";
+import { launchApp } from "./hidden-app.mjs";
 import { offlineEnv } from "./fixture.mjs";
 
-const require = createRequire(import.meta.url);
 const dir = await mkdtemp(join(tmpdir(), "syl-fedora-"));
 const profile = join(dir, "profile");
 const errors = [];
@@ -14,12 +12,7 @@ let app;
 try {
   await mkdir(profile);
   await writeFile(join(profile, "syl-connect-host"), "gateway.example.ts.net\n");
-  app = await electron.launch({
-    executablePath: require("electron"),
-    args: ["--user-data-dir=" + profile, join(import.meta.dirname, "main.mjs")],
-    env: await offlineEnv(dir),
-    timeout: 15000,
-  });
+  app = await launchApp(profile, await offlineEnv(dir));
   const page = await app.firstWindow();
   page.setDefaultTimeout(5000);
   page.on("pageerror", (error) => errors.push(error.message));

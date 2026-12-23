@@ -67,6 +67,18 @@ export async function previewFile(grant, path) {
   return request("preview", { grant, path });
 }
 
+export async function browseProject(grant, path, directory, signal) {
+  if (typeof path !== "string" || path.length > 1024 || typeof directory !== "boolean")
+    throw new Error("Choose a file or folder within this project.");
+  try {
+    return await request("browse", { grant, path, directory }, signal);
+  } catch {
+    signal?.throwIfAborted();
+    throw new Error(directory ? "Cannot open this folder. Check the path and folder permissions."
+      : "Preview unavailable. Choose a readable UTF-8 file up to 256 KB or a PNG, JPEG, GIF or WebP up to 4 MB.");
+  }
+}
+
 export async function captureFiles(grant, signal) {
   return request("capture", { grant }, signal);
 }

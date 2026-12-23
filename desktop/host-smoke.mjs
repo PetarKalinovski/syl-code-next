@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openComputers } from "./remote-fixture.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { installEditFixture } from "./edit-fixture.mjs";
@@ -127,7 +128,10 @@ try {
         await act("#computers [data-manage]");
         await select(owner, "#chat-links [data-name]").fill("Travel phone");
         await select(owner, "#chat-links [data-duration]").selectOption("60");
-      } else await act("nav [data-remote=links]");
+      } else {
+        await openComputers(owner);
+        await act("#shelf [data-remote=links]");
+      }
       if (minutes) await select(owner, "#chat-links [data-duration]").selectOption(String(minutes));
       await act("[data-invite]");
       await select(owner, ".link-result").filter({ hasText: "Copied" }).waitFor();
@@ -139,7 +143,8 @@ try {
       return clipboard.at(-1);
     };
 
-    await act('nav [data-machine="pi"][data-remote=connect]');
+    await openComputers(owner);
+    await act('#shelf [data-machine="pi"][data-remote=connect]');
     await select(owner, ".connection-error").filter({ hasText: "Offline" }).waitFor();
     await act("[data-action=projects]");
     await act("[data-view=open]");
@@ -179,7 +184,8 @@ try {
         await send(page, "A different local conversation");
         await select(page, composer).fill("Guest local draft");
         await guestAct("header [data-action=show]");
-        await guestAct("nav [data-remote=links]");
+        await openComputers(page);
+        await guestAct("#shelf [data-remote=links]");
         await page.setViewportSize({ width: 360, height: 390 });
         await fit(page);
         await select(page, "#chat-links [type=password]").fill("invalid");
@@ -308,7 +314,8 @@ try {
         assert.equal(await input.inputValue(), long);
         assert.deepEqual(permissions, []);
         assert.equal((await calls()).length, 4);
-        await guestAct("nav [data-remote=connections]");
+        await openComputers(page);
+        await guestAct("#shelf [data-remote=connections]");
         await guestAct("#connections [data-links]");
         await guestAct("#chat-links .joined-chats button");
         await guestAct(".linked-chat [data-cancel]");
@@ -327,7 +334,8 @@ try {
       await click(phone, "[data-submit]");
       await status(phone, "Declined");
       await owner.keyboard.press("Escape");
-      await act("nav [data-remote=links]");
+      await openComputers(owner);
+      await act("#shelf [data-remote=links]");
       await act("#chat-links [data-stop]");
       await act("#chat-links [data-close]");
       await status(phone, /Sharing ended|Connection lost/);
@@ -400,7 +408,8 @@ try {
       });
     }
     console.log("An offline phone retired the expired link with its draft intact, even with a delayed timer. No further reads.");
-    await act("nav [data-remote=connections]");
+    await openComputers(owner);
+    await act("#shelf [data-remote=connections]");
     await act("#connections [data-links]");
     const devices = select(owner, "#chat-links .linked-device");
     const pair = async (name) => {
@@ -460,7 +469,8 @@ try {
         window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
         window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
       });
-      await act("nav [data-remote=links]");
+      await openComputers(owner);
+      await act("#shelf [data-remote=links]");
       await select(owner, ".link-result").filter({ hasText: "Revoke a device" }).waitFor();
       assert.equal(await select(owner, "[data-invite]").isVisible(), false);
       assert.equal(await select(owner, ".linked-device [data-revoke]").count(), 8);
@@ -472,7 +482,8 @@ try {
     });
     retained.push(await joinChat(await invite(), net.forward));
     for (const client of retained) assert.equal((await client.read()).view.messages.length, 6);
-    await act("nav [data-remote=links]");
+    await openComputers(owner);
+    await act("#shelf [data-remote=links]");
     await act("#chat-links [data-stop]");
     await select(owner, "#app:not(.sharing)").waitFor();
     assert.ok(net.routes.at(-1).signal.aborted);
@@ -511,7 +522,8 @@ try {
       await status(page, /Sharing ended|Connection lost/);
       await rm(hold);
       assert.equal(original().chat.project, null);
-      assert.equal(original().chat.agent.remember, false);
+      // The session went with the project. The setting waits for the next one.
+      assert.equal(original().chat.agent.remember, true);
       assert.equal(original().chat.agentSession, undefined);
       assert.equal(original().chat.history.length, 6);
       assert.equal(original().draft, draft);
@@ -521,6 +533,10 @@ try {
     console.log("A delayed agent could not start under the project, provider, account or access picker. Changing to No project left history, drafts and saving intact.");
 
     await act("#new");
+    // A new chat keeps the last account. This one uses the default sign-in.
+    await act("[data-action=models]");
+    await select(owner, "#model-picker [name=account]").selectOption("");
+    await act('#model-picker [data-model=""]:enabled');
     await send(owner, "Read <strong>literally</strong> with no project");
     const projectless = await invite();
     await net.phone(owner.context().browser(), projectless, async (page) => {
@@ -564,7 +580,8 @@ try {
 
     await rm(join(defaults, "auth.json"));
     const issued = clipboard.length;
-    await act("nav [data-remote=links]");
+    await openComputers(owner);
+    await act("#shelf [data-remote=links]");
     await act("[data-invite]");
     await select(owner, ".link-result").filter({ hasText: "agent account" }).waitFor();
     assert.equal(clipboard.length, issued);
@@ -614,7 +631,13 @@ try {
         await act("#review-linked");
         await select(owner, "#linked-approval .check-login").filter({ hasText: "sign-in" }).waitFor();
         const pending = permissions.at(-1).signal;
+        const focus = (value) => owner.evaluate((value) => {
+          document.hasFocus = () => value;
+          if (value) window.dispatchEvent(new Event("focus"));
+        }, value);
+        const top = (state) => select(owner, `nav .now .row[data-top=${state}]`);
         if (exit === "withdraw") {
+          await focus(false);
           await click(page, "[data-disconnect]");
           await click(page, "[data-leave]");
         } else if (exit === "stop sharing") {
@@ -628,6 +651,11 @@ try {
         await select(owner, "#linked-approval").waitFor({ state: "detached" });
         assert.equal(pending.aborted, true, exit);
         assert.equal((await calls()).length, before, exit);
+        // Nobody here saw a sender withdraw behind another app.
+        if (exit === "withdraw") await top("attention").filter({ hasText: "Stopped" }).waitFor({ state: "attached" });
+        await focus(true);
+        await top("open").waitFor({ state: "attached" });
+        assert.equal(await top("attention").count(), 0, exit);
       });
       await select(owner, "#app:not(.sharing)").waitFor();
     }

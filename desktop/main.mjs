@@ -1,6 +1,8 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, protocol } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, shell } from "electron";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { attachUpdates, updateMenu } from "./update-ipc.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
 import { gatewayHost } from "../src/fedora.mjs";
 import { attachRemotes } from "./remote-ipc.mjs";
@@ -13,11 +15,13 @@ import { attachTerminals } from "./terminal-ipc.mjs";
 import { attachBranchReviews } from "./branch-ipc.mjs";
 import { attachFolders } from "./folder-ipc.mjs";
 import { agentAccounts } from "./agent-accounts.mjs";
+import { agentStatus } from "./agent-status.mjs";
 import { attachTasks } from "./task-ipc.mjs";
 import { taskTools } from "./task-tools.mjs";
 import { attachDictation } from "./dictation-permission.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { projectAccess } from "./projects.mjs";
+import { webLink } from "../src/web-links.mjs";
 import { attachHosting } from "./hosting.mjs";
 import { attachLinkedChats } from "./linked-ipc.mjs";
 
@@ -69,7 +73,21 @@ else
       event.sender === contents &&
       event.senderFrame === contents.mainFrame &&
       event.senderFrame?.url === pathToFileURL(page).href;
+    // The page asks only after a click. The address is checked again here.
+    ipcMain.handle("syl:open-link", async (event, url) => {
+      const link = trusted(event) && webLink(url);
+      return link ? shell.openExternal(link.href).then(() => true, () => false) : false;
+    });
     attachDictation({ contents, trusted, ipcMain, page: pathToFileURL(page).href });
+    const checkForUpdates = attachUpdates({
+      contents, trusted, ipcMain, packaged: app.isPackaged, version: app.getVersion(),
+      revision: JSON.parse(readFileSync(new URL("../package.json", import.meta.url))).revision,
+      home: app.getPath("home"), openPackage: (path) => shell.openPath(path),
+    });
+    if (checkForUpdates) {
+      const template = updateMenu(Menu.getApplicationMenu().items, checkForUpdates);
+      Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+    }
     const profile = app.getPath("userData");
     const store = createWorkspaceStore(profile);
     let access;
@@ -93,7 +111,7 @@ else
     contents.on("did-start-navigation", (event) => {
       if (event.isMainFrame && !event.isSameDocument) access = undefined;
     });
-    ipcMain.on("syl:workspace", (event, action, snapshot) => {
+    ipcMain.on("syl:workspace", (event, action, snapshot, switchKey) => {
       if (!trusted(event)) {
         event.returnValue = { error: "This workspace is unavailable." };
         return;
@@ -111,7 +129,9 @@ else
           access = projectAccess(saved?.grants);
           event.returnValue = {
             value: saved
-              ? { projects: saved.projects, rows: saved.rows, selected: saved.selected, legacyProjects: saved.legacyProjects, quiet }
+              ? { projects: saved.projects, rows: saved.rows, selected: saved.selected,
+                  legacyProjects: saved.legacyProjects, folded: saved.folded, choices: saved.choices,
+                  elsewhere: saved.elsewhere, quiet }
               : null,
             error: loadError,
           };
@@ -120,10 +140,11 @@ else
         if (loadError || !access || action !== "save")
           throw new Error(loadError || "Workspace is not ready.");
         // Revoke access even when the updated workspace cannot be written.
-        tasks.saving(snapshot);
+        const switched = tasks.saving(snapshot, switchKey);
         const data = { ...snapshot, version: 1, grants: access.remember(snapshot.projects) };
         quiet = snapshot.quiet === true;
         store.save(data);
+        switched();
         // Check delegated results before waking readers of the shared history.
         tasks.saved(data);
         hosting.saved(data);
@@ -164,7 +185,7 @@ else
     attachChatFiles({ win, trusted, dialog, ipcMain });
     attachLegacyImport({ win, contents, trusted, dialog, ipcMain, profile, load: store.load });
     const { reserveProject } = attachAgents({
-      contents, trusted, ipcMain,
+      contents, trusted, ipcMain, status: agentStatus(accounts),
       verifyGrant, accounts, hosting, taskTools: tools,
       previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
       async confirmUndo({ project, path, remove }) {

@@ -1,3 +1,7 @@
+export const localProviders = Object.freeze(["Codex", "Claude Code", "Antigravity"]);
+// Shown until the CLI has listed its own models.
+export const claudeModels = ["Opus", "Fable", "Sonnet", "Haiku"].map((name) => ({ id: name.toLowerCase(), name }));
+
 export const agentDefaults = Object.freeze({
   model: "",
   effort: "",
@@ -5,8 +9,34 @@ export const agentDefaults = Object.freeze({
   remember: false,
 });
 
-export function settingsFor(chat) {
-  return chat.agent ?? agentDefaults;
+// A new chat keeps the agent's session, so a follow-up still knows the files
+// it read and the commands it ran. Older chats keep the setting they had.
+export const newChatDefaults = Object.freeze({ ...agentDefaults, remember: true });
+
+// The setting stays with a chat wherever it goes. It only counts in a project
+// and with every recent message, because a CLI session holds them all.
+// Antigravity can't say who is signed in, so its sessions could be anyone's.
+export function keepsSession({ remember, context = "recent" }, provider, project) {
+  return remember && Boolean(project) && context === "recent" && provider !== "Antigravity";
+}
+
+export const settingsFor = (chat) => chat.agent ?? agentDefaults;
+
+// What a message from this chat goes out with.
+export function sendOptions(chat, provider) {
+  const options = settingsFor(chat);
+  return { ...options, remember: keepsSession(options, provider, chat.project) };
+}
+
+export function taskAgent(provider, { model, effort, account, profile }) {
+  return { provider, model, effort, account, profile };
+}
+
+export function validTaskAgent(value) {
+  if (!value || typeof value !== "object" || !localProviders.includes(value.provider) || !value.profile) return false;
+  const { provider, ...options } = value;
+  return Object.keys(options).length === 4 && validOptions({ ...options, remember: false }) &&
+    (provider !== "Antigravity" || !options.account);
 }
 
 export const accessModes = ["Auto", "Full access", "Read only"];
@@ -51,7 +81,19 @@ export function chatContext(history, context = "recent") {
   return history.slice(-20);
 }
 
-export const effortLevels = ["low", "medium", "high", "xhigh"];
+const effortNames = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
+export const effortLevels = Object.keys(effortNames);
+export const effortName = (level) => effortNames[level] ?? "";
+// A reply names its model, which can be a 128-character ID, and its effort.
+export const replyLabelLimit = 160;
+
+// A model can stop short of the effort chosen for another one. Use the
+// closest it has below that, and its own default if there is none.
+export function fitEffort(effort, model) {
+  if (!model?.efforts || model.efforts.includes(effort)) return effort;
+  const most = effortLevels.indexOf(effort);
+  return model.efforts.findLast((level) => effortLevels.indexOf(level) < most) ?? "";
+}
 
 export function validOptions(value) {
   return value !== null && typeof value === "object" &&

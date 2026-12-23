@@ -1,9 +1,15 @@
 import { escape, icon } from "./icons.mjs";
 import { hasUnread, markRead, markUnread, validAlias } from "../src/sidebar.mjs";
 
+export function sectionToggle(id, label, folded) {
+  const closed = folded.has(id);
+  return `<button class="section-toggle" data-action="fold-section" data-id="${id}" aria-expanded="${!closed}">
+    <span class="clip">${escape(label)}</span>${icon(closed ? "right" : "down", 13)}</button>`;
+}
+
 export const filters = `
   <div class="chat-filters">
-    <label>${icon("filter", 15)}
+    <label title="Filter chats">${icon("filter", 16)}
       <select aria-label="Filter chats" id="chat-filter">
         <option value="">All chats</option>
         <option value="pinned">Pinned</option>
@@ -13,17 +19,26 @@ export const filters = `
         <option value="approval">Approval</option>
       </select>
     </label>
-    <button data-action="quiet" title="Hide chat titles and previews. The open conversation stays visible.">
-      ${icon("moon", 15)}Quiet mode
-    </button>
+    <button data-action="quiet" aria-label="Quiet mode"
+      title="Quiet mode. Hide chat titles and previews. The open conversation stays visible.">${icon("moon", 16)}</button>
   </div>`;
+
+// What a chat at the top is doing, then where it belongs.
+export function topLine(status, place) {
+  return `<span class="top-line">${status}${place ? `<small class="clip">${escape(place)}</small>` : ""}</span>`;
+}
 
 export function quietMode() {
   return document.getElementById("app").classList.contains("quiet");
 }
 
 export function isVisibleChat() {
-  return document.hasFocus() && !document.hidden && !document.querySelector(".drawer, dialog[open]");
+  return isInFront() && !document.querySelector(".drawer, dialog[open]");
+}
+
+// A menu over the chat can hide a message, but not that the work stopped.
+export function isInFront() {
+  return document.hasFocus() && !document.hidden;
 }
 
 const ids = new WeakMap();

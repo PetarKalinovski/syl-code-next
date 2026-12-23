@@ -113,7 +113,8 @@ async function exercise(width) {
       await newChat();
       await chooseProject();
       await click("[data-action=models]");
-      await click('[data-value="Claude Code"]');
+      await click('[data-provider="Claude Code"]');
+      await click('[data-model=""]');
       await send("Split: gamma");
       await page.locator(".task-receipt").first().waitFor();
       assert.match(await reply("Merged").innerText(), /\nMerged complete: Wrote gamma\.txt/);
@@ -138,7 +139,8 @@ async function exercise(width) {
       await newChat();
       await chooseProject();
       await click("[data-action=models]");
-      await click('[data-value="Codex"]');
+      await click('[data-provider="Codex"]');
+      await click('[data-model=""]');
       await send("Start: omega");
       for (const since = Date.now(); !await access(join(bin, "started")).then(() => true, () => false);) {
         assert.ok(Date.now() - since < 10_000, "The agent never started its task: " + JSON.stringify((await calls()).at(-1)));
@@ -164,7 +166,8 @@ async function exercise(width) {
       await hide();
       // Another provider starts a separate chat instead of taking the task.
       await click("[data-action=models]");
-      await click('[data-value="Claude Code"]');
+      await click('[data-provider="Claude Code"]');
+      await click('[data-model=""]');
       const switched = await snapshot();
       assert.notEqual(switched.selected, draftRow.chat.id);
       assert.equal(switched.rows.find((row) => row.chat.id === switched.selected).chat.taskKey, undefined);

@@ -196,7 +196,8 @@ for (const width of [1170, 390]) {
       await close();
       assert.equal(await draft.inputValue(), explained);
       await click("[data-action=models]");
-      await click('[data-value="Claude Code"]');
+      await click('[data-provider="Claude Code"]');
+      await click('[data-model=""]');
       assert.equal(await draft.inputValue(), "");
       await click("[data-action=mode]");
       await click('[data-value="Read only"]');

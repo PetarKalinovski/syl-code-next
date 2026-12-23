@@ -65,7 +65,7 @@ def points_to(link):
     return value
 
 
-def install(source, home, rollback):
+def install(source, home, rollback, expected_current):
     check(home.is_absolute() and not re.search(r'[\x00-\x1f%"\\`$]', str(home)), "Unsupported home directory name.")
     local = home / ".local"
     root = local / "share/syl-code-next"
@@ -93,6 +93,9 @@ Categories=Development;
     with tempfile.TemporaryDirectory(dir=root) as work, ExitStack() as undo:
         staging = Path(work)
         active = points_to(current)
+        if expected_current is not None:
+            check(re.fullmatch(r"[a-f0-9]{40}", expected_current) and active == "builds/" + expected_current,
+                  "The active installation changed. Reopen Syl before updating.")
         fallback = points_to(previous)
         # A hard exit bypasses ExitStack. Equal links mean the activation
         # stopped between replacing previous and switching current.
@@ -159,6 +162,7 @@ Categories=Development;
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rollback", action="store_true", help="Select the previously installed build.")
+    parser.add_argument("--expect-current", help="Only update the given running build.")
     options = parser.parse_args()
     try:
         home = Path.home()
@@ -167,7 +171,7 @@ if __name__ == "__main__":
         lock = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            install(Path(__file__).resolve().parent, home, options.rollback)
+            install(Path(__file__).resolve().parent, home, options.rollback, options.expect_current)
         finally:
             os.close(lock)
     except (OSError, ValueError, KeyError, TypeError) as error:

@@ -6,6 +6,7 @@ export const escape = (value) =>
     .replaceAll('"', "&quot;")
     .replaceAll("\r", "&#13;");
 const paths = {
+  gauge: '<path d="M4.5 18a9 9 0 1 1 15 0M12 14l4-5"/><circle cx="12" cy="14" r="1"/>',
   mic: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/>',
   pin: '<path d="m15 3 6 6-4 1-4 5v4l-8-8h4l5-4 1-4zM9 15l-6 6"/>',
   filter: '<path d="M3 5h18M6 12h12M9 19h6"/>',

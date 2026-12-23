@@ -1,3 +1,5 @@
+import { validChatId } from "./catalog.mjs";
+
 export function validAlias(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 100 &&
     value === value.trim() && value.isWellFormed() && !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(value);
@@ -20,14 +22,29 @@ export function includesChat(filter, state, activity) {
   }
 }
 
+// The top of the sidebar holds work in progress and what the user hasn't seen
+// yet. The open chat keeps its place there, so reading an answer doesn't move it.
+const top = new WeakSet();
+export function topState(state, { activities = [], open = false }) {
+  const current = activities.filter(Boolean);
+  const waits = hasUnread(state) || current.some((activity) => activity !== "running");
+  if (waits || current.length) top.add(state);
+  else if (!open) top.delete(state);
+  if (!top.has(state)) return null;
+  return waits ? "attention" : current.length ? "working" : "open";
+}
+
 export function hasUnread(state) {
   return Boolean(state?.unread || state?.unseenMessages?.size);
 }
 
 export function markRead(state) {
+  // Whatever comes before one of these is no news either, after a restart too.
+  for (const entry of state.messages?.values() ?? []) entry.baseline = true;
   delete state.unread;
   delete state.unseenMessages;
   delete state.pendingRows;
+  if (state.run) state.run.read = true;
   if (state.latestSequence !== undefined) state.readThrough = state.latestSequence;
 }
 
@@ -36,9 +53,22 @@ export function hideHere(state) {
   state.hiddenThrough = state.latestSequence;
 }
 
-export function markUnread(state) {
+// An "automatic" mark was set because nobody was looking. Seeing the chat clears it. Opening
+// the chat also clears a mark the user made before, but never one made since.
+export function cameBack(state, { opening, unreadVersion } = {}) {
+  const seen = state.unread === "automatic" || (opening && state.unreadVersion === unreadVersion);
+  if (!seen || !state.unread) return false;
+  delete state.unread;
+  return true;
+}
+
+export function markUnread(state, unseen = false) {
+  if (unseen) {
+    state.unread ??= "automatic";
+    return;
+  }
   state.unread = true;
-  // A successful remote read can clear only marks made before it started.
+  // A successful remote read can clear only marks the user made before it started.
   if (state.known) state.unreadVersion = (state.unreadVersion ?? 0) + 1;
 }
 
@@ -98,7 +128,10 @@ function newMessage(state, id, sequence, closed) {
   const entry = state.messages.get(id);
   // A late confirmation cannot move text past the snapshot that contained it.
   const at = sequence > entry.snapshotSequence ? entry.snapshotSequence : sequence;
-  if (afterChoice(at, state.readThrough) && !entry.seen) (state.unseenMessages ??= new Set()).add(id);
+  if (afterChoice(at, state.readThrough) && !entry.seen) {
+    (state.unseenMessages ??= new Set()).add(id);
+    if (state.run) delete state.run.read;
+  }
   if (closed && state.closed && afterChoice(at, state.hiddenThrough)) state.surfaced = true;
 }
 
@@ -183,14 +216,22 @@ export function observeTranscript(state, messages, { visible, inView, through, o
       (state.pendingRows ??= new Map()).set(id, index);
   }
   state.loaded = true;
-  if (visible) readVisible(state, inView);
-  if (opening && visible && state.unreadVersion === unreadVersion) delete state.unread;
+  // Keep them in the order of the transcript, so a restart remembers the last ones.
+  for (const { id } of messages) {
+    const entry = state.messages?.get(id);
+    if (entry && state.messages.delete(id)) state.messages.set(id, entry);
+  }
+  if (visible) {
+    readVisible(state, inView);
+    // A later message says nothing about a request that also came unseen.
+    if (opening) cameBack(state, { opening, unreadVersion });
+  }
   return wasSurfaced !== state.surfaced || wasUnread !== hasUnread(state);
 }
 
 // Shell updates include routing changes and title edits. Only a new message
 // or request for approval should bring a closed conversation back.
-export function observeRemote(state, chat, visible) {
+export function observeRemote(state, chat, visible, inFront = visible) {
   if (!chat.closed) delete state.surfaced;
   const approvalId = chat.activity === "approval" ? chat.pending?.id : undefined;
   const approval = approvalId && approvalId !== state.approvalId;
@@ -211,16 +252,64 @@ export function observeRemote(state, chat, visible) {
       const entry = state.messages.get(messageId);
       if (messageSequence > (entry.idOnlyAt ?? -1)) entry.idOnlyAt = messageSequence;
     }
-    if (!state.known || change !== "new") return;
-    newMessage(state, messageId, messageSequence ?? snapshotSequence, chat.closed);
+    if (state.known && change === "new") newMessage(state, messageId, messageSequence ?? snapshotSequence, chat.closed);
   }
   chat.earlierMessages?.forEach(announce);
   announce(chat);
   if (state.known && approval) {
-    if (!visible) markUnread(state);
+    if (!visible) markUnread(state, true);
+    if (state.run) delete state.run.read;
     if (chat.closed && state.closed) state.surfaced = true;
+  }
+  // A new message has its own mark. Without one, only the end of the work shows that it stopped.
+  if (chat.activity) state.run ??= {};
+  else if (state.run) {
+    const { read } = state.run;
+    delete state.run;
+    if (!inFront && !read && isListed(state, chat) && !hasUnread(state)) markUnread(state, true);
   }
   state.known = true;
   state.closed = chat.closed;
   state.approvalId = approvalId;
+}
+
+const isListed = (state, chat) => !chat.closed || Boolean(state.surfaced);
+const knownLimit = 500;
+
+// What a restart must not lose about a chat elsewhere that works or needs a look. With the replies
+// and the request known before it, the next list shows what is new, as after a lost connection.
+export function rememberRemote(state, chat) {
+  if (!isListed(state, chat) || !(chat.activity || hasUnread(state))) return;
+  const list = (name, ids) => ids.length && { [name]: ids };
+  // An ID the workspace can't hold must not keep the rest from being saved.
+  const unseen = [...state.unseenMessages ?? []].filter(validChatId);
+  // What the transcript held or the user was told about is no news, and neither is anything before it.
+  // More than the last one is kept, because its computer can remove messages in the meantime.
+  const known = [...state.messages ?? []]
+    .filter(([id, { baseline }]) => validChatId(id) && (baseline || !state.unseenMessages?.has(id))).slice(-knownLimit);
+  // Text that is still to come is news.
+  const blank = known.filter(([, { revision, initialPlaceholder }]) => revision === "" || (initialPlaceholder && !revision));
+  return {
+    ...list("known", known.map(([id]) => id)), ...list("unseen", unseen), ...list("blank", blank.map(([id]) => id)),
+    // With its transcript known, everything after the known messages is new, not just the last one.
+    ...(state.loaded && { loaded: true }), ...(state.unread && { unread: state.unread }),
+    ...(state.approvalId && { approval: state.approvalId }), ...(chat.closed && { surfaced: true }),
+    ...(state.run && { run: state.run.read ? "read" : "unread" }),
+  };
+}
+
+// Call this before the first list from its computer is observed. No text was kept, so an edit
+// made in the meantime to a reply that is known here can't be told apart.
+export function restoreRemote(state, { known = [], unseen = [], blank = [], loaded, unread, approval, surfaced, run }) {
+  state.known = true;
+  state.closed = Boolean(surfaced);
+  state.approvalId = approval;
+  state.messages = new Map(known.map((id) => [id, { source: "catalog", baseline: true }]));
+  for (const id of unseen) if (!state.messages.has(id)) state.messages.set(id, { source: "catalog" });
+  for (const id of blank) state.messages.set(id, { source: "thread", baseline: true, revision: "" });
+  if (loaded) state.loaded = true;
+  if (unseen.length) state.unseenMessages = new Set(unseen);
+  if (unread) state.unread = unread;
+  if (surfaced) state.surfaced = true;
+  if (run) state.run = run === "read" ? { read: true } : {};
 }

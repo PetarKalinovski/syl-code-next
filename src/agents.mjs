@@ -1,9 +1,11 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { accessSync, constants, lstatSync, statSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import { agentDefaults, editLevels, validBrief, validOptions, validSessionId } from "./agent-options.mjs";
+import { promisify } from "node:util";
+import { agentDefaults, claudeModels, editLevels, localProviders, validBrief, validOptions, validSessionId } from "./agent-options.mjs";
+import { antigravityTurn, AntigravityError } from "./antigravity.mjs";
 import { withAgentFiles } from "./agent-files.mjs";
 import { agentOutput } from "./agent-output.mjs";
 
@@ -11,6 +13,9 @@ import { agentOutput } from "./agent-output.mjs";
 export const toolKey = "SYL_TASK_TOKEN";
 
 function commandLine({ provider, editable, model, effort, persist, sessionId, imagePaths, streamInput, tools }) {
+  if (provider === "Antigravity")
+    return ["agy", "acp", "--stdio", "--disable-telemetry",
+      editable === "full" ? "--dangerously-skip-permissions" : "--sandbox"];
   const selection = model ? ["--model", model] : [];
   if (provider === "Codex") {
     const access = {
@@ -44,8 +49,13 @@ function commandLine({ provider, editable, model, effort, persist, sessionId, im
   ];
 }
 
-function environment(provider, accountHome) {
+export function environment(provider, accountHome) {
   const env = { ...process.env };
+  delete env[toolKey];
+  if (provider === "Antigravity") {
+    if (accountHome !== undefined) throw new Error("Use the current Antigravity CLI sign-in.");
+    return { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: "true", BROWSER: "/usr/bin/false" };
+  }
   if (accountHome !== undefined) {
     try {
       if (!isAbsolute(accountHome) || !lstatSync(accountHome).isDirectory()) throw new Error();
@@ -64,7 +74,7 @@ function environment(provider, accountHome) {
   return env;
 }
 
-function executable(command, directories) {
+export function executable(command, directories) {
   // On macOS spawn can search the host's original PATH even with a custom child environment.
   for (const directory of directories) {
     const path = join(directory, command);
@@ -75,6 +85,45 @@ function executable(command, directories) {
       continue;
     }
   }
+}
+
+// Suggestions only. Keep custom IDs available when a CLI has no local catalog.
+export async function modelSuggestions(provider, accountHome) {
+  if (provider === "Claude Code") return claudeModels;
+  const env = environment(provider, accountHome);
+  const models = new Map();
+  function add(id, label) {
+    if (!id || !validOptions({ ...agentDefaults, model: id }) || models.has(id) || models.size >= 128) return;
+    const name = typeof label === "string" && label.trim() && label.length <= 100 &&
+      !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(label) ? label.trim() : id;
+    models.set(id, { id, name });
+  }
+  if (provider === "Codex") {
+    const home = env.CODEX_HOME || join(env.HOME, ".codex");
+    if (!isAbsolute(home)) return [];
+    const file = await open(join(home, "models_cache.json"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size > 8 * 1024 * 1024) return [];
+      for (const item of JSON.parse(await file.readFile("utf8")).models)
+        if (item?.visibility === "list") add(item.slug, item.display_name);
+    } finally {
+      await file.close();
+    }
+  } else if (provider === "Antigravity") {
+    const path = executable("agy", (env.PATH ?? "").split(delimiter).filter(isAbsolute));
+    if (!path) return [];
+    const { stdout } = await promisify(execFile)(path, ["models"], {
+      env, cwd: env.HOME, timeout: 10_000, maxBuffer: 256 * 1024,
+    });
+    // `agy models` combines an ACP model and its thought level in a single slug.
+    for (const line of stdout.split(/\r?\n/)) {
+      const [slug, label] = line.split("\t");
+      if (label) add(slug.replace(/-(?:low|medium|high|xhigh|max)$/, ""),
+        label.replace(/ \((?:low|medium|high|xhigh|max)\)$/i, ""));
+    }
+  } else return [];
+  return [...models.values()];
 }
 
 // Sent before every turn of a mission's coordinator, with the mission's brief.
@@ -110,6 +159,9 @@ function stillGranted(path, grant) {
   }
 }
 
+const lostSession = (provider) =>
+  `${provider} no longer has this chat’s session. Send again to continue from its recent messages.`;
+
 function execute(options, cwd, input, env) {
   const { provider, signal } = options;
   const [command, ...args] = commandLine(options);
@@ -120,6 +172,7 @@ function execute(options, cwd, input, env) {
     );
     let child;
     const group = process.platform !== "win32";
+    const resumesCodex = provider === "Codex" && Boolean(options.sessionId);
     try {
       const directories = (env.PATH ?? "").split(delimiter).filter(isAbsolute);
       const path = executable(command, directories);
@@ -139,17 +192,35 @@ function execute(options, cwd, input, env) {
         cwd,
         env: { ...env, PATH: directories.join(delimiter), PWD: cwd },
         detached: group,
-        stdio: ["pipe", "pipe", "ignore"],
+        stdio: ["pipe", "pipe", resumesCodex ? "pipe" : "ignore"],
       });
     } catch {
       return reject(unavailable);
     }
+    // Codex names a missing session only here. The rest can be private and is dropped.
+    let complaint = "";
+    child.stderr?.setEncoding("utf8").on("data", (text) => {
+      if (complaint.length < 16_384) complaint += text;
+    }).on("error", () => {});
 
     const failed = new Error(
       `${provider} couldn’t reply. Check your CLI sign-in and connection, then try again.`,
     );
     const incomplete = new Error(`${provider} returned no complete answer. Check the CLI version and try again.`);
-    const output = agentOutput(options);
+    const output = provider === "Antigravity"
+      ? antigravityTurn(options, cwd, input, child.stdin, async (send) => {
+          try {
+            await options.preparePrompt?.();
+            if (failure || exited || signal?.aborted) return;
+            if (stillGranted(cwd, options.projectGrant) && options.beforeStart?.(env) !== false)
+              return send();
+          } catch {
+            // Profile lookups and permission errors can include private paths.
+          }
+          if (!exited && !signal?.aborted)
+            stop(new AntigravityError("The project or sign-in changed before sending. Check your selection."));
+        })
+      : agentOutput(options);
     let bytes = 0;
     let failure;
     let cancelSent = false;
@@ -195,9 +266,9 @@ function execute(options, cwd, input, env) {
       }
       try {
         output.write(chunk);
-      } catch {
+      } catch (error) {
         // Decoder and JSON errors can include private text from the CLI.
-        stop(incomplete);
+        stop(error instanceof AntigravityError ? error : incomplete);
       }
       decided();
     });
@@ -215,6 +286,7 @@ function execute(options, cwd, input, env) {
       terminate();
       child.stdout.destroy();
     }
+    let quiet;
     function decided() {
       if (exited && options.editable && !settle && (failure || cancelSent || exitFailed || output.done()))
         settle = setTimeout(release, 30_000);
@@ -223,6 +295,8 @@ function execute(options, cwd, input, env) {
       exited = true;
       exitFailed = code !== 0;
       options.onExit?.();
+      // A worker that only holds this open has nothing to add.
+      if (child.stderr) quiet = setTimeout(() => child.stderr.destroy(), 1_000);
       if (options.editable) idle = setTimeout(release, 5 * 60_000);
       decided();
     });
@@ -230,10 +304,15 @@ function execute(options, cwd, input, env) {
       clearTimeout(timeout);
       clearTimeout(idle);
       clearTimeout(settle);
+      clearTimeout(quiet);
       signal?.removeEventListener("abort", abort);
       // A signal request can succeed after a normal exit. Keep reading the
       // original result until the child's status confirms termination.
       if (cancelSent && code === null && exitSignal === "SIGKILL") return reject(signal.reason);
+      // CLIs delete old sessions. One that says the saved one is missing ran nothing.
+      if (!failure && code !== 0 && options.sessionId &&
+          (output.lost?.() || complaint.includes("no rollout found for thread id " + options.sessionId)))
+        return reject(Object.assign(new Error(lostSession(provider)), { unopened: true }));
       if (failure || code !== 0) return reject(failure ?? failed);
       try {
         const reply = output.finish();
@@ -243,18 +322,19 @@ function execute(options, cwd, input, env) {
       }
       reject(incomplete);
     });
-    child.stdin.end(input);
+    if (output.start) output.start();
+    else child.stdin.end(input);
   });
 }
 
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
-  accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart,
-  tools, brief,
+  accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart, preparePrompt,
+  tools, brief, chooseSession,
 }) {
-  if (provider !== "Codex" && provider !== "Claude Code") {
-    throw new Error("Choose Codex or Claude Code.");
-  }
+  if (!localProviders.includes(provider)) throw new Error("Choose Codex, Claude Code or Antigravity.");
+  if (provider === "Antigravity" && (!editable || cwd === null))
+    throw new Error("Antigravity needs a project with Auto or Full access. Choose another provider for Read only.");
   if (!editLevels.includes(editable) || !validOptions({ ...agentDefaults, model, effort, remember: persist })) {
     throw new Error("Check your model, effort and permission settings.");
   }
@@ -272,10 +352,15 @@ export async function runAgent({
     throw new Error("A mission needs Auto or Full access and a brief up to 16 KiB.");
   }
   const options = { provider, editable, model, effort, persist, sessionId, signal, onTool, onProgress, tools,
-    accountHome, accountGrant, projectGrant, beforeStart, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
+    accountHome, accountGrant, projectGrant, beforeStart, preparePrompt, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
   const env = environment(provider, accountHome);
-  if (tools) env[toolKey] = tools.token;
-  const input = prompt(sessionId ? [] : history, text, editable, brief);
+  if (tools && provider !== "Antigravity") env[toolKey] = tools.token;
+  // Copying files and making a folder takes a while. Which session goes on is
+  // decided after that, and nothing else waits between the answer and the CLI.
+  const input = async () => {
+    Object.assign(options, await chooseSession?.());
+    return prompt(options.sessionId ? [] : history, text, editable, brief);
+  };
   const run = (directory) => withAgentFiles(provider, files, input, signal, (stdin, imagePaths, streamInput) =>
     execute({ ...options, imagePaths, streamInput }, directory, stdin, env));
   if (cwd !== null) {

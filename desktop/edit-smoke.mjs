@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { headlessDesktop } from "./headless.mjs";
+import { listsModels } from "./status-fixture.mjs";
 import { installEditFixture } from "./edit-fixture.mjs";
 
 async function exercise(width) {
@@ -31,8 +32,9 @@ async function exercise(width) {
     await headlessDesktop({
       profile: dir, width, choose: () => project,
       setup(bridge) {
+        const accounts = agentAccounts(dir);
         attachAgents({
-          ...bridge, accounts: agentAccounts(dir),
+          ...bridge, accounts, status: listsModels(accounts, { Codex: { "test-model": "Test Model" }, "Claude Code": { sonnet: "Sonnet" } }),
           approve: (info) => { prompts.push(info); return false; },
         });
       },
@@ -42,8 +44,8 @@ async function exercise(width) {
       const mode = () => click("[data-action=mode]");
       const access = async (value) => {
         await mode();
-        const note = await page.locator(".mode-note").innerText();
-        assert.match(note, /Full access: nothing is checked/);
+        const note = await page.locator("#options").innerText();
+        assert.match(note, /Full access\s+Edits and commands run without checks/);
         assert.doesNotMatch(note, /asks before/);
         await click(`[data-value="${value}"]`);
       };
@@ -55,7 +57,11 @@ async function exercise(width) {
         await settings();
         const dialog = page.locator("#agent-settings");
         await dialog.locator("select[name=account]").selectOption("Studio");
-        await dialog.locator("[name=model]").fill(model);
+        if (model === "sonnet") await dialog.locator("[name=model]").selectOption(model);
+        else {
+          await dialog.locator("[name=model]").selectOption("@");
+          await dialog.locator("[name=custom]").fill(model);
+        }
         await dialog.locator("[name=effort]").selectOption("high");
         await dialog.locator("[name=remember]").check();
         await capture("agent-settings");
@@ -102,7 +108,7 @@ async function exercise(width) {
       await row("Change the sample").locator(".turn-status").filter({ hasText: "Finished" }).waitFor({ state: "attached" });
       assert.equal(await draft.inputValue(), "An unrelated draft");
       assert.equal(await page.locator(".partial").count(), 0);
-      assert.equal(await page.locator(".response p").innerText(), "Read only");
+      assert.equal(await page.locator(".response > .markdown p").innerText(), "Read only");
       await row("Change the sample").locator("[data-action=open]").click();
       await waitReply(1);
       assert.equal(await readFile(sample, "utf8"), "Codex edit");
@@ -117,7 +123,7 @@ async function exercise(width) {
       const executable = join(bin, "codex");
       await rename(executable, executable + "-missing");
       await send("Follow up");
-      await alert(/Cannot start Codex/);
+      await alert(/Codex isn’t installed/);
       assert.equal(await draft.inputValue(), "Follow up");
       assert.doesNotMatch(await page.locator(".notice").innerText(), /edits before retrying/);
       await restart();
@@ -136,7 +142,8 @@ async function exercise(width) {
       assert.ok(!(await calls()).at(-1).args.includes("resume"));
 
       await click("[data-action=models]");
-      await click('[data-value="Claude Code"]');
+      await click('[data-provider="Claude Code"]');
+      await click('[data-model=""]');
       assert.match(await page.locator("[data-action=mode]").innerText(), /Auto/);
       await configure("sonnet");
       await access("Full access");
