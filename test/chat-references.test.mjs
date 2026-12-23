@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import {
-  describeQuote, quotable, quoteChats, quoteSummary, referenceLimits, referenceTo, sameReceiver, shareRoom, unsentReferences,
+  describeQuote, oneAccount, quotable, quoteChats, quoteSummary, referenceLimits, referenceTo, sameReceiver, shareRoom, unsentReferences,
   validQuoted, validQuotes, validReferences, validSentReferences, writersOf,
 } from "../src/chat-references.mjs";
 
@@ -20,6 +20,15 @@ test("a quote has the text and roles of a chat, and says which agents answered",
   }]);
   assert.ok(validQuotes(quote(source)));
   assert.deepEqual(writersOf([say("Copied"), say("Reply", "assistant")]), []);
+});
+
+test("one account wrote a chat only if every reply says so", () => {
+  const history = [say("Which colour?"), say("Blue", "assistant", "Codex")];
+  assert.ok(oneAccount(chat(history)));
+  assert.equal(oneAccount({ ...chat(history), partly: true }), false);
+  assert.equal(oneAccount({ ...chat(history), mission: { brief: "Paint" } }), false);
+  assert.equal(oneAccount(chat([say("Copied"), say("Reply", "assistant"), ...history])), false);
+  assert.equal(oneAccount(chat([...history, { ...say("Done", "assistant", "Codex"), task: {} }])), false);
 });
 
 test("only chats with saved messages can be quoted, by a key that outlives their reusable ID", () => {
@@ -116,8 +125,8 @@ test("a message that quotes chats stays with the account shown when it was sent"
   assert.ok(sameReceiver(file, { ...file }));
   assert.equal(sameReceiver(file, { ...file, profile: "d".repeat(64) }), false);
   assert.equal(sameReceiver(file, { provider: "Codex", account: "" }), false);
-  // The same person can sign in again.
-  assert.ok(sameReceiver({ ...meant, profile: "c".repeat(64) }, { ...meant, profile: "d".repeat(64) }));
+  // Claude Code says the same about every API key, so another profile needs the user too.
+  assert.equal(sameReceiver({ ...meant, profile: "c".repeat(64) }, { ...meant, profile: "d".repeat(64) }), false);
 });
 
 test("saved references are checked field by field and never hold quoted text", () => {

@@ -565,7 +565,7 @@ test("either report of a Claude turn can be late, first, cut or missing a part w
 });
 
 const quoted = (title, through = 2) =>
-  ({ to: { provider: "Codex", account: "" }, chats: [{ key: crypto.randomUUID(), title, through }] });
+  ({ to: { provider: "Codex", account: "" }, chats: [{ key: crypto.randomUUID(), title, through, room: 40 }] });
 const reference = ({ chats: [{ key, title }] }) => ({ key, title });
 
 test("each message keeps the chats it quotes while it runs, waits and moves on", () => {

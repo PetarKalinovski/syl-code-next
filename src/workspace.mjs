@@ -38,7 +38,7 @@ function validMessage(message, parent) {
 
 function validChat(chat, projects) {
   if (
-    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "owner", "taskKey", "legacy", "mission", "inherited", "unverified", "linkKey"]) ||
+    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "owner", "taskKey", "legacy", "mission", "inherited", "unverified", "partly", "linkKey"]) ||
     chat.machineId !== "local" ||
     typeof chat.id !== "string" ||
     typeof chat.title !== "string" ||
@@ -49,6 +49,8 @@ function validChat(chat, projects) {
     (chat.owner !== undefined && (chat.unsent || typeof chat.owner !== "string" || !/^[a-f0-9]{64}$/.test(chat.owner))) ||
     // Nobody could say which account wrote it, so it has no owner.
     (chat.unverified !== undefined && (chat.unverified !== true || chat.unsent || chat.owner !== undefined)) ||
+    // Its account is known by now, but not who wrote the replies before.
+    (chat.partly !== undefined && (chat.partly !== true || chat.unsent)) ||
     // Only a draft can still have a model nobody chose for it.
     (chat.inherited !== undefined && (chat.inherited !== true || !chat.unsent)) ||
     (chat.taskKey !== undefined && !validSessionId(chat.taskKey)) ||

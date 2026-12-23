@@ -10,6 +10,10 @@ const shortest = 500;
 
 // Which agents replied in a chat. A copied or imported chat may not say.
 export const writersOf = (history) => localProviders.filter((name) => history.some(({ provider }) => provider === name));
+// Whether all replies are by the account the chat uses, as far as it can tell. A
+// task can have another account, and copied replies don't say who wrote them.
+export const oneAccount = (chat) => !chat.mission && !chat.partly &&
+  chat.history.every(({ role, provider, task }) => role !== "assistant" || (provider && !task));
 export const quotable = (chat) => !chat.unsent && portableMessages(chat.history).length > 0;
 
 // Chat IDs are reused once a chat is gone, so a message finds the chat it
@@ -117,8 +121,8 @@ export const validSentReferences = (value) => references(value, ["messages", "to
   count(messages) && count(total) && messages <= total && (shortened === undefined || shortened === true));
 
 // A sign-in can lead to another account later, so its label alone isn't enough.
-// Where a CLI doesn't say who it is, the sign-in itself has to be the same.
-// A chat without replies may have neither on record yet.
+// Some CLIs don't say who it is, and Claude Code says the same for every API
+// key, so everything on record about it counts. A new chat has less on record.
 export const sameReceiver = (meant, now) => meant.provider === now.provider && meant.account === now.account &&
-  (meant.owner ? meant.owner === now.owner : !meant.profile || meant.profile === now.profile);
+  ["owner", "profile"].every((key) => !meant[key] || meant[key] === now[key]);
 export const unsentReferences = (quoted) => quoted?.chats.map(({ key, title }) => ({ key, title })) ?? [];

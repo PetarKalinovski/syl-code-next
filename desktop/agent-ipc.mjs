@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { linkedProfile, ownerKey, profileKey } from "./agent-accounts.mjs";
 import { attachReviews } from "./change-review.mjs";
 import { modelSuggestions, runAgent } from "../src/agents.mjs";
-import { NotInstalled, readOwner } from "../src/agent-status.mjs";
+import { NotInstalled, anyKey, readOwner } from "../src/agent-status.mjs";
 import { localProviders, agentDefaults, chatContext, editLevels, validBrief, validOptions, validSession, validSessionId } from "../src/agent-options.mjs";
 
 function identifyTurn(project, provider, account, options, editable) {
@@ -132,13 +132,14 @@ export function attachAgents({
   });
   // Which account a sign-in leads to, written the way chats record theirs, so
   // the page can say whose chat it is about to quote. Where the CLI keeps its
-  // sign-in in a file, that file tells accounts apart. Antigravity has neither.
+  // sign-in or key in a file, that tells accounts apart. Antigravity has neither.
   ipcMain.handle("syl:owner", async (event, provider, label) => {
     if (!trusted(event) || !localProviders.includes(provider) || !validOptions({ ...agentDefaults, account: label })) return {};
     try {
       const account = await accounts.resolve(provider, label);
       const who = await signedIn(provider, account, owner);
-      return who === undefined ? { profile: profileKey(provider, label, account) } : { owner: who || undefined };
+      return who === undefined || who === ownerKey(provider, anyKey)
+        ? { profile: profileKey(provider, label, account) } : { owner: who || undefined };
     } catch {
       return {};
     }

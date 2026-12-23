@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { agentAccounts } from "./agent-accounts.mjs";
+import { agentAccounts, ownerKey } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { headlessDesktop } from "./headless.mjs";
 import { installStatusClis, listsModels, sampleStatus } from "./status-fixture.mjs";
@@ -11,7 +11,7 @@ import { taskFixture } from "./task-fixture.mjs";
 const gitPath = execFileSync("/usr/bin/which", ["git"], { encoding: "utf8" }).trim();
 
 // Records each prompt and answers with its number. `fail` makes it fail and
-// `hold` keeps it working until that file is gone.
+// `hold` keeps it working until that file is gone, or just the runs with the text in it.
 const agent = `const fs = require("node:fs"), args = process.argv.slice(2);
 const claude = args.includes("--output-format"), input = fs.readFileSync(0, "utf8");
 fs.appendFileSync(__dirname + "/calls", JSON.stringify({ claude, args, input, home: process.env.CLAUDE_CONFIG_DIR }) + "\\n");
@@ -20,7 +20,7 @@ const id = "1657dc53-2040-489a-9d79-e66dcd6bc002", text = "Answer " + fs.readFil
 if (claude) say({ type: "system", subtype: "init", session_id: id });
 else say({ type: "thread.started", thread_id: id });
 (function finish() {
-  if (fs.existsSync(__dirname + "/hold")) return setTimeout(finish, 25);
+  if (fs.existsSync(__dirname + "/hold") && input.includes(fs.readFileSync(__dirname + "/hold", "utf8"))) return setTimeout(finish, 25);
   if (fs.existsSync(__dirname + "/fail")) process.exit(3);
   if (claude) return say({ type: "result", subtype: "success", is_error: false, result: text, session_id: id });
   say({ type: "item.completed", item: { id: "a", type: "agent_message", text } });
@@ -50,13 +50,16 @@ async function exercise(width) {
     return { ...call, messages: JSON.parse(lines[1]), quotes: lines[3] ? JSON.parse(lines[3]) : null };
   });
   const last = async () => (await calls()).at(-1);
-  const flag = (name, on = true) => on ? writeFile(join(bin, name), "") : rm(join(bin, name));
+  const flag = (name, on = true) => on ? writeFile(join(bin, name), on === true ? "" : on) : rm(join(bin, name));
+  let lookUp = (provider, run) => run();
   try {
     await headlessDesktop({
       profile, width, choose: () => project,
       setup(bridge) {
         const accounts = agentAccounts(profile);
-        attachAgents({ ...bridge, accounts, approve: () => false, status: listsModels(accounts, {
+        const ipcMain = { ...bridge.ipcMain, handle: (name, handler) => bridge.ipcMain.handle(name, name === "syl:owner"
+          ? (...args) => lookUp(args[1], () => handler(...args)) : handler) };
+        attachAgents({ ...bridge, ipcMain, accounts, approve: () => false, status: listsModels(accounts, {
           Codex: { "test-coder": "Test Coder" }, "Claude Code": { opus: "Opus", sonnet: "Sonnet" } }) });
       },
     }, async ({ page, snapshot, capture, restart }) => {
@@ -329,24 +332,27 @@ async function exercise(width) {
       console.log(width, "Chats went along when a session resumed, in the queue, after a restart and with Stop & send, each with its own message only.");
 
       // A mission's new coordinator gets quoted chats only once the user agrees.
-      const wait = (profile, ...after) => store((state) => {
+      const wait = (to, ...after) => store((state) => {
         const row = state.rows.find(({ chat }) => chat.id === state.selected);
         row.chat.mission = { brief: "Plan the garden" };
         const { linkKey, title, history } = state.rows.find(({ chat }) => chat.title === "Garden plan").chat;
-        row.queue = [{ text: "Hand this over", quoted: { to: { provider: "Codex", account: "", ...(profile && { profile }) },
+        row.queue = [{ text: "Hand this over", quoted: { to: { provider: "Codex", account: "", ...to },
           chats: [{ key: linkKey, title, through: history.length, room: 60 }] } }, ...after];
       });
       const refused = find(".notice").filter({ hasText: "quotes chats for another account" });
       // Another Codex sign-in in the same folder keeps its label. The mission takes it, the quoted chats wait.
       const old = (await current()).chat.agent.profile;
       assert.match(old, /^[a-f0-9]{64}$/);
-      await wait(old);
+      await wait({ profile: old });
       await writeFile(join(dir, ".codex/auth.json"), "another synthetic sign-in");
       const untouched = (await calls()).length;
-      await click("#compose [data-action=models]");
-      if (!await find("#agent-settings").isVisible()) await click("[data-action=agent-settings]");
-      await find("#agent-settings .apply:enabled").click();
-      await find("#agent-settings").waitFor({ state: "detached" });
+      const takeOver = async () => {
+        await click("#compose [data-action=models]");
+        if (!await find("#agent-settings").isVisible()) await click("[data-action=agent-settings]");
+        await find("#agent-settings .apply:enabled").click();
+        await find("#agent-settings").waitFor({ state: "detached" });
+      };
+      await takeOver();
       assert.notEqual((await current()).chat.agent.profile, old);
       await click("[data-action=queue-toggle]");
       await refused.waitFor();
@@ -387,6 +393,62 @@ async function exercise(width) {
       await send.click();
       await find(".response").nth(7).waitFor();
       assert.equal((await last()).quotes[0].quotedChat, "Garden plan");
+
+      // The first reply can show whose account it is while a waiting message is being edited.
+      await store((state) => {
+        const { chat } = state.rows.find(({ chat }) => chat.id === state.selected);
+        delete chat.owner;
+        delete chat.agentSession;
+      });
+      const answers = await find(".response").count();
+      await flag("hold");
+      await input.fill("Go on");
+      await send.click();
+      await find(".byline.working").waitFor();
+      await reference("Garden plan");
+      await input.fill("Meant for this person");
+      await click(".queue-send");
+      await input.fill("Then that");
+      await click(".queue-send");
+      assert.equal((await current()).queue[0].quoted.to.owner, undefined);
+      await click(".queue-edit >> nth=0");
+      await flag("hold", false);
+      await find(".response").nth(answers).waitFor();
+      await dialog.locator("[data-confirm]").click();
+      await dialog.waitFor({ state: "detached" });
+      const { chat: { owner }, queue: [waiting] } = await current();
+      assert.match(owner, /^[a-f0-9]{64}$/);
+      assert.equal(waiting.quoted.to.owner, owner);
+      const team = signIns.claude.homes.work.auth;
+      signIns.claude.homes.work.auth = { ...team, email: "someone-else@example.invalid" };
+      await report();
+      const soFar = (await calls()).length;
+      await click("[data-action=queue-toggle]");
+      await find(".notice").filter({ hasText: "another account now, so nothing was sent" }).waitFor();
+      await takeOver();
+      assert.equal((await current()).chat.owner, undefined);
+      await click("[data-action=queue-toggle]");
+      await refused.waitFor();
+      assert.equal((await calls()).length, soFar, "Nothing is sent");
+
+      // Claude Code says the same about every API key. One that replaces another under its label is someone else's.
+      signIns.claude.homes.work.auth = { loggedIn: true, authMethod: "api_key", apiKeySource: "ANTHROPIC_API_KEY" };
+      await report();
+      const keyOwner = ownerKey("Claude Code", "ANTHROPIC_API_KEY");
+      await store((state) => { state.rows.find(({ chat }) => chat.id === state.selected).chat.owner = keyOwner; });
+      const { profile: firstKey } = (await current()).chat.agent;
+      await wait({ provider: "Claude Code", account: "Work", owner: keyOwner, profile: firstKey }, "Then finish");
+      await writeFile(join(dir, "work/settings.json"), JSON.stringify({ env: { SYNTHETIC: "another key" } }));
+      await takeOver();
+      const replaced = (await current()).chat;
+      assert.deepEqual([replaced.owner, replaced.agent.account, replaced.agent.profile === firstKey], [keyOwner, "Work", false]);
+      await click("[data-action=queue-toggle]");
+      await refused.waitFor();
+      assert.equal((await calls()).length, soFar, "Nothing is sent");
+      while (await find("[data-action=queue-remove]").count()) await find("[data-action=queue-remove]").first().click();
+      await rm(join(dir, "work/settings.json"));
+      signIns.claude.homes.work.auth = team;
+      await report();
       console.log(width, "A mission's new coordinator got waiting quotes only after the user confirmed who receives them.");
 
       // Another person signs in: the chat's own rule holds and the chats stay in the composer.
@@ -484,10 +546,109 @@ async function exercise(width) {
       assert.match(await tray.innerText(), /Slow river\s+All 4 messages/);
       await submit("Which river?", 1);
       assert.deepEqual((await last()).quotes.map(({ quotedChat, messages }) => [quotedChat, messages.length]), [["Slow river", 4]]);
-      await writeFile(join(dir, ".codex/auth.json"), "a third synthetic sign-in");
+
+      // What is queued or confirmed stays as it was then, also when the quoted chat gets a reply right after.
+      await open("Slow river");
+      await flag("hold");
+      await input.fill("And the delta?");
+      await send.click();
+      await find(".byline.working").waitFor();
+      await newChat();
+      await input.fill("Wait here");
+      await send.click();
+      await find(".byline.working").waitFor();
+      await reference("Slow river");
+      await input.fill("Queued about the river");
+      await click(".queue-send");
+      await reference("Slow river");
+      await input.fill("Rather the river");
+      await click("[data-action=replace]");
+      const message = find("#message-dialog");
+      assert.match(await message.innerText(), /Slow river\s+All 4 messages/);
+      await flag("hold", "Wait here");
+      await tray.filter({ hasText: "All 6 messages" }).waitFor();
+      assert.match(await message.innerText(), /Slow river\s+All 4 messages/);
+      await message.locator("[data-confirm]").click();
+      await find(".response").first().waitFor();
+      await click("[data-action=queue-toggle]");
+      await find(".response").nth(1).waitFor();
+      await flag("hold", false);
+      const kept = (await calls()).slice(-2);
+      assert.deepEqual(kept.map(({ messages }) => messages.at(-1).text), ["Rather the river", "Queued about the river"]);
+      for (const { quotes, input: prompt } of kept) {
+        assert.deepEqual([quotes[0].quotedChat, quotes[0].messages.length], ["Slow river", 4]);
+        assert.doesNotMatch(prompt, /delta/);
+      }
+
+      // Until a sign-in is checked again, nobody is named. A late answer to an earlier picker changes nothing.
+      const checks = [];
+      lookUp = async (provider, run) => {
+        const answer = await run();
+        await new Promise((release) => checks.push({ provider, release }));
+        return answer;
+      };
+      const codex = async (count) => {
+        while (checks.filter(({ provider }) => provider === "Codex").length < count) await page.waitForTimeout(20);
+      };
+      const checking = choice("Slow river").filter({ hasText: "By Codex, checking the account · No project" });
+      const unknown = choice("Slow river").filter({ hasText: "By Codex, account not known · No project" });
       await openPicker();
-      await choice("Slow river").filter({ hasText: "By Codex, account not known · No project" }).waitFor();
+      await checking.waitFor();
+      await codex(1);
       await done();
+      await writeFile(join(dir, ".codex/auth.json"), "a third synthetic sign-in");
+      const early = checks.splice(0);
+      await openPicker();
+      await checking.waitFor();
+      await codex(1);
+      for (const { release } of early) release();
+      await page.waitForTimeout(100);
+      assert.equal(await checking.count(), 1);
+      lookUp = (provider, run) => run();
+      for (const { release } of checks) release();
+      await unknown.waitFor();
+      await done();
+
+      // Each kind of chat, as the picker describes it.
+      const said = (receiver) => page.evaluate(async (receiver) => {
+        const { pickReferences } = await import("/prototype/chat-references.mjs");
+        const claude = "Claude Code", ask = { role: "user", text: "?" };
+        const by = (provider, more) => ({ role: "assistant", text: "!", ...(provider && { provider }), ...more });
+        const signIns = { [claude]: { "": { owner: "A" }, Mine: { owner: "A" }, Work: { owner: "B" }, "Key one": { profile: "K1" }, "Key two": { profile: "K2" } },
+          Codex: { "": { profile: "C" } }, Antigravity: { "": {} } };
+        const chat = (provider, account, chat, ...before) => ({ provider, chat: { history: [ask, ...before, by(provider)], ...chat, agent: { account, profile: chat.profile } } });
+        const rows = Object.entries({
+          other: chat(claude, "Work", { owner: "B" }), same: chat(claude, "Mine", { owner: "A" }),
+          key: chat(claude, "Key one", { owner: "KEY", profile: "K1" }), newKey: chat(claude, "Key one", { owner: "KEY", profile: "K0" }),
+          earlier: chat(claude, "", { owner: "Z" }), old: chat(claude, "", { profile: "P" }),
+          partly: chat(claude, "", { owner: "A", partly: true }), copied: chat(claude, "", { owner: "A" }, by()),
+          task: chat(claude, "", { owner: "A" }, by("Codex", { task: {} })), mission: chat(claude, "Work", { owner: "B", mission: {} }),
+          file: chat("Codex", "", { profile: "C" }), unverified: chat("Codex", "", { profile: "C", unverified: true }),
+          silent: chat("Antigravity", "", { profile: "G" }),
+        }).map(([name, row]) => ({ ...row, name, place: "", fields: [name] }));
+        let asked = 0;
+        const agents = { accounts: async (provider) => ({ accounts: Object.keys(signIns[provider]).filter(Boolean) }),
+          owner: async (provider, label) => { asked += 1; return signIns[provider][label]; } };
+        pickReferences({ agents, rows, receiver: () => receiver, latest: (chat) => ({ chat }), chosen: () => false, toggle() {}, closed() {} });
+        const dialog = document.querySelector("#reference-picker");
+        while (asked < 7 || dialog.innerText.includes("checking the account")) await new Promise((next) => setTimeout(next, 10));
+        const result = Object.fromEntries([...dialog.querySelectorAll(".reference-list button")].map((button) =>
+          [button.querySelector(".clip").textContent, button.querySelector(".writer").textContent + (button.querySelector("em").hidden ? "" : " +")]));
+        dialog.close();
+        while (dialog.isConnected) await new Promise((next) => setTimeout(next, 10));
+        return result;
+      }, receiver);
+      const mine = await said({ provider: "Claude Code", account: "" });
+      assert.deepEqual(mine, {
+        other: "By Claude Code · Work +", same: "By Claude Code · Mine",
+        key: "By Claude Code · Key one +", newKey: "By Claude Code, account not known +",
+        earlier: "By Claude Code, from an earlier sign-in +", old: "By Claude Code, account not known",
+        partly: "By Claude Code, now with Claude Code · Current CLI sign-in", copied: "By Claude Code, now with Claude Code · Current CLI sign-in",
+        task: "By Codex and Claude Code, now with Claude Code · Current CLI sign-in +", mission: "By Claude Code, now with Claude Code · Work +",
+        file: "By Codex · Current CLI sign-in +", unverified: "By Codex, account not known +", silent: "By Antigravity, account not known +",
+      });
+      const key2 = await said({ provider: "Claude Code", account: "Key two", owner: "KEY", profile: "K2" });
+      assert.deepEqual([key2.key, key2.same], ["By Claude Code · Key one +", "By Claude Code · Mine +"], "Two API keys aren't one account");
 
       // A new chat knows its sign-in from the first attempt on, also when that fails with another message typed.
       await newChat();
@@ -553,7 +714,7 @@ async function exercise(width) {
       const compared = (await calls()).slice(-2);
       assert.deepEqual([compared[0].messages.at(-1).text, compared[0].quotes], ["Ask the gardener", null]);
       assert.deepEqual(compared[1].quotes.map(({ quotedChat, messages }) => [quotedChat, String(messages.length)]), [["Second log", shown]]);
-      console.log(width, "A reply behind the picker joined the choice. An unknown or replaced sign-in was named as such. A waiting message sent no more than its editor showed, and changing a failed one cleared its reason.");
+      console.log(width, "A reply behind the picker joined the choice. An unknown, replaced or unchecked sign-in was named as such. A waiting or confirmed message sent no more than its editor showed, and changing a failed one cleared its reason.");
       console.log(width, "A changed sign-in sent nothing. A gone original stayed readable and blocked only a message that still needed it. Private names, quiet mode and the limit held.");
     });
   } finally {

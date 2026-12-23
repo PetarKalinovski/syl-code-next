@@ -339,6 +339,13 @@ test("a chat keeps its account and its session setting, with or without a projec
   assert.deepEqual(store.load(), data);
   chat.unverified = false;
   assert.throws(() => store.save(data), /invalid workspace/);
+  // A later reply can name the account, but not who wrote the ones before.
+  delete chat.unverified;
+  Object.assign(chat, { owner: "a".repeat(64), partly: true });
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+  chat.partly = false;
+  assert.throws(() => store.save(data), /invalid workspace/);
 });
 
 test("only a draft can say that nobody chose its model", (t) => {

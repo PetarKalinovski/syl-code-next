@@ -1,15 +1,15 @@
-import { referenceLimits, writersOf } from "../src/chat-references.mjs";
+import { oneAccount, referenceLimits, writersOf } from "../src/chat-references.mjs";
 import { matchesChat, terms } from "../src/saved-search.mjs";
 import { cliSignIn } from "./agent-choice.mjs";
 import { escape, icon } from "./icons.mjs";
 
 export const signInName = ({ provider, account }) => provider + " · " + (account || cliSignIn);
 
-// What each sign-in leads to now, by provider and label. The person behind a
-// sign-in can change while its label stays.
-const accounts = new Map();
-async function checkAccounts(agents, providers) {
-  await Promise.all(providers.map(async (provider) => {
+// What each sign-in leads to now, by provider and label. The person behind one
+// can change while its label stays, so each dialog asks again and doesn't name
+// an account until it knows.
+function checkAccounts(agents, providers, accounts) {
+  return Promise.all(providers.map(async (provider) => {
     const { accounts: labels = [] } = await agents.accounts(provider).catch(() => ({}));
     const found = await Promise.all(["", ...labels].map(async (label) =>
       [label, await agents.owner(provider, label).catch(() => ({}))]));
@@ -18,30 +18,31 @@ async function checkAccounts(agents, providers) {
 }
 
 // The name of the sign-in that leads to the account a chat uses, if one does.
-function signInOf(chat, provider) {
-  const own = chat.agent?.account ?? "", profile = chat.agent?.profile;
-  const known = accounts.get(provider) ?? new Map();
-  const leads = (label) => {
+function signInOf({ owner, unverified, agent }, known) {
+  if (unverified) return;
+  return [agent?.account ?? "", ...known.keys()].find((label) => {
     const now = known.get(label);
-    return chat.owner ? now?.owner === chat.owner : Boolean(profile) && now?.profile === profile;
-  };
-  return [own, ...known.keys()].find(leads);
+    return now?.owner ? now.owner === owner : Boolean(now?.profile) && now.profile === agent?.profile;
+  });
 }
 
-function describeWriter(chat, provider, receiver) {
+function describeWriter(chat, provider, receiver, accounts) {
   const names = writersOf(chat.history);
   if (!names.length) return { text: chat.legacy ? "Imported from Syl Code" : "Copied, writer not recorded" };
-  const label = signInOf(chat, provider);
   const own = chat.agent?.account ?? "";
-  const known = accounts.get(provider), to = receiver.owner ?? accounts.get(receiver.provider)?.get(receiver.account)?.owner;
+  const known = accounts.get(provider), to = accounts.get(receiver.provider)?.get(receiver.account)?.owner;
+  const label = known && signInOf(chat, known);
   const other = names.some((name) => name !== receiver.provider) ||
     (chat.owner && to ? chat.owner !== to : (label ?? own) !== receiver.account);
   // Only a "·" goes before the name of a sign-in, because one can have any words for a name.
-  const signIn = label !== undefined ? signInName({ provider, account: label }) : "";
-  const missing = !known && (chat.owner || chat.agent?.profile) ? "" : chat.owner && known?.get(own)?.owner ? ", from an earlier sign-in" : ", account not known";
-  const by = "By " + names.map((name) => name === provider && !chat.mission && signIn || name).join(" and ");
-  // A mission can change coordinators, so what it uses now may not have written all of it.
-  return { other, text: by + (!signIn ? missing : chat.mission ? ", now with " + signIn : "") };
+  const by = (account) => "By " + names.map((name) => name === provider && account || name).join(" and ");
+  if (label !== undefined) {
+    const signIn = signInName({ provider, account: label });
+    return { other, text: oneAccount(chat) ? by(signIn) : by() + ", now with " + signIn };
+  }
+  const open = !known && !chat.unverified && (chat.owner || chat.agent?.profile);
+  return { other, text: by() + (open ? ", checking the account" :
+    chat.owner && known?.get(own)?.owner ? ", from an earlier sign-in" : ", account not known") };
 }
 
 // `rows` holds every chat that can be quoted. `toggle` adds or removes one and
@@ -60,11 +61,12 @@ export function pickReferences({ agents, rows, receiver, latest, chosen, toggle,
     <footer><small>The newest messages go first, up to ${referenceLimits.characters.toLocaleString("en-US")} characters in total.</small>
       <button class="confirm" data-dismiss>Done</button></footer>`;
   document.body.append(dialog);
+  const accounts = new Map();
   const search = dialog.querySelector("input"), list = dialog.querySelector(".reference-list"), status = dialog.querySelector("[role=status]");
 
   function describe(button) {
     const { chat, provider } = rows[button.dataset.index];
-    const { text, other } = describeWriter(chat, provider, receiver());
+    const { text, other } = describeWriter(chat, provider, receiver(), accounts);
     button.querySelector(".writer").textContent = text;
     button.querySelector("em").hidden = !other;
   }
@@ -131,7 +133,7 @@ export function pickReferences({ agents, rows, receiver, latest, chosen, toggle,
   dialog.showModal();
   search.focus();
   const signedIn = rows.filter(({ chat }) => chat.owner || chat.agent?.profile).map(({ provider }) => provider);
-  checkAccounts(agents, [...new Set([receiver().provider, ...signedIn])]).then(refresh);
+  checkAccounts(agents, [...new Set([receiver().provider, ...signedIn])], accounts).then(refresh);
   return refresh;
 }
 

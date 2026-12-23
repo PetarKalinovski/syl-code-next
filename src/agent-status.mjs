@@ -234,6 +234,9 @@ async function antigravity(cli) {
   return { models, standard: { read: { model: "" }, edit: { model: "" } }, ...(groups ? { limits } : { refused: true }) };
 }
 
+// What Claude Code says for an API key, whoever it belongs to.
+export const anyKey = "ANTHROPIC_API_KEY";
+
 const owners = {
   Codex: (cli) => converse(cli, ["app-server"], codexProtocol, async (call, send) => {
     await openCodex(call, send);
@@ -243,7 +246,7 @@ const owners = {
     const { loggedIn, email, orgId, apiKeySource } = JSON.parse(await print(cli, "auth", "status"));
     if (loggedIn !== true) return "";
     // A key from the environment or a settings file is already part of the profile.
-    return typeof email === "string" && email ? JSON.stringify([email, orgId]) : apiKeySource === "ANTHROPIC_API_KEY" ? apiKeySource : "";
+    return typeof email === "string" && email ? JSON.stringify([email, orgId]) : apiKeySource === anyKey ? anyKey : "";
   },
 };
 

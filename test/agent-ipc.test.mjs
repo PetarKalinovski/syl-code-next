@@ -1102,6 +1102,10 @@ printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"
   assert.deepEqual(await owner("", "Claude Code", {}), {}, "Another window learns nothing");
   assert.deepEqual([await owner("", "Other"), await owner("Missing"), await owner(1)], [{}, {}, {}]);
   for (who of ["", new Error("PRIVATE")]) assert.deepEqual(await owner(""), { owner: undefined });
+  // Claude Code says the same about every API key, so the key's own sign-in counts.
+  who = "ANTHROPIC_API_KEY";
+  assert.deepEqual([await owner(""), await owner("Work")],
+    [{ profile: (await handlers["syl:accounts"](trusted, "Claude Code", "")).profile }, work]);
   // Antigravity never says who it is. Codex keeps its sign-in in a file, which tells accounts apart.
   who = "";
   assert.deepEqual(await owner("", "Antigravity"), { owner: undefined });

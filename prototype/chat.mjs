@@ -1620,6 +1620,7 @@ function recordAnswer(chat, text, project, model, response) {
     next.agent = chat.agent;
     next.agentSession = response.session;
     if (response.owner) {
+      if (!chat.owner && !chat.mission && chat.history.some(({ provider, task }) => provider && !task)) next.partly = true;
       next.owner = response.owner;
       delete next.unverified;
     } else if (response.unverified) next.unverified = true;
@@ -1708,6 +1709,7 @@ async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFi
     // A message can wait in the queue while another coordinator takes over.
     if (quoted && !sameReceiver(quoted.to, receiverOf(chat)))
       throw new Error("This message quotes chats for another account. Check who receives them, then send it again.");
+    knowReceiver(chat, quoted);
     if (quoted && missing(quoted.chats))
       throw new Error("A quoted chat is no longer on this computer. Remove it from the message, then send it again.");
     const quotes = quoted && quotesOf(quoted.chats);
@@ -1882,10 +1884,9 @@ function send() {
   if (!terminalOpen) $("#compose textarea").focus();
 }
 
-function stopTurn(chat, turn, replacement) {
+function stopTurn(chat, turn, replacement, quoted) {
   const work = workFor(chat);
-  if (current !== chat || (replacement && missing(work.references)) ||
-      !work.stop(turn, replacement, replacement && quotedNow(chat))) return;
+  if (current !== chat || (quoted && missing(quoted.chats)) || !work.stop(turn, replacement, quoted)) return;
   if (replacement) clearComposer(chat);
   if (turn.fileStop) return turn.fileStop.reject(new Error("Stopped before sending."));
   refreshTurn(chat);
@@ -1913,8 +1914,10 @@ function queueAction(action, index) {
   if (action === "replace") {
     const text = session.draft(chat);
     if (!turn || turn.stopping || !text.trim() || missing(work.references)) return;
-    return messageDialog(work, text, true, () => stopTurn(chat, turn, text), {
-      receiver: `Shares these chats with ${signInName(receiverOf(chat))}.`, chips: pendingChips(work.references),
+    // What this dialog shows is what goes along, also if a quoted chat gets a reply meanwhile.
+    const quoted = quotedNow(chat);
+    return messageDialog(work, text, true, () => stopTurn(chat, turn, text, quoted), quoted && {
+      receiver: `Shares these chats with ${signInName(quoted.to)}.`, chips: pendingChips(quoted.chats),
     });
   }
   if (!work.items.length) return;
@@ -1934,8 +1937,11 @@ function queueAction(action, index) {
       item.text = value;
       work.changed(work.items.indexOf(item));
       const chats = quoted?.chats.filter(({ key }) => keys.has(key));
-      if (chats?.length) item.quoted = { to, chats };
-      else delete item.quoted;
+      if (chats?.length) {
+        item.quoted = { to, chats };
+        // The first reply can end behind the dialog and show whose account it is.
+        knowReceiver(current, item.quoted);
+      } else delete item.quoted;
       updateQueue();
     }, quoted && {
       receiver: `Shares these chats with ${signInName(to)}.` + (sameReceiver(quoted.to, to) ? "" :

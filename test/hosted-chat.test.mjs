@@ -473,7 +473,7 @@ test("linked devices never see which chats were quoted or what they said", async
   row.chat.linkKey = randomUUID();
   row.chat.history[0].references = [{ key, title: "Private plans", messages: 3, total: 9 }];
   row.references = [{ key, title: "Private plans" }];
-  row.queue = [{ text: "secret", quoted: { to: { provider: "Codex", account: "" }, chats: [{ key, title: "Private plans", through: 9 }] } }];
+  row.queue = [{ text: "secret", quoted: { to: { provider: "Codex", account: "" }, chats: [{ key, title: "Private plans", through: 9, room: 400 }] } }];
   const { join } = fixture(t, snapshot);
   const { view } = await join();
   assert.equal(view.busy, true);
