@@ -126,7 +126,7 @@ The numbers come from the CLIs. Syl looks again after a reply, when you return t
 
 #### Optional accounts
 
-The default uses your CLI sign-in. If multiple profiles are already configured, pick a label in the model menu. To add labels for Codex or Claude Code, prepare separate signed-in CLI profiles and put their labels and absolute directories in `agent-accounts.json` in the Syl Code Next user profile. The directories correspond to `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. Give each account a name of its own. Capitals and repeated spaces don’t make a difference. Keep tokens and passwords out of this file. Antigravity uses its current CLI sign-in.
+The default uses your CLI sign-in. If multiple profiles are already configured, pick a label in the model menu. To add labels for Codex or Claude Code, prepare separate signed-in CLI profiles and put their labels and absolute directories in `agent-accounts.json` in the Syl Code Next user profile. The directories correspond to `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. Keep tokens and passwords out of this file. Antigravity uses its current CLI sign-in.
 
 ```json
 {

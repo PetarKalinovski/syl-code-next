@@ -79,8 +79,7 @@ export function agentAccounts(directory) {
           typeof home !== "string" || !isAbsolute(home))) {
       throw new Error("Use account names and absolute profile folder paths in agent-accounts.json.");
     }
-    // Names that look the same on screen would hide which account is meant.
-    const labels = Object.keys(values).map((name) => name.toLowerCase().replace(/ +/g, " "));
+    const labels = Object.keys(values).map((name) => name.toLowerCase());
     if (new Set(labels).size !== labels.length || labels.includes("current cli sign-in"))
       throw new Error("Give each CLI account a distinct name in agent-accounts.json.");
     return values;
