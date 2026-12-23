@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { launchApp } from "./hidden-app.mjs";
+import { openProjects } from "./headless.mjs";
 
 const dir = await realpath(await mkdtemp(join(tmpdir(), "syl-desktop-")));
 const root = join(dir, "Projects");
@@ -147,6 +148,8 @@ try {
   await done();
   assert.equal(await page.locator(".project-link").getAttribute("title"), existing);
   const shortcut = page.getByRole("button", { name: "New chat in " + existing + " on ", exact: false });
+  // The project's only chat is under Now, so the project is in the closed row.
+  await openProjects(page);
   await shortcut.click();
   await page
     .locator(".notice")

@@ -60,15 +60,15 @@ try {
   await click("[data-action=models]");
   await click('[data-provider="Claude Code"]');
   await click('[data-model="sonnet"]');
-  const sections = () => page.locator("[data-action=fold-section]");
-  assert.equal(await sections().count(), 3);
-  for (const section of await sections().all()) await section.click();
+  // Without missions or computers, the projects are the only section to fold.
+  const section = () => page.locator("[data-action=fold-section]");
+  await section().click();
   await page.reload();
   await loaded();
   assert.equal(await draft().inputValue(), "Resume here");
   const restoredPicker = async () => {
     assert.equal(await page.locator("[data-action=models]").innerText(), "Claude Code · Sonnet");
-    assert.equal(await page.locator('[data-action=fold-section][aria-expanded="false"]').count(), 3);
+    assert.equal(await section().getAttribute("aria-expanded"), "false");
     await click("[data-action=models]");
     await page.locator('[data-model="sonnet"][aria-pressed=true]').waitFor();
     await page.keyboard.press("Escape");
@@ -86,7 +86,7 @@ try {
   await loaded();
   assert.equal(await draft().inputValue(), "Just before quit");
   await restoredPicker();
-  for (const section of await sections().all()) await section.click();
+  await section().click();
   assert.equal(await page.locator(".row").count(), 3);
   await page.getByText("Unsent follow-up", { exact: true }).click();
   assert.equal(await draft().inputValue(), "Unsent follow-up");
@@ -132,7 +132,7 @@ try {
   if (process.env.SYL_SCREENSHOTS)
     await page.screenshot({ path: join(process.env.SYL_SCREENSHOTS, "restart.png"), scale: "css" });
   console.log(
-    "Reload and full quit restored the project, local chat, closed chat with draft reply, two unsent messages, selected Sonnet model and three collapsed sections. Reopen and a new draft survived reload.",
+    "Reload and full quit restored the project, local chat, closed chat with draft reply, two unsent messages, selected Sonnet model and collapsed projects. Reopen and a new draft survived reload.",
   );
   await quit();
   await rename(project, project + "-old");
