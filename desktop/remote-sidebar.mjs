@@ -43,8 +43,11 @@ export function mountRemotes({
   const restored = new Map(Object.entries(unseen));
   function rememberUnseen() {
     const live = computers.filter((host) => host.live);
-    const chats = Object.fromEntries(Object.entries(unseen)
-      .filter(([id]) => !live.some((host) => host.machineId === JSON.parse(id)[0])));
+    // A reinstalled computer has the same name, but its chats are others.
+    const chats = Object.fromEntries(Object.entries(unseen).filter(([id]) => {
+      const [machineId, environmentId] = JSON.parse(id);
+      return !live.some((host) => host.machineId === machineId && host.environmentId === environmentId);
+    }));
     for (const host of live) {
       for (const chat of host.catalog.chats) {
         const marks = rememberRemote(stateOf(host, chat.id), chat);

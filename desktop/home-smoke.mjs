@@ -430,18 +430,23 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
       await find("#remote-chat").waitFor({ state: "detached" });
       assert.equal(await find("#compose textarea").inputValue(), "Count the bees");
 
-      // Another computer behind the same name starts without them.
+      // Another computer behind the same name starts without them. They are still there if the first one returns.
       say("The wind turned.");
       await is("Map the shoreline", "attention");
-      assert.deepEqual((await snapshot()).elsewhere, { [JSON.stringify([remote.fedora.id, remote.fedora.environment.environmentId, "chat-1"])]:
-        { readTo: source.messages.at(-2).id, unseen: [source.messages.at(-1).id] } });
-      await restart();
-      remote.fedora.environment.environmentId = "replacement";
-      await nav();
-      await openComputers(page);
-      await connect(remote.fedora).click();
-      await shoreline.waitFor();
-      assert.equal(await top("Map the shoreline").count(), 0);
+      const { environment } = remote.fedora, original = environment.environmentId;
+      const kept = { [JSON.stringify([remote.fedora.id, original, "chat-1"])]:
+        { readTo: source.messages.at(-2).id, unseen: [source.messages.at(-1).id] } };
+      assert.deepEqual((await snapshot()).elsewhere, kept);
+      for (const environmentId of ["replacement", original]) {
+        await restart();
+        environment.environmentId = environmentId;
+        await nav();
+        await openComputers(page);
+        await connect(remote.fedora).click();
+        await shoreline.waitFor();
+        assert.equal(await top("Map the shoreline").count(), environmentId === original ? 1 : 0);
+        assert.deepEqual((await snapshot()).elsewhere, kept);
+      }
       assert.deepEqual(remote.commands, []);
       console.log(width, "Working, finished and failed chats moved to the top once, stayed while open and went back after. A new chat listed them over the painted view. Quiet mode hid their names, also behind a filter. A connected computer’s chats joined them. Coming back to the window counted as seen, a restart kept what wasn’t, and a computer chosen during a search stayed in view. A new chat elsewhere had the same page.");
     });
