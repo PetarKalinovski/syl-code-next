@@ -45,13 +45,16 @@ function newest(messages, room) {
 
 const quotedPart = ({ chat, through }) => portableMessages(chat.history.slice(0, through));
 
-// How many characters of each chat go along, up to one limit for all of them.
-// Chats share it evenly, and what a short one leaves goes to the longer ones.
+const titles = (items) => items.reduce((sum, { title }) => sum + title.length, 0);
+
+// How many characters of each chat go along, up to one limit for all of them
+// and their titles. Chats share it evenly, and what a short one leaves goes to
+// the longer ones.
 export function shareRoom(chats) {
   const sizes = chats.map((item) => quotedPart(item).reduce((sum, { text }) => sum + text.length, 0));
   const smallest = sizes.map((_, i) => i).sort((a, b) => sizes[a] - sizes[b]);
   const rooms = [];
-  let left = referenceLimits.characters;
+  let left = referenceLimits.characters - titles(chats);
   smallest.forEach((chat, i) => {
     rooms[chat] = Math.min(sizes[chat], Math.floor(left / (smallest.length - i)));
     left -= rooms[chat];
@@ -101,7 +104,7 @@ export function validQuotes(quotes) {
     count(quote.total) && quote.total >= quote.messages.length &&
     quote.messages.every((message) => only(message, ["role", "text"]) && ["user", "assistant"].includes(message.role) &&
       typeof message.text === "string")) &&
-    quotes.flatMap(({ messages }) => messages).reduce((sum, { text }) => sum + text.length, 0) <= referenceLimits.characters;
+    quotes.flatMap(({ messages }) => messages).reduce((sum, { text }) => sum + text.length, titles(quotes)) <= referenceLimits.characters;
 }
 
 const references = (value, required, optional = [], valid = () => true) =>
@@ -113,7 +116,7 @@ const references = (value, required, optional = [], valid = () => true) =>
 export const validReferences = (value) => references(value, []);
 export const validQuoted = (value) => only(value, ["to", "chats"]) &&
   references(value.chats, ["through", "room"], [], ({ through, room }) => count(through) && count(room)) &&
-  value.chats.reduce((sum, { room }) => sum + room, 0) <= referenceLimits.characters &&
+  value.chats.reduce((sum, { room }) => sum + room, titles(value.chats)) <= referenceLimits.characters &&
   only(value.to, ["provider", "account"], ["owner", "profile"]) && localProviders.includes(value.to.provider) &&
   validOptions({ ...agentDefaults, account: value.to.account, profile: value.to.profile }) &&
   (value.to.owner === undefined || (typeof value.to.owner === "string" && /^[a-f0-9]{64}$/.test(value.to.owner)));

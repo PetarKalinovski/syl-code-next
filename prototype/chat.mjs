@@ -459,7 +459,7 @@ function quotedNow(chat) {
   const { references } = workFor(chat);
   if (!references.length) return;
   const chats = references.map((item) => ({ ...item, through: chatByKey(item.key).history.length }));
-  const rooms = shareRoom(chats.map(({ key, through }) => ({ chat: chatByKey(key), through })));
+  const rooms = shareRoom(chats.map(({ key, title, through }) => ({ title, through, chat: chatByKey(key) })));
   return { to: receiverOf(chat), chats: chats.map((item, i) => ({ ...item, room: rooms[i] })) };
 }
 

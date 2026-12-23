@@ -9,7 +9,7 @@ import {
 const say = (text, role = "user", provider) => ({ role, text, ...(provider && { provider }) });
 const chat = (history, title = "Notes") => ({ id: "chat-1", machineId: "local", project: null, title, history });
 const quote = (...chats) => quoteChats(chats.map((item) => ({ title: item.title, chat: item, through: item.history.length })));
-const size = (quotes) => quotes.flatMap(({ messages }) => messages).reduce((sum, { text }) => sum + text.length, 0);
+const size = (quotes) => quotes.reduce((sum, { title, messages }) => messages.reduce((all, { text }) => all + text.length, sum + title.length), 0);
 
 test("a quote has the text and roles of a chat, and says which agents answered", () => {
   const source = chat([say("Which colour?"), say("Blue", "assistant", "Codex"), say("And now?"), say("Green", "assistant", "Claude Code")]);
@@ -60,7 +60,7 @@ test("the newest messages go first, and the oldest included one loses its beginn
   assert.deepEqual([only.total, only.shortened], [4, true]);
   assert.equal(describeQuote(quoteSummary(only)), "Newest 3 of 4 messages, the oldest shortened");
   // Too little room for a useful piece leaves the message out.
-  const [tight] = quote(chat([say("a".repeat(1000)), say("b".repeat(characters - 499))]));
+  const [tight] = quote(chat([say("a".repeat(1000)), say("b".repeat(characters - 499 - "Notes".length))]));
   assert.deepEqual([tight.messages.length, tight.total, tight.shortened], [1, 2, false]);
   assert.equal(describeQuote(quoteSummary(tight)), "Newest 1 of 2 messages");
   const [long] = quote(chat([say("x" + "🌌".repeat(characters))]));
@@ -79,9 +79,13 @@ test("quoted chats share one limit, and what a short one leaves goes to the long
   assert.ok(size(quotes) <= characters && size(quotes) > characters - 1000);
   assert.ok(Math.abs(size([quotes[0]]) - size([quotes[2]])) <= 1);
   assert.ok(quotes[0].messages.at(-1).text.startsWith("199."));
-  const full = quote(...Array.from({ length: chats }, long));
-  assert.ok(size(full) <= characters && full.every(({ messages }) => messages.length > 10));
+  const full = quote(...Array.from({ length: chats }, () => ({ ...long(), title: "T".repeat(100) })));
+  assert.ok(size(full) <= characters && size(full) > characters - 1000 && full.every(({ messages }) => messages.length > 10));
   assert.ok(validQuotes(full));
+  // The titles count as well.
+  const [first] = full, spare = characters - size(full);
+  const fill = (more) => [{ ...first, total: 200, messages: [...first.messages, say("x".repeat(spare + more))] }, ...full.slice(1)];
+  assert.deepEqual([validQuotes(fill(0)), validQuotes(fill(1))], [true, false]);
 });
 
 test("a message quotes a chat as it stood at Send, not what was written there later", () => {
@@ -157,7 +161,7 @@ test("saved references are checked field by field and never hold quoted text", (
     { ...quoted, to: { ...to, profile: "/Users/someone/.codex" } },
     { to, chats: [{ ...reference, through: 0, room: 40 }] }, { to, chats: [{ ...reference, through: 2 }] }, { to, chats: [reference] },
     { to, chats: [{ ...reference, through: 2, room: 0 }] },
-    { to, chats: [key, other].map((key) => ({ key, title: "Notes", through: 2, room: referenceLimits.characters / 2 + 1 })) }]) assert.equal(validQuoted(value), false, JSON.stringify(value));
+    { to, chats: [key, other].map((key) => ({ key, title: "Notes", through: 2, room: referenceLimits.characters / 2 - 4 })) }]) assert.equal(validQuoted(value), false, JSON.stringify(value));
   for (const patch of [{ messages: 0 }, { messages: 6 }, { total: 1.5 }, { shortened: false }, { quoted: "PRIVATE" }])
     assert.equal(validSentReferences([{ ...sent, ...patch }]), false, JSON.stringify(patch));
 });
