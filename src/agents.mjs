@@ -214,8 +214,10 @@ function execute(options, cwd, input, env) {
           try {
             await options.preparePrompt?.();
             if (failure || exited || signal?.aborted) return;
-            if (stillGranted(cwd, options.projectGrant) && options.beforeStart?.(env) !== false)
+            if (stillGranted(cwd, options.projectGrant) && options.beforeStart?.(env) !== false) {
+              options.onSent?.();
               return send();
+            }
           } catch {
             // Profile lookups and permission errors can include private paths.
           }
@@ -255,7 +257,11 @@ function execute(options, cwd, input, env) {
       5 * 60_000,
     );
     signal?.addEventListener("abort", abort, { once: true });
-    child.once("spawn", () => options.onStart?.());
+    child.once("spawn", () => {
+      options.onStart?.();
+      // Antigravity first agrees on the model and access. The others get the message right away.
+      if (!output.start) options.onSent?.();
+    });
     child.on("error", () => stop(unavailable));
     child.stdin.on("error", () => stop(failed));
     child.stdout.on("error", () => stop(failed));
@@ -331,7 +337,7 @@ function execute(options, cwd, input, env) {
 
 export async function runAgent({
   provider, cwd, history, text, signal, editable = false, model = "", effort = "",
-  accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onExit, onFileEdit, projectGrant, accountGrant, beforeStart, preparePrompt,
+  accountHome, persist = false, sessionId, files, onTool, onProgress, onStart, onSent, onExit, onFileEdit, projectGrant, accountGrant, beforeStart, preparePrompt,
   tools, brief, quotes, chooseSession,
 }) {
   if (!localProviders.includes(provider)) throw new Error("Choose Codex, Claude Code or Antigravity.");
@@ -355,7 +361,7 @@ export async function runAgent({
   }
   if (quotes !== undefined && !validQuotes(quotes)) throw new Error("Remove the quoted chats, then add them again.");
   const options = { provider, editable, model, effort, persist, sessionId, signal, onTool, onProgress, tools,
-    accountHome, accountGrant, projectGrant, beforeStart, preparePrompt, onStart, onExit, onFileEdit: editable ? onFileEdit : undefined };
+    accountHome, accountGrant, projectGrant, beforeStart, preparePrompt, onStart, onSent, onExit, onFileEdit: editable ? onFileEdit : undefined };
   const env = environment(provider, accountHome);
   if (tools && provider !== "Antigravity") env[toolKey] = tools.token;
   // Copying files and making a folder takes a while. Which session goes on is

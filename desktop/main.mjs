@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, screen, shell } from "electron";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { attachUpdates, updateMenu } from "./update-ipc.mjs";
 import { createWorkspaceStore } from "../src/workspace.mjs";
@@ -189,7 +190,7 @@ else
     });
     attachChatFiles({ win, trusted, dialog, ipcMain });
     attachLegacyImport({ win, contents, trusted, dialog, ipcMain, profile, load: store.load });
-    const { reserveProject } = attachAgents({
+    const { reserveProject, stopReplies } = attachAgents({
       contents, trusted, ipcMain, status: agentStatus(accounts),
       verifyGrant, accounts, hosting, taskTools: tools,
       previous: (id) => store.load()?.rows.find(({ chat }) => chat.id === id)?.chat.agentSession,
@@ -210,7 +211,14 @@ else
     attachComputer({ contents, trusted, ipcMain, clipboard, hostname: gatewayHost(profile) });
     attachTerminals({ contents, trusted, ipcMain, verifyGrant: (root, path) => access.verifyGrant(root, path) });
     app.on("window-all-closed", () => app.quit());
-    keepWorking({ app, win, dialog, save: () => saveBounds(profile, win), working: () => replying || tasks.working() });
+    keepWorking({
+      app, win, dialog, save: () => saveBounds(profile, win), working: () => replying || tasks.working(),
+      // The page saves every stopped reply with its chat. An agent that doesn't end can't hold up quitting.
+      async finish() {
+        stopReplies();
+        for (const end = Date.now() + 3_000; replying && Date.now() < end;) await wait(25);
+      },
+    });
     win.once("ready-to-show", () => {
       if (maximized) win.maximize();
       win.show();

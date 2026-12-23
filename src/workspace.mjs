@@ -25,7 +25,11 @@ function decimal(value) {
 
 function validMessage(message, parent) {
   return (
-    fields(message, ["role", "text", "provider", "model", "task", "references", "ended"]) &&
+    fields(message, ["role", "text", "provider", "model", "task", "references", "ended", "quoted", "files"]) &&
+    // What trying a message again needs: the chats it quoted for whom, and how many files it had.
+    ((message.quoted === undefined && message.files === undefined) || message.role === "user") &&
+    (message.quoted === undefined || validQuoted(message.quoted)) &&
+    (message.files === undefined || (Number.isSafeInteger(message.files) && message.files > 0)) &&
     // A reply that was stopped or failed keeps what it had, which can be nothing.
     (message.ended === undefined || (["Stopped", "Failed"].includes(message.ended) && message.role === "assistant" &&
       message.provider !== undefined && message.task === undefined)) &&

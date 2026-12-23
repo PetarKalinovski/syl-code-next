@@ -7,8 +7,11 @@ import { icon } from "./icons.mjs";
 const kickoff = "Start the mission.";
 
 // The first words of the brief, without a list or heading mark.
-const nameFrom = (brief) => brief.split("\n").map((line) => line.replace(/^[\s#>*\d.)-]+/u, "").trim()).find(Boolean)
-  ?.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, "").match(/^.{1,72}/u)?.[0].trim();
+function nameFrom(brief) {
+  const lines = brief.split("\n").map((line) => line.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, " ").trim()
+    .replace(/^((#+|[>*+-]+|\d+[.)])(\s+|$))+/, "").slice(0, 72).replace(/[\ud800-\udbff]$/, "").trim());
+  return lines.find((line) => /[^\s#>*+_=-]/.test(line)) ?? "New mission";
+}
 
 // Starts a mission when projects are given, in the selected one, otherwise edits the brief.
 // pickFolder(project, done, refused) lets the person choose a folder. It hands the

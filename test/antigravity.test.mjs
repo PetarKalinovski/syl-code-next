@@ -125,7 +125,9 @@ test("Antigravity confirms model and effort, streams one session, attaches image
 });
 
 test("unavailable models, a changed sign-in, unsupported access or a different CLI never receive the prompt", async (t) => {
-  const { log, send, flag } = await fixture(t);
+  const { bin, log, send: ask, flag } = await fixture(t);
+  let sent = 0;
+  const send = (options) => ask({ onSent: () => sent++, ...options });
   await assert.rejects(send({ provider: "OpenRouter" }), /Choose Codex/);
   await assert.rejects(send({ provider: "Pi" }), /Choose Codex/);
   await assert.rejects(send({ accountHome: "/other" }), /current Antigravity/);
@@ -136,6 +138,12 @@ test("unavailable models, a changed sign-in, unsupported access or a different C
   await flag("ignore");
   await assert.rejects(send(), /did not confirm/);
   await assert.rejects(log("agy-calls"), { code: "ENOENT" });
+  assert.equal(sent, 0);
+  // A failure after that is another matter.
+  await fs.unlink(join(bin, "ignore"));
+  await flag("fail");
+  await assert.rejects(send(), /agy login/);
+  assert.deepEqual([(await log("agy-calls")).length, sent], [1, 1]);
 });
 
 test("canceling during the final profile lookup never dispatches an Antigravity prompt", async (t) => {

@@ -36,20 +36,28 @@ export function withoutReload(items) {
 
 // Closing the window of a Mac app doesn't quit it, so replies and tasks go on. Quitting while
 // something works asks first, because that stops it.
-export function keepWorking({ app, win, dialog, working, save, platform = process.platform }) {
+// finish: ends the replies, so that what they wrote is saved with their chats.
+export function keepWorking({ app, win, dialog, working, finish, save, platform = process.platform }) {
   let quitting = false, asking = false;
   async function ask() {
     if (asking) return;
     asking = true;
     win.show();
-    const { response } = await dialog.showMessageBox(win, {
-      type: "question", message: "Quit while an agent is working?",
-      detail: "Its reply stops. What it wrote and changed so far stays.",
-      buttons: ["Cancel", "Quit"], defaultId: 0, cancelId: 0,
-    }).catch(() => ({ response: 1 }));
-    asking = false;
-    if (response !== 1) return;
-    quitting = true;
+    try {
+      const { response } = await dialog.showMessageBox(win, {
+        type: "question", message: "Quit while an agent is working?",
+        detail: "Its reply stops. What it wrote and changed so far stays.",
+        buttons: ["Cancel", "Quit"], defaultId: 0, cancelId: 0,
+      });
+      if (response !== 1) return;
+      await finish();
+      quitting = true;
+    } catch {
+      // Without an answer nothing stops.
+      return;
+    } finally {
+      asking = false;
+    }
     app.quit();
   }
   app.on("before-quit", (event) => {

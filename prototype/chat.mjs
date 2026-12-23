@@ -339,7 +339,7 @@ if (agents) {
   window.addEventListener("focus", lookAgain);
   new ResizeObserver(() => {
     known = size();
-    if (followLatest && workByChat.get(current)?.active) goToLatest();
+    if (followLatest) goToLatest();
   }).observe(messages);
 }
 
@@ -945,6 +945,18 @@ function showBrief(chat) {
   if (text) text.textContent = chat.mission.brief;
 }
 
+// Where the last reply is, if it ended early. Tasks it started can have finished since.
+function unfinished({ history }) {
+  const at = history.findLastIndex(({ task }) => !task);
+  return history[at]?.ended ? at : -1;
+}
+
+// Without the message that is being tried again and its empty reply.
+function withoutLast(chat) {
+  const at = unfinished(chat);
+  return at < 0 ? chat.history : chat.history.toSpliced(at - 1, 2);
+}
+
 const endedLine = (ended, last) => `<div class="ended"><span>${ended === "Stopped" ? "Stopped before it finished" : "Failed before it finished"}</span>
   ${last && agents && !isClosed(current) ? `<button data-action="try-again">${icon("reopen", 14)}Try again</button>` : ""}</div>`;
 
@@ -966,19 +978,21 @@ function feed() {
     home();
     return;
   }
-  const history = running?.again ? current.history.slice(0, -2) : current.history;
+  const { history } = current;
+  const last = unfinished(current);
   $("#feed").innerHTML = `<article class="column">${missionCard(current)}${history
     .map(({ role, text, provider, model, task, references, ended }, i) => {
-      const extra = results.get(current.history[i]);
+      if (running?.again && (i === last || i === last - 1)) return "";
+      const extra = results.get(history[i]);
       // Task answers refer to a separate checkout outside the parent project's grant.
       const root = agents && !task ? current.project : null;
       if (role === "user") return `<div class="sent">${markdown(text, root)}${fileNames(extra?.files)}${sentChips(recordedChips(references))}</div>`;
       return `<div class="response">
       <div class="byline"><i>Syl</i>${local ? "<small>" + escape([provider ?? "Assistant", model].filter(Boolean).join(" · ")) + "</small>" : `<time>${current.age} ago</time>`}</div>
-      ${workLog(current.history[i], root)}${markdown(text, root)}${toolDetails(extra?.tools)}
+      ${workLog(history[i], root)}${markdown(text, root)}${toolDetails(extra?.tools)}
       ${taskReceipt(task)}
       ${reviewAction(current, i, running)}
-      ${ended ? endedLine(ended, i === history.length - 1 && !running) : ""}
+      ${ended ? endedLine(ended, i === last && !running) : ""}
       ${text ? copyReply(i) : ""}
       ${same(current, chats[0]) && i === 1 ? preview() : ""}
     </div>`;
@@ -1306,8 +1320,10 @@ async function confirmDelete(chat) {
 }
 
 // What still works for the chats stops. Files stay as they are.
+// A chat whose reply ended since it was chosen is another object with the same state.
 function deleteChats(list) {
-  const gone = new Set(list.filter((chat) => allChats().includes(chat)));
+  const states = new Set(list.map(stateOf));
+  const gone = new Set(allChats().filter((chat) => states.has(stateOf(chat))));
   // In a list, go on with the next chat in it.
   const at = rows.findIndex((chat) => gone.has(chat));
   const open = gone.has(current) && current;
@@ -1357,6 +1373,7 @@ function moveChats(chats, project) {
       if (current === chat) current = next;
     }
     resetProjectAccess(next);
+    keepFiles(next);
     // A mission runs tasks in its project. Without one it goes on as a chat.
     if (!project) delete next.mission;
   }
@@ -1378,9 +1395,9 @@ function projectOptions(key, anchor) {
 }
 
 async function removeProject(project) {
-  const chats = allChats().filter((chat) => chat.project === project.path && chat.machineId === project.machineId);
+  const inside = () => allChats().filter((chat) => chat.project === project.path && chat.machineId === project.machineId);
+  const chats = inside();
   const listed = chats.filter((chat) => !chat.unsent || drafts.has(chat));
-  const working = listed.filter((chat) => activitiesOf(chat).some(Boolean));
   const missions = listed.filter((chat) => chat.mission).length;
   const sure = await confirmAction({
     title: `Remove ${project.name}?`, action: "Remove project",
@@ -1391,9 +1408,10 @@ async function removeProject(project) {
   });
   if (!sure || !projects.includes(project)) return;
   if (sure.checked) deleteChats(listed);
-  else if (working.length) return notice(`${chatCount(working.length)} in ${project.name} still ${working.length === 1 ? "works" : "work"}. Stop ${working.length === 1 ? "it" : "them"} first.`);
+  const working = inside().filter((chat) => activitiesOf(chat).some(Boolean));
+  if (working.length) return notice(`${chatCount(working.length)} in ${project.name} still ${working.length === 1 ? "works" : "work"}. Stop ${working.length === 1 ? "it" : "them"} first.`);
   filesPanel?.close(false);
-  const rest = allChats().filter((chat) => chat.project === project.path && chat.machineId === project.machineId);
+  const rest = inside();
   moveChats(rest, null);
   projects.splice(projects.indexOf(project), 1);
   folded.delete(projectKey(project));
@@ -1612,6 +1630,7 @@ function setDraftDestination(machineId, project) {
   current.machineId = machineId;
   current.project = project;
   session.setDraft(current, text);
+  keepFiles(current);
   openChat(current);
 }
 
@@ -1760,6 +1779,7 @@ function applyCoordinator(chat, { provider, options, reset }) {
   if (reset) delete chat.agentSession;
   if (saveWorkspace(null, chat.taskKey)) {
     moved.delete(chat);
+    keepFiles(chat);
     tasks?.parentChanged(chat.taskKey);
     return true;
   }
@@ -2094,11 +2114,11 @@ async function runTurn(chat, { text, quoted, again = false }, expectedScope, lin
     const run = () => agents.run({
       ...target, ...(unchecked && { leaveEffort: true }), owner: chat.owner, turnId: turn.turnId, expectedScope, expectedEffort, linkTicket, files, taskKey: chat.taskKey, brief: chat.mission?.brief,
       quotes,
-      history: promptHistory(turn.again ? chat.history.slice(0, -2) : chat.history), text,
+      history: promptHistory(turn.again ? withoutLast(chat) : chat.history), text,
     });
     response = await run();
     // The CLI no longer has the session and did nothing. The same message goes on from the chat itself.
-    if (response.unopened && !turn.stopping && !linkTicket) {
+    if (response.unopened && !turn.stopping && !linkTicket && work.active === turn) {
       delete chat.agentSession;
       if (saveWorkspace()) response = await run();
     }
@@ -2114,17 +2134,18 @@ async function runTurn(chat, { text, quoted, again = false }, expectedScope, lin
   // A retiring renderer must not overwrite recovery data or start another turn.
   if (work.active !== turn || response.abandoned) return;
   const draft = session.draft(chat);
-  if (response.interrupted) delete chat.agentSession;
+  if (response.interrupted || response.unopened) delete chat.agentSession;
   if (response.moved) moved.add(chat);
   else if (response.answer) moved.delete(chat);
   // Once the agent had the message, it stays in the chat with whatever the agent wrote. Only a
   // coordinator that is replaced gets it again, and a linked sender keeps its own copy.
-  const kept = !response.answer && response.interrupted && !linkTicket && !(turn.handoff?.restart && response.stopped);
+  const kept = !response.answer && response.interrupted && !response.unopened && !linkTicket && !(turn.handoff?.restart && response.stopped);
   if (response.answer || kept) {
     response.model = turn.uses;
     const written = kept ? { answer: work.written(), ended: response.stopped ? "Stopped" : "Failed",
       work: { ...work.record(""), notes: [] } } : { work: work.record(response.answer) };
-    if (turn.again) chat.history.splice(-2);
+    const old = turn.again ? unfinished(chat) : -1;
+    if (old > 0) chat.history.splice(old - 1, 2);
     const result = recordAnswer(chat, text, project, model, { ...response, ...written });
     if (result.ok) {
       if (current === chat) current = result.chat;
@@ -2132,7 +2153,14 @@ async function runTurn(chat, { text, quoted, again = false }, expectedScope, lin
       knowReceiver(chat);
       if (kept) {
         response.kept = true;
-        work.retry = { text, quoted, ...(withFiles && { files: work.files, fileTarget: work.fileTarget }) };
+        const message = chat.history.at(-2);
+        // Trying again sends the same part of the same chats, to the same account.
+        if (quoted) message.quoted = quoted;
+        // Files aren't saved, only that there were some.
+        if (withFiles) {
+          message.files = work.files.length;
+          work.retry = { files: work.files, fileTarget: work.fileTarget };
+        }
       } else incoming(chat);
     } else {
       response = { error: result.error };
@@ -2234,17 +2262,20 @@ function send() {
 
 function tryAgain(chat) {
   const work = workFor(chat);
-  const [message, reply] = chat.history.slice(-2);
-  if (work.active || !reply?.ended || message?.role !== "user") return;
-  const { text, files, fileTarget } = work.retry ?? message;
-  if (files && work.files) return notice("Send or remove the attached files first.");
-  // After a restart the quoted chats go along as they are now.
-  const references = !work.retry && message.references;
-  if (references && missing(references)) return notice("A quoted chat is no longer on this computer. Write the message again.");
-  const quoted = references ? quotedNow(chat, { references: references.map(({ key, title }) => ({ key, title })) }) : work.retry?.quoted;
+  const at = unfinished(chat);
+  if (work.active || at < 0) return;
+  const [message, reply] = chat.history.slice(at - 1);
+  const { text, quoted } = message;
+  if (quoted && missing(quoted.chats)) return notice("A quoted chat is no longer on this computer. Write the message again.");
+  if (work.retry && work.files) return notice("Send or remove the attached files first.");
+  if (message.files && !work.retry && !work.files)
+    return notice(`Attach ${message.files === 1 ? "its file" : `its ${message.files} files`} again, then choose Try again. Syl doesn’t keep files after a restart.`);
   if (needsVerification(chat)) return configureAgent(chat);
-  if (files) Object.assign(work, { files, fileTarget: { ...fileTarget, key: fileKey(chat), scope: agents.fileScope(localTarget(chat)).catch(() => ({})) } });
-  runTurn(chat, { text, quoted, again: !reply.text }, undefined, undefined, Boolean(files));
+  if (work.retry) {
+    Object.assign(work, work.retry);
+    keepFiles(chat);
+  }
+  runTurn(chat, { text, quoted, again: !reply.text }, undefined, undefined, Boolean(message.files));
 }
 
 function stopTurn(chat, turn, replacement, quoted) {

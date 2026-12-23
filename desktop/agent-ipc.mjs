@@ -71,6 +71,13 @@ export function attachAgents({
 }) {
   const reviews = attachReviews({ ipcMain, trusted, verifyGrant, confirmUndo });
   const turns = new Map();
+  // The page gets what the agent wrote until then.
+  function halt(turn) {
+    const target = turn.agent ?? turn.controller;
+    if (turn.exited || turn.abandoned || target.signal.aborted) return false;
+    target.abort();
+    return true;
+  }
   const stop = () => {
     // A reloaded renderer must wait for the exiting CLI to release its chat.
     for (const turn of turns.values()) {
@@ -87,11 +94,7 @@ export function attachAgents({
   ipcMain.handle("syl:stop", (event, id, turnId) => {
     if (!trusted(event)) return false;
     const turn = turns.get(id);
-    if (!turn || turn.turnId !== turnId || turn.exited || turn.abandoned) return false;
-    const target = turn.agent ?? turn.controller;
-    if (target.signal.aborted) return false;
-    target.abort();
-    return true;
+    return Boolean(turn) && turn.turnId === turnId && halt(turn);
   });
   ipcMain.handle("syl:models", async (event, provider, label, profile) => {
     if (!trusted(event) || !localProviders.includes(provider) || !validOptions({ ...agentDefaults, account: label }))
@@ -201,6 +204,8 @@ export function attachAgents({
     let scope;
     let fileError;
     let started = false;
+    // Whether the agent has the message. Without it the message isn't part of the chat yet.
+    let sent = false;
     let moved = false;
     let capture, who, unverified;
     const tools = [];
@@ -313,6 +318,7 @@ export function attachAgents({
           link?.started();
           onProgress({ action: "Working" });
         },
+        onSent() { sent = true; },
         // An effort the CLI may not have is left to its default. It still is the chat's setting and part of its scope.
         model: options.model, effort: leaveEffort ? "" : options.effort, tools: taskAccess, brief, quotes,
       });
@@ -330,8 +336,8 @@ export function attachAgents({
       // The changes it made until then can be reviewed as well.
       const review = started && !signal.aborted ? await capture?.finish().catch(() => undefined) : undefined;
       return {
-        error: message + (editable && started && !error.unopened ? " Check the project for edits before retrying." : ""),
-        interrupted: started, ...(error.unopened && { unopened: true }), ...(moved && { moved }), ...(review && { review }),
+        error: message + (editable && sent && !error.unopened ? " Check the project for edits before retrying." : ""),
+        interrupted: sent, ...(error.unopened && { unopened: true }), ...(moved && { moved }), ...(review && { review }),
         ...(started && { ...(who && { owner: who }), ...(unverified && { unverified }), ...(tools.length && { tools }) }),
         ...(turn.abandoned ? { abandoned: true } : stopped && { stopped: true, scope }),
       };
@@ -342,5 +348,5 @@ export function attachAgents({
       if (turns.get(id) === turn) turns.delete(id);
     }
   });
-  return { reserveProject: reviews.reserveProject };
+  return { reserveProject: reviews.reserveProject, stopReplies: () => turns.forEach(halt) };
 }

@@ -35,6 +35,8 @@ test("the packaged menu can't reload the app", () => {
   assert.deepEqual(menu[1].submenu.map(({ role }) => role), ["resetZoom", "zoomIn", "zoomOut", undefined, "togglefullscreen"]);
 });
 
+const settled = async () => { for (let i = 0; i < 5; i++) await new Promise(setImmediate); };
+
 function desktop(platform, { working = false, full = false } = {}) {
   const log = [], asked = [];
   const event = () => ({ prevented: false, preventDefault() { this.prevented = true; } });
@@ -44,8 +46,10 @@ function desktop(platform, { working = false, full = false } = {}) {
     setFullScreen(value) { log.push("full " + value); win.emit("leave-full-screen"); },
   });
   const app = Object.assign(new EventEmitter(), { quit() { log.push("quit"); return quit(); } });
-  const dialog = { showMessageBox: () => new Promise((resolve) => asked.push((response) => resolve({ response }))) };
-  keepWorking({ app, win, dialog, working: () => state.working, save: () => log.push("save"), platform });
+  const dialog = { showMessageBox: () => new Promise((resolve, reject) => asked.push((response) =>
+    response instanceof Error ? reject(response) : resolve({ response }))) };
+  keepWorking({ app, win, dialog, working: () => state.working, save: () => log.push("save"), platform,
+    async finish() { await new Promise(setImmediate); log.push("replies saved"); } });
   const send = (target, name) => { const e = event(); target.emit(name, e); return e.prevented; };
   function quit() { return send(app, "before-quit") || send(win, "close"); }
   return { log, asked, state, app, win, quit, close: () => send(win, "close") };
@@ -76,18 +80,26 @@ for (const platform of ["darwin", "linux"])
     assert.equal(busy.quit(), true);
     assert.equal(busy.asked.length, 1, "One question at a time");
     busy.asked[0](0);
-    await new Promise(setImmediate);
+    await settled();
     assert.ok(!busy.log.includes("quit"));
     assert.equal(busy.quit(), true);
-    busy.asked[1](1);
-    await new Promise(setImmediate);
-    assert.deepEqual(busy.log.slice(-2), ["quit", "save"]);
+    // Without an answer nothing stops.
+    busy.asked[1](new Error("The question couldn't be shown."));
+    await settled();
+    assert.ok(!busy.log.includes("replies saved") && !busy.log.includes("quit"));
+    assert.equal(busy.quit(), true);
+    busy.asked[2](1);
+    // Asking to quit again while the replies end asks no second question.
+    assert.equal(busy.quit(), true);
+    await settled();
+    assert.equal(busy.asked.length, 3);
+    assert.deepEqual(busy.log.slice(-3), ["replies saved", "quit", "save"]);
   });
 
 test("closing the last window elsewhere asks as well, because that quits", async () => {
   const linux = desktop("linux", { working: true });
   assert.equal(linux.close(), true);
   linux.asked[0](1);
-  await new Promise(setImmediate);
-  assert.deepEqual(linux.log, ["save", "show", "quit", "save"]);
+  await settled();
+  assert.deepEqual(linux.log, ["save", "show", "replies saved", "quit", "save"]);
 });

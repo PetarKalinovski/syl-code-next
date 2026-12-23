@@ -334,6 +334,17 @@ test("a stopped or failed reply is saved with what it had, also when that is not
   assert.deepEqual(promptHistory(history).map(({ text }) => text).slice(0, 2),
     [history[0].text, "The first half\n\n[This reply failed before it was finished.]"]);
   assert.equal(promptHistory([{ ...history[1], text: "", ended: "Stopped" }])[0].text, "[The user stopped this reply.]");
+  // What its message needs to be tried again: the quoted chats with their receiver, and that it had files.
+  const quoted = { to: { provider: "Codex", account: "" }, chats: [{ key: randomUUID(), title: "Slow river", through: 2, room: 40 }] };
+  Object.assign(history[0], { quoted, files: 2 });
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+  for (const [at, wrong] of [[0, { files: 0 }], [0, { files: ["garden.txt"] }], [0, { quoted: { ...quoted, to: undefined } }],
+    [0, { quoted: { ...quoted, text: "Private" } }], [1, { files: 2 }], [1, { quoted }]]) {
+    const bad = structuredClone(data);
+    Object.assign(bad.rows[0].chat.history[at], wrong);
+    assert.throws(() => store.save(bad), /invalid workspace/, JSON.stringify(wrong));
+  }
   for (const wrong of [{ ended: "Finished" }, { ended: true }, { provider: undefined }, { role: "user" }]) {
     const bad = structuredClone(data);
     Object.assign(bad.rows[0].chat.history[1], wrong);

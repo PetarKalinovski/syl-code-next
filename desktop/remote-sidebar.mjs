@@ -199,8 +199,11 @@ export function mountRemotes({
   function start() {
     if (links.active) return links.manage();
     if (!selected) return;
-    if (route(selected).current) return select(selected.host, null);
-    showChats();
+    const { current, projectId } = route(selected);
+    if (!current) return showChats();
+    select(selected.host, null);
+    // It stays in the open project, unless something is already written for another one.
+    if (!selected.draft.text) change("project", projectId);
   }
 
   function disconnected(host, error) {

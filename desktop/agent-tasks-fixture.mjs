@@ -6,7 +6,8 @@ import { signInAnswer } from "./sign-in-fixture.mjs";
 // HTTP like the real CLIs: "Split: a | b" starts a task per part and waits,
 // "Start: x" starts one and keeps running, "Peek" lists the chat's tasks.
 // Without tools, "Write x" writes x.txt. A "fail" file next to the stand-ins
-// makes them exit with an error, and a "hold" file pauses them until removed.
+// makes them exit with an error, and a "hold" file pauses them until removed. A
+// "hold-task" file pauses only tasks. With a "lost" file no session can be resumed.
 export async function installTaskAgents(dir) {
   const bin = join(dir, "agent-fixture");
   await mkdir(bin);
@@ -18,7 +19,7 @@ const input = fs.readFileSync(0, "utf8");
 // A mission's brief comes before the conversation.
 const brief = /<brief>\\n([\\s\\S]*?)\\n<\\/brief>/.exec(input)?.[1];
 const conversation = input.slice(input.indexOf("Answer the last user message"));
-const text = JSON.parse(conversation.slice(conversation.indexOf("\\n") + 1)).at(-1).text;
+const text = JSON.parse(conversation.split("\\n")[1]).at(-1).text;
 const flag = (key) => args[args.indexOf(key) + 1];
 let url, authorization;
 if (claude && args.includes("--mcp-config")) {
@@ -34,7 +35,7 @@ if (claude && args.includes("--mcp-config")) {
 }
 const token = authorization?.slice(7);
 fs.appendFileSync(__dirname + "/calls", JSON.stringify({
-  cwd: process.cwd(), text, args, url, tools: Boolean(url), brief, coordinator: input.startsWith("You coordinate a mission"),
+  cwd: process.cwd(), text, args, input, url, tools: Boolean(url), brief, coordinator: input.startsWith("You coordinate a mission"),
   claudeHome: claude ? process.env.CLAUDE_CONFIG_DIR : undefined,
   tokenInArgs: Boolean(token) && args.some((arg) => arg.includes(token)),
 }) + "\\n");
@@ -69,8 +70,8 @@ async function tool(name, args) {
   return JSON.parse(result.content[0].text);
 }
 function released() {
-  const gate = __dirname + "/hold";
-  if (!fs.existsSync(gate)) return Promise.resolve();
+  const gate = ["/hold", ...(url ? [] : ["/hold-task"])].map((name) => __dirname + name).find((file) => fs.existsSync(file));
+  if (!gate) return Promise.resolve();
   return new Promise((resolve) => fs.watchFile(gate, { interval: 25 }, (stat) => {
     if (stat.nlink) return;
     fs.unwatchFile(gate);
@@ -83,6 +84,10 @@ if (fs.existsSync(__dirname + "/fail")) {
 }
 (async () => {
   await released();
+  if (args.includes("resume") && fs.existsSync(__dirname + "/lost")) {
+    console.error("no rollout found for thread id " + session);
+    process.exit(1);
+  }
   if (!url) {
     const name = /^Write (\\w+)$/.exec(text)?.[1];
     if (name) fs.writeFileSync(name + ".txt", name + "\\n");
