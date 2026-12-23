@@ -456,7 +456,7 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
       await is("Map the shoreline", "attention");
       const { environment } = remote.fedora, original = environment.environmentId;
       const kept = { [JSON.stringify([remote.fedora.id, original, "chat-1"])]:
-        { known: [source.messages.at(-2).id], unseen: [source.messages.at(-1).id], loaded: true } };
+        { known: source.messages.slice(0, -1).map(({ id }) => id), unseen: [source.messages.at(-1).id], loaded: true } };
       assert.deepEqual((await snapshot()).elsewhere, kept);
       for (const environmentId of ["replacement", original]) {
         await restart();
@@ -566,9 +566,9 @@ async function elsewhere(width) {
       say(walk, "Bring a coat.");
       await is(walk, "attention");
       // The list named no message of the second one before this reply.
-      const [read, tide] = shoreline.messages.slice(-2), unseen = [walk.messages.at(-1).id];
+      const known = shoreline.messages.map(({ id }) => id), tide = known.at(-1), unseen = [walk.messages.at(-1).id];
       assert.deepEqual((await snapshot()).elsewhere,
-        { [id(shoreline)]: { known: [read.id], unseen: [tide.id], loaded: true, run: "unread" }, [id(walk)]: { unseen, surfaced: true } });
+        { [id(shoreline)]: { known: known.slice(0, -1), unseen: [tide], loaded: true, run: "unread" }, [id(walk)]: { unseen, surfaced: true } });
       await restart();
       await connected();
       await is(shoreline, "attention");
@@ -584,7 +584,7 @@ async function elsewhere(width) {
       await row(walk).waitFor({ state: "detached" });
       await mark(shoreline);
       await is(shoreline, "working");
-      assert.deepEqual((await snapshot()).elsewhere, { [id(shoreline)]: { known: [tide.id], loaded: true, run: "read" } });
+      assert.deepEqual((await snapshot()).elsewhere, { [id(shoreline)]: { known, loaded: true, run: "read" } });
       await restart();
       await connected();
       await is(shoreline, "working");

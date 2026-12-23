@@ -178,7 +178,7 @@ test("a restart keeps which replies elsewhere are unseen", () => {
   observeRemote(state, { ...list("c", 12), earlierMessages: [{ messageId: "b", messageRevision: "b", messageSequence: 11 }] }, false);
   // Opening it shows the last reply. The one before stays out of view.
   assert.ok(open(state, rows("a", "b", "c"), ["b"]));
-  assert.deepEqual(rememberRemote(state, list("c", 12)), { known: ["c"], unseen: ["b"], loaded: true });
+  assert.deepEqual(rememberRemote(state, list("c", 12)), { known: ["a", "b", "c"], unseen: ["b"], loaded: true });
   let next = restart(state, list("c", 12), list("c", 30));
   assert.ok(open(next, rows("a", "b", "c"), ["b"]), "Opening isn't seeing it");
   next = restart(next, list("c", 30), list("c", 40));
@@ -203,7 +203,7 @@ test("a restart keeps which replies elsewhere are unseen", () => {
   // An ID that can't be saved doesn't take the others with it.
   const odd = "x".repeat(513);
   assert.ok(open(next, rows("a", "skipped", "b", odd), ["skipped", odd]));
-  assert.deepEqual(rememberRemote(next, list("b", 30)), { known: ["b"], unseen: ["skipped"], loaded: true, run: "unread" });
+  assert.deepEqual(rememberRemote(next, list("b", 30)), { known: ["before", "a", "skipped", "b"], unseen: ["skipped"], loaded: true, run: "unread" });
   open(next, rows("a", "skipped", "b", odd), ["skipped"]);
 
   // The user's own mark goes with opening. A reply out of view doesn't.
@@ -273,7 +273,7 @@ test("a restart starts after the last message that was read or was history", () 
   observeRemote(read, { ...list("b"), messageSequence: 11 }, false);
   markRead(read);
   observeRemote(read, { ...list("c"), messageSequence: 12 }, false);
-  assert.deepEqual(rememberRemote(read, list("c")), { known: ["b"], unseen: ["c"], run: "unread" });
+  assert.deepEqual(rememberRemote(read, list("c")), { known: ["a", "b"], unseen: ["c"], run: "unread" });
   assert.deepEqual(unseen(restart(read, list("c"), list("c", 30)), rows("a", "b", "c")), ["c"]);
 
   // The list is behind the transcript, or the last reply was removed.
@@ -294,21 +294,73 @@ test("a restart starts after the last message that was read or was history", () 
   }
 });
 
+test("what was read stays read after several restarts and when messages are removed", () => {
+  const list = (messageId, snapshotSequence) => ({ messageId, messageRevision: messageId, snapshotSequence, activity: "running" });
+  const open = (state, ids, seen) => {
+    const rows = ids.map((id) => ({ id, text: id, snapshotSequence: 90 }));
+    observeTranscript(state, rows, { visible: true, opening: true, inView: (index) => seen.includes(ids[index]) });
+    return [...state.unseenMessages ?? []];
+  };
+  // Of two replies only the last was seen. Then the chat is marked read, and another reply comes.
+  const again = (state, chat) => restart(state, chat, chat), reconnect = (state, chat) => { observeRemote(state, chat, false); return state; };
+  for (const first of [again, reconnect]) for (const second of [again, reconnect]) {
+    let state = {};
+    for (const [index, id] of ["a", "b", "c"].entries()) observeRemote(state, list(id, 10 + index), false);
+    assert.deepEqual(open(state, ["a", "b", "c"], ["c"]), ["b"]);
+    state = first(state, list("c", 91));
+    assert.deepEqual([...state.unseenMessages], ["b"]);
+    markRead(state);
+    observeRemote(state, list("d", 92), false);
+    state = second(state, list("d", 93));
+    assert.deepEqual(open(state, ["a", "b", "c", "d"], ["d"]), []);
+  }
+
+  // The list names a reply without its text, and not the one before it. Mark read covers both, however often Syl restarted.
+  for (const second of [again, reconnect]) {
+    const state = {}, late = (snapshotSequence) => ({ messageId: "late", snapshotSequence, activity: "running" });
+    observeRemote(state, list("a", 10), false);
+    const next = second(restart(state, list("a", 10), late(20)), late(30));
+    assert.ok(hasUnread(next));
+    markRead(next);
+    observeTranscript(next, ["a", "skipped", "late"].map((id) => ({ id, text: id === "late" ? "" : id, snapshotSequence: 90 })),
+      { visible: true, opening: true, inView: () => false });
+    assert.equal(hasUnread(next), false);
+  }
+
+  // Its computer removes the last reply while Syl is closed and writes others.
+  for (const removed of [1, 3]) {
+    const ids = ["a", "b", "c", "d"], left = ids.slice(0, -removed), state = {};
+    observeRemote(state, list("d", 10), false);
+    assert.deepEqual(open(state, ids, ids), []);
+    const next = restart(state, list("d", 91), list("f", 92));
+    assert.deepEqual(open(next, [...left, "e", "f"], ["f"]), ["e"]);
+  }
+
+  // A long chat keeps the last ones, in the order of the transcript.
+  const long = {}, ids = Array.from({ length: 1200 }, (_, index) => "m" + index);
+  observeRemote(long, list(ids.at(-1), 10), false);
+  open(long, ids, ids);
+  assert.deepEqual(rememberRemote(long, list(ids.at(-1), 10)).known, ids.slice(-500));
+});
+
 test("a restart leaves the same marks as a lost connection", () => {
   // Each history is made up from its number. One launch keeps its memory, the other only what was saved.
+  let compared = 0;
   for (let n = 1; n <= 3000; n++) {
-    let seed = n * 7919, sequence = 10, activity, pending, closed = false, open = false, named = n % 4 > 0;
+    let seed = n * 7919, sequence = 10, count = 0, activity, pending, closed = false, open = false, named = n % 4 > 0;
     const random = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
     const pick = (names) => names[Math.floor(random() * names.length)];
-    const messages = [], hidden = new Set(), steps = [];
+    // The replies nobody has seen yet, whatever either launch says.
+    const messages = [], hidden = new Set(), missed = new Set(), steps = [];
     let states = [{}];
-    const add = (text) => messages.push({ id: "m" + messages.length, text }) && messages.at(-1);
+    const add = (text) => messages.push({ id: "m" + count++, text }) && messages.at(-1);
     const chat = (timing) => {
       const last = named ? messages.at(-1) : undefined;
       return { ...(last && { messageId: last.id, ...(last.text && { messageRevision: last.text }) }), activity, pending, closed, ...timing };
     };
     const list = (timing) => { for (const state of states) observeRemote(state, chat(timing), open); };
-    const inView = (index) => !hidden.has(index);
+    const inView = (index) => !hidden.has(messages[index].id);
+    const looked = () => { if (open) for (const { id } of messages) if (!hidden.has(id)) missed.delete(id); };
     const transcript = (opening) => {
       for (const state of states) observeTranscript(state, messages.map(({ id, text, at }) => ({ id, text, ...at })),
         { visible: open, inView, through: sequence, opening, unreadVersion: state.unreadVersion });
@@ -316,14 +368,22 @@ test("a restart leaves the same marks as a lost connection", () => {
     const arrived = (message) => {
       message.at = { sequence };
       named = true;
+      if (message.text) missed.add(message.id);
       const feeds = [() => message === messages.at(-1) && list({ messageSequence: sequence }), () => open && transcript(false)];
       if (random() < 0.5) feeds.reverse();
       for (const feed of feeds) feed();
+      looked();
     };
     const change = {
       reply() { arrived(add("Text")); },
       blank() { arrived(add("")); },
       fill() { const message = messages.find(({ text }) => !text); if (message) { message.text = "Text"; arrived(message); } },
+      remove() {
+        // A closed chat can come back into the list for the message before it, which is no news.
+        if (closed || !messages.length) return;
+        missed.delete(messages.pop().id);
+        if (open) transcript(false);
+      },
       run() { activity = activity ? undefined : "running"; pending = undefined; },
       ask() { activity = "approval"; pending = { id: "ask" + sequence }; },
       close() { closed = !closed; },
@@ -332,13 +392,20 @@ test("a restart leaves the same marks as a lost connection", () => {
       open() {
         open = true;
         hidden.clear();
-        for (const index of messages.keys()) if (random() < 0.4) hidden.add(index);
-        for (const message of messages) message.at = { snapshotSequence: sequence };
+        for (const message of messages) {
+          if (random() < 0.4) hidden.add(message.id);
+          message.at = { snapshotSequence: sequence };
+        }
         transcript(true);
+        looked();
       },
       leave() { open = false; for (const state of states) state.pendingRows?.clear(); },
-      scroll() { for (const index of [...hidden]) if (random() < 0.5) hidden.delete(index); if (open) for (const state of states) readVisible(state, inView); },
-      read() { states.forEach(markRead); },
+      scroll() {
+        for (const id of [...hidden]) if (random() < 0.5) hidden.delete(id);
+        if (open) for (const state of states) readVisible(state, inView);
+        looked();
+      },
+      read() { states.forEach(markRead); missed.clear(); },
       mark() { for (const state of states) markUnread(state); },
       hide() { for (const state of states) if (state.surfaced) hideHere(state); },
     };
@@ -348,37 +415,49 @@ test("a restart leaves the same marks as a lost connection", () => {
       sequence++;
       if (look[name]) return look[name]();
       change[name]();
-      if (["run", "ask", "close"].includes(name)) list(messages.at(-1)?.at);
+      if (["run", "ask", "close", "remove"].includes(name)) list(messages.at(-1)?.at);
     };
     const all = [...Object.keys(change), ...Object.keys(look), "reply", "run"];
     const same = () => {
-      const [kept, restored] = states.map((state) => ({ unread: Boolean(state.unread), listed: !closed || Boolean(state.surfaced), unseen: [...state.unseenMessages ?? []].sort() }));
+      const [kept, restored] = states.map((state) => ({
+        unread: Boolean(state.unread), listed: !closed || Boolean(state.surfaced), unseen: [...state.unseenMessages ?? []].sort(),
+      }));
+      // Neither launch sees everything. Where they differ, the restart has to be the one that is right.
+      const differ = [...kept.unseen.filter((id) => !restored.unseen.includes(id) && !missed.has(id)),
+        ...restored.unseen.filter((id) => !kept.unseen.includes(id) && missed.has(id))];
+      if (differ.length) kept.unseen = kept.unseen.filter((id) => !differ.includes(id)).concat(restored.unseen.filter((id) => differ.includes(id))).sort();
       assert.deepEqual(restored, kept, n + ": " + steps.join(" "));
+      return !differ.length;
     };
 
-    for (let i = 1 + random() * 3; i > 0; i--) add("Text");
+    for (let i = random() * 4; i > 1; i--) add("Text");
     list({ snapshotSequence: sequence });
     // Without a named message only the transcript tells what is known.
     if (!named) look.open();
     for (let i = random() * 9; i > 0; i--) step(all);
-    look.leave();
-    const saved = rememberRemote(states[0], chat());
-    if (!saved) continue;
-    const [kept] = states;
-    steps.push("away");
-    states = [];
-    for (let i = random() * 5; i > 0; i--) step(Object.keys(change));
-    states = [kept, {}];
-    restoreRemote(states[1], JSON.parse(JSON.stringify(saved)));
-    list({ snapshotSequence: ++sequence });
-    same();
-    // Text for an earlier blank reply can come before or after Mark read and Hide here. Neither launch can tell.
-    const next = ["open", "scroll", ...all].filter((name) => !steps.includes("fill") || !["fill", "read", "hide"].includes(name));
-    for (let i = 0; i < 4; i++) {
-      step(next);
-      same();
+    let going = true;
+    for (let restarts = random() * 3; restarts > 0 && going; restarts--) {
+      look.leave();
+      const saved = rememberRemote(states.at(-1), chat());
+      if (!saved) break;
+      compared++;
+      const [kept] = states;
+      steps.push("restart");
+      states = [];
+      for (let i = random() * 5; i > 0; i--) step(Object.keys(change));
+      states = [kept, {}];
+      restoreRemote(states[1], JSON.parse(JSON.stringify(saved)));
+      list({ snapshotSequence: ++sequence });
+      going = same();
+      // Text for an earlier blank reply can come before or after Mark read and Hide here. Neither launch can tell.
+      const next = ["open", "scroll", ...all].filter((name) => !steps.includes("fill") || !["fill", "read", "hide"].includes(name));
+      for (let i = 0; i < 4 && going; i++) {
+        step(next);
+        going = same();
+      }
     }
   }
+  assert.ok(compared > 3000, "Enough restarts were compared: " + compared);
 });
 
 test("coming back clears only a mark made because nobody was looking, also after a restart", () => {
