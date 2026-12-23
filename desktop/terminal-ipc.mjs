@@ -1,10 +1,20 @@
+import { lstat, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { openPty } from "../src/pty.mjs";
+
+// A chat without a project opens its shell in the home folder, as a terminal app does.
+async function homeGrant() {
+  const path = await realpath(homedir());
+  const info = await lstat(path, { bigint: true });
+  return { path, device: String(info.dev), inode: String(info.ino) };
+}
 
 const dimensions = ({ cols, rows }) =>
   Number.isInteger(cols) && cols >= 2 && cols <= 1000 &&
   Number.isInteger(rows) && rows >= 1 && rows <= 500;
 
 export function attachTerminals({ contents, trusted, ipcMain, verifyGrant }) {
+  const grantOf = (project) => project.path === "~" ? homeGrant() : verifyGrant(project.root, project.path);
   const sessions = new Map();
   const dispose = () => {
     const current = [...sessions.values()];
@@ -30,7 +40,7 @@ export function attachTerminals({ contents, trusted, ipcMain, verifyGrant }) {
     sessions.set(id, session);
     const active = () => sessions.get(id) === session;
     try {
-      const grant = await verifyGrant(project.root, project.path);
+      const grant = await grantOf(project);
       session.grant = grant;
       if (!active()) return { error: "Terminal closed." };
       session.pty = await openPty({
@@ -71,9 +81,9 @@ export function attachTerminals({ contents, trusted, ipcMain, verifyGrant }) {
       if (action === "attach") {
         const check = Symbol();
         session.checking = check;
-        const grant = await verifyGrant(request.project.root, request.project.path);
+        const grant = await grantOf(request.project);
         if (sessions.get(id) !== session || session.checking !== check) return { error: "Terminal changed." };
-        if (session.path !== grant.path || session.grant.inode !== grant.inode ||
+        if (session.grant.path !== grant.path || session.grant.inode !== grant.inode ||
             session.grant.device !== grant.device) {
           return { error: "This project changed. End the original shell before restarting." };
         }

@@ -5,7 +5,7 @@ import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { installEditFixture } from "./edit-fixture.mjs";
 import { withCloneFixture } from "./git-fixture.mjs";
-import { headlessDesktop } from "./headless.mjs";
+import { fromHeader, headlessDesktop } from "./headless.mjs";
 import { attachTerminals } from "./terminal-ipc.mjs";
 
 for (const width of [1170, 390]) {
@@ -28,7 +28,7 @@ for (const width of [1170, 390]) {
       const click = (selector) => page.locator(selector).click();
       const draft = page.locator("#compose textarea");
       const panel = page.locator("#terminal");
-      const toggle = () => click('header [data-action=terminal]');
+      const toggle = () => fromHeader(page, "terminal");
       const output = panel.locator(".shell-display:not([hidden]) .xterm-rows");
       const ready = () => panel.locator(".xterm-helper-textarea:focus").waitFor({ state: "attached" });
       const displayed = async (text) => {
@@ -51,9 +51,15 @@ for (const width of [1170, 390]) {
         await click("[data-view=open]");
         await page.locator("#project-picker").waitFor({ state: "detached" });
       };
-      await toggle();
-      assert.ok(await panel.isHidden());
-      assert.match(await page.locator(".notice").innerText(), /Choose a project/);
+      // Without a project the shell starts in the home folder.
+      await open();
+      assert.equal(await panel.locator(".terminal-project").innerText(), "Home folder");
+      await command("test \"$PWD\" -ef \"$HOME\" && echo home-$(echo OK)");
+      await displayed("home-OK");
+      await hide();
+      await open();
+      await displayed("home-OK");
+      await hide();
       const denied = await page.evaluate(() => window.sylTerminal.start({
         machineId: "fedora", project: { root: "/", path: "/" }, cols: 80, rows: 24, id: "foreign",
       }));

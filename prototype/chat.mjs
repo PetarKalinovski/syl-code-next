@@ -1085,8 +1085,7 @@ function composer() {
         return {
           draft, target: fileKey(current), localProvider: target.provider, locked: Boolean(draft.active),
           allow: !draft.active && !draft.items.length, busy: draft.active?.withFiles,
-          label: [machine(current).name, current.title, current.project ?? "No project", modelFor(current),
-            current.agent?.account, modelLabel(current.agent, modelFor(current)), accessFor(current)].filter(Boolean),
+          label: fileLabel(current),
         };
       },
       changed() {
@@ -1118,6 +1117,9 @@ function composer() {
   resizeComposer();
 }
 
+// A chat without a project gets a shell in the home folder.
+const homeFolder = { name: "Home folder", path: "~", root: "~" };
+
 function updateTerminalTrigger() {
   const trigger = $('header [data-action="terminal"]');
   trigger.setAttribute("aria-controls", "terminal");
@@ -1131,7 +1133,7 @@ function terminal() {
   el.hidden = !terminalOpen;
   if (local) {
     updateTerminalTrigger();
-    if (terminalOpen) drawer.show(machine(current), projectOf(current));
+    if (terminalOpen) drawer.show(machine(current), projectOf(current) ?? homeFolder);
     else drawer?.hide();
     return;
   }
@@ -1637,12 +1639,6 @@ function chooseMissionFolder(selected, done, leave) {
 function chooseProject(action) {
   const locked = action === "attach";
   const fresh = !locked && (remote?.active || !current.unsent);
-  if (!fresh && workByChat.get(current)?.files) {
-    if ($("#app").classList.contains("drawer")) closeNav();
-    return notice("Remove attachments before changing projects.");
-  }
-  if (!fresh && workByChat.get(current)?.items.length)
-    return notice("Finish or remove queued messages before changing projects.");
   if (!fresh && workByChat.get(current)?.active) return notice("Stop the reply before changing projects.");
   // A mission runs tasks on this computer, so it keeps its machine and a project.
   const mission = !fresh && current.mission;
@@ -1685,6 +1681,7 @@ function chooseProject(action) {
         if (workByChat.has(current)) workByChat.set(result.chat, workFor(current));
         preferences.set(result.chat, stateOf(current));
         resetProjectAccess(result.chat);
+        keepFiles(result.chat);
         openChat(result.chat);
         $(".project-link").focus({ preventScroll: true });
       }
@@ -1727,7 +1724,7 @@ function chooseModel(chat, anchor) {
   // Another account wrote it than the one in use now, or nobody knows which one did.
   const foreign = () => moved.has(chat) || (separate && chat.unverified);
   if (foreign()) delete initial.profile;
-  const active = () => current === chat && !remote?.active && !work.active && !work.files;
+  const active = () => current === chat && !remote?.active && !work.active;
   modelPicker({
     agents, initial, anchor, editable: editAccess(chat), mission: chat.mission, separate,
     picked() {
@@ -1770,6 +1767,7 @@ function chooseModel(chat, anchor) {
         delete chat.agentSession;
         delete chat.inherited;
         if (!same && editAccess(chat)) delete chat.mode;
+        keepFiles(chat);
         saveWorkspace();
       }
       refreshStatus(agents, provider, choice.account);
@@ -1793,7 +1791,7 @@ function configureAgent(chat, verify = needsVerification(chat), selected) {
     agents, provider, chat, hasContent: hasContent(chat), moved: moved.has(chat), unverified: chat.unverified, verify,
     initial: selected, pending: turn?.handoff, running: Boolean(turn), queued: Boolean(work.items.length),
     save(options, separate, forget, chosen, when) {
-      if (current !== chat || remote?.active || work.active !== turn || turn?.stopping || work.files)
+      if (current !== chat || remote?.active || work.active !== turn || turn?.stopping || turn?.withFiles)
         return "This reply changed. Reopen settings to make a new choice.";
       if (chat.mission) {
         const change = { provider: chosen, options, reset: forget, restart: when === "restart" };
@@ -1814,6 +1812,7 @@ function configureAgent(chat, verify = needsVerification(chat), selected) {
       if (forget) delete chat.agentSession;
       delete chat.inherited;
       chat.agent = options;
+      keepFiles(chat);
       saveWorkspace();
       composer();
       $("#compose textarea").focus();
@@ -1838,12 +1837,11 @@ function select({ kind, index, value }) {
   if (kind === "models") {
     current.model = value;
   } else {
-    if (agents && workByChat.get(current)?.items.length)
-      return notice("Finish or remove queued messages before changing permissions.");
     if (agents && accessFor(current) !== value) delete current.agentSession;
     current.mode = value;
     fitAgent(current);
   }
+  keepFiles(current);
   saveWorkspace();
   composer();
   $("#compose textarea").focus();
@@ -1926,6 +1924,14 @@ function localTarget(chat) {
 
 // The first send binds the verified sign-in. The host checks that profile
 // itself, so binding it must not make staged files look misdirected.
+const fileLabel = (chat) => [machine(chat).name, chat.title, chat.project ?? "No project", modelFor(chat),
+  chat.agent?.account, modelLabel(chat.agent, modelFor(chat)), accessFor(chat)].filter(Boolean);
+// The user changed where this message goes, so its files go there too. The tray names the place.
+function keepFiles(chat) {
+  const work = workByChat.get(chat);
+  if (!work?.files || work.active) return;
+  work.fileTarget = { key: fileKey(chat), label: fileLabel(chat), scope: agents.fileScope(localTarget(chat)).catch(() => ({})) };
+}
 function fileKey(chat) {
   const target = localTarget(chat);
   const { profile, ...options } = target.options;
@@ -2255,7 +2261,6 @@ async function toggleTerminal() {
   if (remote?.active) return;
   if (!terminalOpen && local) {
     const project = projectOf(current);
-    if (!project) return notice("Choose a project to open a terminal on this computer.");
     if (!machine(current)?.online || current.machineId !== "local") {
       return notice("This computer is unavailable. Reconnect before opening a terminal.");
     }
@@ -2299,8 +2304,6 @@ $("#app").addEventListener("click", (event) => {
   }
   const { action, index, name } = target.dataset;
   if (target.closest("#options")) $("#options").close();
-  if (workByChat.get(current)?.files && ["models", "mode", "agent-settings", "select"].includes(action))
-    return notice("Remove attachments before changing the agent or permissions.");
   if (action === "add-project" || action === "attach" || action === "projects")
     return chooseProject(action);
   if (action.startsWith("add-")) {

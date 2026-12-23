@@ -89,13 +89,13 @@ Turn on **Quiet mode**, the moon beside **Search chats**, before sharing your sc
 
 ### Use the project terminal
 
-Select a local project and open **Toggle terminal** in the chat header. The drawer runs an interactive shell on the computer shown beside the project name. Shell commands use your normal account permissions, independently of the agent’s access setting. The shell can change files outside your project.
+Open **Toggle terminal** in the chat header. A chat without a project gets a shell in your home folder. In a narrow window the terminal and the project files are in the **…** menu beside the title. The drawer runs an interactive shell on the computer shown beside the project name. Shell commands use your normal account permissions, independently of the agent’s access setting. The shell can change files outside your project.
 
 - Toggle the drawer with **Ctrl + backtick** or hide it with its × button. Open it again to return to the same shell and scrollback. Chats in the same project share a shell. Selecting another project keeps the previous one running.
 - Drag the top edge to resize, or focus it and use the arrow keys. Use Control+C to interrupt a foreground command.
 - To finish, type `exit` or use **End shell** and confirm. **Restart** starts a fresh shell. Quitting the app ends its terminal sessions. On a Mac, closing the window keeps them. Terminal output stays out of the saved chat. Your shell may keep its own command history.
 
-Opening the terminal requires a verified project on this computer. If you replace a project folder, use **Open folder** to select the replacement. End the original shell and choose **Restart** to open the new directory. A live Fedora window uses its own host. The offline demo only simulates shell commands.
+If you replace a project folder, use **Open folder** to select the replacement. End the original shell and choose **Restart** to open the new directory. A live Fedora window uses its own host. The offline demo only simulates shell commands.
 
 ### Ask a coding agent
 

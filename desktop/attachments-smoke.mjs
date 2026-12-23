@@ -87,6 +87,7 @@ async function exercise(width) {
 
       await click("[data-action=projects]");
       await click("[data-view=open]");
+      await page.locator("#project-picker").waitFor({ state: "detached" });
       await field.fill("Review this change");
       await give(field, "paste", "clipboard.png", true);
       await give(field, "drop", "remove.txt");
@@ -94,9 +95,16 @@ async function exercise(width) {
       await give(find("#feed"), "drop", "notes.txt");
       await sidebar();
       await button("Add project").click();
-      assert.equal(await find("#project-picker").isVisible(), false);
-      assert.equal(await find("aside").isVisible(), width > 680, "The drawer must not cover the attachment warning.");
-      assert.match(await find("#compose .notice").innerText(), /Remove attachments before changing projects/);
+      await find("#project-picker").waitFor();
+      await page.keyboard.press("Escape");
+      await find("#project-picker").waitFor({ state: "detached" });
+      if (width <= 680) await click("aside [data-action=hide]");
+      // The files follow a change of access, and the tray says where they go.
+      for (const access of ["Read only", "Auto"]) {
+        await click("[data-action=mode]");
+        await click(`[data-value="${access}"]`);
+        assert.match(await find(".file-target").innerText(), new RegExp(access));
+      }
       assert.equal(await field.inputValue(), "Review this change");
       assert.equal(await find(".file-row").count(), 2);
       assert.match(await find(".file-target").innerText(), /project · Codex/);
@@ -198,24 +206,27 @@ async function exercise(width) {
       await check("local-retry");
 
       await writeFile(fail, "");
+      // Once the agent has the message, it stays in the chat. Trying again sends its files as well.
       await field.press("Enter");
-      await button("Retry send").waitFor();
-      assert.equal(await field.inputValue(), "Review this change");
-      assert.equal(await find(".file-row").count(), 2);
+      await find("#feed .ended").waitFor();
+      assert.equal(await field.inputValue(), "");
+      assert.equal(await find(".file-row").count(), 0);
       assert.doesNotMatch(JSON.stringify(await snapshot()), /png|Unpublished note|notes\.txt|iVBOR/);
       await rm(fail);
       assert.deepEqual(await page.evaluate(() => window.dispatches), [original]);
+      const savedId = (await snapshot()).selected;
+      assert.match(savedId, /^chat-/);
       await page.evaluate(() => { window.holdReply = Promise.withResolvers(); });
-      await button("Retry send").press("Enter");
+      await button("Try again").press("Enter");
       await page.waitForFunction(() => window.dispatches.length === 2);
       await field.press("Control+Shift+o");
-      assert.notEqual((await snapshot()).selected, original);
+      assert.notEqual((await snapshot()).selected, savedId);
       await page.evaluate(() => window.holdReply.resolve());
       await find('.turn-status[data-state="Working"]').waitFor({ state: "detached" });
       assert.equal(await field.inputValue(), "");
       await select("Review this change");
       await find("#feed .response").waitFor();
-      assert.deepEqual(await page.evaluate(() => window.dispatches), [original, original]);
+      assert.deepEqual(await page.evaluate(() => window.dispatches), [original, savedId]);
       console.log(width, "Navigation cancelled pending file reads and preserved an already dispatched retry.");
       const sent = await request();
       assert.equal(sent.cwd, project);
@@ -252,7 +263,7 @@ async function exercise(width) {
       await click('[data-provider="Claude Code"]');
       await click('[data-model=""]');
       // Changing the agent of a chat with replies starts a separate chat.
-      assert.notEqual((await snapshot()).selected, original);
+      assert.notEqual((await snapshot()).selected, savedId);
       await field.fill("Check the next image");
       const [picker] = await Promise.all([page.waitForEvent("filechooser"), button("Attach files").click()]);
       await picker.setFiles({ name: "next.png", mimeType: "image/png", buffer: photo });

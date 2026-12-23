@@ -87,9 +87,17 @@ async function exercise(width) {
         folder = path;
         await click("[data-action=projects]");
         await click("[data-view=open]");
+        await page.locator("#project-picker").waitFor({ state: "detached" });
       };
       const newChat = async (name) => {
-        if (!name) return page.keyboard.press("ControlOrMeta+Shift+o");
+        if (!name) {
+          // A new chat stays in the open project until the user takes it out.
+          await page.keyboard.press("ControlOrMeta+Shift+o");
+          if (!(await current()).project) return;
+          await click("[data-action=projects]");
+          await click('#project-picker [data-project=""]');
+          return find("#project-picker").waitFor({ state: "detached" });
+        }
         const before = (await snapshot()).selected;
         await nav();
         const add = `[data-action^="add-"][title*="${name}"]`;
@@ -370,7 +378,10 @@ async function exercise(width) {
         await picker.waitFor({ state: "detached" });
         const chat = await current();
         assert.deepEqual([chat.history.length, chat.unsent], [0, true]);
-        const original = (await snapshot()).rows.find((item) => item.chat.id === "chat-1").chat;
+        // The new chat refers to it by a key. The user can take that reference off.
+        const { linkKey, ...original } = (await snapshot()).rows.find((item) => item.chat.id === "chat-1").chat;
+        assert.ok(linkKey);
+        await click(".references [data-action=drop-reference]");
         assert.deepEqual(original, old.rows[0].chat, "The older conversation must stay as it was");
       }
       await send("A fresh start");

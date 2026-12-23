@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { projectAccess } from "../desktop/projects.mjs";
 import { attachTerminals } from "../desktop/terminal-ipc.mjs";
 
@@ -57,6 +58,19 @@ test("a terminal requires a trusted local page and an unchanged approved project
   await mkdir(project.path);
   assert.match((await call("start")).error, /changed/);
   assert.deepEqual(events, []);
+});
+
+test("a chat without a project gets one shell, in the home folder", async (t) => {
+  const { call, events } = await fixture(t);
+  const home = { root: "~", path: "~" };
+  assert.deepEqual(await call("start", { project: home }), {});
+  assert.match((await call("start", { project: home, id: "second" })).error, /already/);
+  assert.deepEqual(await call("attach", { project: home }), {});
+  assert.deepEqual(await call("write", { project: home, text: "pwd -P\n" }), {});
+  const output = () => events.map(({ text }) => text ?? "").join("");
+  for (let i = 0; i < 100 && !output().includes(process.env.HOME); i++) await setTimeout(20);
+  assert.ok(output().includes(process.env.HOME));
+  assert.deepEqual(await call("end", { project: home }), {});
 });
 
 test("one project owns one shell and a new folder grant cannot adopt its predecessor", async (t) => {
