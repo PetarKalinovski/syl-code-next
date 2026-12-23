@@ -33,7 +33,7 @@ else say({ type: "thread.started", thread_id: id });
 async function exercise(width) {
   const { project, profile, cleanup } = await taskFixture();
   const dir = dirname(profile), bin = join(dir, "bin");
-  for (const name of ["bin", "work", ".claude", ".codex"]) await mkdir(join(dir, name));
+  for (const name of ["bin", "work", "spaced", ".claude", ".codex"]) await mkdir(join(dir, name));
   await symlink(gitPath, join(bin, "git"));
   await writeFile(join(bin, "agent.cjs"), agent);
   await writeFile(join(dir, ".codex/auth.json"), "synthetic fixture");
@@ -41,7 +41,8 @@ async function exercise(width) {
   const signIns = sampleStatus();
   const report = () => writeFile(join(bin, "status.json"), JSON.stringify(signIns));
   await report();
-  await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ "Claude Code": { Work: join(dir, "work") } }));
+  await writeFile(join(profile, "agent-accounts.json"), JSON.stringify({ "Claude Code": {
+    Work: join(dir, "work"), "Current  CLI sign-in": join(dir, "spaced") } }));
   const env = process.env;
   process.env = { ...env, HOME: dir, PATH: bin, TMPDIR: dir };
   for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_HOME"]) delete process.env[key];
@@ -53,14 +54,15 @@ async function exercise(width) {
   });
   const last = async () => (await calls()).at(-1);
   const flag = (name, on = true) => on ? writeFile(join(bin, name), on === true ? "" : on) : rm(join(bin, name));
-  let lookUp = (provider, run) => run();
+  let lookUp = (provider, run) => run(), stop = (run) => run();
   try {
     await headlessDesktop({
       profile, width, choose: () => project,
       setup(bridge) {
         const accounts = agentAccounts(profile);
-        const ipcMain = { ...bridge.ipcMain, handle: (name, handler) => bridge.ipcMain.handle(name, name === "syl:owner"
-          ? (...args) => lookUp(args[1], () => handler(...args)) : handler) };
+        const ipcMain = { ...bridge.ipcMain, handle: (name, handler) => bridge.ipcMain.handle(name,
+          name === "syl:owner" ? (...args) => lookUp(args[1], () => handler(...args)) :
+            name === "syl:stop" ? (...args) => stop(() => handler(...args)) : handler) };
         attachAgents({ ...bridge, ipcMain, accounts, approve: () => false, status: listsModels(accounts, {
           Codex: { "test-coder": "Test Coder" }, "Claude Code": { opus: "Opus", sonnet: "Sonnet" } }) });
       },
@@ -84,7 +86,7 @@ async function exercise(width) {
       const pickAgent = async (provider, account) => {
         await click("#compose [data-action=models]");
         await click(`#model-picker [data-provider="${provider}"]`);
-        if (account !== undefined) await find("#model-picker [name=account]").selectOption(account);
+        if (account !== undefined) await find("#model-picker [name=account]").selectOption({ value: account });
         await click('#model-picker [data-model=""]');
         await find("#model-picker").waitFor({ state: "detached" });
       };
@@ -142,6 +144,7 @@ async function exercise(width) {
       await click("[data-action=projects]");
       await click("[data-view=open]");
       await click("#project-picker .confirm");
+      await find("#project-picker").waitFor({ state: "detached" });
       await store((state) => {
         state.legacyProjects = [{ key, name: "Orchard" }];
         state.rows.push(...[
@@ -264,6 +267,7 @@ async function exercise(width) {
       await click("[data-action=projects]");
       await click("[data-view=open]");
       await click("#project-picker .confirm");
+      await find("#project-picker").waitFor({ state: "detached" });
       if (!(await current()).chat.agent?.remember) {
         await click("#compose [data-action=models]");
         await click("[data-action=agent-settings]");
@@ -433,6 +437,84 @@ async function exercise(width) {
       await refused.waitFor();
       assert.equal((await calls()).length, soFar, "Nothing is sent");
 
+      // The same when that reply also hands the mission over while the message is being edited.
+      const clearQueue = async () => {
+        while (await find("[data-action=queue-remove]").count()) await find("[data-action=queue-remove]").first().click();
+      };
+      const signIn = async (email) => {
+        signIns.claude.homes.work.auth = { ...team, email };
+        await report();
+        return ownerKey("Claude Code", JSON.stringify([email, team.orgId]));
+      };
+      const coordinator = async (provider, account) => {
+        // While a reply runs, its settings have a button of their own.
+        const running = find("#compose .run-agent");
+        if (await running.count()) await running.click();
+        else await click("#compose [data-action=models]");
+        if (!await settings.isVisible()) await click("[data-action=agent-settings]");
+        await settings.locator("[name=provider]").selectOption(provider);
+        if (account) await settings.locator("[name=account]").selectOption(account);
+        await settings.locator(".apply:enabled").click();
+        await settings.waitFor({ state: "detached" });
+      };
+      const begin = async (text) => {
+        await clearQueue();
+        await flag("hold");
+        await input.fill(text);
+        await send.click();
+        await find(".byline.working").waitFor();
+      };
+      const second = await signIn("second@example.invalid");
+      const replies = await find(".response").count();
+      await begin("Go on again");
+      await reference("Garden plan");
+      await input.fill("Meant for the second person");
+      await click(".queue-send");
+      await input.fill("Then that");
+      await click(".queue-send");
+      await coordinator("Codex");
+      await click(".queue-edit >> nth=0");
+      await flag("hold", false);
+      await find(".response").nth(replies).waitFor();
+      await dialog.locator("[data-confirm]").click();
+      await dialog.waitFor({ state: "detached" });
+      const handedOver = await current();
+      assert.deepEqual([handedOver.chat.model, handedOver.chat.owner], ["Codex", undefined]);
+      assert.deepEqual([handedOver.queue[0].quoted.to.account, handedOver.queue[0].quoted.to.owner], ["Work", second]);
+      const third = await signIn("third@example.invalid");
+      await coordinator("Claude Code", "Work");
+      const sentBefore = (await calls()).length;
+      await click("[data-action=queue-toggle]");
+      await refused.waitFor();
+      assert.equal((await calls()).length, sentBefore, "Nothing is sent");
+
+      // And when the reply ends before Stop, so the message that was to replace it has to wait.
+      await begin("Once more");
+      await input.fill("Then that");
+      await click(".queue-send");
+      await reference("Garden plan");
+      await input.fill("Rather this");
+      stop = () => {};
+      await click("[data-action=replace]");
+      await dialog.locator("[data-confirm]").click();
+      await dialog.waitFor({ state: "detached" });
+      await click(".queue-edit");
+      await dialog.locator("[data-cancel]").click();
+      await dialog.waitFor({ state: "detached" });
+      await flag("hold", false);
+      await find(".notice").filter({ hasText: "The reply finished first" }).waitFor();
+      stop = (run) => run();
+      const late = (await current()).queue[0];
+      assert.deepEqual([late.text, late.quoted.to.owner], ["Rather this", third]);
+      await signIn("fourth@example.invalid");
+      const sentByThen = (await calls()).length;
+      await click("[data-action=queue-toggle]");
+      await find(".notice").filter({ hasText: "another account now, so nothing was sent" }).waitFor();
+      await takeOver();
+      await click("[data-action=queue-toggle]");
+      await refused.waitFor();
+      assert.equal((await calls()).length, sentByThen, "Nothing is sent");
+
       // Claude Code says the same about every API key. One that replaces another under its label is someone else's.
       signIns.claude.homes.work.auth = { loggedIn: true, authMethod: "api_key", apiKeySource: "ANTHROPIC_API_KEY" };
       await report();
@@ -446,8 +528,8 @@ async function exercise(width) {
       assert.deepEqual([replaced.owner, replaced.agent.account, replaced.agent.profile === firstKey], [keyOwner, "Work", false]);
       await click("[data-action=queue-toggle]");
       await refused.waitFor();
-      assert.equal((await calls()).length, soFar, "Nothing is sent");
-      while (await find("[data-action=queue-remove]").count()) await find("[data-action=queue-remove]").first().click();
+      assert.equal((await calls()).length, sentByThen, "Nothing is sent");
+      await clearQueue();
       await rm(join(dir, "work/settings.json"));
       signIns.claude.homes.work.auth = team;
       await report();
@@ -540,8 +622,16 @@ async function exercise(width) {
       await openPicker();
       await choice("Slow river").filter({ hasText: "By Codex · Current CLI sign-in · No project" }).waitFor();
       await choice("Gravity notes").filter({ hasText: "By Antigravity, account not known · Notes" }).waitFor();
+      // A search finds what arrives behind it. The rows that are there stay where they are.
+      const places = await names();
+      await search.fill("How slow");
+      assert.deepEqual([await names(), await picker.locator("[role=status]").innerText()], [[], "No matching chats."]);
       await flag("hold", false);
-      while ((await snapshot()).rows.find(({ chat }) => chat.id === river).chat.history.length < 4) await page.waitForTimeout(25);
+      await choice("Slow river").waitFor();
+      assert.equal(await picker.locator("[role=status]").innerText(), "");
+      assert.equal((await snapshot()).rows.find(({ chat }) => chat.id === river).chat.history.length, 4);
+      await search.fill("");
+      assert.deepEqual(await names(), places);
       await choice("Slow river").click();
       assert.equal(await choice("Slow river").getAttribute("aria-pressed"), "true");
       await done();
@@ -556,16 +646,27 @@ async function exercise(width) {
       await send.click();
       await find(".byline.working").waitFor();
       await newChat();
+      // Two names that differ only in spaces look different wherever the receiver is named.
+      const spaced = "Claude Code · Current␣␣CLI sign-in";
+      await pickAgent("Claude Code", "Current  CLI sign-in");
+      await openPicker();
+      assert.ok((await picker.innerText()).includes(`shared with ${spaced} when`));
+      await done();
       await input.fill("Wait here");
       await send.click();
       await find(".byline.working").waitFor();
       await reference("Slow river");
+      assert.ok((await tray.innerText()).startsWith(`Shared with ${spaced} when`));
       await input.fill("Queued about the river");
       await click(".queue-send");
+      await click(".queue-edit");
+      assert.ok((await find("#message-dialog").innerText()).includes(`Shares these chats with ${spaced}.`));
+      await find("#message-dialog [data-cancel]").click();
       await reference("Slow river");
       await input.fill("Rather the river");
       await click("[data-action=replace]");
       const message = find("#message-dialog");
+      assert.ok((await message.innerText()).includes(`Shares these chats with ${spaced}.`));
       assert.match(await message.innerText(), /Slow river\s+All 4 messages/);
       await flag("hold", "Wait here");
       await tray.filter({ hasText: "All 6 messages" }).waitFor();
@@ -627,11 +728,11 @@ async function exercise(width) {
           task: chat(claude, "", { owner: "A" }, by("Codex", { task: {} })), mission: chat(claude, "Work", { owner: "B", mission: {} }),
           file: chat("Codex", "", { profile: "C" }), unverified: chat("Codex", "", { profile: "C", unverified: true }),
           silent: chat("Antigravity", "", { profile: "G" }),
-        }).map(([name, row]) => ({ ...row, name, place: "", fields: [name] }));
+        }).map(([name, row], index) => ({ ...row, chat: { id: "chat-" + index, ...row.chat }, name, place: "", fields: [name] }));
         let asked = 0;
         const agents = { accounts: async (provider) => ({ accounts: Object.keys(signIns[provider]).filter(Boolean) }),
           owner: async (provider, label) => { asked += 1; return signIns[provider][label]; } };
-        pickReferences({ agents, rows, receiver: () => receiver, latest: (chat) => ({ chat }), chosen: () => false, toggle() {}, closed() {} });
+        pickReferences({ agents, chats: () => rows, receiver: () => receiver, chosen: () => false, toggle() {}, closed() {} });
         const dialog = document.querySelector("#reference-picker");
         while (asked < 7 || dialog.innerText.includes("checking the account")) await new Promise((next) => setTimeout(next, 10));
         const result = Object.fromEntries([...dialog.querySelectorAll(".reference-list button")].map((button) =>
@@ -671,6 +772,31 @@ async function exercise(width) {
       await click("[data-action=queue-remove]");
       await input.fill("");
 
+      // With a file attached, the reason also stands beside the file. A problem with a file itself stays.
+      const attach = async (name, text) => {
+        const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Attach files" }).click()]);
+        await chooser.setFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
+      };
+      const fileError = find("#compose .file-error");
+      await newChat();
+      await pickAgent("Codex");
+      await reference("Extra One", "Second log");
+      await attach("garden.txt", "Roses");
+      await input.fill("Read all of it");
+      await flag("fail");
+      await send.click();
+      await fileError.filter({ hasText: "Retry send" }).waitFor();
+      await tray.getByRole("button", { name: "Remove Second log" }).click();
+      assert.deepEqual([await fileError.count(), await find("#compose .file-row").count()], [0, 1]);
+      await attach("empty.txt", "");
+      await fileError.waitFor();
+      await tray.getByRole("button", { name: "Remove Extra One" }).click();
+      assert.equal(await fileError.count(), 1);
+      await fileError.getByRole("button", { name: "Dismiss" }).click();
+      await flag("fail", false);
+      await submit("Read all of it", 1);
+      assert.deepEqual((await last()).quotes, [{ name: "garden.txt", contents: "Roses" }], "The file goes along, no chat does");
+
       // Taking a chat out of a waiting message sends no more of the others than the editor showed.
       await newChat();
       await submit("Start of the comparison", 1);
@@ -698,10 +824,13 @@ async function exercise(width) {
       await find(".outbox").filter({ hasText: "2 queued · Paused" }).waitFor();
       const inNow = find("nav .row").filter({ hasText: "Start of the comparison" }).filter({ hasText: "Failed" });
       assert.equal(await inNow.count(), 1);
-      await find(".queue-edit").nth(1).click();
-      await dialog.locator("[data-confirm]").click();
-      await dialog.waitFor({ state: "detached" });
-      assert.deepEqual([await inNow.count(), await reason.count()], [1, 1], "Another message doesn't answer it");
+      for (const [index, text] of [[0], [1, "Compare the two logs"]]) {
+        await find(".queue-edit").nth(index).click();
+        if (text) await dialog.locator("textarea").fill(text);
+        await dialog.locator("[data-confirm]").click();
+        await dialog.waitFor({ state: "detached" });
+        assert.deepEqual([await inNow.count(), await reason.count()], [1, 1], "Neither the same message nor another one answers it");
+      }
       await find(".queue-edit").first().click();
       await dialog.getByRole("button", { name: "Remove Extra One" }).click();
       await dialog.locator("[data-confirm]").click();
