@@ -47,7 +47,7 @@ The project picker manages folders on this computer. Local chats, drafts, closed
 
 ### Browse project files
 
-In a local chat with a folder, choose **Project files** in the header. Open a folder or use **Filter this folder** to narrow the list. Select a file to read it beside the conversation. Use the path above the preview to move back up or **Refresh files** to read changes from disk. On a narrow window, close the overlay to return to your draft.
+In a local chat with a folder, choose **Project files** in the header, or in the **…** menu beside the title in a narrow window. Open a folder or use **Filter this folder** to narrow the list. Select a file to read it beside the conversation. Use the path above the preview to move back up or **Refresh files** to read changes from disk. On a narrow window, close the overlay to return to your draft.
 
 The preview is read-only. It neither attaches files nor sends them to the agent. It shows UTF-8 text up to 256 KiB and PNG, JPEG, GIF or WebP images up to 4 MiB. Links, hidden files, common credentials and some generated folders are excluded. Large directories can show a partial listing. Imported project names need a folder before you can browse them.
 
@@ -173,7 +173,7 @@ Linked devices see the text of your message, without the names or contents of th
 
 ### Delegate a task
 
-In a saved local chat with a Git project, choose **Delegate a task**. If prompted, check the account, choose **Verify sign-in**, then choose **Delegate a task** again. Verification alone starts no task and sends no messages.
+In a saved local chat with a Git project, choose **Delegate a task…** in the **…** menu beside the title. If prompted, check the account, choose **Verify sign-in**, then choose **Delegate a task…** again. Verification alone starts no task and sends no messages.
 
 Write instructions and choose **Start task**. By default the task inherits the parent’s agent settings. Expand **Task agent** to pick a different provider, account, model or effort. **Use parent settings** takes the current parent’s choice. If the coordinator changes while the form is open, check the account and model under **Review agent** before confirming. Your instructions stay in place. The chat’s access limits still apply.
 
@@ -214,7 +214,7 @@ Syl can show successful Codex file changes, Claude Code Edit or Write operations
 
 ### Review a branch or pull request
 
-Open the top folder of a trusted local Git checkout and choose **Review branch and pull request** near Terminal. Open a task’s working folder as its own project to review that branch. **Refresh review** checks again. Esc returns to the chat and keeps the draft.
+Open the top folder of a trusted local Git checkout and choose **Review branch and pull request** in the **…** menu beside the chat title. Open a task’s working folder as its own project to review that branch. **Refresh review** checks again. Esc returns to the chat and keeps the draft.
 
 - **Working tree** shows local edits, including staged files. Without a matching pull request, the card also compares committed files with the named base when that ref is available locally. It never fetches or publishes a branch. The file list shows up to 100 local paths, excluding edits inside submodules.
 - For a local merge conflict, choose **Compare sides**. **Use current** keeps the checked-out branch’s version. **Use incoming** takes the other branch’s version. Confirm to replace and stage the whole file. Syl leaves the merge unfinished. For manual recovery, copy the path shown after staging. The private Git recovery folder keeps the original working copy in `working` and the two versions in `current` and `incoming`. Copy the text you need back to the project and stage it again before committing. Keep these copies before removing a task folder. Use an editor for rebases, deleted files, links, hidden files, binary files and other changes that can’t be safely compared.
@@ -287,7 +287,7 @@ This view supports text replies and new chats with available standard Codex and 
 
 ### View the Pi screen
 
-Choose **Open Pi screen** in the desktop chat header. The Pi uses the Syl Connect gateway hostname in this profile, the Syl app’s HTTPS service and a password-protected TigerVNC screen. Enter the screen password each time you connect. Opening the screen leaves your chat, project and draft where they are.
+Choose **Open Pi screen** in the **…** menu beside the chat title. The Pi uses the Syl Connect gateway hostname in this profile, the Syl app’s HTTPS service and a password-protected TigerVNC screen. Enter the screen password each time you connect. Opening the screen leaves your chat, project and draft where they are.
 
 - Start in **View only**. Choose **Actual size** to inspect a detail and **Fit to window** to see the whole desktop.
 - **Take over** asks the Pi to pause Syl’s desktop controls. After confirmation, you can click and type on Pi. **Give back** stops input immediately and returns to view only. **Esc** closes the screen. Reconnecting starts in view only.

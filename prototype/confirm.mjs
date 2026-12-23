@@ -37,7 +37,7 @@ export function openMenu({ label, anchor, items, closed }) {
   dialog.className = "menu";
   dialog.setAttribute("aria-label", label);
   const shown = items.filter(Boolean);
-  dialog.innerHTML = shown.map((item, index) => `<button class="option${item.danger ? " danger" : ""}" data-index="${index}" ${item.disabled ? "disabled" : ""}>
+  dialog.innerHTML = shown.map((item, index) => `<button class="option${item.danger ? " danger" : ""}" data-index="${index}" ${item.action ? `data-action="${item.action}"` : ""} ${item.disabled ? "disabled" : ""}>
     ${icon(item.symbol, 16)}<span>${escape(item.label)}${item.note ? `<small>${escape(item.note)}</small>` : ""}</span></button>`).join("");
   let chosen;
   dialog.onclick = (event) => {

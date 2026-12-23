@@ -6,7 +6,7 @@ import { agentAccounts } from "./agent-accounts.mjs";
 import { attachAgents } from "./agent-ipc.mjs";
 import { installTaskAgents } from "./agent-tasks-fixture.mjs";
 import { installAntigravity } from "./antigravity-fixture.mjs";
-import { headlessDesktop } from "./headless.mjs";
+import { fromHeader, headlessDesktop } from "./headless.mjs";
 import { listsModels } from "./status-fixture.mjs";
 import { git, taskFixture } from "./task-fixture.mjs";
 import { attachTasks } from "./task-ipc.mjs";
@@ -132,6 +132,7 @@ async function exercise(width) {
       await input.fill("");
       await click("[data-action=projects]");
       await click("[data-view=open]");
+      await page.locator("#project-picker").waitFor({ state: "detached" });
       await click("[data-action=mode]");
       await click('[data-value="Read only"]');
       await click("[data-action=models]");
@@ -208,7 +209,7 @@ async function exercise(width) {
       assert.ok(await details.isVisible());
       await emptyMission.locator("[data-action=open]").click();
       await hide();
-      await click("[data-action=delegate]");
+      await fromHeader(page, "delegate");
       await task.locator("textarea").fill("Write rose");
       await task.locator(".agent-options summary").click();
       assert.equal(await model(task).inputValue(), "orchard");
@@ -347,7 +348,7 @@ async function exercise(width) {
       await prefs.locator("[name=context]").selectOption("none");
       assert.ok(await resume.isDisabled() && !await resume.isChecked());
       await prefs.locator("footer [data-dismiss]").click();
-      await click("[data-action=delegate]");
+      await fromHeader(page, "delegate");
       const instructions = "Write mint";
       await task.locator("textarea").fill(instructions);
       await task.locator("summary").filter({ hasText: /Test Coder/ }).waitFor();

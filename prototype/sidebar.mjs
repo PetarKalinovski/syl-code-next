@@ -65,9 +65,15 @@ export function resetMenus() {
   entries.clear();
 }
 
-export function menuButton(state, title, local = false) {
+// A chat that isn't in the list right now can still open its menu.
+export function addEntry(state, title, local = false) {
   const key = entryId(state);
   entries.set(key, { state, title, local });
+  return key;
+}
+
+export function menuButton(state, title, local = false) {
+  const key = addEntry(state, title, local);
   return `<button class="row-action" data-action="chat-options" data-entry-id="${key}"
     title="Chat options" aria-label="Chat options for ${escape(title)}" aria-haspopup="dialog">${icon("more", 17)}</button>`;
 }
@@ -75,7 +81,7 @@ export function menuButton(state, title, local = false) {
 // extra: more rows, each { label, symbol, run, danger }. A row that can't be undone comes last.
 export function editChat(key, refresh, { anchor, extra = [] } = {}) {
   const { state, title, local } = entries.get(Number(key));
-  const row = (item) => `<button class="option${item.danger ? " danger" : ""}" data-run="${extra.indexOf(item)}">${icon(item.symbol, 16)}${escape(item.label)}</button>`;
+  const row = (item) => `<button class="option${item.danger ? " danger" : ""}" data-run="${extra.indexOf(item)}" ${item.action ? `data-action="${item.action}"` : ""}>${icon(item.symbol, 16)}${escape(item.label)}</button>`;
   const next = { pinned: !state.pinned, unread: !hasUnread(state) };
   const dialog = document.createElement("dialog");
   dialog.id = "chat-options";

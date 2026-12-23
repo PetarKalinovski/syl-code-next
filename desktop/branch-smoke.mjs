@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { attachReviews } from "./change-review.mjs";
 import { attachBranchReviews } from "./branch-ipc.mjs";
 import { withBranchFixture } from "./branch-fixture.mjs";
-import { headlessDesktop } from "./headless.mjs";
+import { fromHeader, headlessDesktop } from "./headless.mjs";
 
 for (const width of [1170, 390]) {
   await withBranchFixture(async ({ project, dir, git, path, conflict, state, pr, checks, save, requests, head }) => {
@@ -24,7 +24,7 @@ for (const width of [1170, 390]) {
       },
     }, async ({ page, capture, snapshot }) => {
       const click = (s) => page.locator(s).click();
-      const open = page.getByRole("button", { name: "Review branch and pull request" });
+      const open = { click: () => fromHeader(page, "branch-review") };
       const panel = page.locator("#branch-review");
       const ready = () => panel.locator("[data-refresh]:enabled").waitFor();
       const content = (text) => panel.locator(".branch-card").filter({ hasText: text }).waitFor();
@@ -39,7 +39,9 @@ for (const width of [1170, 390]) {
         }
       };
       const draft = page.locator("#compose textarea");
-      assert.equal(await open.count(), 0);
+      await click("header [data-action=more]");
+      assert.equal(await page.getByRole("button", { name: "Review branch and pull request" }).count(), 0, "Without a project there is no branch");
+      await page.keyboard.press("Escape");
       await click("[data-action=projects]");
       await click("[data-view=open]");
       await page.locator("#project-picker").waitFor({ state: "detached" });
@@ -53,7 +55,7 @@ for (const width of [1170, 390]) {
       await capture("branch-review");
       await page.keyboard.press("Escape");
       await panel.waitFor({ state: "detached" });
-      assert.ok(await open.evaluate((el) => el === document.activeElement));
+      assert.ok(await page.locator("header [data-action=more]").evaluate((el) => el === document.activeElement));
       assert.equal(await draft.inputValue(), "Keep the warm colors, too.");
       await open.click();
       await click("[data-merge]");

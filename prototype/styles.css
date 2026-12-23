@@ -371,6 +371,7 @@ dialog::backdrop { background: #09090f91 }
   .row small { display: block }
   header { height: 64px; padding: 0 6px; gap: 0 }
   header [data-action="show"], header [data-action="new"] { display: flex }
+  header [data-action="files"], header [data-action="terminal"] { display: none }
   .identity { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 6px; margin: 0 3px 0 6px }
   .location { grid-area: 2 / 1; margin: 0 }
   .project-link { grid-area: 2 / 2; max-width: 100%; min-height: 26px; font-size: 12px; gap: 5px }

@@ -1,6 +1,6 @@
 import { cameBack, hasUnread, includesChat, markUnread, pinnedFirst, topState } from "../src/sidebar.mjs";
 import {
-  displayName, editChat, entryId, filters, isVisibleChat, keepSidebarFocus,
+  addEntry, displayName, editChat, entryId, filters, isVisibleChat, keepSidebarFocus,
   markers, menuButton, quietMode, resetMenus, sectionToggle, shortTime, topLine,
 } from "./sidebar.mjs";
 import { confirmAction, openMenu } from "./confirm.mjs";
@@ -812,18 +812,47 @@ function header() {
         <b class="dot ${host.online ? "" : "off"}"></b>${host.name}${host.online ? "" : " · Offline"}${icon("down", 14)}
       </button></div>
     </div>
-    ${tasks && current.project && !current.unsent && !isClosed(current) ?
-      button("delegate", "Delegate a task", "branch", 18) : ""}
-    ${window.sylBranches && projectOf(current) && current.machineId === "local"
-      ? button("branch-review", "Review branch and pull request", "repository", 19) : ""}
-    ${window.sylComputer ? `<button class="square" data-action="computer" aria-haspopup="dialog" aria-label="Open Pi screen" title="Open Pi screen">${icon("desktop", 19)}</button>` : ""}
-    ${local?.browse && current.machineId === "local" && projectOf(current)
-      ? button("files", "Project files", "folderOpen", 19) : ""}
+    ${canBrowse() ? button("files", "Project files", "folderOpen", 19) : ""}
     ${button("terminal", "Toggle terminal", "terminal", 19)}
+    ${hasRow(current) || headerItems().length ? `<button class="square" data-action="more" aria-haspopup="dialog" aria-label="More" title="More">${icon("more", 19)}</button>` : ""}
     ${button("new", "New chat", "write", 19)}`;
   if (local) updateTerminalTrigger();
   updateFilesTrigger();
 }
+
+const canBrowse = () => local?.browse && current.machineId === "local" && projectOf(current);
+const hasRow = (chat) => !chat.unsent || drafts.has(chat);
+
+// What the open chat can do, by name. A narrow window has no room for the icons of the first two.
+function headerItems() {
+  const run = (action) => () => headerAction(action);
+  return [
+    compact.matches && canBrowse() && { label: "Project files", symbol: "folderOpen", run: run("files") },
+    compact.matches && { label: terminalOpen ? "Hide terminal" : "Terminal", symbol: "terminal", run: run("terminal") },
+    tasks && current.project && !current.unsent && !isClosed(current) && { label: "Delegate a task…", symbol: "branch", run: run("delegate") },
+    window.sylBranches && projectOf(current) && current.machineId === "local" &&
+      { label: "Review branch and pull request", symbol: "repository", run: run("branch-review") },
+    // Opening the Pi screen needs the click itself, which the desktop app listens for.
+    window.sylComputer && { label: "Open Pi screen", symbol: "desktop", action: "computer", run() {} },
+  ].filter(Boolean);
+}
+function headerAction(action) {
+  if (action === "files") toggleFiles();
+  else if (action === "terminal") toggleTerminal();
+  else if (action === "delegate") delegate();
+  else if (!remote?.active) openBranchReview(projectOf(current), $('header [data-action="more"]'));
+}
+function delegate() {
+  if (!current.agent?.profile) {
+    if (workByChat.get(current)?.active) return notice("Wait for the current reply or stop it before delegating.");
+    return configureAgent(current, true);
+  }
+  tasks?.open({ parent: current });
+}
+const headerTrigger = (action) => {
+  const trigger = $(`header [data-action="${action}"]`);
+  return trigger?.offsetParent ? trigger : $('header [data-action="more"]');
+};
 
 function updateFilesTrigger() {
   const trigger = $('header [data-action="files"]');
@@ -841,8 +870,8 @@ function toggleFiles() {
   if (remote?.active || !local?.browse || project?.machineId !== "local") return;
   filesPanel = projectFiles(project, local, (restoreFocus) => {
     filesPanel = null;
-    const trigger = updateFilesTrigger();
-    if (restoreFocus) trigger?.focus();
+    updateFilesTrigger();
+    if (restoreFocus) headerTrigger("files")?.focus();
   });
   updateFilesTrigger();
 }
@@ -1202,7 +1231,7 @@ function setClosed(chat, closed) {
   }
 }
 
-function chatOptions(key, anchor) {
+function chatOptions(key, anchor, items = []) {
   const chat = allChats().find((item) => entryId(stateOf(item)) === Number(key));
   const closed = chat && isClosed(chat);
   editChat(key, (localChat) => {
@@ -1215,6 +1244,7 @@ function chatOptions(key, anchor) {
       saveWorkspace();
     } else remote?.refreshTitles();
   }, { anchor, extra: chat ? [
+    ...items,
     ...(chat.unsent ? [] : [{ label: closed ? "Reopen chat" : "Close chat", symbol: closed ? "reopen" : "archive", run: () => setClosed(chat, !closed) }]),
     { label: "Delete " + kindOf(chat) + "…", symbol: "trash", danger: true, run: () => confirmDelete(chat) },
   ] : [] });
@@ -2244,7 +2274,7 @@ async function toggleTerminal() {
   terminal();
   if (!terminalOpen) {
     resizeComposer();
-    $('header [data-action="terminal"]').focus();
+    headerTrigger("terminal")?.focus();
   }
 }
 
@@ -2380,13 +2410,12 @@ $("#app").addEventListener("click", (event) => {
       });
       break;
     }
-    case "delegate":
-      if (!current.agent?.profile) {
-        if (workByChat.get(current)?.active) return notice("Wait for the current reply or stop it before delegating.");
-        return configureAgent(current, true);
-      }
-      tasks?.open({ parent: current });
+    case "more": {
+      const items = headerItems();
+      if (hasRow(current)) chatOptions(addEntry(stateOf(current), displayName(stateOf(current), current.title, current.unsent), true), target, items);
+      else openMenu({ label: "More", anchor: target, items });
       break;
+    }
     case "task":
       tasks?.open({ id: target.dataset.id });
       break;
@@ -2415,14 +2444,9 @@ $("#app").addEventListener("click", (event) => {
     case "delete-mission":
       confirmDelete(current);
       break;
-    case "branch-review":
-      if (!remote?.active) openBranchReview(projectOf(current), target);
-      break;
     case "files":
-      toggleFiles();
-      break;
     case "terminal":
-      toggleTerminal();
+      headerAction(action);
       break;
     case "search-saved":
       searchSaved({ query, projects, commit: continueHere });

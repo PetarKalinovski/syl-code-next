@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { headlessDesktop } from "./headless.mjs";
+import { fromHeader, headlessDesktop } from "./headless.mjs";
 
 for (const width of [1170, 681, 390]) {
   const profile = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "syl-files-ui-")));
@@ -27,7 +27,7 @@ for (const width of [1170, 681, 390]) {
       for (const selector of ["[data-action=projects]", "[data-view=open]"])
         await page.locator(selector).click();
       await draft.fill("Can you add a welcome screen?");
-      await files.click();
+      await fromHeader(page, "files");
       await entry("src").waitFor();
       assert.equal(await panel.locator("[data-item]").count(), 3);
       for (const el of [panel, page.locator("main header"), page.locator("#compose")])
@@ -53,12 +53,12 @@ for (const width of [1170, 681, 390]) {
       await page.keyboard.press("Escape");
       await panel.waitFor({ state: "detached" });
       assert.equal(await draft.inputValue(), "Can you add a welcome screen?");
-      await files.click();
+      await fromHeader(page, "files");
       await entry("Close files").click();
       await fs.rename(folder, folder + "-moved");
       await fs.mkdir(folder);
       await fs.writeFile(join(folder, "other.txt"), "replacement");
-      await files.click();
+      await fromHeader(page, "files");
       await panel.getByText(/folder has changed/).waitFor();
       assert.doesNotMatch(await panel.innerText(), /other.txt/);
       if (width > 1030) await page.locator("#new").click();

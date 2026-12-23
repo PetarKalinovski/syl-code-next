@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { mock } from "node:test";
 import { computerFixture } from "./computer-fixture.mjs";
 import { attachComputer } from "./computer-ipc.mjs";
-import { headlessDesktop } from "./headless.mjs";
+import { fromHeader, headlessDesktop } from "./headless.mjs";
 
 // Send a fixture window as a real TightPNG framebuffer update through noVNC.
 async function framebuffer(page) {
@@ -89,7 +89,7 @@ for (const width of [1170, 390]) {
       await draft.fill("Keep these local notes");
       assert.equal(fixture.checks, 0);
       fixture.frame = await framebuffer(page);
-      await page.locator('header [data-action="computer"]').click();
+      await fromHeader(page, "computer");
       await signIn("wrong");
       await screen.getByText(/Check the screen password/).waitFor();
       assert.deepEqual(fixture.holders, []);

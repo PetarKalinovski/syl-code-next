@@ -148,3 +148,14 @@ export async function headlessDesktop({
     await browser.close();
   }
 }
+
+// The icons for files and the terminal are in the header. A narrow window has them in the menu
+// beside the title, with everything else the open chat can do.
+export async function fromHeader(page, name) {
+  const icon = page.locator(`main:visible header [data-action=${name}]`);
+  if (await icon.isVisible()) return icon.click();
+  await page.locator("main:visible header [data-action=more]").click();
+  const label = { files: "Project files", terminal: /^(Terminal|Hide terminal)$/, delegate: "Delegate a task…",
+    "branch-review": "Review branch and pull request", computer: "Open Pi screen" }[name];
+  await page.locator("dialog[open]").getByRole("button", { name: label }).click();
+}

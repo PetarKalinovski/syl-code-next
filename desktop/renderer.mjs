@@ -16,6 +16,6 @@ if (window.sylFolders) {
 if (window.sylComputer) {
   const { openComputer } = await import("./computer-view.mjs");
   document.addEventListener("click", (event) => {
-    if (event.isTrusted && event.target.closest('header [data-action="computer"]')) openComputer();
+    if (event.isTrusted && event.target.closest('[data-action="computer"]')) openComputer();
   });
 }

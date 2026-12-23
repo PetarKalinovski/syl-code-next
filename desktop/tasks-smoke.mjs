@@ -3,7 +3,7 @@ import { EventEmitter, once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { attachAgents } from "./agent-ipc.mjs";
-import { headlessDesktop } from "./headless.mjs";
+import { fromHeader, headlessDesktop } from "./headless.mjs";
 import { taskFixture, git } from "./task-fixture.mjs";
 import { attachTasks } from "./task-ipc.mjs";
 
@@ -60,7 +60,7 @@ async function exercise(width) {
       };
       async function spawn(text, whileTyping) {
         await hide();
-        await click("header [data-action=delegate]");
+        await fromHeader(page, "delegate");
         const field = find(".task-panel textarea");
         await field.fill(text);
         await whileTyping?.();
@@ -81,6 +81,7 @@ async function exercise(width) {
       await notice.waitFor({ state: "hidden" });
       await click("[data-action=projects]");
       await click("[data-view=open]");
+      await page.locator("#project-picker").waitFor({ state: "detached" });
       await input.fill("Review the trail");
       await input.press("Enter");
       await find("#feed .response").waitFor();
@@ -125,11 +126,22 @@ async function exercise(width) {
       await find("nav [data-action=open]").filter({ hasText: "Review the trail" }).click();
       await nav();
       await find('nav [data-action=close][aria-label*="Review the trail"]').click();
-      const delegate = find("header [data-action=delegate]");
-      assert.equal(await delegate.count(), 0);
+      // The menu beside the title offers a task as long as the chat is open.
+      const delegates = async () => {
+        await click("header [data-action=more]");
+        const found = await find("dialog[open]").getByRole("button", { name: "Delegate a task…" }).count();
+        await page.keyboard.press("Escape");
+        await find("dialog[open]").waitFor({ state: "detached" });
+        return found;
+      };
+      await hide();
+      assert.equal(await delegates(), 0);
+      await nav();
       await click("[data-action=closed]");
       await find('nav [data-action=reopen][aria-label*="Review the trail"]').click();
-      assert.equal(await delegate.count(), 1);
+      await hide();
+      assert.equal(await delegates(), 1);
+      await nav();
       await click("[data-action=closed]");
       await find('nav [data-action=close][aria-label*="Review the trail"]').click();
       await task("Review the map").waitFor({ state: "detached" });
@@ -322,7 +334,7 @@ async function exercise(width) {
           await input.press("Enter");
         }
         assert.equal((await snapshot()).rows[0].inFlight, prompts[0]);
-        await delegate.click();
+        await fromHeader(page, "delegate");
         await find("#compose .notice").filter({ hasText: "stop it before delegating" }).waitFor();
         assert.equal(await find("dialog[open]").count(), 0);
         signIn = personalProfile;
@@ -335,7 +347,7 @@ async function exercise(width) {
         await send();
         await verify.waitFor();
         await page.keyboard.press("Escape");
-        await delegate.click();
+        await fromHeader(page, "delegate");
         assert.equal(await find(".task-panel[open]").count(), 0, "Delegation bypassed verification");
         await verify.waitFor();
         await check(queued ? "verify-queue" : "verify-draft");
@@ -346,7 +358,7 @@ async function exercise(width) {
         assert.deepEqual((await snapshot()).rows[0], recovered);
 
         signIn = workProfile;
-        await delegate.click();
+        await fromHeader(page, "delegate");
         await verify.click();
         const verified = (await snapshot()).rows[0];
         assert.equal(verified.chat.agent.profile, workProfile);
@@ -376,11 +388,11 @@ async function exercise(width) {
 
       await freshCopy();
       const started = jobs.length, count = sent.length;
-      await delegate.click();
+      await fromHeader(page, "delegate");
       await verify.click();
       assert.equal((await snapshot()).rows[0].chat.agent.profile, workProfile);
       assert.equal(await find(".task-panel[open]").count(), 0);
-      await delegate.click();
+      await fromHeader(page, "delegate");
       await find(".task-panel textarea").fill("Check before starting");
       signIn = personalProfile;
       await click(".task-panel [data-go]");

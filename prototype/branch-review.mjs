@@ -178,7 +178,7 @@ export function openBranchReview(project, trigger) {
   dialog.onclose = () => {
     if (token) api.close(scope, token).catch(() => {});
     dialog.remove();
-    (trigger.isConnected ? trigger : document.querySelector('[data-action="branch-review"]'))?.focus({ preventScroll: true });
+    (trigger.isConnected ? trigger : document.querySelector('header [data-action="more"]'))?.focus({ preventScroll: true });
   };
   dialog.showModal();
   load();
