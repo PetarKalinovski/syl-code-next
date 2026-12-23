@@ -236,9 +236,10 @@ export function registerRemote(mount) {
     folded, toggleFold, home,
     // Chats on other computers that worked or weren't seen before the last restart.
     unseen: elsewhere,
-    keepUnseen(chats) {
+    keepUnseen(chats, soon) {
       elsewhere = chats;
-      saveWorkspace();
+      if (soon) saveSoon();
+      else saveWorkspace();
     },
     newChatShortcut: shortcuts.newChat,
     notice() {
@@ -331,6 +332,11 @@ const moved = new WeakSet();
 let saveTimer;
 let saveFailed = false;
 let saveRevision = 0;
+function saveSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveWorkspace, 350);
+}
+
 function saveWorkspace(incoming = null, switchKey) {
   if (!workspace || loaded.error) return;
   saveFailed = true;
@@ -2109,10 +2115,7 @@ $("#app").addEventListener("input", (event) => {
     }
     const prior = session.draft(current);
     session.setDraft(current, input.value);
-    if (workspace) {
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(saveWorkspace, 350);
-    }
+    if (workspace) saveSoon();
     trackDraft(current);
     if (
       clearStatus ||

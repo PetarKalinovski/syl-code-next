@@ -41,7 +41,7 @@ export function mountRemotes({
 
   // Remember which chats work or still need a look, so a restart doesn't lose them. Only IDs are kept.
   const restored = new Map(Object.entries(unseen));
-  function rememberUnseen() {
+  function rememberUnseen(soon = false) {
     const live = computers.filter((host) => host.live);
     // A reinstalled computer has the same name, but its chats are others.
     const chats = Object.fromEntries(Object.entries(unseen).filter(([id]) => {
@@ -58,7 +58,7 @@ export function mountRemotes({
     const ids = Object.keys(chats);
     if (ids.length === Object.keys(unseen).length && ids.every((id) => JSON.stringify(chats[id]) === JSON.stringify(unseen[id]))) return;
     unseen = chats;
-    keepUnseen(chats);
+    keepUnseen(chats, soon);
   }
 
   function receiveCatalog(host, catalog) {
@@ -91,8 +91,11 @@ export function mountRemotes({
   const links = chatLinks({ app, sidebar: refreshSidebar, notice, enter, back, shareable, leave, copyHere });
 
   function viewportChanged() {
-    if (selected?.view && selected.state.pendingRows?.size && isVisibleChat() && readVisible(selected.state, panel.inView))
-      sidebar();
+    if (!selected?.view || !selected.state.pendingRows?.size || !isVisibleChat()) return;
+    const before = selected.state.pendingRows.size;
+    if (readVisible(selected.state, panel.inView)) sidebar();
+    // The dot stays for the rest, but these were seen.
+    else if (selected.state.pendingRows.size < before) rememberUnseen(true);
   }
 
   function lookAgain() {
@@ -101,6 +104,7 @@ export function mountRemotes({
     const back = cameBack(selected.state, selected);
     selected.opening = false;
     if (readVisible(selected.state, panel.inView) || back) sidebar();
+    else rememberUnseen(true);
   }
 
   function connections() {
@@ -151,6 +155,7 @@ export function mountRemotes({
       rememberLiveText(index, target.ref.chatId, view.messages);
     }
     if (first || confirmed || visibilityChanged || target.searchChanged?.()) sidebar();
+    else rememberUnseen(true);
   }
 
   async function select(host, chatId, { restore = false, stay = restore } = {}) {

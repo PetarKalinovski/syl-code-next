@@ -631,6 +631,27 @@ async function elsewhere(width) {
       await is(shoreline, "open");
       await away();
       await quietNow(shoreline);
+      // Of three replies the user sees the last two. Syl restarts before they leave the chat, and only the first is left.
+      say(shoreline, "Then a fourth bridge.");
+      say(shoreline, "Past the mill\n".repeat(60));
+      say(shoreline, "Along the wall\n".repeat(60));
+      const [first, mill] = shoreline.messages.slice(-3), left = () => snapshot().then(({ elsewhere }) => elsewhere[id(shoreline)].unseen);
+      await open(shoreline);
+      await find("#remote-feed").getByText("Along the wall").waitFor();
+      await page.waitForFunction((count) => JSON.parse(sessionStorage.getItem("syl:workspace")).elsewhere &&
+        Object.values(JSON.parse(sessionStorage.getItem("syl:workspace")).elsewhere)[0].unseen.length === count, 2);
+      assert.deepEqual(await left(), [first.id, mill.id]);
+      await find("#remote-feed").getByText("Past the mill").evaluate((node) => node.scrollIntoView({ block: "end" }));
+      await page.waitForFunction((count) => Object.values(JSON.parse(sessionStorage.getItem("syl:workspace")).elsewhere)[0].unseen.length === count, 1);
+      assert.deepEqual(await left(), [first.id]);
+      await restart();
+      await connected();
+      await is(shoreline, "attention");
+      await open(shoreline);
+      await find("#remote-feed").getByText("Then a fourth bridge.").evaluate((node) => node.scrollIntoView({ block: "start" }));
+      await is(shoreline, "open");
+      await away();
+      await quietNow(shoreline);
       assert.deepEqual(remote.commands, [], "Nothing changed on its computer");
 
       // Names stay hidden while a search and Quiet mode are on, also when something changes.
