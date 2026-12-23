@@ -103,7 +103,7 @@ function validSidebar(state) {
     (state.collapsed === undefined || state.collapsed === true) &&
     (state.alias === undefined || validAlias(state.alias)) &&
     (state.pinned === undefined || state.pinned === true) &&
-    (state.unread === undefined || state.unread === true);
+    (state.unread === undefined || state.unread === true || state.unread === "automatic");
 }
 
 // Chats on other computers that work or need a look, by [computer, environment, chat].

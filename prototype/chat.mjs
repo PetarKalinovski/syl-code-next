@@ -213,7 +213,7 @@ for (const row of restored) {
   if (row.inFlight || row.queue?.length || (row.draft && !chat.inherited)) recoveredWork.add(work);
   session.setDraft(chat, work.restore(row));
   // It was interrupted when Syl closed, so nobody saw it stop.
-  if (row.inFlight && chat.id !== saved.selected) stateOf(chat).unread = true;
+  if (row.inFlight && chat.id !== saved.selected) markUnread(stateOf(chat), true);
   trackDraft(chat);
 }
 let current;
@@ -2182,6 +2182,10 @@ document.addEventListener("keydown", (event) => {
 // Other apps use the same limits, so look again when the user comes back.
 if (agents?.status) window.addEventListener("focus", () => refreshStatus(agents, modelFor(current), current.agent?.account));
 
-if (saved) openChat(restored.find(({ chat }) => chat.id === saved.selected).chat, true, false);
+if (saved) {
+  openChat(restored.find(({ chat }) => chat.id === saved.selected).chat, true, false);
+  // Only the user's own mark stays on a chat that is on screen again.
+  lookAgain();
+}
 else if (local) start();
 else openChat(chats[0]);

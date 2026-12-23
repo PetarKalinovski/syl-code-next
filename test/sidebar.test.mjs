@@ -156,7 +156,7 @@ test("a restart keeps what a chat elsewhere was doing apart from what the user h
   assert.ok(!hasUnread(state) && !state.surfaced);
 });
 
-test("coming back clears only a mark made because nobody was looking", () => {
+test("coming back clears only a mark made because nobody was looking, also after a restart", () => {
   const state = {};
   markUnread(state, true);
   assert.equal(cameBack(state), true);
@@ -171,6 +171,12 @@ test("coming back clears only a mark made because nobody was looking", () => {
   markUnread(state);
   assert.equal(cameBack(state), false);
   assert.equal(hasUnread(state), true);
+  // The sidebar state is saved as it is.
+  for (const unseen of [true, false]) {
+    const saved = {};
+    markUnread(saved, unseen);
+    assert.equal(cameBack(JSON.parse(JSON.stringify(saved))), unseen);
+  }
 });
 
 test("sidebar choices survive restart without changing the original chat, history or shared title", (t) => {

@@ -49,21 +49,21 @@ export function hideHere(state) {
   state.hiddenThrough = state.latestSequence;
 }
 
-// Marks set because nobody was looking. Seeing the chat clears those. Opening it also
-// clears a mark the user made before, but never one made since.
-const automatic = new WeakSet();
+// An "automatic" mark was set because nobody was looking. Seeing the chat clears it. Opening
+// the chat also clears a mark the user made before, but never one made since.
 export function cameBack(state, { opening, unreadVersion } = {}) {
-  const seen = automatic.delete(state) || (opening && state.unreadVersion === unreadVersion);
+  const seen = state.unread === "automatic" || (opening && state.unreadVersion === unreadVersion);
   if (!seen || !state.unread) return false;
   delete state.unread;
   return true;
 }
 
 export function markUnread(state, unseen = false) {
-  if (unseen && !state.unread) automatic.add(state);
+  if (unseen) {
+    state.unread ??= "automatic";
+    return;
+  }
   state.unread = true;
-  if (unseen) return;
-  automatic.delete(state);
   // A successful remote read can clear only marks the user made before it started.
   if (state.known) state.unreadVersion = (state.unreadVersion ?? 0) + 1;
 }

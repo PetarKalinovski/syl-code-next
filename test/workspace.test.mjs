@@ -137,12 +137,14 @@ test("recovers running prompts, follow-ups and composer text independently witho
   assert.deepEqual(createWorkspaceStore(profile).load(), data);
   delete data.rows[1].inFlight;
   data.rows[1].queue = ["Still here"];
+  data.rows[1].sidebar = { unread: "automatic" };
   store.save(data);
+  assert.deepEqual(createWorkspaceStore(profile).load(), data);
   for (const patch of [
     { queue: [] }, { queue: "text" }, { queue: [null] }, { queue: ["  "] },
     { queue: [{ text: "one", approved: true }] }, { inFlight: false }, { inFlight: "" },
     { inFlight: { source: "link" } }, { inFlight: { source: "link", text: "unsolicited" } },
-    { turnId: "untrusted" }, { autoSend: true },
+    { turnId: "untrusted" }, { autoSend: true }, { sidebar: { unread: "seen" } },
   ]) {
     const invalid = structuredClone(data);
     Object.assign(invalid.rows[1], patch);

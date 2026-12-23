@@ -355,6 +355,37 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
       await below("Dig a well").waitFor();
       for (const task of tasks.slice(1)) await release(task.split(" ")[0]);
 
+      // The open chat fails behind another app and Syl restarts. Once it is on screen again it was seen.
+      await page.addInitScript(() => { if (sessionStorage.getItem("behind")) document.hasFocus = () => false; });
+      for (const behind of ["", "yes"]) {
+        await open(find("nav .row").filter({ hasText: "Prune the hedge" }));
+        await hide();
+        await hold("Fail");
+        await send("Fail on purpose");
+        await focus(false);
+        await release("Fail");
+        await is("Prune the hedge", "attention");
+        await page.evaluate((behind) => sessionStorage.setItem("behind", behind), behind);
+        await restart();
+        if (behind) {
+          await is("Prune the hedge", "attention");
+          await focus(true);
+        }
+        await is("Prune the hedge", "open");
+        if (!behind) {
+          // The user's own mark stays on the chat that is open again.
+          await mark(top("Prune the hedge"));
+          await restart();
+          await is("Prune the hedge", "attention");
+          await open(top("Prune the hedge"));
+          await is("Prune the hedge", "open");
+        }
+        await open(below("Dig a well"));
+        await nav();
+        await below("Prune the hedge").waitFor();
+      }
+      await page.evaluate(() => sessionStorage.removeItem("behind"));
+
       // During a search a computer that can't be reached says so where it was chosen.
       await find("#search").fill("tide");
       remote.fedora.blockShell = 500;
