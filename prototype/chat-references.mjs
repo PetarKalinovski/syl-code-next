@@ -47,10 +47,10 @@ function describeWriter(chat, provider, receiver, accounts) {
     chat.owner && known?.get(own)?.owner ? ", from an earlier sign-in" : ", account not known") };
 }
 
-// `rows` holds every chat that can be quoted. `toggle` adds or removes one and
-// returns false when the message has no room for another. A reply can arrive behind
-// the dialog, so ask for the `receiver` and the `latest` state of a chosen chat.
-export function pickReferences({ agents, rows, receiver, latest, chosen, toggle, closed }) {
+// `chats` lists every chat that can be quoted and `receiver` says who gets them.
+// `toggle` adds or removes one and returns false when the message has no room for
+// another. Call the returned function when a reply arrives behind the dialog.
+export function pickReferences({ agents, chats, receiver, chosen, toggle, closed }) {
   const dialog = document.createElement("dialog");
   dialog.id = "reference-picker";
   dialog.setAttribute("aria-labelledby", "reference-title");
@@ -64,6 +64,8 @@ export function pickReferences({ agents, rows, receiver, latest, chosen, toggle,
       <button class="confirm" data-dismiss>Done</button></footer>`;
   document.body.append(dialog);
   const accounts = new Map();
+  // Rows keep their place while the dialog is open, so none moves under the pointer.
+  const rows = [], places = new Map();
   const search = dialog.querySelector("input"), list = dialog.querySelector(".reference-list"), status = dialog.querySelector("[role=status]");
 
   function describe(button) {
@@ -77,35 +79,39 @@ export function pickReferences({ agents, rows, receiver, latest, chosen, toggle,
     button.setAttribute("aria-pressed", String(chosen(rows[button.dataset.index].chat)));
   }
 
-  function render() {
-    const words = terms(search.value);
-    list.innerHTML = rows.map(({ chat, name, place, fields }, index) => !matchesChat(words, fields, chat.history) ? "" :
-      `<button data-index="${index}"><span><span class="clip" dir="auto">${escape(name)}</span>
-        <small><span class="writer"></span> · ${escape(place)}</small></span><em>Other account</em>${icon("check", 16)}</button>`).join("");
-    for (const button of list.children) {
-      describe(button);
-      mark(button);
-    }
-    list.scrollTop = 0;
-    status.textContent = list.children.length ? "" : rows.length ? "No matching chats." : "No other chats on this computer have messages yet.";
-  }
-
+  // Shows the chats that match by now, below those that are already there.
   function refresh() {
+    for (const row of chats()) {
+      const key = JSON.stringify([row.chat.machineId, row.chat.id]);
+      if (!places.has(key)) places.set(key, places.size);
+      rows[places.get(key)] = row;
+    }
     dialog.querySelector("p b").textContent = signInName(receiver());
+    const words = terms(search.value), listed = new Set([...list.children].map(({ dataset }) => dataset.index));
+    list.insertAdjacentHTML("beforeend", rows.map(({ chat, name, place, fields }, index) =>
+      listed.has(String(index)) || !matchesChat(words, fields, chat.history) ? "" :
+        `<button data-index="${index}"><span><span class="clip" dir="auto">${escape(name)}</span>
+          <small><span class="writer"></span> · ${escape(place)}</small></span><em>Other account</em>${icon("check", 16)}</button>`).join(""));
     for (const button of list.children) {
       describe(button);
       mark(button);
     }
+    const empty = rows.length ? "No matching chats." : "No other chats on this computer have messages yet.";
+    if (!list.children.length) status.textContent = empty;
+    else if (status.textContent === empty) status.textContent = "";
   }
 
-  search.oninput = render;
+  search.oninput = () => {
+    list.replaceChildren();
+    status.textContent = "";
+    refresh();
+    list.scrollTop = 0;
+  };
   list.onclick = (event) => {
     const button = event.target.closest("button");
     if (!button) return;
-    const row = Object.assign(rows[button.dataset.index], latest(rows[button.dataset.index].chat));
-    status.textContent = toggle(row.chat) === false
+    status.textContent = toggle(rows[button.dataset.index].chat) === false
       ? `A message can quote up to ${referenceLimits.chats} chats. Remove one to add another.` : "";
-    describe(button);
     mark(button);
   };
   dialog.onkeydown = (event) => {
@@ -130,7 +136,6 @@ export function pickReferences({ agents, rows, receiver, latest, chosen, toggle,
     dialog.remove();
     closed();
   };
-  render();
   refresh();
   dialog.showModal();
   search.focus();

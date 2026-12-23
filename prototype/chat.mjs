@@ -480,28 +480,23 @@ const chatFields = (chat) => [chat.title, stateOf(chat).alias, displayName(state
   importedName(importedGroup(chat)), chat.project || "No project", machine(chat).name];
 
 function chooseReferences() {
-  const chat = current;
-  const work = workFor(chat);
-  const { active, settled } = session.list();
-  const closed = new Set(settled);
+  const work = workFor(current);
   const key = (other) => other.linkKey ? work.references.findIndex((item) => item.key === other.linkKey) : -1;
-  const entry = (other) => ({ chat: other, provider: modelFor(other) });
   refreshPicker = pickReferences({
     agents, receiver: () => receiverOf(current),
-    rows: [...active, ...settled].filter((other) => !same(other, chat) && quotable(other)).map((other) => ({
-      ...entry(other), name: displayName(stateOf(other), other.title), fields: chatFields(other),
-      place: [projectName(other), closed.has(other) && "Closed"].filter(Boolean).join(" · "),
-    })),
-    // A reply that arrives behind the dialog replaces its chat in the session.
-    latest: (other) => entry(session.snapshot().find((row) => same(row.chat, other))?.chat ?? other),
+    chats() {
+      const { active, settled } = session.list();
+      const closed = new Set(settled);
+      return [...active, ...settled].filter((other) => !same(other, current) && quotable(other)).map((other) => ({
+        chat: other, provider: modelFor(other), name: displayName(stateOf(other), other.title), fields: chatFields(other),
+        place: [projectName(other), closed.has(other) && "Closed"].filter(Boolean).join(" · "),
+      }));
+    },
     chosen: (other) => key(other) >= 0,
     toggle(other) {
       const index = key(other);
-      if (index >= 0) work.references = work.references.toSpliced(index, 1);
-      else if (work.references.length >= referenceLimits.chats) return false;
-      else work.references = [...work.references, referenceTo(other)];
-      clearStatus(work);
-      updateQueue();
+      if (index < 0 && work.references.length >= referenceLimits.chats) return false;
+      changeReferences(work, index < 0 ? [...work.references, referenceTo(other)] : work.references.toSpliced(index, 1));
     },
     closed() {
       refreshPicker = undefined;
@@ -1803,7 +1798,7 @@ async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFi
   }
   if (withFiles) {
     if (response.answer) clearFiles(work);
-    else work.fileError = response.error || "The files weren’t sent.";
+    else work.unsentFiles = work.fileError = response.error || "The files weren’t sent.";
   }
   const result = work.finish(turn, response, draft);
   if (result.draft || work.items.length) recoveredWork.add(work);
@@ -1852,6 +1847,13 @@ function clearStatus(work) {
   work.status = "";
   notice();
   return true;
+}
+
+function changeReferences(work, references) {
+  work.references = references;
+  // The files say why they weren't sent as well. A problem with a file itself stays.
+  if (clearStatus(work) && work.fileError === work.unsentFiles) delete work.fileError;
+  updateQueue();
 }
 
 function updateQueue() {
@@ -2200,9 +2202,7 @@ $("#app").addEventListener("click", (event) => {
       break;
     case "drop-reference": {
       const work = workFor(current);
-      work.references = work.references.filter(({ key }) => key !== target.dataset.key);
-      clearStatus(work);
-      updateQueue();
+      changeReferences(work, work.references.filter(({ key }) => key !== target.dataset.key));
       $("#compose textarea").focus();
       break;
     }
