@@ -33,8 +33,12 @@ i { font-family: var(--serif); letter-spacing: -.045em }
 small, time, kbd { font: normal 12px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color: var(--faint) }
 #app { display: flex; height: 100dvh }
 aside {
-  width: clamp(252px,21%,300px); flex: none; display: flex; flex-direction: column;
+  position: relative; width: var(--sidebar, clamp(252px,21%,300px)); max-width: 45%; flex: none; display: flex; flex-direction: column;
   background: #16161b; padding: 0 14px; border-right: 1px solid var(--line);
+}
+.sidebar-grip { position: absolute; inset: 0 0 0 auto; z-index: 2; width: 7px; cursor: ew-resize; touch-action: none }
+.sidebar-grip:is(:hover, :focus-visible)::before {
+  content: ""; position: absolute; inset: 0 0 0 auto; width: 2px; background: var(--lilac);
 }
 .brand { height: 74px; gap: 12px; flex: none; padding-left: 10px }
 .brand i { font-size: 34px; font-weight: 500; line-height: 1.3; color: #ede9fc }
@@ -160,7 +164,7 @@ nav section:is(.now, .missions) { margin-bottom: 14px }
 #chat-options .option { gap: 10px; height: 42px }
 #chat-options .option svg { margin-left: 0; color: var(--lilac) }
 .option.danger, #chat-options .option.danger svg { color: #f3a5a0 }
-#chat-options footer + .option.danger { margin-top: 10px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px }
+#chat-options .rename + .option.danger { margin-top: 10px; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px }
 .menu { width: min(270px, 94vw); padding: 6px; border-radius: 12px }
 :is(.menu, #chat-options)::backdrop { background: #09090f40 }
 .menu .option { height: auto; min-height: 40px; padding: 7px 10px; gap: 10px }
@@ -182,7 +186,7 @@ nav section:is(.now, .missions) { margin-bottom: 14px }
 @media (min-width: 681px) and (hover: hover) and (not (any-pointer: coarse)) {
   .group:not(:hover, :focus-within) .row-action { opacity: 0; width: 0 }
 }
-#chat-options label { display: block; margin: 10px 8px 4px; font-size: 13px; color: #d5d3de }
+#chat-options .rename { margin: 4px 8px 0 }
 #chat-options input {
   display: block; border: 1px solid #ffffff24; background: #1c1c21; border-radius: 8px; padding: 9px;
   color: var(--ink); font-size: 16px; width: 100%; margin-top: 7px;
@@ -336,7 +340,7 @@ dialog::backdrop { background: #09090f91 }
 
 
 @media (max-width: 1000px) {
-  aside { width: 232px; padding: 0 10px }
+  aside { width: var(--sidebar, 232px); padding: 0 10px }
   .project-link { max-width: 26%; font-size: 13px; gap: 4px }
   header { gap: 4px; padding: 0 16px }
   main { --pad: 22px }
@@ -347,7 +351,7 @@ dialog::backdrop { background: #09090f91 }
   #bottom, #remote-bottom { padding-bottom: 22px }
 }
 @media (max-width: 800px) and (min-width: 681px) {
-  aside { width: 207px }
+  aside { width: var(--sidebar, 207px) }
   #new:has(kbd), .find:has(kbd) { gap: 6px; padding-inline: 8px }
   .row { font-size: 12px }
   .tree { margin-left: 10px; padding-left: 3px }
@@ -356,7 +360,8 @@ dialog::backdrop { background: #09090f91 }
   main { --pad: 17px }
 }
 @media (max-width: 680px) {
-  aside, .collapsed aside { display: none; width: min(91vw,370px); padding: 0 14px }
+  aside, .collapsed aside { display: none; width: min(91vw,370px); max-width: none; padding: 0 14px }
+  .sidebar-grip { display: none }
   .drawer aside { display: flex; position: absolute; z-index: 5; inset: 0 auto 0 0 }
   .drawer #scrim { display: block; position: absolute; z-index: 4; inset: 0; background: #09090fa8 }
   .brand { height: 62px }

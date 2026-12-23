@@ -603,6 +603,7 @@ async function exercise(width) {
       const labelled = find(".row").filter({ hasText: "Secret label" });
       await labelled.hover();
       await labelled.locator("[data-action=chat-options]").click();
+      await click("#chat-options [data-rename]");
       const rename = find("dialog[open] input").first();
       await rename.fill("New label");
       await rename.press("Enter");

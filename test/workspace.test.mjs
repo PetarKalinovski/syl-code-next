@@ -62,6 +62,10 @@ test("sidebar sections, computers, local folders and mission tasks collapse inde
     assert.throws(() => store.save({ ...data, folded }), /invalid workspace/);
   assert.deepEqual(store.load(), data);
   delete data.folded;
+  store.save({ ...data, sidebarWidth: 320 });
+  assert.equal(store.load().sidebarWidth, 320);
+  for (const sidebarWidth of [199, 561, 320.5, "320"])
+    assert.throws(() => store.save({ ...data, sidebarWidth }), /invalid workspace/);
   delete data.rows[0].sidebar.collapsed;
   store.save(data);
   assert.deepEqual(store.load(), data);

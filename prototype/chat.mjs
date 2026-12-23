@@ -201,6 +201,7 @@ function toggleFold(key) {
   sidebar();
   saveWorkspace();
 }
+let sidebarWidth = saved?.sidebarWidth;
 const drafts = new Set();
 // Restoring drafts reads it before the task list exists.
 let tasks;
@@ -291,6 +292,8 @@ $("#app").innerHTML = `
     <button id="review-linked" hidden>Review linked request</button>
     <nav aria-label="Conversations"></nav>
     <div id="shelf"></div>
+    <div class="sidebar-grip" tabindex="0" role="separator" aria-label="Resize the sidebar" title="Drag to resize. Double-click to reset."
+      aria-orientation="vertical" aria-valuemin="200" aria-valuemax="560"></div>
   </aside>
   <main>
     <header></header>
@@ -364,6 +367,7 @@ function saveWorkspace(incoming = null, switchKey) {
   }
   const snapshot = {
     ...(folded.size && { folded: [...folded] }),
+    ...(sidebarWidth && { sidebarWidth }),
     ...(legacyProjects.size && { legacyProjects: [...legacyProjects.values()] }),
     ...(quietMode() && { quiet: true }),
     ...(Object.keys(elsewhere).length && { elsewhere }),
@@ -413,6 +417,33 @@ function syncSidebar() {
   $("aside").inert = !open;
   for (const main of document.querySelectorAll("main")) main.inert = mobile && open;
 }
+
+// Wide enough for long titles, or narrow to leave the chat more room. Without a width it follows the window.
+function resizeSidebar(width) {
+  sidebarWidth = width && Math.round(Math.max(200, Math.min(width, 560, innerWidth * 0.45)));
+  if (sidebarWidth) $("#app").style.setProperty("--sidebar", sidebarWidth + "px");
+  else $("#app").style.removeProperty("--sidebar");
+  grip.setAttribute("aria-valuenow", String(sidebarWidth ?? $("aside").offsetWidth));
+}
+const grip = $(".sidebar-grip");
+grip.onpointerdown = (event) => {
+  if (event.button === 0) grip.setPointerCapture(event.pointerId);
+};
+grip.onpointermove = (event) => {
+  if (grip.hasPointerCapture(event.pointerId)) resizeSidebar(event.clientX);
+};
+grip.onpointerup = () => saveWorkspace();
+grip.ondblclick = () => {
+  resizeSidebar();
+  saveWorkspace();
+};
+grip.onkeydown = (event) => {
+  if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+  event.preventDefault();
+  resizeSidebar($("aside").offsetWidth + (event.key === "ArrowRight" ? 24 : -24));
+  saveWorkspace();
+};
+if (sidebarWidth) $("#app").style.setProperty("--sidebar", sidebarWidth + "px");
 
 function toggleNav(visible) {
   if (compact.matches) $("#app").classList.toggle("drawer", visible);

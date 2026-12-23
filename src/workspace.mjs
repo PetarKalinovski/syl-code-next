@@ -146,7 +146,8 @@ function validElsewhere(chats) {
 
 function validWorkspace(value) {
   if (
-    !fields(value, ["version", "projects", "rows", "selected", "grants", "legacyProjects", "quiet", "folded", "choices", "elsewhere"]) ||
+    !fields(value, ["version", "projects", "rows", "selected", "grants", "legacyProjects", "quiet", "folded", "choices", "elsewhere", "sidebarWidth"]) ||
+    (value.sidebarWidth !== undefined && !(Number.isInteger(value.sidebarWidth) && value.sidebarWidth >= 200 && value.sidebarWidth <= 560)) ||
     (value.elsewhere !== undefined && !validElsewhere(value.elsewhere)) ||
     (value.quiet !== undefined && typeof value.quiet !== "boolean") ||
     value.version !== 1 ||

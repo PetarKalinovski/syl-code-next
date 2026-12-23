@@ -91,10 +91,13 @@ export function editChat(key, refresh, { anchor, extra = [] } = {}) {
     <button class="option" data-flag="pinned">${icon("pin", 16)}${next.pinned ? "Pin" : "Unpin"} chat</button>
     <button class="option" data-flag="unread">${icon("chat", 16)}Mark ${next.unread ? "unread" : "read"}</button>
     ${extra.filter((item) => !item.danger).map(row).join("")}
-    <label>Rename chat<input maxlength="100" autocomplete="off" placeholder="Chat name"></label>
-    ${local ? "" : "<p>Only for this session on this computer.</p>"}
-    <p role="alert"></p>
-    <footer>${state.alias ? "<button data-reset>Reset name</button>" : ""}<button data-save>Save name</button></footer>
+    <button class="option" data-rename aria-expanded="false">${icon("write", 16)}Rename chat…</button>
+    <div class="rename" hidden>
+      <input maxlength="100" autocomplete="off" placeholder="Chat name" aria-label="Chat name">
+      ${local ? "" : "<p>Only for this session on this computer.</p>"}
+      <p role="alert"></p>
+      <footer>${state.alias ? "<button data-reset>Reset name</button>" : ""}<button data-save>Save name</button></footer>
+    </div>
     ${extra.filter((item) => item.danger).map(row).join("")}`;
   document.body.append(dialog);
   const input = dialog.querySelector("input");
@@ -133,6 +136,12 @@ export function editChat(key, refresh, { anchor, extra = [] } = {}) {
       } else if (next[flag]) state[flag] = true;
       else delete state[flag];
       commit();
+    } else if (button.hasAttribute("data-rename")) {
+      const form = dialog.querySelector(".rename");
+      form.hidden = !form.hidden;
+      button.setAttribute("aria-expanded", String(!form.hidden));
+      placeMenu(dialog, anchor);
+      if (!form.hidden) input.select();
     } else if (button.hasAttribute("data-reset")) {
       delete state.alias;
       commit();

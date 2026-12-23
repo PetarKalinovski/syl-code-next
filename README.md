@@ -45,6 +45,13 @@ On a Mac, you can also double-click [Syl Code Next.command](desktop/Syl%20Code%2
 
 The project picker manages folders on this computer. Local chats, drafts, closed chats, recent projects and the last local selection return on the next launch. Created directories remain on disk.
 
+### Find your way around
+
+- **⌘N** starts a new chat in the project you are in, and **⌘⇧[** and **⌘⇧]** go to the previous and next chat in the sidebar. On Fedora use Ctrl in place of ⌘.
+- The **…** menu beside a chat’s title has everything you can do with that chat, including the ones it has in the sidebar.
+- Drag the right edge of the sidebar to make room for long titles. Double-click it to go back to the usual width.
+- On a Mac, closing the window leaves Syl running, so replies and tasks go on. Click the Dock icon to bring it back. Quitting while an agent is working asks first. Syl opens where its window was last time.
+
 ### Browse project files
 
 In a local chat with a folder, choose **Project files** in the header, or in the **…** menu beside the title in a narrow window. Open a folder or use **Filter this folder** to narrow the list. Select a file to read it beside the conversation. Use the path above the preview to move back up or **Refresh files** to read changes from disk. On a narrow window, close the overlay to return to your draft.

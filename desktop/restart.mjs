@@ -63,12 +63,17 @@ try {
   // Without missions or computers, the projects are the only section to fold.
   const section = () => page.locator("[data-action=fold-section]");
   await section().click();
+  const wide = () => page.locator("aside").evaluate((node) => node.offsetWidth);
+  const width = await wide();
+  await page.locator(".sidebar-grip").focus();
+  await page.keyboard.press("ArrowRight");
   await page.reload();
   await loaded();
   assert.equal(await draft().inputValue(), "Resume here");
   const restoredPicker = async () => {
     assert.equal(await page.locator("[data-action=models]").innerText(), "Claude Code · Sonnet");
     assert.equal(await section().getAttribute("aria-expanded"), "false");
+    assert.equal(await wide(), width + 24);
     await click("[data-action=models]");
     await page.locator('[data-model="sonnet"][aria-pressed=true]').waitFor();
     await page.keyboard.press("Escape");

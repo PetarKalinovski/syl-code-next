@@ -135,7 +135,7 @@ else
             value: saved
               ? { projects: saved.projects, rows: saved.rows, selected: saved.selected,
                   legacyProjects: saved.legacyProjects, folded: saved.folded, choices: saved.choices,
-                  elsewhere: saved.elsewhere, quiet }
+                  elsewhere: saved.elsewhere, sidebarWidth: saved.sidebarWidth, quiet }
               : null,
             error: loadError,
           };

@@ -126,6 +126,7 @@ async function exercise(width) {
       if (!compact) {
         const long = first + " on the northern loop before the spring survey begins";
         await menu(chat(first));
+        await click("#chat-options [data-rename]");
         await find("#chat-options input").fill(long);
         await find("#chat-options input").press("Enter");
         await find("#chat-options").waitFor({ state: "detached" });
@@ -164,9 +165,27 @@ async function exercise(width) {
         await target.locator("[data-action=close]").waitFor({ state: "attached" });
         await open(second);
         assert.deepEqual(await rest(), idle);
+        // Long titles get more room when the sidebar is made wider, also after a restart. A double click takes it back.
+        const grip = find(".sidebar-grip"), wide = () => find("aside").evaluate((node) => node.offsetWidth);
+        const before = await wide();
+        const box = await grip.boundingBox();
+        await page.mouse.move(box.x + 4, 300);
+        await page.mouse.down();
+        await page.mouse.move(before + 60, 300);
+        await page.mouse.up();
+        assert.equal(await wide(), before + 60);
+        await restart();
+        assert.equal(await wide(), before + 60);
+        await grip.focus();
+        await page.keyboard.press("ArrowLeft");
+        assert.equal(await wide(), before + 36);
+        await grip.dblclick({ position: { x: 4, y: 200 } });
+        assert.equal(await wide(), before);
+        assert.equal((await snapshot()).sidebarWidth, undefined);
         console.log(width, "The keyboard reached both row actions, opened the options, closed the chat and reopened it. The title got its width back each time.");
       }
       await menu(chat(first));
+      await click("#chat-options [data-rename]");
       await find("#chat-options input").fill("   ");
       await click("#chat-options [data-save]");
       await find("#chat-options [role=alert]").filter({ hasText: "Enter a name" }).waitFor();
@@ -237,6 +256,7 @@ async function exercise(width) {
       assert.equal(await chat(alias).locator(".pinned").count(), 0);
       assert.deepEqual(await titles(), [alias, second], "An unread reply keeps its chat at the top");
       await menu(chat(alias));
+      await click("#chat-options [data-rename]");
       await click("#chat-options [data-reset]");
       await open(first);
       assert.equal(await input.inputValue(), prior.draft);
@@ -331,6 +351,7 @@ async function exercise(width) {
       await remote(fedora).filter({ hasText: source.thread.title }).waitFor();
       assert.ok(await focused(on(mac, "open")));
       await menu(remote(mac));
+      await click("#chat-options [data-rename]");
       const rename = find("#chat-options input");
       await rename.fill("Keep editing");
       source.thread.title = "Another label on Fedora";
@@ -602,6 +623,7 @@ async function exercise(width) {
         if (hidden) {
           await nav();
           await menu(remote(mac));
+          await click("#chat-options [data-rename]");
           await rename.fill("Keep editing on Mac");
         }
         return () => { read.resolve(); delete fedora.delayRead; };
@@ -823,6 +845,7 @@ async function exercise(width) {
         await replies.nth(previousCount).waitFor({ state: "attached" });
         await nav();
         await menu(remote(mac));
+        await click("#chat-options [data-rename]");
         await rename.fill("Keep editing");
         const text = start === "Some text" ? "More text" : (start || "Full") + " text behind a dialog";
         const payload = source.messages.find((m) => m.id === id);
@@ -875,6 +898,7 @@ async function exercise(width) {
       console.log(width, "Reconnecting behind Manage preserved manual unread, offline messages and the draft.");
 
       await menu(remote(fedora));
+      await click("#chat-options [data-rename]");
       await find("#chat-options input").fill("Fedora route");
       await click("#chat-options [data-save]");
       await menu(remote(fedora));
@@ -1091,6 +1115,7 @@ async function exercise(width) {
           await search.fill("");
           assert.equal(await remote(fedora).count(), 0);
           await menu(remote(mac));
+          await click("#chat-options [data-rename]");
           await rename.fill("Keep editing on Mac");
           edited.text += " changed again";
           await transcript({ sequence: ++fedora.shell.snapshotSequence, payload: edited });
