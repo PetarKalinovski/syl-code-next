@@ -94,6 +94,7 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
       await hide();
       await click("#feed [data-action=projects]");
       await click("[data-view=open]");
+      await page.locator("#project-picker").waitFor({ state: "detached" });
       await send("Water the roses");
       await fresh();
       await send("Fail on purpose");
@@ -123,7 +124,7 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
       await is("Water the roses", "attention");
       await is("Fail on purpose", "attention");
       await hide();
-      assert.deepEqual((await homeRows()).sort(), [["Fail on purpose", "Failed · Draft"], ["Water the roses", "Finished · Garden"]]);
+      assert.deepEqual((await homeRows()).sort(), [["Fail on purpose", "Failed · Garden"], ["Water the roses", "Finished · Garden"]]);
       await nav();
       await fits("attention");
       await hide();
@@ -235,6 +236,14 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
       await results.nth(1).waitFor({ state: "detached" });
       assert.ok(await results.locator("[data-action=open]").evaluate((node) => node === document.activeElement));
       await open(results);
+      // The chat that got the latest message comes first, so that closed the older one.
+      await nav();
+      await click("#shelf [data-action=closed]");
+      await find("nav .row").filter({ hasText: "Prune the hedge" }).hover();
+      await find("nav .row").filter({ hasText: "Prune the hedge" }).locator("[data-action=reopen]").click();
+      await click("#shelf [data-action=closed]");
+      await open(find("nav .row").filter({ hasText: "Prune the hedge" }));
+      await hide();
 
       // The view follows the clock while the page stays open.
       await fresh();

@@ -126,7 +126,7 @@ nav section:is(.now, .missions) { margin-bottom: 14px }
 }
 .results .row small { display: block }
 .results .row small:empty { display: none }
-.row .found { color: var(--dim) }
+.row .found { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .found mark { background: #c4b5fa2b; color: #e6deff; border-radius: 3px }
 .results .group { justify-content: space-between; margin-left: 9px }
 .results > .group { position: sticky; top: 0; z-index: 1; margin: 0 -7px; padding: 0 7px 0 16px; background: #16161b }
@@ -184,7 +184,7 @@ nav section:is(.now, .missions) { margin-bottom: 14px }
 .group .row-action { width: 28px }
 @media (max-width: 680px), (hover: none), (any-pointer: coarse) { .group .row-action { width: 40px } }
 @media (min-width: 681px) and (hover: hover) and (not (any-pointer: coarse)) {
-  .group:not(:hover, :focus-within) .row-action { opacity: 0; width: 0 }
+  .group:not(:hover, :focus-within) .row-action { opacity: 0; width: 0; overflow: hidden }
 }
 #chat-options .rename { margin: 4px 8px 0 }
 #chat-options input {

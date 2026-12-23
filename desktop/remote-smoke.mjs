@@ -187,6 +187,9 @@ async function exercise(width) {
       await find("#remote-chat .notice").filter({ hasText: "Closed" }).waitFor({ state: "hidden" });
       assert.equal(commands.at(-1).payload.type, "thread.unsettle");
       assert.match(await feed.textContent(), /An update from the trail/);
+      // Closed stays open for the next chat.
+      await sidebar();
+      await find("#shelf [data-action=closed]").click();
 
       await open(mac);
       assert.equal(await field.inputValue(), "Mac draft");

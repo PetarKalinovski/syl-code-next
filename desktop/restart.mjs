@@ -43,7 +43,7 @@ try {
   }, project);
   await click("[data-action=projects]");
   await click("[data-view=open]");
-  await click("#project-picker .confirm");
+  await page.locator("#project-picker").waitFor({ state: "detached" });
   await draft().fill("Refine the project picker");
   await click(".send");
   await page.locator(".response").waitFor();
@@ -115,7 +115,7 @@ try {
   assert.equal(await draft().inputValue(), "Draft reply");
   assert.doesNotMatch(await page.locator(".byline").innerText(), /undefined/);
   assert.equal(await page.locator(".project-link").getAttribute("title"), project);
-  await click("[data-action=closed]");
+  // The closed chats are still listed.
   await click("[data-action=reopen]");
   await click("[data-action=closed]");
   assert.equal(await page.locator(".row").count(), 4);

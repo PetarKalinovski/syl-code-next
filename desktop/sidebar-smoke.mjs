@@ -243,8 +243,9 @@ async function exercise(width) {
         ["Unrelated field notes", 5, 8]);
       const saved = await snapshot();
       assert.equal(saved.selected, "chat-2");
-      assert.deepEqual(saved.rows.map((row) => row.chat.id), ["chat-2", "chat-1"]);
-      const prior = saved.rows[1];
+      // The chat that last got a message comes first.
+      assert.deepEqual(saved.rows.map((row) => row.chat.id), ["chat-1", "chat-2"]);
+      const prior = saved.rows[0];
       assert.equal(prior.settled, false);
       assert.equal(prior.chat.machineId, "local");
       assert.equal(prior.chat.history.length, 4);
@@ -280,6 +281,7 @@ async function exercise(width) {
       await hide();
       await click("header [data-action=attach]");
       await click("#project-picker [data-view=open]");
+      await page.locator("#project-picker").waitFor({ state: "detached" });
       assert.match(await find("[data-action=mode]").innerText(), /Auto/);
       await writeFile(join(bin, "hold"), "");
       await submit("Check crossing options");
@@ -952,6 +954,8 @@ async function exercise(width) {
       await on(fedora, "open").click();
       await feed.filter({ hasText: partial.text }).waitFor();
       await nav();
+      assert.equal(await search.inputValue(), "Fedora route", "The results stay to open the next one");
+      await search.fill("");
       assert.equal(await remote(fedora).count(), 0);
       assert.equal(commands.length, priorCommands);
       console.log(width, "Closed Fedora chat stayed hidden on echoes and resurfaced unread on longer and equal-length edits from the catalog.");
@@ -1130,6 +1134,7 @@ async function exercise(width) {
         }
         assert.ok(await focused(rename));
         await esc();
+        await search.fill("");
         await markAndHide();
         assert.equal(commands.length, priorCommands);
       }
@@ -1218,6 +1223,9 @@ async function exercise(width) {
       assert.equal(commands.at(-1).payload.type, "thread.unsettle");
       assert.doesNotMatch(JSON.stringify(await snapshot()), /Fedora route|Mac draft/);
       await nav();
+      // The filter it was opened from is still on.
+      assert.equal(await find("#chat-filter").inputValue(), "waiting");
+      await filter("");
       await on(mac, "open").click();
       assert.equal(await field.inputValue(), "Mac draft");
       assert.equal(await remote(fedora).locator(".unread").count(), 0);
@@ -1273,6 +1281,7 @@ async function exercise(width) {
       assert.equal(await scroll.evaluate((node) => node.scrollTop), 70);
       await nav();
       assert.equal(await linked.locator(".unread").count(), 1, "Offscreen linked reply");
+      await filter("");
       // Coming back to the window isn't enough while the reply is below the fold.
       await hide();
       const focus = (value) => page.evaluate((value) => {

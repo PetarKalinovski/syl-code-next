@@ -615,7 +615,7 @@ function row(chat, closed = false, mission = false, top, found) {
         title="${escape([title, reference || chat.project].filter(Boolean).join(" · "))}">
       <span><span class="row-name">${markers(state)}<span class="clip">${escape(title)}</span></span>${top ? topLine(topStatus(chat), placeOf(chat)) : (summary
         ? `<small class="mission-status clip">${escape([folderLabel(chat.project), modelFor(chat)].filter(Boolean).join(" · "))}</small>`
-        : `<small>${escape(subtitle)}</small>`) + (found ? `<small class="found clip">${escape(found[0])}<mark>${escape(found[1])}</mark>${escape(found[2])}</small>` : "") + badge}</span>
+        : `<small>${escape(subtitle)}</small>`) + (found ? `<small class="found">${escape(found[0])}<mark>${escape(found[1])}</mark>${escape(found[2])}</small>` : "") + badge}</span>
       ${top || (badge && !read) ? "" : session.draft(chat) || work?.files || work?.references.length ? "<em>Draft</em>" : time ? `<time>${escape(time)}</time>` : ""}
     </button>
     ${top ? fold : ""}
@@ -718,6 +718,7 @@ function sidebar() {
   const all = pinnedFirst([...drafts, ...active], stateOf);
   const filter = query.trim().toLowerCase();
   const restoreScroll = keepScroll(filter || (showClosed ? "closed" : category || "active"));
+  if (!filter && !showClosed && !category) opened = null;
   const extra = remote?.list(filter, showClosed, category, opened === "remote");
   // A search doesn't stop the work, and the new chat page still lists it.
   const top = new Map();
@@ -1323,6 +1324,8 @@ function deleteChats(list) {
     log.delete(chat);
   }
   for (const { legacy } of allChats()) if (imports.has(legacy?.parent)) legacy.parent = null;
+  // A coordinator's model isn't what the next chat should start with.
+  if (open?.mission) for (const key of ["model", "agent"]) delete open[key];
   if (next) openChat(next, true, true, true);
   else if (open) start(open.machineId, open.project);
   else {
