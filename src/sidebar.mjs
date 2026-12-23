@@ -1,3 +1,5 @@
+import { validChatId } from "./catalog.mjs";
+
 export function validAlias(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 100 &&
     value === value.trim() && value.isWellFormed() && !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(value);
@@ -212,6 +214,7 @@ export function observeTranscript(state, messages, { visible, inView, through, o
       (state.pendingRows ??= new Map()).set(id, index);
   }
   state.loaded = true;
+  state.readTo = messages.findLast(({ id }) => state.messages?.get(id)?.baseline)?.id ?? state.readTo;
   if (visible) {
     readVisible(state, inView);
     // A later message says nothing about a request that also came unseen.
@@ -246,6 +249,7 @@ export function observeRemote(state, chat, visible, inFront = visible) {
     if (!state.known || change !== "new") return;
     newMessage(state, messageId, messageSequence ?? snapshotSequence, chat.closed);
   }
+  if (!state.known) state.readTo = chat.messageId;
   chat.earlierMessages?.forEach(announce);
   announce(chat);
   if (state.known && approval) {
@@ -267,23 +271,32 @@ export function observeRemote(state, chat, visible, inFront = visible) {
 
 const isListed = (state, chat) => !chat.closed || Boolean(state.surfaced);
 
-// What a restart must not lose about a chat elsewhere: that it works or needs a look, that a new
-// message brought it back after it was closed, and the last message of a run that was marked read.
+// What a restart must not lose about a chat elsewhere that works or needs a look. With the replies
+// and the request known before it, the next list shows what is new, as after a lost connection.
 export function rememberRemote(state, chat) {
-  const unread = hasUnread(state);
-  if (!isListed(state, chat) || !(chat.activity || unread)) return;
+  if (!isListed(state, chat) || !(chat.activity || hasUnread(state))) return;
+  // An ID the workspace can't hold must not keep the rest from being saved.
+  const unseen = [...state.unseenMessages ?? []].filter(validChatId);
+  // What came before an announced reply can still be missing here. Otherwise all of it is known.
+  const readTo = unseen.includes(chat.messageId) ? state.readTo : chat.messageId;
   return {
-    ...(unread && { unread }), ...(chat.closed && { surfaced: true }),
-    ...(state.run?.read && { read: chat.messageId ?? null }),
+    ...(validChatId(readTo) && { readTo }), ...(unseen.length && { unseen }), ...(state.unread && { unread: state.unread }),
+    ...(state.approvalId && { approval: state.approvalId }), ...(chat.closed && { surfaced: true }),
+    ...(state.run && { run: state.run.read ? "read" : "unread" }),
   };
 }
 
-// Call this once, after the first list from its computer was observed.
-export function restoreRemote(state, chat, { unread, surfaced, read }) {
-  if (chat.closed && surfaced) state.surfaced = true;
-  if (!isListed(state, chat)) return;
-  const acknowledged = read !== undefined && read === (chat.messageId ?? null);
-  if (acknowledged && state.run) state.run.read = true;
-  const working = chat.activity && read === undefined;
-  if (unread || !(acknowledged || working)) markUnread(state);
+// Call this before the first list from its computer is observed. No text was kept, so an edit
+// made in the meantime to a reply that is known here can't be told apart.
+export function restoreRemote(state, { readTo, unseen = [], unread, approval, surfaced, run }) {
+  state.known = true;
+  state.closed = Boolean(surfaced);
+  state.approvalId = approval;
+  state.readTo = readTo;
+  state.messages = new Map(unseen.map((id) => [id, { source: "catalog" }]));
+  if (readTo) state.messages.set(readTo, { source: "catalog", baseline: true });
+  if (unseen.length) state.unseenMessages = new Set(unseen);
+  if (unread) state.unread = unread;
+  if (surfaced) state.surfaced = true;
+  if (run) state.run = run === "read" ? { read: true } : {};
 }

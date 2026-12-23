@@ -103,8 +103,11 @@ function validSidebar(state) {
     (state.collapsed === undefined || state.collapsed === true) &&
     (state.alias === undefined || validAlias(state.alias)) &&
     (state.pinned === undefined || state.pinned === true) &&
-    (state.unread === undefined || state.unread === true || state.unread === "automatic");
+    validUnread(state.unread);
 }
+
+// Made by the user, or because nobody was looking.
+const validUnread = (mark) => mark === undefined || mark === true || mark === "automatic";
 
 // Chats on other computers that work or need a look, by [computer, environment, chat].
 function validElsewhere(chats) {
@@ -114,9 +117,11 @@ function validElsewhere(chats) {
     try {
       const ids = JSON.parse(key);
       return Array.isArray(ids) && ids.length === 3 && known.has(ids[0]) && ids.every(validId) && JSON.stringify(ids) === key &&
-        fields(marks, ["unread", "surfaced", "read"]) &&
-        [marks.unread, marks.surfaced].every((mark) => mark === undefined || mark === true) &&
-        (marks.read === undefined || marks.read === null || validId(marks.read));
+        fields(marks, ["readTo", "unseen", "unread", "approval", "surfaced", "run"]) && validUnread(marks.unread) &&
+        [marks.readTo, marks.approval].every((id) => id === undefined || validId(id)) &&
+        (marks.unseen === undefined || (Array.isArray(marks.unseen) && marks.unseen.length > 0 && marks.unseen.every(validId) &&
+          new Set(marks.unseen).size === marks.unseen.length)) &&
+        (marks.surfaced === undefined || marks.surfaced === true) && [undefined, "read", "unread"].includes(marks.run);
     } catch {
       return false;
     }

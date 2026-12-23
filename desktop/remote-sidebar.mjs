@@ -64,11 +64,10 @@ export function mountRemotes({
       const loaded = selected?.host === host && selected.ref.connectionId === host.connectionId &&
         selected.ref.chatId === chat.id && !selected.error && Boolean(selected.view);
       const inFront = loaded && isInFront(), visible = loaded && isVisibleChat();
-      const state = stateOf(host, chat.id);
-      observeRemote(state, chat, visible, inFront);
-      const id = key(ref(host, chat.id));
-      if (restored.has(id)) restoreRemote(state, chat, restored.get(id));
+      const state = stateOf(host, chat.id), id = key(ref(host, chat.id));
+      if (restored.has(id)) restoreRemote(state, restored.get(id));
       restored.delete(id);
+      observeRemote(state, chat, visible, inFront);
     }
     // The list is sorted by recency. Apply the snapshot before any newer
     // events in the same delivery advance this computer's shared sequence.

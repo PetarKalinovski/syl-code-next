@@ -376,14 +376,15 @@ test("chats on other computers that work or need a look are saved by ID", (t) =>
   const key = (...ids) => JSON.stringify(ids);
   const first = key("fedora-1", "lab", "chat-1");
   const data = { ...workspace(), elsewhere: {
-    [first]: { unread: true, surfaced: true }, [key("pi", "lab", "chat-1")]: {},
-    [key("pi", "lab", "chat-2")]: { read: "message-1" }, [key("pi", "lab", "chat-3")]: { read: null },
+    [first]: { readTo: "message-1", unseen: ["message-2", "message-3"], unread: true, surfaced: true }, [key("pi", "lab", "chat-1")]: {},
+    [key("pi", "lab", "chat-2")]: { readTo: "message-1", approval: "ask", run: "read" }, [key("pi", "lab", "chat-3")]: { unread: "automatic", run: "unread" },
   } };
   store.save(data);
   assert.deepEqual(store.load(), data);
   for (const id of [key("unknown", "lab", "chat-1"), key("pi", "lab"), key("pi", "", "chat-1"), key("pi", "lab", 1), first + " ", "pi", key("pi", "lab", "x".repeat(513))])
     assert.throws(() => store.save({ ...data, elsewhere: { [id]: {} } }), /invalid workspace/, id);
-  for (const marks of [null, [], true, { unread: false }, { surfaced: 1 }, { read: "" }, { read: true }, { title: "Private" }])
+  for (const marks of [null, [], true, { unread: false }, { unread: "seen" }, { surfaced: 1 }, { readTo: "" }, { readTo: null }, { approval: true },
+    { unseen: [] }, { unseen: ["a", "a"] }, { unseen: ["a", ""] }, { unseen: "a" }, { run: true }, { title: "Private" }])
     assert.throws(() => store.save({ ...data, elsewhere: { [first]: marks } }), /invalid workspace/);
   for (const elsewhere of [[], [first], null, "pi"])
     assert.throws(() => store.save({ ...data, elsewhere }), /invalid workspace/);

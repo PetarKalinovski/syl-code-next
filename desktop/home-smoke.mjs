@@ -433,7 +433,8 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
       // Another computer behind the same name starts without them.
       say("The wind turned.");
       await is("Map the shoreline", "attention");
-      assert.deepEqual((await snapshot()).elsewhere, { [JSON.stringify([remote.fedora.id, remote.fedora.environment.environmentId, "chat-1"])]: { unread: true } });
+      assert.deepEqual((await snapshot()).elsewhere, { [JSON.stringify([remote.fedora.id, remote.fedora.environment.environmentId, "chat-1"])]:
+        { readTo: source.messages.at(-2).id, unseen: [source.messages.at(-1).id] } });
       await restart();
       remote.fedora.environment.environmentId = "replacement";
       await nav();
@@ -538,7 +539,10 @@ async function elsewhere(width) {
       await row(walk).waitFor({ state: "detached" });
       say(walk, "Bring a coat.");
       await is(walk, "attention");
-      assert.deepEqual((await snapshot()).elsewhere, { [id(shoreline)]: { unread: true }, [id(walk)]: { unread: true, surfaced: true } });
+      // The list named no message of the second one before this reply.
+      const [read, tide] = shoreline.messages.slice(-2), unseen = [walk.messages.at(-1).id];
+      assert.deepEqual((await snapshot()).elsewhere,
+        { [id(shoreline)]: { readTo: read.id, unseen: [tide.id], run: "unread" }, [id(walk)]: { unseen, surfaced: true } });
       await restart();
       await connected();
       await is(shoreline, "attention");
@@ -554,7 +558,7 @@ async function elsewhere(width) {
       await row(walk).waitFor({ state: "detached" });
       await mark(shoreline);
       await is(shoreline, "working");
-      assert.deepEqual((await snapshot()).elsewhere, { [id(shoreline)]: { read: shoreline.messages.at(-1).id } });
+      assert.deepEqual((await snapshot()).elsewhere, { [id(shoreline)]: { readTo: shoreline.messages.at(-1).id, run: "read" } });
       await restart();
       await connected();
       await is(shoreline, "working");
@@ -570,9 +574,63 @@ async function elsewhere(width) {
       works(shoreline, false);
       await connected();
       await is(shoreline, "attention");
+      await mark(shoreline);
+
+      // A request or a reply that came while Syl was closed is new, whatever was read before. Its stop doesn't hide that.
+      const ask = (request) => {
+        shoreline.thread.pendingRuntimeRequest = request;
+        fedora.emit(shoreline.thread);
+      };
+      for (const [news, answered] of [
+        [() => ask({ id: "ask", kind: "command", createdAt: new Date().toISOString() }), () => ask(null)],
+        [() => say(shoreline, "Rain by noon."), () => {}],
+      ]) {
+        for (const read of [true, false]) {
+          works(shoreline, true);
+          await is(shoreline, "working");
+          if (read) {
+            await mark(shoreline);
+            await mark(shoreline);
+          }
+          await restart();
+          news();
+          await connected();
+          await is(shoreline, "attention");
+          await nav();
+          const top = row(shoreline, "nav .now");
+          await top.locator(".turn-status").waitFor();
+          answered();
+          works(shoreline, false);
+          await top.locator(".turn-status").waitFor({ state: "detached" });
+          await top.locator(".unread").waitFor();
+          await mark(shoreline);
+          await quietNow(shoreline);
+        }
+      }
+
+      // A reply above the visible part stays unread through a restart, until it was on screen.
+      say(shoreline, "Mind the third bridge.");
+      say(shoreline, "Every step of the way\n".repeat(60));
+      const bridge = find("#remote-feed").getByText("Mind the third bridge.");
+      for (const again of [true, false]) {
+        await open(shoreline);
+        await bridge.waitFor({ state: "attached" });
+        await away();
+        await is(shoreline, "attention");
+        if (!again) break;
+        await restart();
+        await connected();
+      }
+      await open(shoreline);
+      await bridge.scrollIntoViewIfNeeded();
+      await is(shoreline, "open");
+      await away();
+      await quietNow(shoreline);
       assert.deepEqual(remote.commands, [], "Nothing changed on its computer");
 
       // Names stay hidden while a search and Quiet mode are on, also when something changes.
+      say(shoreline, "The path is dry again.");
+      await is(shoreline, "attention");
       await find("#search").fill("nothing like this");
       await find("[data-action=quiet]").click();
       works(walk, true);
@@ -609,7 +667,7 @@ async function elsewhere(width) {
       await nav();
       await place.click();
       await is(shoreline, "open");
-      console.log(width, "On another computer, a stop while a chat opened counted as seen and a mark made meanwhile stayed. A restart kept unread, working and read runs apart, brought back a closed chat with a new reply and kept Hide here. A reconnect left the search and the unsent reply alone.");
+      console.log(width, "On another computer, a stop while a chat opened counted as seen and a mark made meanwhile stayed. A restart kept unread, working and read runs apart, brought back a closed chat with a new reply and kept Hide here. What came while Syl was closed was new, and a reply out of view stayed unread. A reconnect left the search and the unsent reply alone.");
     });
   } finally {
     await rm(profile, { recursive: true, force: true });
