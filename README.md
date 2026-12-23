@@ -93,7 +93,7 @@ Select a local project and open **Toggle terminal** in the chat header. The draw
 
 - Toggle the drawer with **Ctrl + backtick** or hide it with its × button. Open it again to return to the same shell and scrollback. Chats in the same project share a shell. Selecting another project keeps the previous one running.
 - Drag the top edge to resize, or focus it and use the arrow keys. Use Control+C to interrupt a foreground command.
-- To finish, type `exit` or use **End shell** and confirm. **Restart** starts a fresh shell. Reloading or closing the app ends its terminal sessions. Terminal output stays out of the saved chat. Your shell may keep its own command history.
+- To finish, type `exit` or use **End shell** and confirm. **Restart** starts a fresh shell. Quitting the app ends its terminal sessions. On a Mac, closing the window keeps them. Terminal output stays out of the saved chat. Your shell may keep its own command history.
 
 Opening the terminal requires a verified project on this computer. If you replace a project folder, use **Open folder** to select the replacement. End the original shell and choose **Restart** to open the new directory. A live Fedora window uses its own host. The offline demo only simulates shell commands.
 

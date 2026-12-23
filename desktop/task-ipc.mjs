@@ -461,6 +461,7 @@ export function attachTasks({ contents, trusted, ipcMain, load, verifyGrant, pro
       }
     },
     stopAll,
+    working: () => [...jobs.values()].some((job) => !job.forgotten && !finished(job.record)),
     agentTasks,
   };
 }

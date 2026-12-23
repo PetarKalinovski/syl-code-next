@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, screen, shell } from "electron";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -24,6 +24,7 @@ import { projectAccess } from "./projects.mjs";
 import { webLink } from "../src/web-links.mjs";
 import { attachHosting } from "./hosting.mjs";
 import { attachLinkedChats } from "./linked-ipc.mjs";
+import { keepWorking, saveBounds, savedBounds, withoutReload } from "./window.mjs";
 
 protocol.registerSchemesAsPrivileged([{
   scheme: "syl-media",
@@ -41,11 +42,13 @@ const page = join(import.meta.dirname, "index.html");
 if (!app.requestSingleInstanceLock()) app.quit();
 else
   app.whenReady().then(async () => {
+    const { maximized, ...bounds } = savedBounds(app.getPath("userData"), screen.getAllDisplays());
     const win = new BrowserWindow({
       title: "Syl Code Next",
       icon: app.isPackaged && process.platform === "linux" ? join(process.resourcesPath, "../syl.png") : undefined,
       width: 1170,
       height: 810,
+      ...bounds,
       minWidth: 360,
       minHeight: 390,
       backgroundColor: "#1c1c21",
@@ -58,7 +61,7 @@ else
         partition: "syl-local",
       },
     });
-    let quiet = false;
+    let quiet = false, replying = false;
     app.on("second-instance", () => {
       if (quiet) return;
       if (win.isMinimized()) win.restore();
@@ -88,6 +91,7 @@ else
       const template = updateMenu(Menu.getApplicationMenu().items, checkForUpdates);
       Menu.setApplicationMenu(Menu.buildFromTemplate(template));
     }
+    if (app.isPackaged) Menu.setApplicationMenu(Menu.buildFromTemplate(withoutReload(Menu.getApplicationMenu().items)));
     const profile = app.getPath("userData");
     const store = createWorkspaceStore(profile);
     let access;
@@ -143,6 +147,7 @@ else
         const switched = tasks.saving(snapshot, switchKey);
         const data = { ...snapshot, version: 1, grants: access.remember(snapshot.projects) };
         quiet = snapshot.quiet === true;
+        replying = snapshot.rows.some((row) => row.inFlight);
         store.save(data);
         switched();
         // Check delegated results before waking readers of the shared history.
@@ -205,6 +210,10 @@ else
     attachComputer({ contents, trusted, ipcMain, clipboard, hostname: gatewayHost(profile) });
     attachTerminals({ contents, trusted, ipcMain, verifyGrant: (root, path) => access.verifyGrant(root, path) });
     app.on("window-all-closed", () => app.quit());
-    win.once("ready-to-show", () => win.show());
+    keepWorking({ app, win, dialog, save: () => saveBounds(profile, win), working: () => replying || tasks.working() });
+    win.once("ready-to-show", () => {
+      if (maximized) win.maximize();
+      win.show();
+    });
     await win.loadFile(page);
   });

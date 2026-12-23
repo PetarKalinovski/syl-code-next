@@ -20,6 +20,10 @@ BrowserWindow.prototype.show = BrowserWindow.prototype.showInactive = function (
   shown.add(this);
   this.emit("show");
 };
+BrowserWindow.prototype.hide = function () {
+  shown.delete(this);
+  this.emit("hide");
+};
 BrowserWindow.prototype.isVisible = function () { return shown.has(this); };
 BrowserWindow.prototype.focus = () => {};
 
