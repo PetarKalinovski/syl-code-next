@@ -39,6 +39,7 @@ export function hasUnread(state) {
 }
 
 export function markRead(state) {
+  for (const id of state.unseenMessages ?? []) reached(state, id);
   delete state.unread;
   delete state.unseenMessages;
   delete state.pendingRows;
@@ -118,6 +119,12 @@ function rememberMessage(state, id, revision, source, eventSequence, snapshotSeq
   // An empty transcript row has a known revision. An ID-only announcement doesn't.
   return !previous || previous.revision !== undefined || (previous.initialPlaceholder && (state.loaded || source === "catalog"))
     ? "new" : "unchanged";
+}
+
+// The last message that is no news. A restart has no sequences, so whatever follows it is new then.
+// One that is in the transcript already comes before the last one there.
+function reached(state, id) {
+  if (!state.known || !state.messages.get(id).baseline) state.knownTo = id;
 }
 
 const afterChoice = (sequence, through) => through === undefined || sequence === undefined || sequence > through;
@@ -214,7 +221,7 @@ export function observeTranscript(state, messages, { visible, inView, through, o
       (state.pendingRows ??= new Map()).set(id, index);
   }
   state.loaded = true;
-  state.readTo = messages.findLast(({ id }) => state.messages?.get(id)?.baseline)?.id ?? state.readTo;
+  state.knownTo = messages.findLast(({ id }) => state.messages?.get(id)?.baseline)?.id ?? state.knownTo;
   if (visible) {
     readVisible(state, inView);
     // A later message says nothing about a request that also came unseen.
@@ -246,10 +253,9 @@ export function observeRemote(state, chat, visible, inFront = visible) {
       const entry = state.messages.get(messageId);
       if (messageSequence > (entry.idOnlyAt ?? -1)) entry.idOnlyAt = messageSequence;
     }
-    if (!state.known || change !== "new") return;
-    newMessage(state, messageId, messageSequence ?? snapshotSequence, chat.closed);
+    if (state.known && change === "new") newMessage(state, messageId, messageSequence ?? snapshotSequence, chat.closed);
+    if (messageId && !state.unseenMessages?.has(messageId)) reached(state, messageId);
   }
-  if (!state.known) state.readTo = chat.messageId;
   chat.earlierMessages?.forEach(announce);
   announce(chat);
   if (state.known && approval) {
@@ -276,11 +282,19 @@ const isListed = (state, chat) => !chat.closed || Boolean(state.surfaced);
 export function rememberRemote(state, chat) {
   if (!isListed(state, chat) || !(chat.activity || hasUnread(state))) return;
   // An ID the workspace can't hold must not keep the rest from being saved.
-  const unseen = [...state.unseenMessages ?? []].filter(validChatId);
-  // What came before an announced reply can still be missing here. Otherwise all of it is known.
-  const readTo = unseen.includes(chat.messageId) ? state.readTo : chat.messageId;
+  const list = (name, ids) => {
+    const valid = [...new Set(ids)].filter(validChatId);
+    return valid.length && { [name]: valid };
+  };
+  // The list can be behind the transcript, or go back to an earlier message when the last one is removed.
+  const latest = state.unseenMessages?.has(chat.messageId) ? [] : [chat.messageId];
   return {
-    ...(validChatId(readTo) && { readTo }), ...(unseen.length && { unseen }), ...(state.unread && { unread: state.unread }),
+    ...list("known", [state.knownTo, ...latest]), ...list("unseen", state.unseenMessages),
+    // Their text is still to come, which makes them new.
+    ...list("blank", [...state.messages ?? []]
+      .filter(([, { revision, initialPlaceholder }]) => revision === "" || (initialPlaceholder && !revision)).map(([id]) => id)),
+    // With its transcript known, everything after the known messages is new, not just the last one.
+    ...(state.loaded && { loaded: true }), ...(state.unread && { unread: state.unread }),
     ...(state.approvalId && { approval: state.approvalId }), ...(chat.closed && { surfaced: true }),
     ...(state.run && { run: state.run.read ? "read" : "unread" }),
   };
@@ -288,13 +302,15 @@ export function rememberRemote(state, chat) {
 
 // Call this before the first list from its computer is observed. No text was kept, so an edit
 // made in the meantime to a reply that is known here can't be told apart.
-export function restoreRemote(state, { readTo, unseen = [], unread, approval, surfaced, run }) {
+export function restoreRemote(state, { known = [], unseen = [], blank = [], loaded, unread, approval, surfaced, run }) {
   state.known = true;
   state.closed = Boolean(surfaced);
   state.approvalId = approval;
-  state.readTo = readTo;
+  state.knownTo = known[0];
   state.messages = new Map(unseen.map((id) => [id, { source: "catalog" }]));
-  if (readTo) state.messages.set(readTo, { source: "catalog", baseline: true });
+  for (const id of known) state.messages.set(id, { source: "catalog", baseline: true });
+  for (const id of blank) state.messages.set(id, { source: "thread", baseline: true, revision: "" });
+  if (loaded) state.loaded = true;
   if (unseen.length) state.unseenMessages = new Set(unseen);
   if (unread) state.unread = unread;
   if (surfaced) state.surfaced = true;

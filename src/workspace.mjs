@@ -117,11 +117,11 @@ function validElsewhere(chats) {
     try {
       const ids = JSON.parse(key);
       return Array.isArray(ids) && ids.length === 3 && known.has(ids[0]) && ids.every(validId) && JSON.stringify(ids) === key &&
-        fields(marks, ["readTo", "unseen", "unread", "approval", "surfaced", "run"]) && validUnread(marks.unread) &&
-        [marks.readTo, marks.approval].every((id) => id === undefined || validId(id)) &&
-        (marks.unseen === undefined || (Array.isArray(marks.unseen) && marks.unseen.length > 0 && marks.unseen.every(validId) &&
-          new Set(marks.unseen).size === marks.unseen.length)) &&
-        (marks.surfaced === undefined || marks.surfaced === true) && [undefined, "read", "unread"].includes(marks.run);
+        fields(marks, ["known", "unseen", "blank", "loaded", "unread", "approval", "surfaced", "run"]) && validUnread(marks.unread) &&
+        [marks.known, marks.unseen, marks.blank].every((ids) => ids === undefined || (Array.isArray(ids) && ids.length > 0 &&
+          ids.every(validId) && new Set(ids).size === ids.length)) &&
+        [marks.loaded, marks.surfaced].every((mark) => mark === undefined || mark === true) &&
+        (marks.approval === undefined || validId(marks.approval)) && [undefined, "read", "unread"].includes(marks.run);
     } catch {
       return false;
     }
