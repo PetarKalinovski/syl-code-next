@@ -63,15 +63,15 @@ export function pickReferences({ agents, chats, receiver, chosen, toggle, closed
     <footer><small>The newest messages go first, up to ${referenceLimits.characters.toLocaleString("en-US")} characters in total.</small>
       <button class="confirm" data-dismiss>Done</button></footer>`;
   document.body.append(dialog);
-  const accounts = new Map();
+  const accounts = new Map(), asked = new Set();
   // Rows keep their place while the dialog is open, so none moves under the pointer.
   const rows = [], places = new Map();
   const search = dialog.querySelector("input"), list = dialog.querySelector(".reference-list"), status = dialog.querySelector("[role=status]");
 
   function describe(button) {
-    const { chat, provider } = rows[button.dataset.index];
+    const { chat, provider, place } = rows[button.dataset.index];
     const { text, other } = describeWriter(chat, provider, receiver(), accounts);
-    button.querySelector(".writer").textContent = text;
+    button.querySelector("small").textContent = text + " · " + place;
     button.querySelector("em").hidden = !other;
   }
 
@@ -88,17 +88,23 @@ export function pickReferences({ agents, chats, receiver, chosen, toggle, closed
     }
     dialog.querySelector("p b").textContent = signInName(receiver());
     const words = terms(search.value), listed = new Set([...list.children].map(({ dataset }) => dataset.index));
-    list.insertAdjacentHTML("beforeend", rows.map(({ chat, name, place, fields }, index) =>
+    list.insertAdjacentHTML("beforeend", rows.map(({ chat, name, fields }, index) =>
       listed.has(String(index)) || !matchesChat(words, fields, chat.history) ? "" :
         `<button data-index="${index}"><span><span class="clip" dir="auto">${escape(name)}</span>
-          <small><span class="writer"></span> · ${escape(place)}</small></span><em>Other account</em>${icon("check", 16)}</button>`).join(""));
+          <small></small></span><em>Other account</em>${icon("check", 16)}</button>`).join(""));
     for (const button of list.children) {
       describe(button);
       mark(button);
     }
-    const empty = rows.length ? "No matching chats." : "No other chats on this computer have messages yet.";
-    if (!list.children.length) status.textContent = empty;
-    else if (status.textContent === empty) status.textContent = "";
+    const empty = ["No other chats on this computer have messages yet.", "No matching chats."];
+    if (!list.children.length) status.textContent = empty[Number(rows.length > 0)];
+    else if (empty.includes(status.textContent)) status.textContent = "";
+    // A reply can bring the first chat of a provider, or a mission's next coordinator.
+    const signedIn = rows.filter(({ chat }) => chat.owner || chat.agent?.profile).map(({ provider }) => provider);
+    const unchecked = [...new Set([receiver().provider, ...signedIn])].filter((provider) => !asked.has(provider));
+    if (!unchecked.length) return;
+    for (const provider of unchecked) asked.add(provider);
+    checkAccounts(agents, unchecked, accounts).then(refresh);
   }
 
   search.oninput = () => {
@@ -139,8 +145,6 @@ export function pickReferences({ agents, chats, receiver, chosen, toggle, closed
   refresh();
   dialog.showModal();
   search.focus();
-  const signedIn = rows.filter(({ chat }) => chat.owner || chat.agent?.profile).map(({ provider }) => provider);
-  checkAccounts(agents, [...new Set([receiver().provider, ...signedIn])], accounts).then(refresh);
   return refresh;
 }
 
