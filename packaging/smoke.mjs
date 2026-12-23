@@ -92,14 +92,16 @@ async function renderer(resources, revision, temp, target) {
       const search = page.locator("#search");
       await page.keyboard.press(modifier + "+k");
       assert.ok(await search.evaluate((input) => input === document.activeElement));
-      await page.locator("nav [data-remote]").first().waitFor();
+      await page.locator("#shelf [data-remote]").first().waitFor();
       await search.fill("draft");
       await page.keyboard.press("Escape");
       await page.keyboard.press("Shift+Tab");
       const hints = page.locator("#new kbd, #search + kbd");
       assert.deepEqual(await hints.allTextContents(), target === "mac"
         ? ["⇧ ⌘ O", "⌘ K"] : ["Ctrl+Shift+O", "Ctrl+K"]);
-      assert.equal(await hints.filter({ visible: true }).count(), width <= 680 ? 0 : 2);
+      // The narrower sidebar has no room for the search hint.
+      assert.deepEqual(await hints.filter({ visible: true }).allTextContents(),
+        width <= 680 ? [] : target === "mac" ? ["⇧ ⌘ O"] : ["Ctrl+Shift+O"]);
       assert.ok(await page.locator("#new .clip").evaluate((label) => label.scrollWidth <= label.clientWidth),
         "The New chat label must fit beside its shortcut");
       await page.keyboard.press(modifier + "+Shift+o");
