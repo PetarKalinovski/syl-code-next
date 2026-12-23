@@ -19,23 +19,24 @@ function checkAccounts(agents, providers, accounts) {
   }));
 }
 
+// Whether a sign-in leads to the account a chat uses. It has a profile where the
+// owner alone doesn't tell accounts apart.
+const isKnown = (signIn) => Boolean(signIn?.owner || signIn?.profile);
+const leadsTo = (signIn, { owner, agent }) => isKnown(signIn) && signIn.owner === owner &&
+  (!signIn.profile || signIn.profile === agent?.profile);
+
 // The name of the sign-in that leads to the account a chat uses, if one does.
-function signInOf({ owner, unverified, agent }, known) {
-  if (unverified) return;
-  return [agent?.account ?? "", ...known.keys()].find((label) => {
-    const now = known.get(label);
-    return now?.owner ? now.owner === owner : Boolean(now?.profile) && now.profile === agent?.profile;
-  });
-}
+const signInOf = (chat, known) => chat.unverified ? undefined :
+  [chat.agent?.account ?? "", ...known.keys()].find((label) => leadsTo(known.get(label), chat));
 
 function describeWriter(chat, provider, receiver, accounts) {
   const names = writersOf(chat.history);
   if (!names.length) return { text: chat.legacy ? "Imported from Syl Code" : "Copied, writer not recorded" };
   const own = chat.agent?.account ?? "";
-  const known = accounts.get(provider), to = accounts.get(receiver.provider)?.get(receiver.account)?.owner;
+  const known = accounts.get(provider), to = accounts.get(receiver.provider)?.get(receiver.account);
   const label = known && signInOf(chat, known);
   const other = names.some((name) => name !== receiver.provider) ||
-    (chat.owner && to ? chat.owner !== to : (label ?? own) !== receiver.account);
+    (chat.owner && isKnown(to) ? !leadsTo(to, chat) : (label ?? own) !== receiver.account);
   // Only a "·" goes before the name of a sign-in, because one can have any words for a name.
   const by = (account) => "By " + names.map((name) => name === provider && account || name).join(" and ");
   if (label !== undefined) {
@@ -43,8 +44,9 @@ function describeWriter(chat, provider, receiver, accounts) {
     return { other, text: oneAccount(chat) ? by(signIn) : by() + ", now with " + signIn };
   }
   const open = !known && !chat.unverified && (chat.owner || chat.agent?.profile);
+  const now = known?.get(own)?.owner;
   return { other, text: by() + (open ? ", checking the account" :
-    chat.owner && known?.get(own)?.owner ? ", from an earlier sign-in" : ", account not known") };
+    chat.owner && now && now !== chat.owner ? ", from an earlier sign-in" : ", account not known") };
 }
 
 // `chats` lists every chat that can be quoted and `receiver` says who gets them.

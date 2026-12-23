@@ -749,12 +749,13 @@ async function exercise(width) {
         const { pickReferences } = await import("/prototype/chat-references.mjs");
         const claude = "Claude Code", ask = { role: "user", text: "?" };
         const by = (provider, more) => ({ role: "assistant", text: "!", ...(provider && { provider }), ...more });
-        const signIns = { [claude]: { "": { owner: "A" }, Mine: { owner: "A" }, Work: { owner: "B" }, "Key one": { profile: "K1" }, "Key two": { profile: "K2" } },
+        const signIns = { [claude]: { "": { owner: "A" }, Mine: { owner: "A" }, Work: { owner: "B" }, "Key one": { owner: "KEY", profile: "K1" }, "Key two": { owner: "KEY", profile: "K2" } },
           Codex: { "": { profile: "C" } }, Antigravity: { "": {} } };
         const chat = (provider, account, chat, ...before) => ({ provider, chat: { history: [ask, ...before, by(provider)], ...chat, agent: { account, profile: chat.profile } } });
         const rows = Object.entries({
           other: chat(claude, "Work", { owner: "B" }), same: chat(claude, "Mine", { owner: "A" }),
           key: chat(claude, "Key one", { owner: "KEY", profile: "K1" }), newKey: chat(claude, "Key one", { owner: "KEY", profile: "K0" }),
+          person: chat(claude, "Key one", { owner: "P", profile: "K1" }), wasPerson: chat("Codex", "", { owner: "P", profile: "C" }),
           earlier: chat(claude, "", { owner: "Z" }), old: chat(claude, "", { profile: "P" }),
           partly: chat(claude, "", { owner: "A", partly: true }), copied: chat(claude, "", { owner: "A" }, by()),
           task: chat(claude, "", { owner: "A" }, by("Codex", { task: {} })), mission: chat(claude, "Work", { owner: "B", mission: {} }),
@@ -781,9 +782,16 @@ async function exercise(width) {
         partly: "By Claude Code, now with Claude Code · Current CLI sign-in · Notes", copied: "By Claude Code, now with Claude Code · Current CLI sign-in · Notes",
         task: "By Codex and Claude Code, now with Claude Code · Current CLI sign-in · Notes +", mission: "By Claude Code, now with Claude Code · Work · Notes +",
         file: "By Codex · Current CLI sign-in · Notes +", unverified: "By Codex, account not known · Notes +", silent: "By Antigravity, account not known · Notes +",
+        person: "By Claude Code, from an earlier sign-in · Notes +", wasPerson: "By Codex, account not known · Notes +",
       });
       const key2 = await said({ provider: "Claude Code", account: "Key two", owner: "KEY", profile: "K2" });
       assert.deepEqual([key2.key, key2.same], ["By Claude Code · Key one · Notes +", "By Claude Code · Mine · Notes +"], "Two API keys aren't one account");
+      // A key took the place of a person, without another profile. The same for a sign-in kept in a file.
+      const key1 = await said({ provider: "Claude Code", account: "Key one", owner: "KEY", profile: "K1" });
+      assert.deepEqual([key1.key, key1.person, key1.newKey],
+        ["By Claude Code · Key one · Notes", "By Claude Code, from an earlier sign-in · Notes +", "By Claude Code, account not known · Notes +"]);
+      const filed = await said({ provider: "Codex", account: "", profile: "C" });
+      assert.deepEqual([filed.file, filed.wasPerson], ["By Codex · Current CLI sign-in · Notes", "By Codex, account not known · Notes +"]);
 
       // A new chat knows its sign-in from the first attempt on, also when that fails with another message typed.
       await newChat();
