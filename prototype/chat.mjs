@@ -328,12 +328,17 @@ function goToLatest() {
   messages.scrollTop = messages.scrollHeight;
 }
 if (agents) {
+  const size = () => messages.clientWidth + " " + messages.clientHeight;
+  let known = size();
   messages.addEventListener("scroll", () => {
+    // Another window size moves the text as well. Who was at the end stays there.
+    if (followLatest && known !== (known = size())) goToLatest();
     followLatest = messages.scrollTop + messages.clientHeight >= messages.scrollHeight - 60;
     if (followLatest) lookAgain();
   });
   window.addEventListener("focus", lookAgain);
   new ResizeObserver(() => {
+    known = size();
     if (followLatest && workByChat.get(current)?.active) goToLatest();
   }).observe(messages);
 }

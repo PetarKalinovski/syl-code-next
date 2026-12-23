@@ -424,6 +424,15 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
       if (compact) {
         const { height } = page.viewportSize();
         await open(below("Prune the hedge"));
+        // A window that changes size moves the text. That isn't the user scrolling away from the newest message.
+        assert.ok(await find("#feed").evaluate((feed) => {
+          feed.scrollTop = feed.scrollHeight;
+          Object.assign(feed.style, { flex: "none", height: "200px" });
+          feed.dispatchEvent(new Event("scroll"));
+          const left = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+          Object.assign(feed.style, { flex: "", height: "" });
+          return left <= 60;
+        }), "The chat no longer follows its newest message");
         for (const show of [hide, () => page.setViewportSize({ width: 1170, height })]) {
           await hide();
           await hold("Fail");
