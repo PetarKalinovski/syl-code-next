@@ -52,6 +52,7 @@ if (process.argv.includes("--session")) {
   assert.equal(result.chat.machineId, "fedora");
   assert.equal(result.chat.id, ref.id);
   assert.equal(session.draft(ref), "");
-  assert.deepEqual(session.list(), {active: [chats[0], result.chat, chats[2]], settled: []});
+  // The chat that was just written in comes first.
+  assert.deepEqual(session.list(), {active: [result.chat, ...chats.filter((chat) => chat.machineId !== ref.machineId)], settled: []});
   assert.deepEqual(result.chat.history, ["fedora", {role: "user", text: "test reply"}]);
 }
