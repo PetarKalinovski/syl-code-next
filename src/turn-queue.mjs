@@ -1,3 +1,5 @@
+import { unsentReferences } from "./chat-references.mjs";
+
 // Without an answer. Its reason stays with the chat until the next message or edit.
 export const endings = new Set(["Failed", "Stopped", "Declined"]);
 const waiting = new Set(["Starting", "Working", "Waiting for approval"]);
@@ -11,10 +13,19 @@ export function duration(ms) {
 
 export const stepCount = (steps) => steps ? steps + (steps === 1 ? " step" : " steps") : "";
 
+// A message has text, and the chats it quotes if any. It is saved as text alone
+// when it quotes nothing.
+const message = ({ text, quoted }) => quoted ? { text, quoted } : { text };
+const saved = ({ text, quoted }) => quoted ? { text, quoted } : text;
+const opened = (value) => typeof value === "string" ? { text: value } : value;
+
 // Each queue belongs to a conversation, independent of the visible composer.
-// Only text is recoverable across reload. Sending always needs a new user action.
+// Only text and the chats it quotes are recoverable across reload. Sending
+// always needs a new user action.
 export class TurnQueue {
   active = null;
+  // Chats the composer's text will quote.
+  references = [];
   // An editor keeps a reference to its item while a failed turn can move to the front.
   items = [];
   paused = false;
@@ -22,16 +33,21 @@ export class TurnQueue {
   status = "";
   error = "";
 
-  restore({ inFlight, ended, queue, draft }) {
-    this.items = queue?.map((text) => ({ text })) ?? [];
+  restore({ inFlight, ended, queue, draft, references = [] }) {
+    this.items = queue?.map(opened) ?? [];
+    this.references = references;
     if (inFlight) {
       this.status = "Stopped";
       if (inFlight.source === "link") {
         this.error = "A linked reply was interrupted. Check for any edits before trying again.";
       } else {
         this.error = "The previous reply was interrupted. Check for any edits before retrying.";
-        if (draft || this.items.length) this.items.unshift({ text: inFlight });
-        else draft = inFlight;
+        const unsent = opened(inFlight);
+        if (this.composing(draft) || this.items.length) this.items.unshift(unsent);
+        else {
+          draft = unsent.text;
+          this.references = unsentReferences(unsent.quoted);
+        }
       }
     } else if (ended) {
       this.status = ended.status;
@@ -42,14 +58,19 @@ export class TurnQueue {
   }
 
   snapshot() {
-    const queue = this.items.map((item) => item.text);
-    if (this.active?.replacement) queue.unshift(this.active.replacement);
+    const queue = this.items.map(saved);
+    if (this.active?.replacement) queue.unshift(saved(this.active.replacement));
     const { status, error } = this;
     return {
-      ...(this.active ? { inFlight: this.active.fromLink ? { source: "link" } : this.active.text }
+      ...(this.active ? { inFlight: this.active.fromLink ? { source: "link" } : saved(this.active) }
         : endings.has(status) && error.trim() && { ended: { status, error } }),
       ...(queue.length && { queue }),
+      ...(this.references.length && { references: this.references }),
     };
+  }
+
+  composing(draft) {
+    return Boolean(draft || this.references.length);
   }
 
   get label() {
@@ -60,11 +81,11 @@ export class TurnQueue {
     return this.paused ? "Paused" : this.status;
   }
 
-  begin(text, fromLink = false) {
+  begin(text, fromLink = false, quoted) {
     if (this.active || !text.trim()) return;
     this.error = "";
     this.status = "";
-    this.active = { turnId: crypto.randomUUID(), text, fromLink, action: "Starting", partial: "",
+    this.active = { turnId: crypto.randomUUID(), text, quoted, fromLink, action: "Starting", partial: "",
       notes: [], steps: 0, startedAt: Date.now() };
     return this.active;
   }
@@ -102,9 +123,9 @@ export class TurnQueue {
     return { notes: answered ? [...notes] : [...notes, partial], steps, time: now - startedAt };
   }
 
-  enqueue(text) {
+  enqueue(text, quoted) {
     if (!this.active || this.active.stopping || !text.trim()) return false;
-    this.items.push({ text });
+    this.items.push(message({ text, quoted }));
     return true;
   }
 
@@ -121,11 +142,11 @@ export class TurnQueue {
     this.paused = this.items.length > 0;
   }
 
-  stop(turn, replacement) {
+  stop(turn, replacement, quoted) {
     if (this.active !== turn || !turn || turn.stopping) return false;
     if (replacement !== undefined && !replacement.trim()) return false;
     turn.stopping = true;
-    turn.replacement = replacement;
+    turn.replacement = replacement === undefined ? undefined : message({ text: replacement, quoted });
     this.pause();
     return true;
   }
@@ -138,12 +159,21 @@ export class TurnQueue {
     const { answer, stopped, declined, error, scope } = response;
     if (turn.stopping || this.editing || !scope || !answer) this.pause();
     if (turn.replacement && stopped && !answer && scope) {
-      this.items.unshift({ text: turn.replacement });
+      this.items.unshift(turn.replacement);
       return { draft, advance: true, scope };
     }
+    // An unsent message goes back to an empty composer with the chats it
+    // quotes, or else to the front of the queue.
+    const restore = (unsent) => {
+      const free = !this.composing(draft) && !this.items.length;
+      if (free) {
+        draft = unsent.text;
+        this.references = unsentReferences(unsent.quoted);
+      } else this.items.unshift(message(unsent));
+      return free;
+    };
     if (turn.replacement) {
-      if (draft || this.items.length) this.items.unshift({ text: turn.replacement });
-      else draft = turn.replacement;
+      restore(turn.replacement);
       this.pause();
     }
     if (!answer) {
@@ -151,9 +181,7 @@ export class TurnQueue {
       this.error = error || "No complete answer. Check the project before retrying.";
       // The sender keeps a failed linked message. A local retry would duplicate it.
       if (turn.fromLink) return { draft };
-      if (!draft && !this.items.length) draft = turn.text;
-      else {
-        this.items.unshift({ text: turn.text });
+      if (!restore(turn)) {
         this.pause();
         this.error += " Check the first queued message before resuming.";
       }

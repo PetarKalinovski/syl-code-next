@@ -390,3 +390,45 @@ test("chats on other computers that work or need a look are saved by ID", (t) =>
   for (const elsewhere of [[], [first], null, "pi"])
     assert.throws(() => store.save({ ...data, elsewhere }), /invalid workspace/);
 });
+
+test("messages keep the chats they quote through a restart, also once the original is gone", (t) => {
+  const { store, profile } = fixture(t);
+  const data = workspace();
+  const [{ chat }, draft] = data.rows;
+  const key = randomUUID(), gone = randomUUID();
+  const to = { provider: "Claude Code", account: "Work", owner: "a".repeat(64) };
+  chat.linkKey = key;
+  chat.history[0].references = [{ key: gone, title: "No longer here", messages: 8, total: 40, shortened: true }];
+  data.rows[0].references = [{ key: gone, title: "No longer here" }];
+  data.rows[0].queue = ["Plain", { text: "Compare", quoted: { to, chats: [{ key: gone, title: "No longer here", through: 40 }] } }];
+  // Picking a chat is enough to keep a draft that isn't selected.
+  draft.references = [{ key, title: "Notes" }];
+  data.selected = chat.id;
+  store.save(data);
+  assert.deepEqual(createWorkspaceStore(profile).load(), data);
+  draft.inFlight = { text: "Compare", quoted: { to: { provider: "Codex", account: "" }, chats: [{ key, title: "Notes", through: 2 }] } };
+  delete draft.references;
+  store.save(data);
+  assert.deepEqual(createWorkspaceStore(profile).load(), data);
+
+  for (const mutate of [
+    (w) => (w.rows[0].chat.linkKey = "chat-1"),
+    (w) => (w.rows[1].chat.linkKey = randomUUID()),
+    (w) => w.rows.push({ chat: { ...w.rows[0].chat, id: "chat-3" }, settled: false, draft: "" }),
+    (w) => (w.rows[0].chat.history[1].references = w.rows[0].chat.history[0].references),
+    (w) => (w.rows[0].chat.history[0].references[0].text = "PRIVATE"),
+    (w) => (w.rows[0].chat.history[0].references = []),
+    (w) => (w.rows[0].references[0].through = 2),
+    (w) => (w.rows[0].references = []),
+    (w) => (w.rows[0].queue[1].quoted.to.email = "someone@example.invalid"),
+    (w) => delete w.rows[0].queue[1].quoted,
+    (w) => (w.rows[0].queue[1].text = " "),
+    (w) => (w.rows[1].inFlight.approved = true),
+    (w) => delete w.rows[1].inFlight.quoted.to,
+  ]) {
+    const invalid = structuredClone(data);
+    mutate(invalid);
+    assert.throws(() => store.save(invalid), /invalid workspace/, String(mutate));
+  }
+  assert.deepEqual(store.load(), data);
+});

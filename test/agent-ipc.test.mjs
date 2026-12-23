@@ -1055,3 +1055,44 @@ test("a mission's brief reaches its CLI, and an invalid one launches nothing", a
   }
   assert.equal((await calls()).length, 1);
 });
+
+test("quoted chats reach the CLI with their own message only, and an invalid quote launches nothing", async (t) => {
+  const { send, root, path } = await fixture(t);
+  const bin = await installEditFixture(root);
+  process.env.PATH = bin;
+  await writeFile(join(path, ".fixture"), bin);
+  const calls = async () => (await readFile(join(bin, "calls"), "utf8")).trim().split("\n").map(JSON.parse);
+  const quote = { title: "Colours", writers: ["Claude Code"], total: 1, shortened: false, messages: [{ role: "user", text: "Pick blue" }] };
+  assert.equal((await send({ quotes: [quote] })).answer, "Updated sample.txt");
+  assert.match((await calls()).at(-1).input, /"quotedChat":"Colours".*Pick blue/);
+  assert.equal((await send({})).answer, "Updated sample.txt");
+  assert.doesNotMatch((await calls()).at(-1).input, /Pick blue/);
+  assert.match((await send({ quotes: [{ ...quote, title: "" }] })).error, /Remove the quoted chats/);
+  assert.equal((await calls()).length, 2);
+});
+
+test("the page can compare a sign-in with a chat's account without learning who it is", async (t) => {
+  let who = "first@example.invalid";
+  const { root, handlers, trusted, send } = await fixture(t, undefined, undefined, async (provider, home) => {
+    if (who instanceof Error) throw who;
+    return home ? "work@example.invalid" : who;
+  });
+  await mkdir(join(root, "work"));
+  await writeFile(join(root, "agent-accounts.json"), JSON.stringify({ "Claude Code": { Work: join(root, "work") } }));
+  await writeFile(join(root, "claude"), `#!/bin/sh
+while IFS= read -r line; do :; done
+printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"Ready"}'
+`, { mode: 0o700 });
+  const owner = (label, provider = "Claude Code", sender = trusted) => handlers["syl:owner"](sender, provider, label);
+  const reply = await send({ provider: "Claude Code", editable: false });
+  assert.match(reply.owner, /^[a-f0-9]{64}$/);
+  assert.deepEqual(await owner(""), { owner: reply.owner });
+  const work = await owner("Work");
+  assert.match(work.owner, /^[a-f0-9]{64}$/);
+  assert.notEqual(work.owner, reply.owner);
+  who = "second@example.invalid";
+  assert.notEqual((await owner("")).owner, reply.owner);
+  assert.deepEqual(await owner("", "Claude Code", {}), {}, "Another window learns nothing");
+  assert.deepEqual([await owner("", "Other"), await owner("Missing"), await owner(1)], [{}, {}, {}]);
+  for (who of ["", new Error("PRIVATE")]) assert.equal((await owner("")).owner, undefined);
+});

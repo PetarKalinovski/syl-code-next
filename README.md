@@ -54,7 +54,7 @@ The preview is read-only. It neither attaches files nor sends them to the agent.
 
 Quit the old app and make a separate, complete copy of `statev2.sqlite`. Use a consistent offline backup if the database still has a write-ahead log. Keep that original backup. Choose **Projects → Add → Import from Syl Code** in Next and select the copy. The preview reads the file without changing it. Expand a chat to read its opening messages. Check the new projects, closed count and recovery location before you choose **Import copies**.
 
-The copies live on this computer. Imported messages stay visible for reference. Syl includes only the conversation you start here in new agent prompts. Paste a passage into a new message to share it with the agent. When you explicitly share a chat with another device, its recent messages can include the imported text. Project names are labels only. Use **Change project** on a chat to attach a folder yourself. A parent link opens the imported parent when both chats are available. Look under **Closed** for closed and archived conversations. Importing the same records again leaves your edits and reopened chats alone. It adds new conversations without synchronizing changes to existing ones.
+The copies live on this computer. Imported messages stay visible for reference. Syl includes only the conversation you start here in new agent prompts. To share them with the agent, [reference the chat](#reference-another-chat) or paste a passage into a new message. When you explicitly share a chat with another device, its recent messages can include the imported text. Project names are labels only. Use **Change project** on a chat to attach a folder yourself. A parent link opens the imported parent when both chats are available. Look under **Closed** for closed and archived conversations. Importing the same records again leaves your edits and reopened chats alone. It adds new conversations without synchronizing changes to existing ones.
 
 The import includes saved user and assistant text, including attachment captions. It skips deleted records, unfinished messages, automated prompts, files, provider sessions, account settings and permissions. Chat text can itself contain private information. The import handles up to 64 MiB of text and 200,000 records per copy.
 
@@ -78,7 +78,7 @@ Names are private labels. Copies and linked devices keep the original title. Loc
 
 A new answer or approval request can return a closed chat to the list without switching away from your work. If a connected computer still reports **Closed on host**, choose **Reopen chat** there before replying. Syl waits for that choice before changing the host.
 
-Turn on **Quiet mode**, the moon beside **Search chats**, before sharing your screen. It hides titles and message previews in lists and queued follow-ups. The open conversation, draft, computer and project remain visible. **Review linked request** shows the full message from a linked device.
+Turn on **Quiet mode**, the moon beside **Search chats**, before sharing your screen. It hides titles and message previews in lists and queued follow-ups, and the names of quoted chats. The open conversation, draft, computer and project remain visible. **Review linked request** shows the full message from a linked device.
 
 ### Use the project terminal
 
@@ -96,7 +96,7 @@ Install and sign in to Codex, Claude Code or Antigravity on the computer where y
 
 **Effort** in the same menu offers the levels the model has, from Low up to Max or Ultra. A click applies at once and leaves the menu open, so you can pick a model as well. If a model lacks the level you chose, it uses the closest lower one. That also happens when another access setting brings another default model. Syl asks each installed CLI for its models, defaults and limits. Asking sends no message, and your Claude Code hooks don’t start. If a CLI doesn’t answer, Codex suggestions come from the selected profile’s local model cache and Claude Code offers Opus, Fable, Sonnet and Haiku. Availability depends on the account. For another model, open **More settings** and select **Custom ID…** under **Model**. The same settings let you adjust conversation context and session history.
 
-You can change the model or effort in the middle of a chat. It carries on there with the context you selected, and each reply names the model that wrote it. Choosing a different provider or account starts a separate chat on the same computer and project, so a conversation never goes to another account. The previous conversation, drafts and queue stay together. [Missions](#missions) let you change coordinators in place. A new chat starts with the model, effort and account of the last message an agent started on in the same project, or else those of the chat you have open. An unsent draft follows the project you choose for it, unless you already picked a model there or tried to send it.
+You can change the model or effort in the middle of a chat. It carries on there with the context you selected, and each reply names the model that wrote it. Choosing a different provider or account starts a separate chat on the same computer and project, so a conversation never goes to another account unless you [reference it](#reference-another-chat) there. The previous conversation, drafts and queue stay together. [Missions](#missions) let you change coordinators in place. A new chat starts with the model, effort and account of the last message an agent started on in the same project, or else those of the chat you have open. An unsent draft follows the project you choose for it, unless you already picked a model there or tried to send it.
 
 When a recovered message has no verified sign-in, check the selected CLI profile and choose **Verify sign-in**. Review the draft or queue, then choose **Send** or **Resume**. Verifying alone sends nothing.
 
@@ -148,6 +148,21 @@ Keep typing while a local agent works. **Enter** or **Queue** adds a follow-up t
 - If an edit is declined, a run fails or you stop it, look for the unfinished prompt in the composer or at the front of the paused queue. Check the files before retrying. Edits already made stay on disk. **Resume** sends the queue in order and leaves the text in the composer alone.
 
 Closing a chat pauses queued follow-ups. Switching chats lets them continue. Restarting Syl restores unfinished messages locally with sending paused. Review the queue before resuming, especially if the agent may have finished work just before the interruption.
+
+### Reference another chat
+
+Choose **Reference a chat** beside the message field to quote other chats on this computer in your next message. Search open and closed chats by title, project or text, as in the sidebar, and pick up to five. Each one appears above your message with its title and how much of it goes along. Use its **×** to take it out again.
+
+This is the one way a conversation reaches another account or provider, and only when you pick it. The picker names who wrote each chat and marks **Other account** when that isn’t who gets your message. The receiver is named in the picker and above your message. An imported chat or a copy has no writer on record. For a mission that changed coordinators, only the current account is named.
+
+- The agent gets the title and the saved messages, marked as quoted context and kept apart from your words and this chat’s history. The newest messages go first, up to 65,536 characters shared by all quoted chats. A note such as **Newest 44 of 120 messages, the oldest shortened** says what was left out. Attachments, drafts, tool details and your own label for the chat stay behind.
+- The text is taken when you press **Send** or **Queue**. Later messages in the quoted chat don’t join it. Select a queued message to see its chats and who receives them, or to remove a chat.
+- The quoted text goes with that one message. An agent that keeps its session remembers it. Without a session, reference the chat again when a later message needs it.
+- If the message fails or is stopped, it comes back with its chats. If another coordinator took over a mission or the sign-in changed in the meantime, Syl sends nothing. Check who receives the chats, then send again, or save the queued message.
+
+The sent message keeps the names of the quoted chats. Click one to open the original. If you undo the import of a quoted chat, its name stays and the link goes. A message you haven’t sent yet waits until you remove it.
+
+Linked devices see the text of your message, without the names or contents of the chats it quotes. The agent’s answer can still draw on them. Copies to another computer leave them out too. The agent can’t open other chats by itself. Chats on other computers can’t be referenced. Use **Continue here** or **Transfer a copy** first. An older Syl Code Next can’t open a workspace that contains references.
 
 ### Delegate a task
 
@@ -350,6 +365,8 @@ Run `node desktop/usage-smoke.mjs` to check named defaults, effort, model change
 Run `node desktop/choices-smoke.mjs` to check effort levels while a CLI is slow or silent, changing an effort back, levels that another access setting doesn’t have, which model a new chat or draft starts with after replies, a failed send, a close and a reload, a session setting that is turned off, conversations saved before Syl checked sign-ins, and chats whose account nobody could name.
 
 Run `node desktop/real-cli-check.mjs` with Claude Code and Codex installed. It starts both in temporary profiles against a model server on this computer, without an account or a real message. It compares the default Syl shows with the one each CLI uses, checks that reading the status starts no hook and sends nothing to the model, that Syl opens no sign-in file, and checks how each CLI reports a missing session. Run it again after a CLI update.
+
+Run `node desktop/references-smoke.mjs` to quote open, closed, imported and long chats at 1170 and 375 pixels. It checks search, removing a chat, a failed send, reload, queued messages, **Stop & send**, a resumed session, another account, a mission’s new coordinator, a changed sign-in and an original that is gone. Stand-in CLIs record what each account receives.
 
 Run `node desktop/memory-smoke.mjs` to check that a new project chat or mission keeps the agent’s session through follow-ups and a restart, that a replaced sign-in gets neither the session nor the conversation, that a deleted session is named, and that turning it off keeps nothing. It ends with the check of the installed CLIs, or says that it skipped it.
 
