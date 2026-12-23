@@ -20,7 +20,7 @@ export class TurnQueue {
   status = "";
   error = "";
 
-  restore({ inFlight, queue, draft }) {
+  restore({ inFlight, failed, queue, draft }) {
     this.items = queue?.map((text) => ({ text })) ?? [];
     if (inFlight) {
       this.status = "Stopped";
@@ -31,6 +31,9 @@ export class TurnQueue {
         if (draft || this.items.length) this.items.unshift({ text: inFlight });
         else draft = inFlight;
       }
+    } else if (failed) {
+      this.status = "Failed";
+      this.error = failed;
     }
     this.paused = this.items.length > 0;
     return draft;
@@ -40,7 +43,8 @@ export class TurnQueue {
     const queue = this.items.map((item) => item.text);
     if (this.active?.replacement) queue.unshift(this.active.replacement);
     return {
-      ...(this.active && { inFlight: this.active.fromLink ? { source: "link" } : this.active.text }),
+      ...(this.active ? { inFlight: this.active.fromLink ? { source: "link" } : this.active.text }
+        : this.status === "Failed" && this.error.trim() && { failed: this.error }),
       ...(queue.length && { queue }),
     };
   }

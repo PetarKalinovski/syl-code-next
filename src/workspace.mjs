@@ -175,7 +175,7 @@ function validWorkspace(value) {
   const keys = new Set();
   for (const row of value.rows) {
     if (
-      !fields(row, ["chat", "settled", "draft", "inFlight", "queue", "sidebar"]) ||
+      !fields(row, ["chat", "settled", "draft", "inFlight", "failed", "queue", "sidebar"]) ||
       (row.sidebar !== undefined && !validSidebar(row.sidebar)) ||
       (row.queue !== undefined && (!Array.isArray(row.queue) || !row.queue.length || !row.queue.every(validPrompt))) ||
       typeof row.settled !== "boolean" ||
@@ -183,6 +183,7 @@ function validWorkspace(value) {
       !validChat(row.chat, projects) ||
       (row.inFlight !== undefined && !validPrompt(row.inFlight) &&
         (row.chat.unsent || !fields(row.inFlight, ["source"]) || row.inFlight.source !== "link")) ||
+      (row.failed !== undefined && (row.inFlight !== undefined || !validPrompt(row.failed))) ||
       // A draft whose agent started tasks, or a mission's, stays until it is sent or discarded.
       (row.chat.unsent && (row.settled || (!row.draft && !row.inFlight && !row.queue && !row.chat.taskKey &&
         !row.chat.mission && row.chat.id !== value.selected))) ||

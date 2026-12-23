@@ -117,6 +117,28 @@ test("pause and an unfinished edit prevent dispatch when the current reply compl
   }
 });
 
+test("reloading keeps why a reply failed until the next one", () => {
+  const work = new TurnQueue();
+  const draft = work.finish(work.begin("Try this"), { error: "The agent failed." }, "").draft;
+  assert.deepEqual(work.snapshot(), { failed: "The agent failed." });
+  const copy = new TurnQueue();
+  assert.equal(copy.restore({ ...work.snapshot(), draft }), "Try this");
+  assert.deepEqual([copy.label, copy.error, copy.paused], ["Failed", "The agent failed.", false]);
+  assert.deepEqual(copy.snapshot(), work.snapshot());
+  copy.begin("Try this");
+  assert.deepEqual(copy.snapshot(), { inFlight: "Try this" });
+  copy.finish(copy.active, { error: " " }, "");
+  assert.deepEqual(copy.snapshot(), {}, "A blank reason isn't saved");
+  // Text typed meanwhile sends the failed one to the front of the queue.
+  const typing = new TurnQueue();
+  typing.finish(typing.begin("Try this"), {}, "Something else");
+  const queued = new TurnQueue();
+  assert.equal(queued.restore({ ...typing.snapshot(), draft: "Something else" }), "Something else");
+  assert.deepEqual([queued.label, queued.error, queued.paused], ["Failed", typing.error, true]);
+  queued.remove(0);
+  assert.deepEqual(queued.snapshot(), {});
+});
+
 test("reloading keeps each unsent text once, with no active send, approval or account scope", () => {
   const work = new TurnQueue();
   const first = work.begin("Never completed");

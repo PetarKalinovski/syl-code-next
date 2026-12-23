@@ -355,7 +355,7 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
       await below("Dig a well").waitFor();
       for (const task of tasks.slice(1)) await release(task.split(" ")[0]);
 
-      // The open chat fails behind another app and Syl restarts. Once it is on screen again it was seen.
+      // The open chat fails behind another app and Syl restarts. Once it is on screen again it was seen, and still says why.
       await page.addInitScript(() => { if (sessionStorage.getItem("behind")) document.hasFocus = () => false; });
       for (const behind of ["", "yes"]) {
         await open(find("nav .row").filter({ hasText: "Prune the hedge" }));
@@ -365,6 +365,8 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
         await focus(false);
         await release("Fail");
         await is("Prune the hedge", "attention");
+        const reason = await find("#compose .notice").innerText();
+        assert.match(reason, /no complete answer/);
         await page.evaluate((behind) => sessionStorage.setItem("behind", behind), behind);
         await restart();
         if (behind) {
@@ -372,6 +374,9 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
           await focus(true);
         }
         await is("Prune the hedge", "open");
+        assert.equal(await find("#compose .notice").innerText(), reason);
+        await nav();
+        assert.match(await top("Prune the hedge").innerText(), /Failed/);
         if (!behind) {
           // The user's own mark stays on the chat that is open again.
           await mark(top("Prune the hedge"));
