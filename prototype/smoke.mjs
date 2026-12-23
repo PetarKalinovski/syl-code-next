@@ -179,8 +179,9 @@ async function exercise(browser, width, height) {
   if (phone) await click("button[data-action=hide]");
 
   await fresh();
+  // A new chat stays on the computer and in the project that were open.
   assert.equal(await host(), "Fedora");
-  assert.match(await find(".choose").innerText(), /No project/);
+  assert.match(await find(".choose").innerText(), /Daybreak/);
   await save("new");
   await choose("[data-action=projects]", "Daybreak");
   await choose("[data-action=projects]", "No project");
@@ -190,7 +191,8 @@ async function exercise(browser, width, height) {
   const text = 'Retained draft </textarea><img src=x> & "test"';
   await find("textarea").fill(text);
   await nav();
-  assert.equal(await find(row("Retained draft") + " button").count(), 1);
+  // A draft can't be closed, but its menu can delete it.
+  assert.equal(await find(row("Retained draft") + " button").count(), 2);
   await open("Portfolio typography");
   assert.equal(await find("textarea").inputValue(), "Mac draft with the same chat ID");
   await open("Retained draft");
@@ -254,7 +256,10 @@ async function exercise(browser, width, height) {
   assert.equal(await host(), "MacBook Pro");
 
   await open("Adaptive welcome");
-  await click("header [data-action=terminal]");
+  if (phone) {
+    await click("header [data-action=more]");
+    await click("#chat-options >> text=/^Terminal$/");
+  } else await click("header [data-action=terminal]");
   await find("#terminal input").fill("pwd");
   await find("#terminal input").press("Enter");
   assert.match(await find("pre").innerText(), /Daybreak/);
@@ -504,7 +509,10 @@ async function terminalRegression(browser) {
   });
   const tap = (selector) => page.locator(selector).tap();
   const input = page.locator("textarea");
-  const openTerminal = () => tap("header [data-action=terminal]");
+  const openTerminal = async () => {
+    await tap("header [data-action=more]");
+    await tap("dialog[open] >> text=/^Terminal$/");
+  };
   const choose = async (selector, value) => {
     await tap(selector);
     await tap('.option[data-value="' + value + '"]');

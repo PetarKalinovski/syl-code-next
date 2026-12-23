@@ -43,9 +43,8 @@ import { projectFiles } from "./project-files.mjs";
 import { paint, periodAt } from "./landscape.mjs";
 
 const local = window.sylFolders;
-const shortcuts = !local || local.platform === "darwin"
-  ? { newChat: "⇧ ⌘ O", search: "⌘ K" }
-  : { newChat: "Ctrl+Shift+O", search: "Ctrl+K" };
+const mac = !local || local.platform === "darwin";
+const shortcuts = mac ? { newChat: "⌘ N", search: "⌘ K" } : { newChat: "Ctrl+N", search: "Ctrl+K" };
 const workspace = window.sylWorkspace;
 const loaded = workspace?.load();
 const saved = loaded?.value;
@@ -1524,6 +1523,19 @@ function startMission({ title, project, choice, mode, brief, kickoff }) {
   send();
 }
 
+// Stays in the open project, unless that is on a computer new chats don't start on.
+function newChat() {
+  if (remote?.active) return remote.start();
+  start(computer, current.machineId === computer ? projectOf(current)?.path : undefined);
+}
+
+// Opens the chat above or below in the sidebar, also in search results and Closed.
+function stepChat(step) {
+  const rows = [...$("nav").querySelectorAll(".row :is([data-action=open], [data-remote=open])")].filter((row) => row.offsetParent);
+  const at = rows.findIndex((row) => row.getAttribute("aria-current") === "true");
+  rows[at < 0 ? (step > 0 ? 0 : rows.length - 1) : at + step]?.click();
+}
+
 async function startFromSidebar(project) {
   if (local && project) {
     const prior = navigation;
@@ -2358,8 +2370,7 @@ $("#app").addEventListener("click", (event) => {
       break;
     }
     case "new":
-      if (remote?.active) return remote.start();
-      start();
+      newChat();
       break;
     case "legacy-parent": {
       const parent = current.legacy?.parent;
@@ -2611,10 +2622,14 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     toggleNav(true);
     $("#search").select();
-  } else if ((event.metaKey || event.ctrlKey) && event.shiftKey && key === "o") {
+  // On a Mac Ctrl+N moves the cursor down a line.
+  } else if (((event.metaKey || event.ctrlKey) && event.shiftKey && key === "o") ||
+      ((mac ? event.metaKey : event.ctrlKey) && !event.shiftKey && !event.altKey && key === "n")) {
     event.preventDefault();
-    if (remote?.active) return remote.start();
-    start();
+    if (!event.repeat) newChat();
+  } else if ((mac ? event.metaKey : event.ctrlKey) && event.shiftKey && !event.altKey && ["BracketLeft", "BracketRight"].includes(event.code)) {
+    event.preventDefault();
+    stepChat(event.code === "BracketLeft" ? -1 : 1);
   } else if (key === "escape") {
     if (filesPanel && !event.target.closest("aside")) {
       event.preventDefault();

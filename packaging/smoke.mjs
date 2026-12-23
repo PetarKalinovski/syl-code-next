@@ -98,13 +98,13 @@ async function renderer(resources, revision, temp, target) {
       await page.keyboard.press("Shift+Tab");
       const hints = page.locator("#new kbd, #search + kbd");
       assert.deepEqual(await hints.allTextContents(), target === "mac"
-        ? ["⇧ ⌘ O", "⌘ K"] : ["Ctrl+Shift+O", "Ctrl+K"]);
+        ? ["⌘ N", "⌘ K"] : ["Ctrl+N", "Ctrl+K"]);
       // The narrower sidebar has no room for the search hint.
       assert.deepEqual(await hints.filter({ visible: true }).allTextContents(),
-        width <= 680 ? [] : target === "mac" ? ["⇧ ⌘ O"] : ["Ctrl+Shift+O"]);
+        width <= 680 ? [] : target === "mac" ? ["⌘ N"] : ["Ctrl+N"]);
       assert.ok(await page.locator("#new .clip").evaluate((label) => label.scrollWidth <= label.clientWidth),
         "The New chat label must fit beside its shortcut");
-      await page.keyboard.press(modifier + "+Shift+o");
+      await page.keyboard.press(modifier + "+n");
       assert.equal(await draft.inputValue(), "");
     });
     console.log("Checked draft recovery, shortcut labels and key presses in the packaged", target, "renderer at", width);
