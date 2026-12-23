@@ -1851,8 +1851,9 @@ function clearStatus(work) {
 
 function changeReferences(work, references) {
   work.references = references;
+  clearStatus(work);
   // The files say why they weren't sent as well. A problem with a file itself stays.
-  if (clearStatus(work) && work.fileError === work.unsentFiles) delete work.fileError;
+  if (work.fileError === work.unsentFiles) delete work.fileError;
   updateQueue();
 }
 
