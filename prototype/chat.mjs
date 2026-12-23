@@ -800,7 +800,7 @@ function header() {
     ${button("show", "Show chats", "panel", 20)}
     <div class="identity">
       ${
-        current.unsent && !turn
+        current.unsent && !turn && !current.mission
           ? ""
           : `<button class="project-link" ${turn ? "disabled" : ""} data-action="attach" aria-haspopup="dialog"
          title="${escape(current.project ?? "Change project")}" aria-label="Change project, ${escape(current.project ?? "No project")}">
@@ -885,15 +885,19 @@ const endedLine = (ended, last) => `<div class="ended"><span>${ended === "Stoppe
 
 function feed() {
   const running = workByChat.get(current)?.active;
+  if (current.mission && current.unsent && !running) {
+    $("#feed").innerHTML = `<article class="column">${missionCard(current)}</article>`;
+    return;
+  }
   if (current.unsent && !running) {
-    $("#feed").innerHTML = `${current.mission ? `<div class="column mission-draft">${missionCard(current)}</div>` : '<div class="backdrop" aria-hidden="true"></div>'}<div class="empty">
+    $("#feed").innerHTML = `<div class="backdrop" aria-hidden="true"></div><div class="empty">
       <i>What’s on your mind?</i>
       <div class="choose">
         ${local ? "" : `<button data-action="machines">${icon(machine(current).icon)}${machine(current).name}${icon("down", 14)}</button>`}
         <button data-action="projects" title="${escape(current.project ?? "Choose project")}">${icon("folder")}<span class="clip">${escape(folderLabel(current.project) ?? (local ? "Choose project" : "No project"))}</span>${icon("down", 14)}</button>
       </div>
     <small>${!local ? "Demo · Messages stay in this tab" : current.project ? "" : "Agents can read here. Choose a project to let them edit."}</small>
-      ${current.mission ? "" : '<div class="home-chats"></div>'}</div>`;
+      <div class="home-chats"></div></div>`;
     home();
     return;
   }
@@ -2388,7 +2392,7 @@ $("#app").addEventListener("click", (event) => {
       break;
     case "new-mission":
       editMission({
-        projects: projects.filter((project) => project.machineId === "local"), providers: models,
+        projects: projects.filter((project) => project.machineId === "local"), selected: remote?.active ? undefined : projectOf(current), providers: models,
         pickFolder: chooseMissionFolder, save: startMission,
       });
       break;

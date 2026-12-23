@@ -1,14 +1,19 @@
 import { agentDefaults, briefLimit, taskAgent, validBrief, validTaskAgent } from "../src/agent-options.mjs";
 import { optionalAgent, bindAgentFields } from "./agent-choice.mjs";
+import { folderLabel, parentPath } from "../src/projects.mjs";
 import { validAlias } from "../src/sidebar.mjs";
 import { icon } from "./icons.mjs";
 
 const kickoff = "Start the mission.";
 
-// Starts a mission when projects are given, otherwise edits the brief.
+// The first words of the brief, without a list or heading mark.
+const nameFrom = (brief) => brief.split("\n").map((line) => line.replace(/^[\s#>*\d.)-]+/u, "").trim()).find(Boolean)
+  ?.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, "").match(/^.{1,72}/u)?.[0].trim();
+
+// Starts a mission when projects are given, in the selected one, otherwise edits the brief.
 // pickFolder(project, done, refused) lets the person choose a folder. It hands the
 // project to done, or why there is none to refused.
-export function editMission({ projects, providers, brief = "", pickFolder, save }) {
+export function editMission({ projects, selected, providers, brief = "", pickFolder, save }) {
   const creating = Boolean(projects);
   const trigger = document.activeElement;
   const dialog = document.createElement("dialog");
@@ -18,16 +23,15 @@ export function editMission({ projects, providers, brief = "", pickFolder, save 
     <div class="heading"><h2 id="mission-title">${creating ? "New mission" : "Mission brief"}</h2>
       <button type="button" class="square" data-dismiss aria-label="Close">${icon("close", 16)}</button>
     </div>
-    ${creating ? `<label>Name<input name="name" maxlength="72" placeholder="What this mission is for"></label>
+    <label>Brief<textarea name="brief" rows="${creating ? 5 : 9}"
+      placeholder="The goal, the constraints and what done looks like."></textarea></label>
+    ${creating ? `<label>Name<input name="name" maxlength="72" placeholder="Taken from the brief"></label>
       <div class="model-settings"><div><label>Project<select name="project"></select></label>
         <button type="button" class="add-folder" aria-haspopup="dialog">${icon("folderPlus", 16)}<span></span></button></div>
         <label>Access<select name="mode"><option>Auto</option><option>Full access</option></select></label>
       </div>` : ""}
-    <label>Brief<textarea name="brief" rows="${creating ? 5 : 9}"
-      placeholder="The goal, the constraints and what done looks like."></textarea></label>
     ${creating ? optionalAgent("Coordinator") : ""}
-    <p>${creating ? `Start mission sends “${kickoff}” with your brief. You can switch the coordinator or any task as you go.` :
-      "The coordinator gets the new brief with your next message."}</p>
+    ${creating ? "" : "<p>The coordinator gets the new brief with your next message.</p>"}
     <p role="alert"></p>
     <footer><button type="button" data-dismiss>Cancel</button>
       <button class="apply">${creating ? "Start mission" : "Save brief"}</button></footer>
@@ -46,14 +50,16 @@ export function editMission({ projects, providers, brief = "", pickFolder, save 
   }
   function listProjects(selected) {
     const { project } = form.elements;
-    project.replaceChildren(...projects.map(({ name, path }, index) => new Option(`${name} · ${path}`, index)));
+    // Folders with the same name also show where they are.
+    project.replaceChildren(...projects.map(({ name, path }, index) => new Option(
+      projects.some((other) => other.path !== path && other.name === name) ? `${name} · ${folderLabel(parentPath(path)) ?? "/"}` : name, index)));
     project.disabled = !projects.length;
     if (project.disabled) project.add(new Option("No projects yet"));
     else project.value = projects.indexOf(selected);
     dialog.querySelector(".add-folder span").textContent = project.disabled ? "Choose a folder" : "Add a folder";
   }
   if (creating) {
-    listProjects(projects[0]);
+    listProjects(projects.includes(selected) ? selected : projects[0]);
     const refuse = (reason) => {
       refusal = reason;
       refresh();
@@ -78,8 +84,8 @@ export function editMission({ projects, providers, brief = "", pickFolder, save 
     event.preventDefault();
     const { name, project, mode } = form.elements;
     const text = form.elements.brief.value;
-    const title = name?.value.trim();
-    if (creating && (!validAlias(title) || title.length > 72)) alert.textContent = "Give the mission a name.";
+    const title = name && (name.value.trim() || nameFrom(text));
+    if (creating && title && (!validAlias(title) || title.length > 72)) alert.textContent = "Use a name on one line.";
     else if (creating && !validTaskAgent(choice)) alert.textContent = "Check the sign-in and model ID, or leave the model blank.";
     else if (!validBrief(text)) alert.textContent = `Write a brief up to ${briefLimit / 1024} KiB.`;
     else {
@@ -102,5 +108,5 @@ export function editMission({ projects, providers, brief = "", pickFolder, save 
     signIn = state?.error;
     refresh();
   });
-  (form.elements.name ?? form.elements.brief).focus();
+  form.elements.brief.focus();
 }

@@ -285,7 +285,6 @@ textarea { display: block; width: 100%; resize: none; font-size: 16px; padding: 
 #options button:disabled { opacity: .5; cursor: default }
 #agent-settings { width: min(402px, 94vw); padding: 20px }
 #mission-brief { width: min(520px, 94vw); padding: 20px }
-.mission-draft { padding-top: 16px }
 .mission-card { margin: 0 0 22px; padding: 12px 14px; border: 1px solid #ffffff1c; border-radius: 14px; background: #ffffff06 }
 .mission-heading { display: flex; align-items: center; gap: 8px; font-size: 13px }
 .mission-heading b { flex: 1; font-weight: 560; color: var(--ink) }

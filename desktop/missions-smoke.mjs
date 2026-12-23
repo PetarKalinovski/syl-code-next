@@ -72,6 +72,7 @@ async function exercise(width) {
       const addProject = async () => {
         await click("#compose ~ * [data-action=projects], #feed [data-action=projects]");
         await click("[data-view=open]");
+        await page.locator("#project-picker").waitFor({ state: "detached" });
       };
       const editBrief = async (text) => {
         await card.getByRole("button", { name: "Edit brief" }).click();
@@ -226,7 +227,7 @@ async function exercise(width) {
       assert.deepEqual((await snapshot())?.projects ?? [], []);
       folder = project;
       await openFolder();
-      assert.deepEqual(await chosen(), ["Notes · " + project, 1, true]);
+      assert.deepEqual(await chosen(), ["Notes", 1, true]);
       assert.deepEqual(await entered(), typed);
       await dialog.locator(".apply:enabled").waitFor();
       assert.equal(await dialog.locator("[role=alert]").innerText(), "");
@@ -236,9 +237,6 @@ async function exercise(width) {
       await dialog.locator("[name=mode]").selectOption("Auto");
       await dialog.locator("[name=provider]").selectOption("Codex");
       await dialog.locator(".agent-options summary").click();
-      await dialog.locator("[name=name]").fill("");
-      await click("#mission-brief .apply");
-      await dialog.locator("[role=alert]").filter({ hasText: "Give the mission a name." }).waitFor();
       await dialog.locator("[name=name]").fill("Ship the notes");
       assert.equal(await dialog.locator("[role=alert]").innerText(), "");
       assert.equal(await dialog.locator("[name=project] option").count(), 1);
@@ -369,7 +367,7 @@ async function exercise(width) {
       mission = await savedMission(id);
       assert.deepEqual([mission.mission, mission.mode], [{ brief: secondBrief }, "Full access"]);
 
-      // A mission whose kickoff failed stays with nothing pending until it's discarded.
+      // A mission whose kickoff failed stays, with its message, until it's deleted.
       await writeFile(join(bin, "fail"), "");
       await click("[data-action=new-mission]");
       await dialog.locator("[name=name]").fill("Retry later");
@@ -379,8 +377,8 @@ async function exercise(width) {
       await click("#mission-brief .apply");
       await find(".notice").filter({ hasText: "couldn’t reply" }).waitFor();
       await rm(join(bin, "fail"));
-      assert.equal(await find("#compose textarea").inputValue(), "Start the mission.");
-      await find("#compose textarea").fill("");
+      assert.equal(await find("#compose textarea").inputValue(), "");
+      await find(".ended").filter({ hasText: "Failed before it finished" }).waitFor();
       await nav();
       await missionRow("Ship the notes").locator("[data-action=open]").click();
       await restart();
@@ -399,9 +397,12 @@ async function exercise(width) {
       await click("#agent-settings .apply");
       await find("#agent-settings").waitFor({ state: "detached" });
       await writeFile(join(bin, "fail"), "");
-      await send("Start the mission.");
+      const tries = (await calls()).length;
+      await click("[data-action=try-again]");
+      while ((await calls()).length === tries) await page.waitForTimeout(20);
       await find(".notice").filter({ hasText: "couldn’t reply" }).waitFor();
       await rm(join(bin, "fail"));
+      assert.deepEqual(await find(".sent").allInnerTexts(), ["Start the mission."], "A reply without a word is replaced");
       const failedTurn = (await calls()).at(-1);
       assert.ok(failedTurn.args.includes("--print") && failedTurn.args.includes("custom-model"));
       assert.ok(!failedTurn.args.includes("--no-session-persistence"));
@@ -439,33 +440,27 @@ async function exercise(width) {
       await nav();
       assert.equal(await missionRow("Retry later").count(), 0);
 
-      // A mission whose first reply was stopped stays until it's discarded,
-      // which waits for its queued messages and attachments to be removed.
-      const blocked = "Remove the queued messages and attachments before discarding the mission.";
-      const discard = async () => {
-        await card.getByRole("button", { name: "Discard" }).click();
-        await find("#compose .notice").filter({ hasText: blocked }).waitFor();
-        await nav();
-        assert.equal(await missionRow("Try again later").count(), 1);
-        await hide();
-      };
+      // A mission whose first reply was stopped stays as well. Deleting it asks once, and takes
+      // its queued message and attachment along.
       await writeFile(join(bin, "hold"), "");
       await nav();
       await click("[data-action=new-mission]");
       await dialog.locator("[name=name]").fill("Try again later");
       await dialog.locator("[name=brief]").fill("Peek");
+      const asked = (await calls()).length;
       await click("#mission-brief .apply");
       await find(".byline.working").waitFor();
+      // Stopping before the agent has the message returns it instead.
+      while ((await calls()).length === asked) await page.waitForTimeout(20);
       await find("#compose textarea").fill("Then list them");
       await find("#compose textarea").press("Enter");
       await find("[data-action=queue-remove]").first().waitFor();
       await click("[data-action=stop]");
       await find(".byline.working").waitFor({ state: "detached" });
       await rm(join(bin, "hold"));
-      await discard();
-      await capture("mission-draft");
-      assert.equal(await find("#feed :is(.backdrop, .home-chats)").count(), 0, "A mission draft shows its brief instead");
-      await find("#compose textarea").fill("");
+      await find(".ended").filter({ hasText: "Stopped before it finished" }).waitFor();
+      await capture("mission-stopped");
+      assert.equal(await find("#compose textarea").inputValue(), "");
       await nav();
       await missionRow("Ship the notes").locator("[data-action=open]").click();
       await restart();
@@ -473,14 +468,14 @@ async function exercise(width) {
       await missionRow("Try again later").locator("[data-action=open]").click();
       await hide();
       await card.getByText("Peek").waitFor();
-      await discard();
-      while (await find("[data-action=queue-remove]").count()) await find("[data-action=queue-remove]").first().click();
+      assert.equal(await find("[data-action=queue-remove]").count(), 1);
+      await click("[data-action=queue-remove]");
       const [picker] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Attach files" }).click()]);
       await picker.setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Notes") });
       await find("[data-remove-file]").waitFor();
-      await discard();
-      await click("[data-remove-file]");
-      await card.getByRole("button", { name: "Discard" }).click();
+      await card.getByRole("button", { name: "Delete" }).click();
+      await click("#confirm [data-confirm]");
+      await card.waitFor({ state: "detached" });
       await nav();
       assert.equal(await missionRow("Try again later").count(), 0);
       await restart();
@@ -514,7 +509,7 @@ async function exercise(width) {
         assert.equal(await alert.innerText(), message);
         assert.ok(await dialog.locator(".apply").isEnabled());
       };
-      const notes = ["Notes · " + project, 1], both = ["Garden · " + garden, 2];
+      const notes = ["Notes", 1], both = ["Garden", 2];
       await dialog.getByRole("button", { name: "Add a folder" }).waitFor();
       await kept(notes);
       await openPicker();
@@ -563,15 +558,16 @@ async function exercise(width) {
       await openPicker();
       await folders.locator(`[data-project="${project}"]`).click();
       await folders.waitFor({ state: "detached" });
-      assert.deepEqual(await chosen(), ["Notes · " + project, 2, true]);
+      assert.deepEqual(await chosen(), ["Notes", 2, true]);
       assert.ok(await signIn.isVisible() && await dialog.locator(".apply").isDisabled());
       await rm(profileFile);
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await dialog.waitFor({ state: "detached" });
 
-      // Saving a brief never moves the view, also with the card partly in view.
+      // Saving a brief never moves the view, also with the card partly in view. The open project is selected.
       await click("[data-action=new-mission]");
-      assert.deepEqual((await chosen()).slice(0, 2), ["Garden · " + garden, 2]);
+      assert.deepEqual((await chosen()).slice(0, 2), ["Notes", 2]);
+      await dialog.locator("[name=project]").selectOption({ label: "Garden" });
       await dialog.locator("[name=name]").fill("Grow the brief");
       await dialog.locator("[name=brief]").fill("Peek");
       await click("#mission-brief .apply");
@@ -613,11 +609,11 @@ async function exercise(width) {
       await dialog.waitFor({ state: "detached" });
       assert.equal(await card.locator("p").textContent(), "Peek");
       await keepsView(before, "Saving a shorter brief with the card partly in view");
-      // From the composer, Shift+Tab passes each reply's Copy button, reaches Edit brief and may scroll a little. Saving moves nothing more.
+      // From the composer, Shift+Tab passes each reply's Copy button and Delete, reaches Edit brief and may scroll a little. Saving moves nothing more.
       await page.evaluate(() => { const feed = document.querySelector("#feed"); feed.scrollTop = feed.scrollHeight; });
       await find("#compose textarea").focus();
       do await page.keyboard.press("Shift+Tab");
-      while (await page.evaluate(() => document.activeElement?.matches(".copy-reply")));
+      while (await page.evaluate(() => document.activeElement?.matches(".copy-reply, [data-action=delete-mission]")));
       assert.equal(await page.evaluate(() => document.activeElement?.textContent.trim()), "Edit brief");
       before = await view();
       // The reviewer's case: on phones the last line is still in view here.
@@ -639,7 +635,7 @@ async function exercise(width) {
       assert.deepEqual([plain.brief, plain.coordinator, plain.tools], [undefined, false, true]);
       assert.ok(Math.abs(await projectWidth() - missionWidth) <= 1, "Mission and normal headers differ");
       assert.deepEqual(remote.commands, [], "Another computer got work");
-      console.log(width, "With no projects, New mission offered to choose a folder. Cancelling, or choosing a refused one, went straight back with everything entered, the coordinator included, and the reason, and the chosen folder was selected, saved and used on this computer. Another folder was added from the Project field the same way. A mission started from its dialog, got its brief and the task tools, split the work into four tasks and saw their results. A brief edited during its first reply was saved, shown at once and used next. Saving a brief never moved the view: at the bottom, reading above it with the card out of view, with the card partly in view, and from the keyboard. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, showed each saved brief at once, ignored a brief that couldn't be saved, kept a leading newline, and survived a reload, closing and reopening. A mission whose kickoff failed stayed until discarded, and discarding it on Claude Code with its own model and session persistence, after another failure and a rejected file, left a clean Codex chat in the same project for the next message, and one whose first reply was stopped stayed until discarded, which waited for its queued message and attachment to be removed. A normal chat got no brief and the same header room.");
+      console.log(width, "With no projects, New mission offered to choose a folder. Cancelling, or choosing a refused one, went straight back with everything entered, the coordinator included, and the reason, and the chosen folder was selected, saved and used on this computer. Another folder was added from the Project field the same way. A mission started from its dialog, got its brief and the task tools, split the work into four tasks and saw their results. A brief edited during its first reply was saved, shown at once and used next. Saving a brief never moved the view: at the bottom, reading above it with the card out of view, with the card partly in view, and from the keyboard. It stayed under Missions, also with a remote chat open, kept its project, machine and write access, showed each saved brief at once, ignored a brief that couldn't be saved, kept a leading newline, and survived a reload, closing and reopening. A mission whose kickoff failed kept its message and could try again. Deleting it on Claude Code with its own model and session persistence, after another failure and a rejected file, left a clean Codex chat in the same project for the next message. One whose first reply was stopped kept its queued message, and deleting it took its attachment along. A normal chat got no brief and the same header room.");
     });
   } finally {
     await server?.close();
