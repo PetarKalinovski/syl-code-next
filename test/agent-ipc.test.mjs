@@ -968,9 +968,13 @@ test("no configured account can have the name of the CLI's own sign-in", async (
     await writeFile(file, JSON.stringify({ Codex: { [label]: path } }));
     await assert.rejects(accounts.list("Codex"), /distinct name/);
   }
-  // One that was accepted before keeps working.
-  await writeFile(file, JSON.stringify({ Codex: { "Current sign-in": path } }));
-  assert.deepEqual(await accounts.list("Codex"), ["Current sign-in"]);
+  // Those that were accepted before keep working, also beside a name that looks the same.
+  const before = ["Current sign-in", "Work", "My work", "My  work"];
+  const homes = Object.fromEntries(before.map((label, index) => [label, index ? path + "-" + index : path]));
+  for (const home of Object.values(homes).slice(1)) await mkdir(home);
+  await writeFile(file, JSON.stringify({ Codex: homes }));
+  assert.deepEqual(await accounts.list("Codex"), before);
+  for (const label of before) assert.equal((await accounts.resolve("Codex", label)).path, homes[label]);
 });
 
 test("an Auto or Full access turn gets task tools for its own chat until the turn ends", async (t) => {

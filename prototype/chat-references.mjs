@@ -3,7 +3,9 @@ import { matchesChat, terms } from "../src/saved-search.mjs";
 import { cliSignIn } from "./agent-choice.mjs";
 import { escape, icon } from "./icons.mjs";
 
-export const signInName = ({ provider, account }) => provider + " · " + (account || cliSignIn);
+// Repeated spaces would look like one, and hide which of two accounts is meant.
+export const signInName = ({ provider, account }) =>
+  provider + " · " + (account.replace(/ {2,}/g, (spaces) => "␣".repeat(spaces.length)) || cliSignIn);
 
 // What each sign-in leads to now, by provider and label. The person behind one
 // can change while its label stays, so each dialog asks again and doesn't name
