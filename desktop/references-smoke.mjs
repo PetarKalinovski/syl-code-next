@@ -20,7 +20,9 @@ const id = "1657dc53-2040-489a-9d79-e66dcd6bc002", text = "Answer " + fs.readFil
 if (claude) say({ type: "system", subtype: "init", session_id: id });
 else say({ type: "thread.started", thread_id: id });
 (function finish() {
-  if (fs.existsSync(__dirname + "/hold") && input.includes(fs.readFileSync(__dirname + "/hold", "utf8"))) return setTimeout(finish, 25);
+  let hold;
+  try { hold = fs.readFileSync(__dirname + "/hold", "utf8"); } catch {}
+  if (hold !== undefined && input.includes(hold)) return setTimeout(finish, 25);
   if (fs.existsSync(__dirname + "/fail")) process.exit(3);
   if (claude) return say({ type: "result", subtype: "success", is_error: false, result: text, session_id: id });
   say({ type: "item.completed", item: { id: "a", type: "agent_message", text } });
