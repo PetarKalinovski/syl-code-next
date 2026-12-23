@@ -1680,10 +1680,13 @@ function fileKey(chat) {
 }
 
 // A new chat learns its sign-in at Send and its account with the first reply.
-// The messages that wait until then are for that account.
-function knowReceiver(chat, ...waiting) {
+// Every message meant for it until then is for that account: the one being sent,
+// one that replaces it, the queued ones and the one a dialog shows.
+function knowReceiver(chat) {
+  const { active, items, shown } = workFor(chat);
   const now = receiverOf(chat);
-  for (const quoted of waiting) if (quoted && sameReceiver(quoted.to, now)) quoted.to = now;
+  for (const quoted of [active?.quoted, active?.replacement?.quoted, shown, ...items.map((item) => item.quoted)])
+    if (quoted && sameReceiver(quoted.to, now)) quoted.to = now;
 }
 
 async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFiles = false) {
@@ -1709,7 +1712,7 @@ async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFi
     // A message can wait in the queue while another coordinator takes over.
     if (quoted && !sameReceiver(quoted.to, receiverOf(chat)))
       throw new Error("This message quotes chats for another account. Check who receives them, then send it again.");
-    knowReceiver(chat, quoted);
+    knowReceiver(chat);
     if (quoted && missing(quoted.chats))
       throw new Error("A quoted chat is no longer on this computer. Remove it from the message, then send it again.");
     const quotes = quoted && quotesOf(quoted.chats);
@@ -1734,7 +1737,7 @@ async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFi
       if (!profile) throw new Error(error || "Check your CLI account.");
       if (turn.stopping || work.active !== turn) throw new Error("Stopped before sending.");
       chat.agent = { ...options, profile };
-      knowReceiver(chat, turn.quoted, ...work.items.map(({ quoted }) => quoted));
+      knowReceiver(chat);
       if (!saveWorkspace()) throw new Error("Restore saving before sending.");
     }
     let files;
@@ -1792,7 +1795,7 @@ async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFi
     if (result.ok) {
       if (current === chat) current = result.chat;
       chat = result.chat;
-      knowReceiver(chat, ...work.items.map(({ quoted }) => quoted));
+      knowReceiver(chat);
       incoming(chat);
     } else {
       response = { error: result.error };
@@ -1915,7 +1918,7 @@ function queueAction(action, index) {
     const text = session.draft(chat);
     if (!turn || turn.stopping || !text.trim() || missing(work.references)) return;
     // What this dialog shows is what goes along, also if a quoted chat gets a reply meanwhile.
-    const quoted = quotedNow(chat);
+    const quoted = work.shown = quotedNow(chat);
     return messageDialog(work, text, true, () => stopTurn(chat, turn, text, quoted), quoted && {
       receiver: `Shares these chats with ${signInName(quoted.to)}.`, chips: pendingChips(quoted.chats),
     });
@@ -1932,19 +1935,19 @@ function queueAction(action, index) {
   } else if (action === "queue-edit") {
     const item = work.items[index];
     const { quoted } = item, to = receiverOf(chat);
-    // Saving sends the quoted chats to whoever this dialog names.
+    // Saving sends the quoted chats to whoever this dialog names. A reply can
+    // end behind it and show whose account that is.
+    const shown = work.shown = { to };
+    const elsewhere = quoted && !sameReceiver(quoted.to, to);
     messageDialog(work, item.text, false, (value, keys) => {
+      if (value !== item.text || elsewhere || quoted?.chats.some(({ key }) => !keys.has(key))) work.changed(work.items.indexOf(item));
       item.text = value;
-      work.changed(work.items.indexOf(item));
       const chats = quoted?.chats.filter(({ key }) => keys.has(key));
-      if (chats?.length) {
-        item.quoted = { to, chats };
-        // The first reply can end behind the dialog and show whose account it is.
-        knowReceiver(current, item.quoted);
-      } else delete item.quoted;
+      if (chats?.length) item.quoted = { to: shown.to, chats };
+      else delete item.quoted;
       updateQueue();
     }, quoted && {
-      receiver: `Shares these chats with ${signInName(to)}.` + (sameReceiver(quoted.to, to) ? "" :
+      receiver: `Shares these chats with ${signInName(to)}.` + (!elsewhere ? "" :
         quoted.to.provider === to.provider && quoted.to.account === to.account ? " They were meant for the account signed in before." :
           ` They were meant for ${signInName(quoted.to)}.`),
       chips: pendingChips(quoted.chats),
