@@ -360,7 +360,7 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
     ${icon("link", 17)}${sharing ? "Manage sharing" : "Link a chat"}
     <small>${sharing ? sharing.devices + " linked" : "Share or join"}</small></button>`;
 
-  function list(filter, closed, category) {
+  function list(filter, closed, category, keep) {
     let html = "", top = "";
     const results = filter || closed || category;
     for (const entry of pinnedFirst([...connections.values()], (target) => target.state)) {
@@ -379,11 +379,11 @@ export function chatLinks({ app, sidebar, notice, shareable, enter, leave, back,
         </button>
         <button class="row-action" data-remote="linked-${action}" data-entry="${escape(id)}"
           aria-label="${entry.closed ? "Reopen" : "Close"} ${escape(title)} here" title="Only on this computer">
-          ${icon(action, 17)}</button>${menuButton(state, title)}
+          ${icon(entry.closed ? "reopen" : "archive", 17)}</button>${menuButton(state, title)}
       </div>`;
       const place = !entry.closed && topState(state, { activities: [activity], open: current?.id === id });
       if (place) top += row(place);
-      if ((place && !results) || !includesChat(category, state, activity)) continue;
+      if ((place && !results) || (!(keep && current?.id === id) && !includesChat(category, state, activity))) continue;
       if (filter ? matchesChat(terms(filter), [label, view.title, title, state.alias, view.project], view.messages)
         : closed === entry.closed) html += row();
     }

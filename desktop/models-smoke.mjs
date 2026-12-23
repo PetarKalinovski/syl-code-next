@@ -200,7 +200,7 @@ async function exercise(width) {
       await click("#new");
       await nav();
       const emptyMission = find(".missions .row").filter({ hasText: "Garden notes" });
-      const details = emptyMission.getByText("Antigravity · No active tasks", { exact: true });
+      const details = emptyMission.locator(".mission-status").filter({ hasText: /^Notes · Antigravity$/ });
       assert.ok(await details.isVisible());
       await emptyMission.locator("[data-action=fold-mission]").click();
       assert.ok(!await details.isVisible());

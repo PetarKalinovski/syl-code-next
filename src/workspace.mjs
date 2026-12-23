@@ -38,7 +38,7 @@ function validMessage(message, parent) {
 
 function validChat(chat, projects) {
   if (
-    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "owner", "taskKey", "legacy", "mission", "inherited", "unverified", "partly", "linkKey"]) ||
+    !fields(chat, ["id", "machineId", "project", "title", "history", "model", "mode", "unsent", "agent", "agentSession", "owner", "taskKey", "legacy", "mission", "inherited", "unverified", "partly", "linkKey", "time"]) ||
     chat.machineId !== "local" ||
     typeof chat.id !== "string" ||
     typeof chat.title !== "string" ||
@@ -53,6 +53,8 @@ function validChat(chat, projects) {
     (chat.partly !== undefined && (chat.partly !== true || chat.unsent)) ||
     // Only a draft can still have a model nobody chose for it.
     (chat.inherited !== undefined && (chat.inherited !== true || !chat.unsent)) ||
+    // When its last message was saved. Older chats don't have it.
+    (chat.time !== undefined && (!Number.isSafeInteger(chat.time) || chat.time < 0)) ||
     (chat.taskKey !== undefined && !validSessionId(chat.taskKey)) ||
     (chat.linkKey !== undefined && (chat.unsent || !validSessionId(chat.linkKey))) ||
     // A mission runs tasks, so it needs a project and write access.

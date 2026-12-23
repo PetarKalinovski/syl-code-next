@@ -185,8 +185,9 @@ export function createSession({ machines, chats, localMachineId }) {
       if (model != null) chat.model = model;
 
       if (previous) {
+        // Like a new chat, it comes first.
         sidebar = reopenChat(sidebar, ref);
-        sidebar[index].chat = chat;
+        sidebar = [{ ...sidebar[index], chat }, ...sidebar.toSpliced(index, 1)];
       } else {
         sidebar.unshift(...createSidebar([chat]));
       }

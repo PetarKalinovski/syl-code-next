@@ -5,7 +5,7 @@ import { attachRemotes } from "../desktop/remote-ipc.mjs";
 import { savedCatalog } from "../src/catalog.mjs";
 import { phoneSource } from "../src/phone.mjs";
 import {
-  batchSize, displayTitles, forgetRemoved, listSync, matchesChat, rememberLiveText,
+  batchSize, displayTitles, excerpt, forgetRemoved, listSync, matchesChat, rememberLiveText,
   savedCoverage, savedFields, searchBatch, terms,
 } from "../src/saved-search.mjs";
 
@@ -66,6 +66,14 @@ test("machine, project, title and a single readable message can be combined", ()
   assert.equal(matchesChat(words, savedFields(m, m.chats[0]), messages), true);
   assert.equal(matchesChat(words, savedFields(pi, pi.chats[0]), messages), false);
   assert.equal(matchesChat(terms("one two"), [], [{ text: "one" }, { text: "two" }]), false);
+});
+
+test("a result shows where its newest matching message has the words", () => {
+  const history = [{ text: "The tide was low" }, { text: "Before anything else, check\n when the TIDE turns" }, { text: "Done" }];
+  assert.deepEqual(excerpt(terms("tide"), ["Harbor"], history), ["…when the ", "TIDE", " turns"]);
+  assert.deepEqual(excerpt(terms("harbor low"), ["Harbor"], history), ["…tide was ", "low", ""]);
+  assert.equal(excerpt(terms("harbor"), ["Harbor"], history), null);
+  assert.equal(excerpt(terms("storm"), ["Harbor"], history), null);
 });
 
 test("text reads are bounded, cancelable, scoped by computer and retain no message bodies", async () => {

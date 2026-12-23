@@ -89,6 +89,27 @@ test("settling and reopening keep drafts separate for matching IDs on different 
   assert.equal(session.draft(null), "New");
 });
 
+test("removing a chat leaves the others alone and never gives its ID to a new one", () => {
+  const session = start();
+  session.setDraft(laptop, "First");
+  session.setDraft(desktop, "Second");
+  session.settle(laptop);
+  assert.equal(session.remove(laptop), true);
+  assert.equal(session.remove(laptop), false);
+  assert.deepEqual(session.list(), { active: [desktop], settled: [] });
+  assert.equal(session.draft(laptop), "");
+  assert.equal(session.draft(desktop), "Second");
+  const { chat } = session.send({ text: "Another" });
+  assert.equal(chat.machineId, "laptop");
+  assert.notEqual(chat.id, laptop.id);
+});
+
+test("a message moves its chat to the front", () => {
+  const session = start();
+  const { chat } = session.send({ ref: desktop, text: "Later" });
+  assert.deepEqual(session.list().active, [chat, laptop]);
+});
+
 test("failed replies preserve settlement and history, retry reopens only the original chat", () => {
   const session = start();
   const before = structuredClone([laptop, desktop]);

@@ -348,6 +348,19 @@ test("a chat keeps its account and its session setting, with or without a projec
   assert.throws(() => store.save(data), /invalid workspace/);
 });
 
+test("a chat can remember when its last message was saved", (t) => {
+  const { store } = fixture(t);
+  const data = workspace();
+  const { chat } = data.rows.find(({ chat }) => !chat.unsent);
+  chat.time = 1_766_500_000_000;
+  store.save(data);
+  assert.deepEqual(store.load(), data);
+  for (const time of [-1, 1.5, "today", null]) {
+    chat.time = time;
+    assert.throws(() => store.save(data), /invalid workspace/);
+  }
+});
+
 test("only a draft can say that nobody chose its model", (t) => {
   const { store } = fixture(t);
   const data = workspace();

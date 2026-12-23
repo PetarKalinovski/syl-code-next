@@ -459,7 +459,8 @@ export function mountRemotes({
     }
   }
 
-  function list(filter, closed, category) {
+  // keep: the open chat was opened from this list, so it stays there.
+  function list(filter, closed, category, keep) {
     const results = filter || closed || category;
     const words = terms(filter);
     if (selected) selected.searchChanged = null;
@@ -481,7 +482,7 @@ export function mountRemotes({
       : count ? count + " live" : links.active ? "Offline" : "";
     if (brand.innerHTML !== markup) brand.innerHTML = markup;
     let active = links.count - links.closed, hidden = links.closed;
-    const linked = links.list(filter, closed, category);
+    const linked = links.list(filter, closed, category, keep);
     let html = linked.html, top = linked.top, idle = "";
     for (const host of computers) {
       const { label, machineId, catalog } = host;
@@ -540,7 +541,7 @@ export function mountRemotes({
             </button>
             ${chat.id === null ? "" : `<button class="row-action" data-remote="${toggle.toLowerCase()}" ${attrs}
               ${host.closing ? "disabled" : ""} title="${state.surfaced ? "Hide here" : toggle + " chat"}" aria-label="${toggle} ${escape(title)} ${destination}">
-              ${icon(toggle.toLowerCase(), 17)}</button>${menuButton(state, title)}`}
+              ${icon(settled ? "reopen" : "archive", 17)}</button>${menuButton(state, title)}`}
           </div>`;
         };
         if (place) {
@@ -550,7 +551,7 @@ export function mountRemotes({
             continue;
           }
         }
-        if (!includesChat(category, state, chat.activity)) continue;
+        if (!(keep && current) && !includesChat(category, state, chat.activity)) continue;
         if (filter) {
           const matches = () => matchesChat(words, [machineId, label, host.nickname, host.fullLabel, chat.title, title, state.alias, project, draft?.text],
             host.recentText.get(chat.id));

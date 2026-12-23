@@ -15,6 +15,21 @@ export function matchesChat(words, fields, history = []) {
   });
 }
 
+// Shows why a chat is in the results: [before, match, after] from its newest message with the
+// words, or null when the title or project has them.
+export function excerpt(words, fields, history = []) {
+  const metadata = fold(fields.filter(Boolean).join(" "));
+  const missing = words.filter((word) => !metadata.includes(word));
+  if (!missing.length || matchesChat(words, fields)) return null;
+  const message = history.findLast(({ text }) => matchesChat(missing, [text]));
+  if (!message) return null;
+  const text = message.text.normalize("NFKC").replace(/\s+/gu, " ").trim();
+  const at = text.toLowerCase().indexOf(missing[0]);
+  const end = at + missing[0].length;
+  const start = at <= 12 ? 0 : Math.min(at, text.indexOf(" ", at - 12) + 1);
+  return [(start ? "…" : "") + text.slice(start, at), text.slice(at, end), text.slice(end, end + 120)];
+}
+
 // Cache text only for opened chats, within this individual live connection.
 export function rememberLiveText(index, id, history) {
   let remaining = 65536;

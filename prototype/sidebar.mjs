@@ -137,10 +137,28 @@ export function editChat(key, refresh, { anchor, extra = [] } = {}) {
     dialog.remove();
     if (document.activeElement === document.body && !document.querySelector("dialog[open]")) {
       const trigger = document.querySelector(`nav [data-entry-id="${key}"]`);
-      (trigger ?? document.querySelector("#chat-filter")).focus({ preventScroll: true });
+      (trigger ?? (pointer ? null : document.querySelector("#chat-filter")))?.focus({ preventScroll: true });
     }
   };
   dialog.showModal();
+  placeMenu(dialog, anchor);
+}
+
+// A click never puts the focus ring on the filter button when its row goes away.
+let pointer = false;
+for (const type of ["pointerdown", "keydown"])
+  globalThis.addEventListener?.(type, () => { pointer = type === "pointerdown"; }, true);
+
+const day = 86_400_000;
+export function shortTime(time, now = Date.now()) {
+  const age = Math.max(0, now - time);
+  if (age < 60_000) return "now";
+  if (age < 3_600_000) return Math.floor(age / 60_000) + "m";
+  if (age < day) return Math.floor(age / 3_600_000) + "h";
+  if (age < 7 * day) return Math.floor(age / day) + "d";
+  const date = new Date(time);
+  return date.toLocaleDateString(undefined, date.getFullYear() === new Date(now).getFullYear()
+    ? { day: "numeric", month: "short" } : { month: "short", year: "numeric" });
 }
 
 export function keepSidebarFocus() {
@@ -156,6 +174,6 @@ export function keepSidebarFocus() {
     const next = [...(parent?.querySelectorAll("button") ?? [])].find(({ dataset: data }) =>
       data.action === action && data.remote === remote && data.machine === machine &&
       data.id === id && (entry || data.index === index));
-    (next ?? document.querySelector("#chat-filter")).focus({ preventScroll: true });
+    (next ?? (pointer ? null : document.querySelector("#chat-filter")))?.focus({ preventScroll: true });
   };
 }
