@@ -49,8 +49,12 @@ async function exercise(width) {
   const calls = async () => (await readFile(join(bin, "calls"), "utf8")).trim().split("\n").map((line) => {
     const call = JSON.parse(line);
     const lines = call.input.slice(call.input.indexOf("Answer the last user message")).split("\n");
-    // The conversation is one line and the quoted chats are another.
-    return { ...call, messages: JSON.parse(lines[1]), quotes: lines[3] ? JSON.parse(lines[3]) : null };
+    // The conversation, the quoted chats and the files are one line each, below what they are.
+    const below = (start) => {
+      const index = lines.findIndex((line) => line.startsWith(start));
+      return index < 0 ? null : JSON.parse(lines[index + 1]);
+    };
+    return { ...call, messages: JSON.parse(lines[1]), quotes: below("The user quoted other chats"), files: below("Attached files") };
   });
   const last = async () => (await calls()).at(-1);
   const flag = (name, on = true) => on ? writeFile(join(bin, name), on === true ? "" : on) : rm(join(bin, name));
@@ -137,6 +141,22 @@ async function exercise(width) {
         }
       };
 
+      // The very first reply arrives behind the picker, from an agent nobody has checked yet.
+      await pickAgent("Claude Code", "Work");
+      await flag("hold");
+      await input.fill("Palette for the client");
+      await send.click();
+      await find(".byline.working").waitFor();
+      await newChat();
+      await pickAgent("Codex");
+      await openPicker();
+      const note = picker.locator("[role=status]");
+      assert.deepEqual([await names(), await note.innerText()], [[], "No other chats on this computer have messages yet."]);
+      await flag("hold", false);
+      await choice("Palette").filter({ hasText: "By Claude Code · Work" }).waitFor();
+      assert.equal(await note.innerText(), "");
+      await done();
+
       // A chat of each kind: with a project, closed, long, imported and private.
       const place = { machineId: "local", project: null };
       const talk = (question, answer, provider) => [{ role: "user", text: question }, { role: "assistant", text: answer, ...(provider && { provider }) }];
@@ -159,9 +179,7 @@ async function exercise(width) {
       });
 
       // A conversation of the Work account.
-      await newChat();
-      await pickAgent("Claude Code", "Work");
-      await submit("Palette for the client", 1);
+      await open("Palette for the client");
       assert.equal((await last()).home, join(dir, "work"));
       const work = await current();
       assert.match(work.chat.owner, /^[a-f0-9]{64}$/);
@@ -639,6 +657,20 @@ async function exercise(width) {
       await submit("Which river?", 1);
       assert.deepEqual((await last()).quotes.map(({ quotedChat, messages }) => [quotedChat, messages.length]), [["Slow river", 4]]);
 
+      // A reply reopens a closed chat, also in a row that is already there.
+      await flag("hold");
+      await input.fill("And that one?");
+      await send.click();
+      await find(".byline.working").waitFor();
+      await nav();
+      await find(".row").filter({ hasText: "Which river?" }).locator("[data-action=close]").click();
+      await newChat();
+      await openPicker();
+      await choice("Which river?").filter({ hasText: "No project · Closed" }).waitFor();
+      await flag("hold", false);
+      await choice("Which river?").filter({ hasNotText: "Closed" }).waitFor();
+      await done();
+
       // What is queued or confirmed stays as it was then, also when the quoted chat gets a reply right after.
       await open("Slow river");
       await flag("hold");
@@ -728,7 +760,7 @@ async function exercise(width) {
           task: chat(claude, "", { owner: "A" }, by("Codex", { task: {} })), mission: chat(claude, "Work", { owner: "B", mission: {} }),
           file: chat("Codex", "", { profile: "C" }), unverified: chat("Codex", "", { profile: "C", unverified: true }),
           silent: chat("Antigravity", "", { profile: "G" }),
-        }).map(([name, row], index) => ({ ...row, chat: { id: "chat-" + index, ...row.chat }, name, place: "", fields: [name] }));
+        }).map(([name, row], index) => ({ ...row, chat: { id: "chat-" + index, ...row.chat }, name, place: "Notes", fields: [name] }));
         let asked = 0;
         const agents = { accounts: async (provider) => ({ accounts: Object.keys(signIns[provider]).filter(Boolean) }),
           owner: async (provider, label) => { asked += 1; return signIns[provider][label]; } };
@@ -736,22 +768,22 @@ async function exercise(width) {
         const dialog = document.querySelector("#reference-picker");
         while (asked < 7 || dialog.innerText.includes("checking the account")) await new Promise((next) => setTimeout(next, 10));
         const result = Object.fromEntries([...dialog.querySelectorAll(".reference-list button")].map((button) =>
-          [button.querySelector(".clip").textContent, button.querySelector(".writer").textContent + (button.querySelector("em").hidden ? "" : " +")]));
+          [button.querySelector(".clip").textContent, button.querySelector("small").textContent + (button.querySelector("em").hidden ? "" : " +")]));
         dialog.close();
         while (dialog.isConnected) await new Promise((next) => setTimeout(next, 10));
         return result;
       }, receiver);
       const mine = await said({ provider: "Claude Code", account: "" });
       assert.deepEqual(mine, {
-        other: "By Claude Code · Work +", same: "By Claude Code · Mine",
-        key: "By Claude Code · Key one +", newKey: "By Claude Code, account not known +",
-        earlier: "By Claude Code, from an earlier sign-in +", old: "By Claude Code, account not known",
-        partly: "By Claude Code, now with Claude Code · Current CLI sign-in", copied: "By Claude Code, now with Claude Code · Current CLI sign-in",
-        task: "By Codex and Claude Code, now with Claude Code · Current CLI sign-in +", mission: "By Claude Code, now with Claude Code · Work +",
-        file: "By Codex · Current CLI sign-in +", unverified: "By Codex, account not known +", silent: "By Antigravity, account not known +",
+        other: "By Claude Code · Work · Notes +", same: "By Claude Code · Mine · Notes",
+        key: "By Claude Code · Key one · Notes +", newKey: "By Claude Code, account not known · Notes +",
+        earlier: "By Claude Code, from an earlier sign-in · Notes +", old: "By Claude Code, account not known · Notes",
+        partly: "By Claude Code, now with Claude Code · Current CLI sign-in · Notes", copied: "By Claude Code, now with Claude Code · Current CLI sign-in · Notes",
+        task: "By Codex and Claude Code, now with Claude Code · Current CLI sign-in · Notes +", mission: "By Claude Code, now with Claude Code · Work · Notes +",
+        file: "By Codex · Current CLI sign-in · Notes +", unverified: "By Codex, account not known · Notes +", silent: "By Antigravity, account not known · Notes +",
       });
       const key2 = await said({ provider: "Claude Code", account: "Key two", owner: "KEY", profile: "K2" });
-      assert.deepEqual([key2.key, key2.same], ["By Claude Code · Key one +", "By Claude Code · Mine +"], "Two API keys aren't one account");
+      assert.deepEqual([key2.key, key2.same], ["By Claude Code · Key one · Notes +", "By Claude Code · Mine · Notes +"], "Two API keys aren't one account");
 
       // A new chat knows its sign-in from the first attempt on, also when that fails with another message typed.
       await newChat();
@@ -780,7 +812,7 @@ async function exercise(width) {
       const fileError = find("#compose .file-error");
       await newChat();
       await pickAgent("Codex");
-      await reference("Extra One", "Second log");
+      await reference("Extra One", "Extra Two", "Extra Three", "Second log");
       await attach("garden.txt", "Roses");
       await input.fill("Read all of it");
       await flag("fail");
@@ -788,14 +820,20 @@ async function exercise(width) {
       await fileError.filter({ hasText: "Retry send" }).waitFor();
       await tray.getByRole("button", { name: "Remove Second log" }).click();
       assert.deepEqual([await fileError.count(), await find("#compose .file-row").count()], [0, 1]);
+      await send.click();
+      await fileError.filter({ hasText: "Retry send" }).waitFor();
+      await input.fill("Read all of it, please");
+      await tray.getByRole("button", { name: "Remove Extra Three" }).click();
+      assert.equal(await fileError.count(), 0, "Also when the text changed first");
       await attach("empty.txt", "");
       await fileError.waitFor();
-      await tray.getByRole("button", { name: "Remove Extra One" }).click();
+      await tray.getByRole("button", { name: "Remove Extra Two" }).click();
       assert.equal(await fileError.count(), 1);
       await fileError.getByRole("button", { name: "Dismiss" }).click();
       await flag("fail", false);
       await submit("Read all of it", 1);
-      assert.deepEqual((await last()).quotes, [{ name: "garden.txt", contents: "Roses" }], "The file goes along, no chat does");
+      const both = await last();
+      assert.deepEqual([both.quotes.map(({ quotedChat }) => quotedChat), both.files], [["Extra One"], [{ name: "garden.txt", contents: "Roses" }]]);
 
       // Taking a chat out of a waiting message sends no more of the others than the editor showed.
       await newChat();
