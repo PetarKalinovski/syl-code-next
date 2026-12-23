@@ -121,7 +121,6 @@ async function exercise(width) {
       await page.keyboard.press("ControlOrMeta+Shift+o");
       await click("[data-action=projects]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await settings();
       assert.ok(await keep.isChecked());
       await capture("memory-settings");

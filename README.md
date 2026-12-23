@@ -34,9 +34,10 @@ pnpm run desktop
 
 On a Mac, you can also double-click [Syl Code Next.command](desktop/Syl%20Code%20Next.command) after setup. This launches a development window with a separate profile. It does not replace the installed Syl Code app.
 
-**Choose project** in a new chat, or **+** beside **Projects** in the sidebar, opens the picker. **Open folder** and **New folder** both start with the system folder chooser. Pick a directory you trust. Browse inside it using the rows and breadcrumbs. Use **Change location** to pick a different starting directory.
+**Choose project** in a new chat, or **+** beside **Projects** in the sidebar, opens the picker. Pick directories you trust.
 
-- **Open folder** uses the current folder without writing to it.
+- **Open folder** opens the system folder chooser and uses the folder you pick there, without writing to it.
+- **New folder** starts with the system folder chooser too. Browse inside the directory using the rows and breadcrumbs. Use **Change location** to pick a different starting directory.
 - **Create & enter** plans a subfolder. Repeat to go deeper. **Create project** or Enter in the name field creates the selected path on this computer. Only the last folder becomes a project. Cancel before confirming to leave the disk and draft unchanged.
 - **Clone from Git** searches the repositories available to the signed-in GitHub CLI account on this computer, including shared and organization repositories. Use **Refresh** after changing accounts. **Use a Git URL** also works when listing is unavailable. A GitHub selection or `owner/repo` uses the GitHub CLI sign-in when available. An explicit HTTPS or `git@host:path` address keeps the normal Git credentials. Leave credentials out of the URL.
 - Choose a parent folder, adjust the new folder name and check the full path before you press **Clone repository**. You can cancel a running clone. Git needs noninteractive access to the remote. If prompted to check access, set up `gh auth login` for GitHub or your usual Git or SSH credentials for that host outside Syl, then try again.

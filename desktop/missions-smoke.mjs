@@ -72,7 +72,6 @@ async function exercise(width) {
       const addProject = async () => {
         await click("#compose ~ * [data-action=projects], #feed [data-action=projects]");
         await click("[data-view=open]");
-        await click("#project-picker .confirm");
       };
       const editBrief = async (text) => {
         await card.getByRole("button", { name: "Edit brief" }).click();
@@ -127,7 +126,6 @@ async function exercise(width) {
       const openFolder = async () => {
         await openPicker();
         await folders.locator("[data-view=open]").click();
-        await folders.locator(".confirm").click();
         await folders.waitFor({ state: "detached" });
       };
       await nav();
@@ -167,6 +165,7 @@ async function exercise(width) {
           await openPicker();
           await folders.locator(`[data-view=${view}]`).click();
           await unchanged(message);
+          if (view === "open") continue;
           // Also when it would have replaced a folder that was fine.
           folder = dir;
           await openPicker();
@@ -176,6 +175,7 @@ async function exercise(width) {
           await folders.getByRole("button", { name: "Change location" }).click();
           await unchanged(message);
         }
+        if (view === "open") continue;
         // And when a folder inside it is gone.
         folder = dir;
         await mkdir(join(dir, "Gone"));
@@ -188,12 +188,8 @@ async function exercise(width) {
       }
       // So does one that's gone by the time it's opened. Its reason stays until something is entered.
       folder = join(dir, "Gone");
-      await mkdir(folder);
       await openPicker();
       await folders.locator("[data-view=open]").click();
-      await folders.locator(".confirm").waitFor();
-      await rm(folder, { recursive: true });
-      await folders.locator(".confirm").click();
       await folders.waitFor({ state: "detached" });
       const gone = await alert.innerText();
       assert.ok(gone && gone !== "Choose a folder on this computer first.", gone);
@@ -394,7 +390,7 @@ async function exercise(width) {
       await card.getByText("Peek").waitFor();
 
       // With its own model and session persistence, failing again with a rejected
-      // attachment, Discard opens a clean chat in the project.
+      // attachment, deleting it opens a clean chat in the project.
       await click("[data-action=models]");
       await click("[data-action=agent-settings]");
       await find("#agent-settings [name=model]").selectOption("@");
@@ -412,7 +408,12 @@ async function exercise(width) {
       const [empty] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Attach files" }).click()]);
       await empty.setFiles({ name: "empty.txt", mimeType: "text/plain", buffer: Buffer.alloc(0) });
       await page.getByText("Choose a nonempty file.").first().waitFor();
-      await card.getByRole("button", { name: "Discard" }).click();
+      await card.getByRole("button", { name: "Delete" }).click();
+      await find("#confirm").getByText("“Retry later”").waitFor();
+      await click("#confirm [data-cancel]");
+      await card.waitFor();
+      await card.getByRole("button", { name: "Delete" }).click();
+      await click("#confirm [data-confirm]");
       await card.waitFor({ state: "detached" });
       const fresh = await snapshot();
       const draft = fresh.rows.find((row) => row.chat.id === fresh.selected).chat;

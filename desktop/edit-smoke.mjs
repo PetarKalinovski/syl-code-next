@@ -86,7 +86,6 @@ async function exercise(width) {
       await click(width > 680 ? "#new" : "header [data-action=new]");
       await click("[data-action=projects]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await configure("test-model");
       assert.match(await page.locator("[data-action=mode]").innerText(), /Auto/);
       await writeFile(hold, "");

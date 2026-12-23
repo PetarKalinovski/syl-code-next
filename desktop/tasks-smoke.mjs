@@ -81,7 +81,6 @@ async function exercise(width) {
       await notice.waitFor({ state: "hidden" });
       await click("[data-action=projects]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await input.fill("Review the trail");
       await input.press("Enter");
       await find("#feed .response").waitFor();
@@ -295,7 +294,6 @@ async function exercise(width) {
       // Restoring the unrelated workspace dropped this project's grant.
       await click("header [data-action=attach]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await find("#project-picker").waitFor({ state: "detached" });
       const verify = find("#agent-settings[open] .apply").filter({ hasText: "Verify sign-in" });
       const copy = { id: "chat-200", machineId: "local", project, title: "Reviewed copy",

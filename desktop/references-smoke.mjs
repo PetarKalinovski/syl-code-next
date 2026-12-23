@@ -163,7 +163,6 @@ async function exercise(width) {
       const key = "b".repeat(64);
       await click("[data-action=projects]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await find("#project-picker").waitFor({ state: "detached" });
       await store((state) => {
         state.legacyProjects = [{ key, name: "Orchard" }];
@@ -284,7 +283,6 @@ async function exercise(width) {
       await pickAgent("Codex");
       await click("[data-action=projects]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await find("#project-picker").waitFor({ state: "detached" });
       if (!(await current()).chat.agent?.remember) {
         await click("#compose [data-action=models]");

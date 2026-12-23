@@ -58,7 +58,6 @@ async function exercise(width) {
       const chooseProject = async () => {
         await click("[data-action=projects]");
         await click("[data-view=open]");
-        await click("#project-picker .confirm");
       };
       const newChat = () => click(width > 680 ? "#new" : "header [data-action=new]");
 

@@ -24,7 +24,7 @@ for (const width of [1170, 681, 390]) {
       const entry = (name) => panel.getByRole("button", { name });
       const draft = page.locator("#compose textarea");
       assert.equal(await files.count(), 0);
-      for (const selector of ["[data-action=projects]", "[data-view=open]", "#project-picker .confirm"])
+      for (const selector of ["[data-action=projects]", "[data-view=open]"])
         await page.locator(selector).click();
       await draft.fill("Can you add a welcome screen?");
       await files.click();

@@ -64,7 +64,6 @@ async function exercise(width) {
     await input.fill("Why does it run twice?");
     await find("#feed [data-action=projects]").click();
     await find("[data-view=open]").click();
-    await find("#project-picker .confirm").click();
     await find("[data-action=models]").click();
     await find('[data-provider="Claude Code"]').click();
     await find('[data-model="opus"]:enabled').click();

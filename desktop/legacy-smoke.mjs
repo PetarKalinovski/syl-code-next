@@ -245,7 +245,6 @@ async function exercise(width) {
       mkdirSync(chosen);
       await click("header [data-action=attach]");
       await click("#project-picker [data-view=open]");
-      await click("#project-picker .confirm");
       const selected = async () => {
         const saved = await snapshot();
         return saved.rows.find((row) => row.chat.id === saved.selected);

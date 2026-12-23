@@ -260,7 +260,6 @@ async function exercise(width) {
       await hide();
       await click("header [data-action=attach]");
       await click("#project-picker [data-view=open]");
-      await click("#project-picker .confirm");
       assert.match(await find("[data-action=mode]").innerText(), /Auto/);
       await writeFile(join(bin, "hold"), "");
       await submit("Check crossing options");

@@ -132,7 +132,6 @@ async function exercise(width) {
       await input.fill("");
       await click("[data-action=projects]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await click("[data-action=mode]");
       await click('[data-value="Read only"]');
       await click("[data-action=models]");

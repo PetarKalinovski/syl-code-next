@@ -87,7 +87,6 @@ async function exercise(width) {
 
       await click("[data-action=projects]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await field.fill("Review this change");
       await give(field, "paste", "clipboard.png", true);
       await give(field, "drop", "remove.txt");

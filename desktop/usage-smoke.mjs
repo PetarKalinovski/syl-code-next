@@ -83,7 +83,6 @@ async function exercise(width) {
         folder = path;
         await click("[data-action=projects]");
         await click("[data-view=open]");
-        await click("#project-picker .confirm");
       };
 
       // The default has a name. It differs once the CLI may use its own settings.

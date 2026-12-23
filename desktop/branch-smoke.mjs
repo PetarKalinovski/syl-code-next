@@ -42,7 +42,6 @@ for (const width of [1170, 390]) {
       assert.equal(await open.count(), 0);
       await click("[data-action=projects]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await page.locator("#project-picker").waitFor({ state: "detached" });
       await draft.fill("Keep the warm colors, too.");
       assert.equal(requests().length, 0);

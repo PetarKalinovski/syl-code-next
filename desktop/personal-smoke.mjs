@@ -110,7 +110,6 @@ async function exercise(width) {
 
       await click("[data-action=projects]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await settings();
       await account.selectOption("Work");
       await remember.check();

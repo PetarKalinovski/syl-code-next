@@ -49,7 +49,6 @@ for (const width of [1170, 390]) {
       const chooseFolder = async (action = "projects") => {
         await click(`[data-action=${action}]`);
         await click("[data-view=open]");
-        await click("#project-picker .confirm");
         await page.locator("#project-picker").waitFor({ state: "detached" });
       };
       await toggle();
@@ -211,7 +210,6 @@ for (const width of [1170, 390]) {
       await click("[data-action=new-mission]");
       await click("#mission-brief .add-folder");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await page.locator("#project-picker").waitFor({ state: "detached" });
       await click("#mission-brief footer [data-dismiss]");
       if (width < 680) await click("aside [data-action=hide]");

@@ -114,7 +114,6 @@ for (const width of [1170, 390]) {
       };
       await click("[data-action=projects]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await page.locator("#project-picker").waitFor({ state: "detached" });
       await edit();
       await send("Give blank notes a better page title");

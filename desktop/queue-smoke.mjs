@@ -227,7 +227,6 @@ async function exercise(width) {
       await newChat();
       await click("[data-action=projects]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await click("[data-action=models]");
       await click('[data-provider="Claude Code"]');
       await click('[data-model=""]');

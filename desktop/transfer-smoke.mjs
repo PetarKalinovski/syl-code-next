@@ -90,7 +90,6 @@ async function exercise(width) {
         const act = (selector) => click(other, selector);
         await act("[data-action=projects]");
         await act("[data-view=open]");
-        await act("#project-picker .confirm");
         await other.locator(field).fill("Keep my local draft");
         await openTransfer(other);
         await fit(other);

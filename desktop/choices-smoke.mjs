@@ -87,7 +87,6 @@ async function exercise(width) {
         folder = path;
         await click("[data-action=projects]");
         await click("[data-view=open]");
-        await click("#project-picker .confirm");
       };
       const newChat = async (name) => {
         if (!name) return page.keyboard.press("ControlOrMeta+Shift+o");

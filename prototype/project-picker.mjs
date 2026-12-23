@@ -96,7 +96,7 @@ export function pickProject({
   function destinations() {
     if (local)
       return `<div class="fixed-host">${icon(host.icon, 17)}${host.name}
-      ${["open", "create", "destination"].includes(view) ? "<button data-change-root>Change location</button>" : ""}
+      ${["create", "destination"].includes(view) ? "<button data-change-root>Change location</button>" : ""}
     </div>`;
     if (locked) return `<p class="fixed-host">${icon(host.icon, 17)}This chat stays on ${host.name}</p>`;
     return `<div class="destinations" role="group" aria-label="Machine">
@@ -314,9 +314,7 @@ export function pickProject({
     if (view === "checkout") return "Cloning creates a new folder and opens it as a project.";
     if (view === "destination") return "Choose a parent folder for the new project.";
     if (view === "create") return "Create project writes only the selected path to disk.";
-    return view === "open"
-      ? "Opening a folder leaves its contents unchanged."
-      : "Choose a recent project or open a folder on this computer.";
+    return "Choose a recent project or open a folder on this computer.";
   }
 
   function showError(message) {
@@ -385,6 +383,21 @@ export function pickProject({
     }, { stay });
   }
 
+  // The computer's own folder window already asked which folder.
+  function openLocal() {
+    return withLocalAccess(async () => {
+      const location = await local.choose();
+      if (location) useGrant(location, await local.open(location, location));
+      else if (leave) quit("");
+    });
+  }
+
+  function useGrant(root, path) {
+    const existing = projectAt(path);
+    if (existing) existing.root = root;
+    choose(existing ?? { machineId: host.id, path, name: folderLabel(path), root }, !existing);
+  }
+
   function useLocalFolder(target, create = false) {
     const cloning = view === "checkout";
     return withLocalAccess(async () => {
@@ -402,17 +415,7 @@ export function pickProject({
       } else {
         selectedPath = await local.open(root, target);
       }
-      const existing = projectAt(selectedPath);
-      if (existing) existing.root = root;
-      choose(
-        existing ?? {
-          machineId: host.id,
-          path: selectedPath,
-          name: folderLabel(selectedPath),
-          root,
-        },
-        !existing,
-      );
+      useGrant(root, selectedPath);
     }, { cloning, stay: !leave || cloning || create });
   }
 
@@ -507,7 +510,8 @@ export function pickProject({
       path = paths.get(host.id);
       render(`[data-host="${host.id}"]`);
     } else if (data.view) {
-      if (local && (data.view === "open" || data.view === "create")) return browseLocal(data.view);
+      if (local && data.view === "open") return openLocal();
+      if (local && data.view === "create") return browseLocal(data.view);
       if (local && data.view === "destination") return browseLocal("destination", destination?.path);
       const previous = view;
       if (previous === "clone") stopListing();

@@ -148,7 +148,6 @@ try {
     await select(owner, ".connection-error").filter({ hasText: "Offline" }).waitFor();
     await act("[data-action=projects]");
     await act("[data-view=open]");
-    await act("#project-picker .confirm");
     await act("[data-action=models]");
     await act("[data-action=agent-settings]");
     await select(owner, "#agent-settings [name=account]").selectOption("Studio");

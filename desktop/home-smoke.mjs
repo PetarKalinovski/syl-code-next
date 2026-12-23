@@ -94,7 +94,6 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
       await hide();
       await click("#feed [data-action=projects]");
       await click("[data-view=open]");
-      await click("#project-picker .confirm");
       await send("Water the roses");
       await fresh();
       await send("Fail on purpose");
