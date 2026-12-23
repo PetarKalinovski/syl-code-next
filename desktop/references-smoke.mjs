@@ -17,11 +17,11 @@ const claude = args.includes("--output-format"), input = fs.readFileSync(0, "utf
 fs.appendFileSync(__dirname + "/calls", JSON.stringify({ claude, args, input, home: process.env.CLAUDE_CONFIG_DIR }) + "\\n");
 const say = (value) => console.log(JSON.stringify(value));
 const id = "1657dc53-2040-489a-9d79-e66dcd6bc002", text = "Answer " + fs.readFileSync(__dirname + "/calls", "utf8").trim().split("\\n").length;
-if (fs.existsSync(__dirname + "/fail")) process.exit(3);
 if (claude) say({ type: "system", subtype: "init", session_id: id });
 else say({ type: "thread.started", thread_id: id });
 (function finish() {
   if (fs.existsSync(__dirname + "/hold")) return setTimeout(finish, 25);
+  if (fs.existsSync(__dirname + "/fail")) process.exit(3);
   if (claude) return say({ type: "result", subtype: "success", is_error: false, result: text, session_id: id });
   say({ type: "item.completed", item: { id: "a", type: "agent_message", text } });
   say({ type: "turn.completed", usage: {} });
@@ -162,14 +162,14 @@ async function exercise(width) {
       await newChat();
       await pickAgent("Claude Code", "");
       await openPicker();
-      assert.match(await picker.innerText(), /shared with Claude Code · Current sign-in when you send/);
+      assert.match(await picker.innerText(), /shared with Claude Code · Current CLI sign-in when you send/);
       assert.deepEqual((await names()).toSorted(), ["Colour choices", "Copied notes", "Garden plan", "Long log", "Nobody checked", "Palette for the client", "Untouched diary"]);
       await choice("Palette").filter({ hasText: "By Claude Code · Work" }).waitFor();
       assert.match(await choice("Palette").innerText(), /Other account/);
-      assert.match(await choice("Garden plan").innerText(), /By Codex · Current sign-in · Notes/);
+      assert.match(await choice("Garden plan").innerText(), /By Codex, account not known · Notes/);
       assert.match(await choice("Colour choices").innerText(), /No project · Closed/);
       assert.match(await choice("Copied notes").innerText(), /Imported from Syl Code · Orchard/);
-      assert.match(await choice("Nobody checked").innerText(), /By Codex · Account not known · No project/);
+      assert.match(await choice("Nobody checked").innerText(), /By Codex, account not known · No project/);
       await fits();
       await capture("references-picker");
       for (const [words, found] of [["GARDEN plan", ["Garden plan"]], ["cobalt", ["Colour choices"]], ["north wall", ["Garden plan"]], ["hedge north", []],
@@ -186,7 +186,7 @@ async function exercise(width) {
       await done();
       assert.equal(await page.evaluate(() => document.activeElement.tagName), "TEXTAREA");
       assert.deepEqual(await chips(), ["Colour choices", "Palette for the client", "Long log", "Garden plan"]);
-      assert.match(await tray.innerText(), /^Shared with Claude Code · Current sign-in when you send/);
+      assert.match(await tray.innerText(), /^Shared with Claude Code · Current CLI sign-in when you send/);
       assert.match(await tray.locator(".chat-chip").nth(2).innerText(), /Newest \d+ of 120 messages, the oldest shortened/);
       await tray.getByRole("button", { name: "Remove Garden plan" }).click();
       assert.deepEqual(await chips(), ["Colour choices", "Palette for the client", "Long log"]);
@@ -295,7 +295,7 @@ async function exercise(width) {
       assert.ok(await tray.isHidden());
       await click(".queue-edit");
       const dialog = find("#message-dialog");
-      assert.match(await dialog.innerText(), /Shares these chats with Codex · Current sign-in\./);
+      assert.match(await dialog.innerText(), /Shares these chats with Codex · Current CLI sign-in\./);
       await fits();
       await capture("references-queue");
       await dialog.getByRole("button", { name: "Remove Copied notes" }).click();
@@ -329,13 +329,33 @@ async function exercise(width) {
       console.log(width, "Chats went along when a session resumed, in the queue, after a restart and with Stop & send, each with its own message only.");
 
       // A mission's new coordinator gets quoted chats only once the user agrees.
-      const wait = (...after) => store((state) => {
+      const wait = (profile, ...after) => store((state) => {
         const row = state.rows.find(({ chat }) => chat.id === state.selected);
         row.chat.mission = { brief: "Plan the garden" };
         const { linkKey, title, history } = state.rows.find(({ chat }) => chat.title === "Garden plan").chat;
-        row.queue = [{ text: "Hand this over", quoted: { to: { provider: "Codex", account: "" }, chats: [{ key: linkKey, title, through: history.length }] } }, ...after];
+        row.queue = [{ text: "Hand this over", quoted: { to: { provider: "Codex", account: "", ...(profile && { profile }) },
+          chats: [{ key: linkKey, title, through: history.length, room: 60 }] } }, ...after];
       });
-      await wait("Then finish");
+      const refused = find(".notice").filter({ hasText: "quotes chats for another account" });
+      // Another Codex sign-in in the same folder keeps its label. The mission takes it, the quoted chats wait.
+      const old = (await current()).chat.agent.profile;
+      assert.match(old, /^[a-f0-9]{64}$/);
+      await wait(old);
+      await writeFile(join(dir, ".codex/auth.json"), "another synthetic sign-in");
+      const untouched = (await calls()).length;
+      await click("#compose [data-action=models]");
+      if (!await find("#agent-settings").isVisible()) await click("[data-action=agent-settings]");
+      await find("#agent-settings .apply:enabled").click();
+      await find("#agent-settings").waitFor({ state: "detached" });
+      assert.notEqual((await current()).chat.agent.profile, old);
+      await click("[data-action=queue-toggle]");
+      await refused.waitFor();
+      assert.equal((await calls()).length, untouched, "Nothing is sent");
+      assert.deepEqual([await chips(), await input.inputValue()], [["Garden plan"], "Hand this over"]);
+      await click("#compose [data-action=drop-reference]");
+      await input.fill("");
+      await restart();
+      await wait(undefined, "Then finish");
       await click("#compose [data-action=models]");
       const settings = find("#agent-settings");
       if (!await settings.isVisible()) await click("[data-action=agent-settings]");
@@ -344,12 +364,11 @@ async function exercise(width) {
       await settings.locator(".apply:enabled").click();
       await settings.waitFor({ state: "detached" });
       const total = (await calls()).length;
-      const refused = find(".notice").filter({ hasText: "quotes chats for another account" });
       await click("[data-action=queue-toggle]");
       await refused.waitFor();
       assert.equal((await calls()).length, total, "Nothing is sent");
       await find(".queue-edit").first().click();
-      assert.match(await dialog.innerText(), /Shares these chats with Claude Code · Work\. They were meant for Codex · Current sign-in\./);
+      assert.match(await dialog.innerText(), /Shares these chats with Claude Code · Work\. They were meant for Codex · Current CLI sign-in\./);
       await fits();
       await capture("references-coordinator");
       await dialog.locator("[data-confirm]").click();
@@ -436,6 +455,105 @@ async function exercise(width) {
       assert.equal((await chips()).length, 5);
       await fits();
       await capture("references-full");
+
+      // What the picker says about a chat follows what happens to it, and never guesses an account.
+      await store((state) => {
+        const log = (name) => Array.from({ length: 60 }, (_, i) => talk(`${name} ${i} `.padEnd(999, "."), "Noted", "Codex")).flat();
+        state.rows.push({ settled: false, draft: "", chat: { ...place, id: "chat-31", title: "Second log", model: "Codex", history: log("Second") } },
+          { settled: false, draft: "", chat: { ...place, id: "chat-32", title: "Third log", model: "Codex", history: log("Third") } },
+          { settled: false, draft: "", chat: { ...place, id: "chat-33", project, title: "Gravity notes", model: "Antigravity",
+            agent: { model: "", effort: "", account: "", remember: false, profile: "a".repeat(64) }, history: talk("Up?", "Down.", "Antigravity") } });
+      });
+      await newChat();
+      await pickAgent("Codex");
+      await submit("Slow river", 1);
+      const river = (await current()).chat.id;
+      await flag("hold");
+      await input.fill("How slow?");
+      await send.click();
+      await find(".byline.working").waitFor();
+      await newChat();
+      await openPicker();
+      await choice("Slow river").filter({ hasText: "By Codex · Current CLI sign-in · No project" }).waitFor();
+      await choice("Gravity notes").filter({ hasText: "By Antigravity, account not known · Notes" }).waitFor();
+      await flag("hold", false);
+      while ((await snapshot()).rows.find(({ chat }) => chat.id === river).chat.history.length < 4) await page.waitForTimeout(25);
+      await choice("Slow river").click();
+      assert.equal(await choice("Slow river").getAttribute("aria-pressed"), "true");
+      await done();
+      assert.match(await tray.innerText(), /Slow river\s+All 4 messages/);
+      await submit("Which river?", 1);
+      assert.deepEqual((await last()).quotes.map(({ quotedChat, messages }) => [quotedChat, messages.length]), [["Slow river", 4]]);
+      await writeFile(join(dir, ".codex/auth.json"), "a third synthetic sign-in");
+      await openPicker();
+      await choice("Slow river").filter({ hasText: "By Codex, account not known · No project" }).waitFor();
+      await done();
+
+      // A new chat knows its sign-in from the first attempt on, also when that fails with another message typed.
+      await newChat();
+      await pickAgent("Codex");
+      await reference("Slow river");
+      await flag("hold");
+      await flag("fail");
+      await input.fill("Only for this sign-in");
+      await send.click();
+      await find(".byline.working").waitFor();
+      await input.fill("Typed meanwhile");
+      await flag("hold", false);
+      await find(".outbox").filter({ hasText: "1 queued · Paused" }).waitFor();
+      await flag("fail", false);
+      const attempt = await current();
+      assert.match(attempt.queue[0].quoted.to.profile, /^[a-f0-9]{64}$/);
+      assert.equal(attempt.queue[0].quoted.to.profile, attempt.chat.agent.profile);
+      await click("[data-action=queue-remove]");
+      await input.fill("");
+
+      // Taking a chat out of a waiting message sends no more of the others than the editor showed.
+      await newChat();
+      await submit("Start of the comparison", 1);
+      await flag("hold");
+      await reference("Extra One");
+      await input.fill("Ask the gardener");
+      await send.click();
+      await find(".byline.working").waitFor();
+      await reference("Second log", "Third log");
+      await input.fill("Compare the logs");
+      await click(".queue-send");
+      const amount = async () => (await dialog.locator(".chat-chip").filter({ hasText: "Second log" }).innerText()).match(/Newest (\d+) of 120/)[1];
+      await click(".queue-edit");
+      const shown = await amount();
+      await dialog.getByRole("button", { name: "Remove Third log" }).click();
+      await dialog.locator("[data-confirm]").click();
+      await click(".queue-edit");
+      assert.equal(await amount(), shown);
+      await dialog.locator("[data-cancel]").click();
+
+      // The message before it fails and waits first. Without its chat it is another message, still paused.
+      await flag("fail");
+      await flag("hold", false);
+      await reason.waitFor();
+      await find(".outbox").filter({ hasText: "2 queued · Paused" }).waitFor();
+      const inNow = find("nav .row").filter({ hasText: "Start of the comparison" }).filter({ hasText: "Failed" });
+      assert.equal(await inNow.count(), 1);
+      await find(".queue-edit").nth(1).click();
+      await dialog.locator("[data-confirm]").click();
+      await dialog.waitFor({ state: "detached" });
+      assert.deepEqual([await inNow.count(), await reason.count()], [1, 1], "Another message doesn't answer it");
+      await find(".queue-edit").first().click();
+      await dialog.getByRole("button", { name: "Remove Extra One" }).click();
+      await dialog.locator("[data-confirm]").click();
+      await dialog.waitFor({ state: "detached" });
+      assert.deepEqual([await inNow.count(), await reason.count()], [0, 0]);
+      await find(".outbox").filter({ hasText: "2 queued · Paused" }).waitFor();
+      assert.equal((await current()).ended, undefined);
+      await flag("fail", false);
+      await restart();
+      await click("[data-action=queue-toggle]");
+      await find(".response").nth(2).waitFor();
+      const compared = (await calls()).slice(-2);
+      assert.deepEqual([compared[0].messages.at(-1).text, compared[0].quotes], ["Ask the gardener", null]);
+      assert.deepEqual(compared[1].quotes.map(({ quotedChat, messages }) => [quotedChat, String(messages.length)]), [["Second log", shown]]);
+      console.log(width, "A reply behind the picker joined the choice. An unknown or replaced sign-in was named as such. A waiting message sent no more than its editor showed, and changing a failed one cleared its reason.");
       console.log(width, "A changed sign-in sent nothing. A gone original stayed readable and blocked only a message that still needed it. Private names, quiet mode and the limit held.");
     });
   } finally {

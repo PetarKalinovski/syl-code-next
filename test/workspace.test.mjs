@@ -400,13 +400,13 @@ test("messages keep the chats they quote through a restart, also once the origin
   chat.linkKey = key;
   chat.history[0].references = [{ key: gone, title: "No longer here", messages: 8, total: 40, shortened: true }];
   data.rows[0].references = [{ key: gone, title: "No longer here" }];
-  data.rows[0].queue = ["Plain", { text: "Compare", quoted: { to, chats: [{ key: gone, title: "No longer here", through: 40 }] } }];
+  data.rows[0].queue = ["Plain", { text: "Compare", quoted: { to, chats: [{ key: gone, title: "No longer here", through: 40, room: 900 }] } }];
   // Picking a chat is enough to keep a draft that isn't selected.
   draft.references = [{ key, title: "Notes" }];
   data.selected = chat.id;
   store.save(data);
   assert.deepEqual(createWorkspaceStore(profile).load(), data);
-  draft.inFlight = { text: "Compare", quoted: { to: { provider: "Codex", account: "" }, chats: [{ key, title: "Notes", through: 2 }] } };
+  draft.inFlight = { text: "Compare", quoted: { to: { provider: "Codex", account: "" }, chats: [{ key, title: "Notes", through: 2, room: 12 }] } };
   delete draft.references;
   store.save(data);
   assert.deepEqual(createWorkspaceStore(profile).load(), data);

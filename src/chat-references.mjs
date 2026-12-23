@@ -9,14 +9,15 @@ const titleLimit = 100;
 const shortest = 500;
 
 // Which agents replied in a chat. A copied or imported chat may not say.
-export const writersOf = (chat) => localProviders.filter((name) => chat.history.some(({ provider }) => provider === name));
+export const writersOf = (history) => localProviders.filter((name) => history.some(({ provider }) => provider === name));
 export const quotable = (chat) => !chat.unsent && portableMessages(chat.history).length > 0;
 
 // Chat IDs are reused once a chat is gone, so a message finds the chat it
 // quoted by this key. A label the user gave the chat stays on this computer.
 export function referenceTo(chat) {
   chat.linkKey ??= crypto.randomUUID();
-  const title = chat.title.trim().replace(/\s+/g, " ").slice(0, titleLimit).toWellFormed();
+  let title = chat.title.trim().replace(/\s+/g, " ").toWellFormed();
+  if (title.length > titleLimit) title = title.slice(0, titleLimit - 1).replace(/[\ud800-\udbff]$/, "") + "…";
   return { key: chat.linkKey, title: title || "Untitled chat" };
 }
 
@@ -38,21 +39,30 @@ function newest(messages, room) {
   return { messages: kept.reverse(), shortened };
 }
 
-// The newest messages of each chat, up to one limit for all of them. Chats
-// share it evenly, and what a short one leaves goes to the longer ones.
+const quotedPart = ({ chat, through }) => portableMessages(chat.history.slice(0, through));
+
+// How many characters of each chat go along, up to one limit for all of them.
+// Chats share it evenly, and what a short one leaves goes to the longer ones.
+export function shareRoom(chats) {
+  const sizes = chats.map((item) => quotedPart(item).reduce((sum, { text }) => sum + text.length, 0));
+  const smallest = sizes.map((_, i) => i).sort((a, b) => sizes[a] - sizes[b]);
+  const rooms = [];
+  let left = referenceLimits.characters;
+  smallest.forEach((chat, i) => {
+    rooms[chat] = Math.min(sizes[chat], Math.floor(left / (smallest.length - i)));
+    left -= rooms[chat];
+  });
+  return rooms;
+}
+
+// The newest messages of each chat. One on its way has its own room, so
+// removing a chat never lets more of another one go along.
 export function quoteChats(chats) {
-  const size = (messages) => messages.reduce((sum, { text }) => sum + text.length, 0);
-  const quotes = chats.map(({ title, chat, through }) => {
-    const messages = portableMessages(chat.history.slice(0, through));
-    return { title, writers: writersOf(chat), total: messages.length, messages, size: size(messages) };
+  const rooms = chats.every(({ room }) => room) ? chats.map(({ room }) => room) : shareRoom(chats);
+  return chats.map((item, i) => {
+    const messages = quotedPart(item);
+    return { title: item.title, writers: writersOf(item.chat.history.slice(0, item.through)), total: messages.length, ...newest(messages, rooms[i]) };
   });
-  let room = referenceLimits.characters;
-  const smallest = [...quotes].sort((a, b) => a.size - b.size);
-  smallest.forEach((quote, i) => {
-    Object.assign(quote, newest(quote.messages, Math.floor(room / (smallest.length - i))));
-    room -= size(quote.messages);
-  });
-  return quotes.map(({ size, ...quote }) => quote);
 }
 
 // What a sent message keeps: how much went along, never the quoted text.
@@ -95,18 +105,20 @@ const references = (value, required, optional = [], valid = () => true) =>
   new Set(value.map(({ key }) => key)).size === value.length;
 
 // In the composer a reference only names its chat. A message on its way also
-// has who receives it and how far each chat went when the user pressed Send.
+// has who receives it and which part of each chat the user sent.
 export const validReferences = (value) => references(value, []);
 export const validQuoted = (value) => only(value, ["to", "chats"]) &&
-  references(value.chats, ["through"], [], ({ through }) => count(through)) &&
-  only(value.to, ["provider", "account"], ["owner"]) && localProviders.includes(value.to.provider) &&
-  validOptions({ ...agentDefaults, account: value.to.account }) &&
+  references(value.chats, ["through", "room"], [], ({ through, room }) => count(through) && count(room)) &&
+  value.chats.reduce((sum, { room }) => sum + room, 0) <= referenceLimits.characters &&
+  only(value.to, ["provider", "account"], ["owner", "profile"]) && localProviders.includes(value.to.provider) &&
+  validOptions({ ...agentDefaults, account: value.to.account, profile: value.to.profile }) &&
   (value.to.owner === undefined || (typeof value.to.owner === "string" && /^[a-f0-9]{64}$/.test(value.to.owner)));
 export const validSentReferences = (value) => references(value, ["messages", "total"], ["shortened"], ({ messages, total, shortened }) =>
   count(messages) && count(total) && messages <= total && (shortened === undefined || shortened === true));
 
 // A sign-in can lead to another account later, so its label alone isn't enough.
-// A chat without replies has no account on record yet.
+// Where a CLI doesn't say who it is, the sign-in itself has to be the same.
+// A chat without replies may have neither on record yet.
 export const sameReceiver = (meant, now) => meant.provider === now.provider && meant.account === now.account &&
-  (!meant.owner || meant.owner === now.owner);
+  (meant.owner ? meant.owner === now.owner : !meant.profile || meant.profile === now.profile);
 export const unsentReferences = (quoted) => quoted?.chats.map(({ key, title }) => ({ key, title })) ?? [];

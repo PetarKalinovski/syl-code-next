@@ -131,11 +131,14 @@ export function attachAgents({
     }
   });
   // Which account a sign-in leads to, written the way chats record theirs, so
-  // the page can say whose chat it is about to quote.
+  // the page can say whose chat it is about to quote. Where the CLI keeps its
+  // sign-in in a file, that file tells accounts apart. Antigravity has neither.
   ipcMain.handle("syl:owner", async (event, provider, label) => {
     if (!trusted(event) || !localProviders.includes(provider) || !validOptions({ ...agentDefaults, account: label })) return {};
     try {
-      return { owner: await signedIn(provider, await accounts.resolve(provider, label), owner) || undefined };
+      const account = await accounts.resolve(provider, label);
+      const who = await signedIn(provider, account, owner);
+      return who === undefined ? { profile: profileKey(provider, label, account) } : { owner: who || undefined };
     } catch {
       return {};
     }

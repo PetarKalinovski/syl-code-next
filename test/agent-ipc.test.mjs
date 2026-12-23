@@ -1094,5 +1094,16 @@ printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"
   assert.notEqual((await owner("")).owner, reply.owner);
   assert.deepEqual(await owner("", "Claude Code", {}), {}, "Another window learns nothing");
   assert.deepEqual([await owner("", "Other"), await owner("Missing"), await owner(1)], [{}, {}, {}]);
-  for (who of ["", new Error("PRIVATE")]) assert.equal((await owner("")).owner, undefined);
+  for (who of ["", new Error("PRIVATE")]) assert.deepEqual(await owner(""), { owner: undefined });
+  // Antigravity never says who it is. Codex keeps its sign-in in a file, which tells accounts apart.
+  who = "";
+  assert.deepEqual(await owner("", "Antigravity"), { owner: undefined });
+  const home = join(root, ".codex");
+  await mkdir(home, { recursive: true });
+  await writeFile(join(home, "auth.json"), "First");
+  const { profile, ...rest } = await owner("", "Codex");
+  assert.deepEqual([profile === (await handlers["syl:accounts"](trusted, "Codex", "")).profile, rest], [true, {}]);
+  await rm(join(home, "auth.json"));
+  await writeFile(join(home, "auth.json"), "Second");
+  assert.notEqual((await owner("", "Codex")).profile, profile);
 });

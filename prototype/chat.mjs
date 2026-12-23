@@ -10,7 +10,7 @@ import { pickReferences, sentChips, signInName, stagedChips } from "./chat-refer
 import { copyReply, fileNames, markdown, messageActions, toolDetails } from "./messages.mjs";
 import { rememberWork, workLog } from "./work-log.mjs";
 import { picked } from "../src/attachments.mjs";
-import { describeQuote, quotable, quoteChats, quoteSummary, referenceLimits, referenceTo, sameReceiver } from "../src/chat-references.mjs";
+import { describeQuote, quotable, quoteChats, quoteSummary, referenceLimits, referenceTo, sameReceiver, shareRoom } from "../src/chat-references.mjs";
 import { deliverTask, isTaskParent } from "../src/task-data.mjs";
 import { editMission } from "./missions.mjs";
 import { taskList, taskReceipt } from "./tasks.mjs";
@@ -429,12 +429,13 @@ compact.addEventListener("change", () => {
 syncSidebar();
 
 const chatByKey = (key) => session.snapshot().find(({ chat }) => chat.linkKey === key)?.chat;
-const receiverOf = (chat) => ({ provider: modelFor(chat), account: chat.agent?.account ?? "", ...(chat.owner && { owner: chat.owner }) });
+const receiverOf = (chat) => ({ provider: modelFor(chat), account: chat.agent?.account ?? "",
+  ...(chat.owner && { owner: chat.owner }), ...(chat.agent?.profile && { profile: chat.agent.profile }) });
 const missing = (references) => references.some(({ key }) => !chatByKey(key));
 
 // How the chats stand now, or stood when the user pressed Send.
 const quotesOf = (references) =>
-  quoteChats(references.map(({ key, title, through }) => ({ title, through, chat: chatByKey(key) })));
+  quoteChats(references.map(({ key, title, through, room }) => ({ title, through, room, chat: chatByKey(key) })));
 
 function referenceChip({ key, title }, note) {
   const chat = chatByKey(key);
@@ -458,10 +459,13 @@ function quotedNow(chat) {
   const { references } = workFor(chat);
   if (!references.length) return;
   const chats = references.map((item) => ({ ...item, through: chatByKey(item.key).history.length }));
-  return { to: receiverOf(chat), chats };
+  const rooms = shareRoom(chats.map(({ key, through }) => ({ chat: chatByKey(key), through })));
+  return { to: receiverOf(chat), chats: chats.map((item, i) => ({ ...item, room: rooms[i] })) };
 }
 
+let refreshPicker;
 function referenceTray() {
+  refreshPicker?.();
   const tray = $("#compose .references");
   if (!tray) return;
   const { references } = workFor(current);
@@ -480,13 +484,16 @@ function chooseReferences() {
   const work = workFor(chat);
   const { active, settled } = session.list();
   const closed = new Set(settled);
-  const key = (other) => other.linkKey && work.references.findIndex((item) => item.key === other.linkKey);
-  pickReferences({
-    agents, receiver: receiverOf(chat),
+  const key = (other) => other.linkKey ? work.references.findIndex((item) => item.key === other.linkKey) : -1;
+  const entry = (other) => ({ chat: other, provider: modelFor(other) });
+  refreshPicker = pickReferences({
+    agents, receiver: () => receiverOf(current),
     rows: [...active, ...settled].filter((other) => !same(other, chat) && quotable(other)).map((other) => ({
-      chat: other, provider: modelFor(other), name: displayName(stateOf(other), other.title), fields: chatFields(other),
+      ...entry(other), name: displayName(stateOf(other), other.title), fields: chatFields(other),
       place: [projectName(other), closed.has(other) && "Closed"].filter(Boolean).join(" · "),
     })),
+    // A reply that arrives behind the dialog replaces its chat in the session.
+    latest: (other) => entry(session.snapshot().find((row) => same(row.chat, other))?.chat ?? other),
     chosen: (other) => key(other) >= 0,
     toggle(other) {
       const index = key(other);
@@ -496,7 +503,10 @@ function chooseReferences() {
       clearStatus(work);
       updateQueue();
     },
-    closed: () => $("#compose textarea").focus(),
+    closed() {
+      refreshPicker = undefined;
+      $("#compose textarea").focus();
+    },
   });
 }
 
@@ -1668,6 +1678,13 @@ function fileKey(chat) {
   return JSON.stringify({ ...target, options });
 }
 
+// A new chat learns its sign-in at Send and its account with the first reply.
+// The messages that wait until then are for that account.
+function knowReceiver(chat, ...waiting) {
+  const now = receiverOf(chat);
+  for (const quoted of waiting) if (quoted && sameReceiver(quoted.to, now)) quoted.to = now;
+}
+
 async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFiles = false) {
   const work = workFor(chat);
   if (chat === current) speech?.cancel();
@@ -1715,6 +1732,7 @@ async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFi
       if (!profile) throw new Error(error || "Check your CLI account.");
       if (turn.stopping || work.active !== turn) throw new Error("Stopped before sending.");
       chat.agent = { ...options, profile };
+      knowReceiver(chat, turn.quoted, ...work.items.map(({ quoted }) => quoted));
       if (!saveWorkspace()) throw new Error("Restore saving before sending.");
     }
     let files;
@@ -1772,8 +1790,7 @@ async function runTurn(chat, { text, quoted }, expectedScope, linkTicket, withFi
     if (result.ok) {
       if (current === chat) current = result.chat;
       chat = result.chat;
-      // The first reply shows which account the messages queued behind it are for.
-      for (const { quoted } of work.items) if (quoted && sameReceiver(quoted.to, receiverOf(chat))) quoted.to = receiverOf(chat);
+      knowReceiver(chat, ...work.items.map(({ quoted }) => quoted));
       incoming(chat);
     } else {
       response = { error: result.error };

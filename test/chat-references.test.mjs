@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import {
-  describeQuote, quotable, quoteChats, quoteSummary, referenceLimits, referenceTo, sameReceiver, unsentReferences,
+  describeQuote, quotable, quoteChats, quoteSummary, referenceLimits, referenceTo, sameReceiver, shareRoom, unsentReferences,
   validQuoted, validQuotes, validReferences, validSentReferences, writersOf,
 } from "../src/chat-references.mjs";
 
@@ -19,7 +19,7 @@ test("a quote has the text and roles of a chat, and says which agents answered",
     messages: [say("Which colour?"), say("Blue", "assistant"), say("And now?"), say("Green", "assistant")],
   }]);
   assert.ok(validQuotes(quote(source)));
-  assert.deepEqual(writersOf(chat([say("Copied"), say("Reply", "assistant")])), []);
+  assert.deepEqual(writersOf([say("Copied"), say("Reply", "assistant")]), []);
 });
 
 test("only chats with saved messages can be quoted, by a key that outlives their reusable ID", () => {
@@ -30,11 +30,14 @@ test("only chats with saved messages can be quoted, by a key that outlives their
   const reference = referenceTo(source);
   assert.equal(reference.key, source.linkKey);
   assert.equal(reference.title.length, 100);
-  assert.ok(reference.title.startsWith("Two words x"));
+  assert.match(reference.title, /^Two words x+…$/, "A cut title says so");
+  assert.equal(referenceTo(chat([say("Hello")], "x".repeat(100))).title, "x".repeat(100));
   assert.deepEqual(referenceTo(source), reference);
   assert.ok(validReferences([reference]));
   // Cutting a title must not leave half an emoji, which can't be saved.
-  assert.ok(validReferences([referenceTo(chat([say("Hello")], "x".repeat(99) + "🌌"))]));
+  const cut = referenceTo(chat([say("Hello")], "x".repeat(98) + "🌌".repeat(2)));
+  assert.equal(cut.title, "x".repeat(98) + "…");
+  assert.ok(validReferences([cut]));
   assert.equal(referenceTo(chat([say("Hello")], " ")).title, "Untitled chat");
 });
 
@@ -80,6 +83,22 @@ test("a message quotes a chat as it stood at Send, not what was written there la
   assert.deepEqual([frozen.messages.length, frozen.total], [2, 2]);
   assert.equal(describeQuote(quoteSummary(frozen)), "All 2 messages");
   assert.doesNotMatch(JSON.stringify(frozen), /Later/);
+  // Another agent that answers there later wrote nothing that was quoted.
+  source.history = [...source.history, say("Mine", "assistant", "Claude Code")];
+  assert.deepEqual(quoteChats([{ title: "Notes", chat: source, through }])[0].writers, ["Codex"]);
+});
+
+test("taking a chat out of a waiting message lets no more of the others go along", () => {
+  const { characters } = referenceLimits;
+  const long = (letter) => ({ title: letter, chat: chat(Array.from({ length: 60 }, () => say(letter.repeat(1000)))), through: 60 });
+  const both = [long("a"), long("b"), { title: "c", chat: chat([say("Short")]), through: 1 }];
+  const rooms = shareRoom(both);
+  assert.deepEqual([rooms[2], rooms[0] + rooms[1] + rooms[2] <= characters], [5, true]);
+  const waiting = both.map((item, i) => ({ ...item, room: rooms[i] }));
+  const sent = quoteChats(waiting);
+  assert.deepEqual(sent, quoteChats(both), "The amounts shown at Send are the ones that wait");
+  assert.deepEqual(quoteChats(waiting.slice(1)), sent.slice(1));
+  assert.ok(size(quoteChats([both[0]])) > size([sent[0]]), "A new choice in the composer shares the room again");
 });
 
 test("a message that quotes chats stays with the account shown when it was sent", () => {
@@ -92,17 +111,24 @@ test("a message that quotes chats stays with the account shown when it was sent"
   assert.equal(sameReceiver(meant, { provider: "Claude Code", account: "Work" }), false);
   // A new chat has no account on record until its first reply.
   assert.ok(sameReceiver({ provider: "Claude Code", account: "Work" }, meant));
+  // Codex doesn't say who it is. Its sign-in file does, as long as it stays the same.
+  const file = { provider: "Codex", account: "", profile: "c".repeat(64) };
+  assert.ok(sameReceiver(file, { ...file }));
+  assert.equal(sameReceiver(file, { ...file, profile: "d".repeat(64) }), false);
+  assert.equal(sameReceiver(file, { provider: "Codex", account: "" }), false);
+  // The same person can sign in again.
+  assert.ok(sameReceiver({ ...meant, profile: "c".repeat(64) }, { ...meant, profile: "d".repeat(64) }));
 });
 
 test("saved references are checked field by field and never hold quoted text", () => {
   const key = randomUUID(), other = randomUUID();
   const reference = { key, title: "Notes" };
   const to = { provider: "Codex", account: "" };
-  const quoted = { to, chats: [{ ...reference, through: 2 }] };
+  const quoted = { to, chats: [{ ...reference, through: 2, room: 40 }] };
   const sent = { ...reference, messages: 2, total: 5, shortened: true };
   assert.ok(validReferences([reference, { key: other, title: "Notes" }]));
   assert.ok(validQuoted(quoted));
-  assert.ok(validQuoted({ ...quoted, to: { ...to, owner: "a".repeat(64) } }));
+  assert.ok(validQuoted({ ...quoted, to: { ...to, owner: "a".repeat(64), profile: "b".repeat(64) } }));
   assert.ok(validSentReferences([sent, { key: other, title: "Notes", messages: 1, total: 1 }]));
   assert.deepEqual(unsentReferences(quoted), [reference]);
   assert.deepEqual(unsentReferences(undefined), []);
@@ -111,7 +137,7 @@ test("saved references are checked field by field and never hold quoted text", (
     { ...reference, title: "\ud83c" }, { ...reference, text: "PRIVATE" }, { key }, null];
   for (const item of bad) {
     assert.equal(validReferences([item]), false, JSON.stringify(item));
-    assert.equal(validQuoted({ to, chats: [{ ...item, through: 2 }] }), false, JSON.stringify(item));
+    assert.equal(validQuoted({ to, chats: [{ ...item, through: 2, room: 40 }] }), false, JSON.stringify(item));
     assert.equal(validSentReferences([{ ...item, messages: 1, total: 1 }]), false, JSON.stringify(item));
   }
   const many = Array.from({ length: referenceLimits.chats + 1 }, () => ({ key: randomUUID(), title: "Notes" }));
@@ -119,7 +145,10 @@ test("saved references are checked field by field and never hold quoted text", (
   for (const value of [[], many, [reference, reference], reference, null, "Notes"]) assert.equal(validReferences(value), false);
   for (const value of [{ chats: quoted.chats }, { to }, { ...quoted, text: "PRIVATE" }, { ...quoted, to: { ...to, provider: "Other" } },
     { ...quoted, to: { ...to, account: 1 } }, { ...quoted, to: { ...to, owner: "someone@example.invalid" } },
-    { to, chats: [{ ...reference, through: 0 }] }, { to, chats: [reference] }]) assert.equal(validQuoted(value), false, JSON.stringify(value));
+    { ...quoted, to: { ...to, profile: "/Users/someone/.codex" } },
+    { to, chats: [{ ...reference, through: 0, room: 40 }] }, { to, chats: [{ ...reference, through: 2 }] }, { to, chats: [reference] },
+    { to, chats: [{ ...reference, through: 2, room: 0 }] },
+    { to, chats: [key, other].map((key) => ({ key, title: "Notes", through: 2, room: referenceLimits.characters / 2 + 1 })) }]) assert.equal(validQuoted(value), false, JSON.stringify(value));
   for (const patch of [{ messages: 0 }, { messages: 6 }, { total: 1.5 }, { shortened: false }, { quoted: "PRIVATE" }])
     assert.equal(validSentReferences([{ ...sent, ...patch }]), false, JSON.stringify(patch));
 });

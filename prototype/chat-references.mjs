@@ -1,51 +1,59 @@
 import { referenceLimits, writersOf } from "../src/chat-references.mjs";
 import { matchesChat, terms } from "../src/saved-search.mjs";
+import { cliSignIn } from "./agent-choice.mjs";
 import { escape, icon } from "./icons.mjs";
 
-export const signInName = ({ provider, account }) => provider + " · " + (account || "Current sign-in");
+export const signInName = ({ provider, account }) => provider + " · " + (account || cliSignIn);
 
-// The account each sign-in leads to now, by provider and label. The person
-// behind a sign-in can change while its label stays.
+// What each sign-in leads to now, by provider and label. The person behind a
+// sign-in can change while its label stays.
 const accounts = new Map();
 async function checkAccounts(agents, providers) {
   await Promise.all(providers.map(async (provider) => {
     const { accounts: labels = [] } = await agents.accounts(provider).catch(() => ({}));
     const found = await Promise.all(["", ...labels].map(async (label) =>
-      [label, (await agents.owner(provider, label).catch(() => ({}))).owner]));
+      [label, await agents.owner(provider, label).catch(() => ({}))]));
     accounts.set(provider, new Map(found));
   }));
 }
 
-function accountOf(chat, provider) {
-  const own = chat.agent?.account ?? "";
-  const known = chat.owner && accounts.get(provider);
-  if (!known || known.get(own) === chat.owner) return own;
-  const other = [...known].find(([, owner]) => owner === chat.owner);
-  // A sign-in that can't be checked right now keeps its label.
-  return other ? other[0] : known.get(own) ? "An earlier sign-in" : own;
+// The name of the sign-in that leads to the account a chat uses, if one does.
+function signInOf(chat, provider) {
+  const own = chat.agent?.account ?? "", profile = chat.agent?.profile;
+  const known = accounts.get(provider) ?? new Map();
+  const leads = (label) => {
+    const now = known.get(label);
+    return chat.owner ? now?.owner === chat.owner : Boolean(profile) && now?.profile === profile;
+  };
+  return [own, ...known.keys()].find(leads);
 }
 
 function describeWriter(chat, provider, receiver) {
-  const names = writersOf(chat);
+  const names = writersOf(chat.history);
   if (!names.length) return { text: chat.legacy ? "Imported from Syl Code" : "Copied, writer not recorded" };
-  const elsewhere = names.some((name) => name !== receiver.provider);
-  // Nobody could say who was signed in when it was written.
-  if (chat.unverified) return { other: elsewhere, text: "By " + names.join(" and ") + " · Account not known" };
-  const account = accountOf(chat, provider);
-  const to = receiver.owner ?? accounts.get(receiver.provider)?.get(receiver.account);
-  const other = elsewhere || (chat.owner && to ? chat.owner !== to : account !== receiver.account);
-  return { other, text: "By " + names.map((name) => name === provider ? signInName({ provider, account }) : name).join(" and ") };
+  const label = signInOf(chat, provider);
+  const own = chat.agent?.account ?? "";
+  const known = accounts.get(provider), to = receiver.owner ?? accounts.get(receiver.provider)?.get(receiver.account)?.owner;
+  const other = names.some((name) => name !== receiver.provider) ||
+    (chat.owner && to ? chat.owner !== to : (label ?? own) !== receiver.account);
+  // Only a "·" goes before the name of a sign-in, because one can have any words for a name.
+  const signIn = label !== undefined ? signInName({ provider, account: label }) : "";
+  const missing = !known && (chat.owner || chat.agent?.profile) ? "" : chat.owner && known?.get(own)?.owner ? ", from an earlier sign-in" : ", account not known";
+  const by = "By " + names.map((name) => name === provider && !chat.mission && signIn || name).join(" and ");
+  // A mission can change coordinators, so what it uses now may not have written all of it.
+  return { other, text: by + (!signIn ? missing : chat.mission ? ", now with " + signIn : "") };
 }
 
 // `rows` holds every chat that can be quoted. `toggle` adds or removes one and
-// returns false when the message has no room for another.
-export function pickReferences({ agents, rows, receiver, chosen, toggle, closed }) {
+// returns false when the message has no room for another. A reply can arrive behind
+// the dialog, so ask for the `receiver` and the `latest` state of a chosen chat.
+export function pickReferences({ agents, rows, receiver, latest, chosen, toggle, closed }) {
   const dialog = document.createElement("dialog");
   dialog.id = "reference-picker";
   dialog.setAttribute("aria-labelledby", "reference-title");
   dialog.innerHTML = `<div class="heading"><h2 id="reference-title">Reference a chat</h2>
       <button class="square" data-dismiss aria-label="Close chat picker">${icon("close", 16)}</button></div>
-    <p>Chats you add are shared with <b>${escape(signInName(receiver))}</b> when you send this message.</p>
+    <p>Chats you add are shared with <b></b> when you send this message.</p>
     <label class="find">${icon("search", 16)}<input type="search" aria-label="Find a chat" placeholder="Title, project or text" autocomplete="off"></label>
     <div class="reference-list" role="group" aria-label="Chats"></div>
     <small role="status"></small>
@@ -56,7 +64,7 @@ export function pickReferences({ agents, rows, receiver, chosen, toggle, closed 
 
   function describe(button) {
     const { chat, provider } = rows[button.dataset.index];
-    const { text, other } = describeWriter(chat, provider, receiver);
+    const { text, other } = describeWriter(chat, provider, receiver());
     button.querySelector(".writer").textContent = text;
     button.querySelector("em").hidden = !other;
   }
@@ -78,12 +86,22 @@ export function pickReferences({ agents, rows, receiver, chosen, toggle, closed 
     status.textContent = list.children.length ? "" : rows.length ? "No matching chats." : "No other chats on this computer have messages yet.";
   }
 
+  function refresh() {
+    dialog.querySelector("p b").textContent = signInName(receiver());
+    for (const button of list.children) {
+      describe(button);
+      mark(button);
+    }
+  }
+
   search.oninput = render;
   list.onclick = (event) => {
     const button = event.target.closest("button");
     if (!button) return;
-    status.textContent = toggle(rows[button.dataset.index].chat) === false
+    const row = Object.assign(rows[button.dataset.index], latest(rows[button.dataset.index].chat));
+    status.textContent = toggle(row.chat) === false
       ? `A message can quote up to ${referenceLimits.chats} chats. Remove one to add another.` : "";
+    describe(button);
     mark(button);
   };
   dialog.onkeydown = (event) => {
@@ -109,12 +127,12 @@ export function pickReferences({ agents, rows, receiver, chosen, toggle, closed 
     closed();
   };
   render();
+  refresh();
   dialog.showModal();
   search.focus();
-  const providers = [...new Set([receiver.provider, ...rows.filter(({ chat }) => chat.owner).map(({ provider }) => provider)])];
-  checkAccounts(agents, providers).then(() => {
-    for (const button of list.children) describe(button);
-  });
+  const signedIn = rows.filter(({ chat }) => chat.owner || chat.agent?.profile).map(({ provider }) => provider);
+  checkAccounts(agents, [...new Set([receiver().provider, ...signedIn])]).then(refresh);
+  return refresh;
 }
 
 // `name` is what this computer calls the chat, and `note` how much goes along.
