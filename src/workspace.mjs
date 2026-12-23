@@ -1,5 +1,6 @@
 import { validTask, validTaskMessage } from "./task-data.mjs";
 import { validAlias } from "./sidebar.mjs";
+import { endings } from "./turn-queue.mjs";
 import { localProviders, replyLabelLimit, validMission, validOptions, validSession, validSessionId } from "./agent-options.mjs";
 import { computers, connectionName } from "./connection-options.mjs";
 import { isUtf8 } from "node:buffer";
@@ -180,7 +181,7 @@ function validWorkspace(value) {
   const keys = new Set();
   for (const row of value.rows) {
     if (
-      !fields(row, ["chat", "settled", "draft", "inFlight", "failed", "queue", "sidebar"]) ||
+      !fields(row, ["chat", "settled", "draft", "inFlight", "ended", "queue", "sidebar"]) ||
       (row.sidebar !== undefined && !validSidebar(row.sidebar)) ||
       (row.queue !== undefined && (!Array.isArray(row.queue) || !row.queue.length || !row.queue.every(validPrompt))) ||
       typeof row.settled !== "boolean" ||
@@ -188,7 +189,8 @@ function validWorkspace(value) {
       !validChat(row.chat, projects) ||
       (row.inFlight !== undefined && !validPrompt(row.inFlight) &&
         (row.chat.unsent || !fields(row.inFlight, ["source"]) || row.inFlight.source !== "link")) ||
-      (row.failed !== undefined && (row.inFlight !== undefined || !validPrompt(row.failed))) ||
+      (row.ended !== undefined && (row.inFlight !== undefined || !fields(row.ended, ["status", "error"]) ||
+        !endings.has(row.ended.status) || !validPrompt(row.ended.error))) ||
       // A draft whose agent started tasks, or a mission's, stays until it is sent or discarded.
       (row.chat.unsent && (row.settled || (!row.draft && !row.inFlight && !row.queue && !row.chat.taskKey &&
         !row.chat.mission && row.chat.id !== value.selected))) ||

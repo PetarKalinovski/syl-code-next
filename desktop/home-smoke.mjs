@@ -389,6 +389,27 @@ for (const width of (process.env.SYL_WIDTHS ?? "1170,390").split(",").map(Number
         await nav();
         await below("Prune the hedge").waitFor();
       }
+      // It is interrupted by closing Syl instead. Until the user is back that needs a look, however often Syl restarts.
+      await open(below("Prune the hedge"));
+      await hide();
+      await hold("Prune");
+      await send("Prune the hedge");
+      let reason;
+      for (const again of [false, true]) {
+        await restart();
+        await is("Prune the hedge", "attention");
+        assert.match(await top("Prune the hedge").innerText(), /Stopped/);
+        const notice = await find("#compose .notice").innerText();
+        assert.match(notice, /interrupted/);
+        if (again) assert.equal(notice, reason);
+        reason = notice;
+      }
+      await release("Prune");
+      await focus(true);
+      await is("Prune the hedge", "open");
+      await open(below("Dig a well"));
+      await nav();
+      await below("Prune the hedge").waitFor();
       await page.evaluate(() => sessionStorage.removeItem("behind"));
 
       // During a search a computer that can't be reached says so where it was chosen.

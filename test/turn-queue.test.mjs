@@ -39,7 +39,7 @@ test("declining an edit restores the draft and clears the decline on retry", () 
   assert.deepEqual(result, { draft: "Edit the notes" });
   assert.equal(work.label, "Declined");
   assert.equal(work.paused, false);
-  assert.deepEqual(work.snapshot(), {});
+  assert.deepEqual(work.snapshot(), { ended: { status: "Declined", error: "Edits declined." } });
   const retry = work.begin(result.draft);
   assert.equal(work.label, "Working");
   assert.equal(work.error, "");
@@ -117,10 +117,10 @@ test("pause and an unfinished edit prevent dispatch when the current reply compl
   }
 });
 
-test("reloading keeps why a reply failed until the next one", () => {
+test("reloading keeps why a reply ended without an answer until the next one", () => {
   const work = new TurnQueue();
   const draft = work.finish(work.begin("Try this"), { error: "The agent failed." }, "").draft;
-  assert.deepEqual(work.snapshot(), { failed: "The agent failed." });
+  assert.deepEqual(work.snapshot(), { ended: { status: "Failed", error: "The agent failed." } });
   const copy = new TurnQueue();
   assert.equal(copy.restore({ ...work.snapshot(), draft }), "Try this");
   assert.deepEqual([copy.label, copy.error, copy.paused], ["Failed", "The agent failed.", false]);
@@ -149,14 +149,14 @@ test("reloading keeps each unsent text once, with no active send, approval or ac
   const single = new TurnQueue();
   assert.equal(single.restore({ ...work.snapshot(), draft: "" }), "Never completed");
   assert.equal(single.active, null);
-  assert.deepEqual(single.snapshot(), {});
+  assert.deepEqual(single.snapshot(), { ended: { status: "Stopped", error: single.error } }, "Also after a second reload");
   work.enqueue("Queued");
   work.stop(first, "Requested replacement");
   const copy = new TurnQueue();
   assert.equal(copy.restore({ ...work.snapshot(), draft: "Typing" }), "Typing");
   assert.equal(copy.active, null);
   assert.equal(copy.paused, true);
-  assert.deepEqual(copy.snapshot(), { queue: ["Never completed", "Requested replacement", "Queued"] });
+  assert.deepEqual(copy.snapshot(), { ended: { status: "Stopped", error: copy.error }, queue: ["Never completed", "Requested replacement", "Queued"] });
   assert.equal(JSON.stringify(copy.snapshot()).includes("Private progress"), false);
 });
 

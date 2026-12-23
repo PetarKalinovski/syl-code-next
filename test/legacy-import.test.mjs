@@ -241,7 +241,7 @@ test("recovery during a linked reply keeps the local draft and pauses the follow
   assert.equal(work.restore(row), "Unsent text");
   assert.match(work.error, /linked reply was interrupted/);
   assert.equal(work.paused, true);
-  assert.deepEqual(work.snapshot(), { queue: ["Later"] });
+  assert.deepEqual(work.snapshot(), { ended: { status: "Stopped", error: work.error }, queue: ["Later"] });
 });
 
 test("replies, draft edits, reopening and a moved source file cannot duplicate an old record", async (t) => {

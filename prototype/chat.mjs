@@ -213,7 +213,7 @@ for (const row of restored) {
   if (row.inFlight || row.queue?.length || (row.draft && !chat.inherited)) recoveredWork.add(work);
   session.setDraft(chat, work.restore(row));
   // It was interrupted when Syl closed, so nobody saw it stop.
-  if (row.inFlight && chat.id !== saved.selected) markUnread(stateOf(chat), true);
+  if (row.inFlight) markUnread(stateOf(chat), true);
   trackDraft(chat);
 }
 let current;

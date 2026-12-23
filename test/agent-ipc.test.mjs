@@ -421,7 +421,7 @@ for (const provider of ["Codex", "Claude Code"]) {
       if (failure) assert.match(response.error, /couldn’t reply/);
       else assert.equal(response.answer, "Read only");
       assert.deepEqual(work.finish(turn, response, ""), { draft: "Replacement" });
-      assert.deepEqual(work.snapshot(), failure ? { failed: work.error, queue: [turn.text] } : {});
+      assert.deepEqual(work.snapshot(), failure ? { ended: { status: "Failed", error: work.error }, queue: [turn.text] } : {});
     });
   }
 }
@@ -540,7 +540,7 @@ for (const provider of ["Codex", "Claude Code"]) {
       if (failure) assert.match(response.error, /couldn’t reply/);
       else assert.equal(response.answer, "Read only");
       assert.deepEqual(work.finish(turn, response, ""), { draft: "Replacement" });
-      assert.deepEqual(work.snapshot(), failure ? { failed: work.error, queue: [turn.text] } : {});
+      assert.deepEqual(work.snapshot(), failure ? { ended: { status: "Failed", error: work.error }, queue: [turn.text] } : {});
     });
   }
 }

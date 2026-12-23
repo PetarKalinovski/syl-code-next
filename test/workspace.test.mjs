@@ -137,7 +137,7 @@ test("recovers running prompts, follow-ups and composer text independently witho
   assert.deepEqual(createWorkspaceStore(profile).load(), data);
   delete data.rows[1].inFlight;
   data.rows[1].queue = ["Still here"];
-  data.rows[1].failed = "The agent failed.";
+  data.rows[1].ended = { status: "Failed", error: "The agent failed." };
   data.rows[1].sidebar = { unread: "automatic" };
   store.save(data);
   assert.deepEqual(createWorkspaceStore(profile).load(), data);
@@ -145,7 +145,8 @@ test("recovers running prompts, follow-ups and composer text independently witho
     { queue: [] }, { queue: "text" }, { queue: [null] }, { queue: ["  "] },
     { queue: [{ text: "one", approved: true }] }, { inFlight: false }, { inFlight: "" },
     { inFlight: { source: "link" } }, { inFlight: { source: "link", text: "unsolicited" } },
-    { turnId: "untrusted" }, { autoSend: true }, { failed: "" }, { failed: true }, { inFlight: "Still working" },
+    { turnId: "untrusted" }, { autoSend: true }, { ended: "Failed" }, { ended: { status: "Finished", error: "Why" } },
+    { ended: { status: "Failed", error: "" } }, { ended: { status: "Failed", error: "Why", text: "Prompt" } }, { inFlight: "Still working" },
     { sidebar: { unread: "seen" } },
   ]) {
     const invalid = structuredClone(data);

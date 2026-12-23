@@ -1,3 +1,5 @@
+// Without an answer. Its reason stays with the chat until the next message or edit.
+export const endings = new Set(["Failed", "Stopped", "Declined"]);
 const waiting = new Set(["Starting", "Working", "Waiting for approval"]);
 
 export function duration(ms) {
@@ -20,7 +22,7 @@ export class TurnQueue {
   status = "";
   error = "";
 
-  restore({ inFlight, failed, queue, draft }) {
+  restore({ inFlight, ended, queue, draft }) {
     this.items = queue?.map((text) => ({ text })) ?? [];
     if (inFlight) {
       this.status = "Stopped";
@@ -31,9 +33,9 @@ export class TurnQueue {
         if (draft || this.items.length) this.items.unshift({ text: inFlight });
         else draft = inFlight;
       }
-    } else if (failed) {
-      this.status = "Failed";
-      this.error = failed;
+    } else if (ended) {
+      this.status = ended.status;
+      this.error = ended.error;
     }
     this.paused = this.items.length > 0;
     return draft;
@@ -42,9 +44,10 @@ export class TurnQueue {
   snapshot() {
     const queue = this.items.map((item) => item.text);
     if (this.active?.replacement) queue.unshift(this.active.replacement);
+    const { status, error } = this;
     return {
       ...(this.active ? { inFlight: this.active.fromLink ? { source: "link" } : this.active.text }
-        : this.status === "Failed" && this.error.trim() && { failed: this.error }),
+        : endings.has(status) && error.trim() && { ended: { status, error } }),
       ...(queue.length && { queue }),
     };
   }
@@ -53,7 +56,7 @@ export class TurnQueue {
     if (this.active?.stopping) return "Stopping";
     if (this.active?.action === "Waiting for approval") return "Approval";
     if (this.active) return "Working";
-    if (this.status === "Failed" || this.status === "Stopped" || this.status === "Declined") return this.status;
+    if (endings.has(this.status)) return this.status;
     return this.paused ? "Paused" : this.status;
   }
 
